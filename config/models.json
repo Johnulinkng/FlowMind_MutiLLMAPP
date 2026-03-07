@@ -1,0 +1,53 @@
+[
+  {
+    "id": "openai-studio",
+    "label": "OpenAI 4.1",
+    "provider": "OpenAI",
+    "litellmModel": "openai/gpt-4.1",
+    "description": "适合复杂问答、联网检索和图像理解。",
+    "supportsImage": true,
+    "supportsSearch": true,
+    "gateway": {
+      "endpoint": "/v1/responses",
+      "requestMode": "responses",
+      "maxOutputTokens": 900,
+      "searchTool": {
+        "type": "web_search_preview",
+        "search_context_size": "medium"
+      }
+    }
+  },
+  {
+    "id": "gemini-vision",
+    "label": "Gemini 2.5 Flash",
+    "provider": "Google",
+    "litellmModel": "gemini/gemini-2.5-flash",
+    "description": "偏快、偏轻的多模态模型，适合图像理解和网页辅助检索。",
+    "supportsImage": true,
+    "supportsSearch": true,
+    "gateway": {
+      "endpoint": "/v1/chat/completions",
+      "requestMode": "chat",
+      "temperature": 0.35,
+      "maxTokens": 900,
+      "searchTool": {
+        "googleSearch": {}
+      }
+    }
+  },
+  {
+    "id": "deepseek-chat",
+    "label": "DeepSeek Chat",
+    "provider": "DeepSeek",
+    "litellmModel": "deepseek/deepseek-chat",
+    "description": "文本和代码问答稳定，不开放图片和联网搜索。",
+    "supportsImage": false,
+    "supportsSearch": false,
+    "gateway": {
+      "endpoint": "/v1/chat/completions",
+      "requestMode": "chat",
+      "temperature": 0.35,
+      "maxTokens": 900
+    }
+  }
+]

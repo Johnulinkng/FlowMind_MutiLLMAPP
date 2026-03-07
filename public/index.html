@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#e6d7c1" />
+    <title>FlowMind Multi-LLM Console</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="atmosphere atmosphere-a"></div>
+    <div class="atmosphere atmosphere-b"></div>
+    <div class="grain"></div>
+
+    <main class="shell">
+      <header class="masthead">
+        <div class="masthead-copy">
+          <p class="eyebrow">FLOWMIND / MONGO / LITELLM</p>
+          <h1 id="app-title">把调用、用户、成本和模型分布收进同一个操作台。</h1>
+          <p class="lede">
+            前台处理文本、多模态和联网搜索，后台按用户、模型、成本和最近请求实时可视化。
+          </p>
+        </div>
+
+        <div class="masthead-side">
+          <section class="status-card">
+            <span class="status-dot" id="health-dot"></span>
+            <div>
+              <p class="eyebrow">Gateway</p>
+              <strong id="health-text">检测中</strong>
+            </div>
+          </section>
+
+          <section class="identity-card">
+            <p class="eyebrow" id="identity-role">未登录</p>
+            <strong id="identity-name">Visitor</strong>
+            <span id="storage-badge" class="tag">mongodb</span>
+          </section>
+        </div>
+      </header>
+
+      <section class="layout">
+        <aside class="rail">
+          <section class="panel account-panel">
+            <div class="panel-head">
+              <p class="eyebrow">账户</p>
+              <button class="ghost hidden" id="logout-button" type="button">退出登录</button>
+            </div>
+            <h2 id="account-name">未登录</h2>
+            <p id="account-identifier" class="muted">登录后才能调用模型与查看统计。</p>
+            <div class="account-meta" id="account-meta"></div>
+          </section>
+
+          <section class="panel nav-panel hidden" id="nav-panel">
+            <p class="eyebrow">视图</p>
+            <div class="segmented">
+              <button class="segment active" id="tab-workbench" type="button">工作台</button>
+              <button class="segment hidden" id="tab-admin" type="button">Mongo 后台</button>
+            </div>
+          </section>
+
+          <section class="panel filter-panel hidden" id="filter-panel">
+            <div class="panel-head">
+              <p class="eyebrow">时间范围</p>
+              <span class="tag tag-soft" id="range-caption">最近 30 天</span>
+            </div>
+            <div class="segmented compact">
+              <button class="segment active" data-days="7" type="button">7 天</button>
+              <button class="segment" data-days="30" type="button">30 天</button>
+              <button class="segment" data-days="90" type="button">90 天</button>
+            </div>
+          </section>
+
+          <section class="panel models-panel">
+            <div class="panel-head">
+              <p class="eyebrow">模型入口</p>
+              <span class="tag">配置驱动</span>
+            </div>
+            <div id="model-list" class="model-list"></div>
+          </section>
+        </aside>
+
+        <section class="content">
+          <section class="auth-view panel" id="auth-view">
+            <div class="auth-copy">
+              <p class="eyebrow">访问方式</p>
+              <h2>支持邮箱或中国大陆手机号登录。</h2>
+              <p class="muted">
+                登录后即可直接走 LiteLLM 网关，上传图片、打开联网搜索，并把调用结果归因到 MongoDB。
+              </p>
+              <div class="auth-facts">
+                <div class="fact">
+                  <span>01</span>
+                  <p>模型能力来自服务端配置，不在前端写死。</p>
+                </div>
+                <div class="fact">
+                  <span>02</span>
+                  <p>用户、请求、成本和模型分布实时进入 MongoDB。</p>
+                </div>
+                <div class="fact">
+                  <span>03</span>
+                  <p>后台页按用户和模型拉通看整体使用情况。</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="auth-stack">
+              <div class="segmented">
+                <button class="segment active" id="auth-tab-login" type="button">登录</button>
+                <button class="segment" id="auth-tab-register" type="button">注册</button>
+              </div>
+
+              <form id="login-form" class="auth-form">
+                <label class="field">
+                  <span class="field-label">邮箱或手机号</span>
+                  <input id="login-identifier" autocomplete="username" placeholder="例如 hi@example.com 或 13800000000" />
+                </label>
+                <label class="field">
+                  <span class="field-label">密码</span>
+                  <input id="login-password" type="password" autocomplete="current-password" placeholder="请输入密码" />
+                </label>
+                <button class="primary" type="submit">进入控制台</button>
+              </form>
+
+              <form id="register-form" class="auth-form hidden">
+                <label class="field">
+                  <span class="field-label">显示名称</span>
+                  <input id="register-name" autocomplete="name" placeholder="例如 产品测试账号" />
+                </label>
+                <label class="field">
+                  <span class="field-label">邮箱或手机号</span>
+                  <input id="register-identifier" autocomplete="username" placeholder="例如 team@example.com 或 13900000001" />
+                </label>
+                <label class="field">
+                  <span class="field-label">密码</span>
+                  <input id="register-password" type="password" autocomplete="new-password" placeholder="至少 8 位" />
+                </label>
+                <button class="primary alt" type="submit">创建用户</button>
+              </form>
+
+              <p class="feedback" id="auth-feedback"></p>
+            </div>
+          </section>
+
+          <section class="workspace hidden" id="workspace-view">
+            <section class="workbench-grid" id="workbench-view">
+              <section class="panel composer-panel">
+                <div class="panel-head">
+                  <div>
+                    <p class="eyebrow">工作台</p>
+                    <h2 class="section-title">文本、多模态与联网搜索</h2>
+                  </div>
+                  <div class="badge-row">
+                    <span class="tag">图片上传</span>
+                    <span class="tag">联网搜索</span>
+                    <span class="tag">用户归因</span>
+                  </div>
+                </div>
+
+                <form id="composer" class="composer">
+                  <label class="field">
+                    <span class="field-label">任务或问题</span>
+                    <textarea
+                      id="prompt"
+                      rows="7"
+                      placeholder="例如：识别图像内容，再结合联网结果给出两段结论。按 Ctrl/Command + Enter 可以直接发送。"
+                    ></textarea>
+                  </label>
+
+                  <div class="toolbar">
+                    <label class="toggle" id="search-toggle-shell">
+                      <input id="search-toggle" type="checkbox" />
+                      <span>启用联网搜索</span>
+                    </label>
+
+                    <label class="field compact-field">
+                      <span class="field-label">图像精度</span>
+                      <select id="image-detail">
+                        <option value="auto">Auto</option>
+                        <option value="low">Low</option>
+                        <option value="medium">Medium</option>
+                        <option value="high">High</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  <div class="uploader-grid">
+                    <label class="dropzone" id="upload-zone">
+                      <input id="image-input" type="file" accept="image/*" hidden />
+                      <span class="eyebrow">Image Input</span>
+                      <strong>拖入图片，或点击选择文件</strong>
+                      <span class="muted">
+                        浏览器会先读取为 data URL，再由服务端转发给 LiteLLM。
+                      </span>
+                    </label>
+
+                    <div class="preview-card">
+                      <div class="preview-shell empty" id="preview-shell">尚未选择图片</div>
+                      <button class="ghost" id="remove-image" type="button">移除图片</button>
+                    </div>
+                  </div>
+
+                  <div class="submit-row">
+                    <button class="primary" id="submit-button" type="submit">发送到网关</button>
+                    <p class="feedback" id="submit-note">请求会按当前登录用户写入 MongoDB。</p>
+                  </div>
+                </form>
+              </section>
+
+              <section class="panel personal-panel">
+                <div class="panel-head">
+                  <div>
+                    <p class="eyebrow">我的用量</p>
+                    <h2 class="section-title">当前账号的调用轨迹</h2>
+                  </div>
+                  <span class="tag tag-soft" id="personal-caption">最近 14 天</span>
+                </div>
+
+                <div class="metric-grid" id="personal-summary"></div>
+
+                <section class="chart-section">
+                  <div class="section-head">
+                    <span class="field-label">请求趋势</span>
+                    <span class="muted" id="personal-trend-caption">按天聚合</span>
+                  </div>
+                  <div class="chart-frame" id="personal-trend"></div>
+                </section>
+
+                <section class="split-section">
+                  <div class="viz-card">
+                    <div class="section-head">
+                      <span class="field-label">模型分布</span>
+                    </div>
+                    <div class="ring-shell">
+                      <div class="ring" id="personal-model-ring"></div>
+                      <div class="ring-legend" id="personal-model-legend"></div>
+                    </div>
+                  </div>
+
+                  <div class="viz-card">
+                    <div class="section-head">
+                      <span class="field-label">请求特征</span>
+                    </div>
+                    <div class="stack-list" id="personal-feature-list"></div>
+                  </div>
+                </section>
+              </section>
+
+              <section class="panel transcript-panel">
+                <div class="panel-head">
+                  <div>
+                    <p class="eyebrow">请求记录</p>
+                    <h2 class="section-title">当前会话</h2>
+                  </div>
+                  <span class="tag">Raw Payload</span>
+                </div>
+                <div class="transcript" id="transcript">
+                  <article class="message system">
+                    <div class="message-head">
+                      <div>
+                        <p class="eyebrow">system</p>
+                        <strong>会话说明</strong>
+                      </div>
+                      <span class="message-meta">payload trace</span>
+                    </div>
+                    <p class="message-text">
+                      这里会保留用户输入、模型输出和原始返回，便于确认多模态、联网搜索和成本归因是否真的生效。
+                    </p>
+                  </article>
+                </div>
+              </section>
+            </section>
+
+            <section class="admin-view hidden" id="admin-view">
+              <section class="panel admin-hero">
+                <div class="panel-head">
+                  <div>
+                    <p class="eyebrow">Mongo 管理后台</p>
+                    <h2 class="section-title">按用户、模型、成本和最近请求总览</h2>
+                  </div>
+                  <button class="ghost" id="refresh-admin" type="button">刷新数据</button>
+                </div>
+
+                <div class="metric-grid large" id="admin-summary"></div>
+
+                <div class="hero-grid">
+                  <section class="viz-card">
+                    <div class="section-head">
+                      <span class="field-label">请求趋势</span>
+                    </div>
+                    <div class="chart-frame tall" id="admin-trend"></div>
+                  </section>
+
+                  <section class="viz-card">
+                    <div class="section-head">
+                      <span class="field-label">模型占比</span>
+                    </div>
+                    <div class="ring-shell">
+                      <div class="ring large-ring" id="admin-model-ring"></div>
+                      <div class="ring-legend" id="admin-model-legend"></div>
+                    </div>
+                  </section>
+
+                  <section class="viz-card">
+                    <div class="section-head">
+                      <span class="field-label">Provider 占比</span>
+                    </div>
+                    <div class="ring-shell">
+                      <div class="ring large-ring" id="admin-provider-ring"></div>
+                      <div class="ring-legend" id="admin-provider-legend"></div>
+                    </div>
+                  </section>
+                </div>
+              </section>
+
+              <section class="admin-lower">
+                <section class="panel user-panel">
+                  <div class="panel-head">
+                    <div>
+                      <p class="eyebrow">用户视图</p>
+                      <h2 class="section-title">按调用量排序</h2>
+                    </div>
+                    <input id="user-search" class="table-search" placeholder="搜索用户 / 邮箱 / 手机号" />
+                  </div>
+                  <div class="user-table-shell">
+                    <table class="user-table">
+                      <thead>
+                        <tr>
+                          <th>用户</th>
+                          <th>请求</th>
+                          <th>Token</th>
+                          <th>成功率</th>
+                          <th>成本</th>
+                          <th>最近调用</th>
+                        </tr>
+                      </thead>
+                      <tbody id="admin-users"></tbody>
+                    </table>
+                  </div>
+                </section>
+
+                <section class="panel inspector-panel">
+                  <div class="panel-head">
+                    <div>
+                      <p class="eyebrow">用户透视</p>
+                      <h2 class="section-title" id="inspector-title">选择一个用户查看详情</h2>
+                    </div>
+                    <span class="tag tag-soft" id="inspector-role">-</span>
+                  </div>
+
+                  <div class="metric-grid" id="inspector-summary"></div>
+
+                  <section class="chart-section">
+                    <div class="section-head">
+                      <span class="field-label">个人趋势</span>
+                    </div>
+                    <div class="chart-frame" id="inspector-trend"></div>
+                  </section>
+
+                  <section class="split-section">
+                    <div class="viz-card">
+                      <div class="section-head">
+                        <span class="field-label">模型分布</span>
+                      </div>
+                      <div class="ring-shell">
+                        <div class="ring" id="inspector-model-ring"></div>
+                        <div class="ring-legend" id="inspector-model-legend"></div>
+                      </div>
+                    </div>
+
+                    <div class="viz-card">
+                      <div class="section-head">
+                        <span class="field-label">最近请求</span>
+                      </div>
+                      <div class="recent-list" id="inspector-recent"></div>
+                    </div>
+                  </section>
+                </section>
+              </section>
+
+              <section class="panel recent-panel">
+                <div class="panel-head">
+                  <div>
+                    <p class="eyebrow">实时流</p>
+                    <h2 class="section-title">最近请求</h2>
+                  </div>
+                  <span class="tag">Mongo 聚合</span>
+                </div>
+                <div class="recent-list wide" id="admin-recent"></div>
+              </section>
+            </section>
+          </section>
+        </section>
+      </section>
+    </main>
+
+    <template id="message-template">
+      <article class="message">
+        <div class="message-head">
+          <div>
+            <p class="eyebrow message-role"></p>
+            <strong class="message-title"></strong>
+          </div>
+          <span class="message-meta"></span>
+        </div>
+        <p class="message-text"></p>
+        <details class="raw-block">
+          <summary>查看原始返回</summary>
+          <pre class="raw-json"></pre>
+        </details>
+      </article>
+    </template>
+
+    <script src="/app.js" defer></script>
+  </body>
+</html>

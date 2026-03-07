@@ -1,0 +1,13 @@
+{
+  "name": "flowmind-multillmapp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Mongo-backed LiteLLM workbench and admin console",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "mongodb": "^6.18.0"
+  }
+}
