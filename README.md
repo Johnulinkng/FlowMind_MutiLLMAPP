@@ -1,33 +1,28 @@
-# FlowMind Multi-LLM Console
+# FlowMind Multi-LLM Workspace
 
-一个面向 LiteLLM 网关的前后端一体控制台：
+This repository is organized as a small workspace instead of a flat app directory.
 
-- 前台支持文本、多模态图片上传、联网搜索
-- 用户支持邮箱或中国大陆手机号登录
-- 数据强制落 MongoDB，不做本地 fallback
-- 管理后台按用户、模型、Provider、成本和最近请求可视化
+## Layout
 
-## 目录
+- `apps/studio/`: the user-facing console, auth flow, Mongo-backed admin dashboard, and Vercel entrypoint
+- `gateways/litellm/`: LiteLLM proxy config and local gateway `.env`
+- `scripts/`: local start/stop scripts plus MongoDB setup and data migration helpers
+- `runtime/`: local logs, pid files, and optional local data snapshots
+- `docs/`: notes and local reference material
 
-- `api/index.js`: Vercel Node Function 入口
-- `server.js`: 本地 Node 服务入口
-- `lib/`: 鉴权、Mongo、网关路由、统计聚合
-- `config/models.json`: 模型能力与网关请求配置
-- `public/`: 控制台前端
+## Environment
 
-## 环境变量
+App settings live in `apps/studio/.env`.
 
-必填：
-
+Required values:
 - `MONGODB_URI`
 - `MONGODB_DB_NAME`
 - `SESSION_SECRET`
 - `LITELLM_PROXY_BASE_URL`
 - `LITELLM_MASTER_KEY`
 
-可选：
-
-- `FLOWMIND_ALLOW_REGISTRATION=true`
+Optional values:
+- `FLOWMIND_ALLOW_REGISTRATION`
 - `FLOWMIND_BOOTSTRAP_ADMIN_EMAIL`
 - `FLOWMIND_BOOTSTRAP_ADMIN_PASSWORD`
 - `FLOWMIND_BOOTSTRAP_ADMIN_PHONE`
@@ -35,29 +30,50 @@
 - `FLOWMIND_APP_TITLE`
 - `PORT`
 
-## 本地运行
+Gateway provider keys live in `gateways/litellm/.env`.
+
+## Local Run
+
+Install Node dependencies:
 
 ```bash
 npm install
+```
+
+Start only the Studio app:
+
+```bash
 npm start
 ```
 
-默认需要一个可访问的 LiteLLM Proxy。当前项目不会自己在应用进程里起 LiteLLM，也不会在 Mongo 不可用时降级到本地 JSON。
+Start the full local stack:
 
-## Vercel 部署
+```powershell
+npm run start:stack
+```
 
-这个仓库可以直接部署到 Vercel，但有一个前提：
+Stop the full local stack:
 
-- `LITELLM_PROXY_BASE_URL` 必须是公网可访问的 LiteLLM 网关地址
+```powershell
+npm run stop:stack
+```
 
-如果你的 LiteLLM 只跑在本机 `http://127.0.0.1:4000`，Vercel 线上函数无法访问它。要部署成可测试的线上版本，你需要二选一：
+## MongoDB
 
-1. 把 LiteLLM 部署到一台公网可访问的机器
-2. 给本机 LiteLLM 代理开一个公网隧道，再把该公网地址填进 `LITELLM_PROXY_BASE_URL`
+Write a MongoDB URI into the app env file and configure the local MongoDB MCP server:
 
-## 当前架构原则
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\set-mongodb.ps1 -MongoUri "mongodb+srv://..."
+```
 
-- 模型能力走 `config/models.json`，不在前端写死
-- MongoDB 是唯一持久化后端
-- 管理员引导账号只接受显式环境变量，不存在默认内置账号
-- Provider 差异收敛在 `lib/gateway.js` 的配置驱动分发中，不在 UI 里做模型特判
+Migrate a local storage snapshot into MongoDB:
+
+```bash
+npm run migrate:mongo -- --uri "mongodb+srv://..."
+```
+
+## Deployment
+
+Vercel uses `apps/studio/api/index.js` as the serverless entrypoint.
+
+The deployed app still needs a public LiteLLM gateway. `LITELLM_PROXY_BASE_URL` cannot point at `http://127.0.0.1:4000` in a real Vercel deployment.

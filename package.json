@@ -2,10 +2,13 @@
   "name": "flowmind-multillmapp",
   "version": "1.0.0",
   "private": true,
-  "description": "Mongo-backed LiteLLM workbench and admin console",
+  "description": "Structured FlowMind workspace with LiteLLM gateway and Mongo-backed admin console",
   "scripts": {
-    "start": "node server.js",
-    "dev": "node server.js"
+    "start": "node apps/studio/server.js",
+    "dev": "node apps/studio/server.js",
+    "start:stack": "powershell -ExecutionPolicy Bypass -File .\\scripts\\start-flowmind.ps1",
+    "stop:stack": "powershell -ExecutionPolicy Bypass -File .\\scripts\\stop-flowmind.ps1",
+    "migrate:mongo": "node .\\scripts\\migrate-studio-data-to-mongo.js"
   },
   "dependencies": {
     "mongodb": "^6.18.0"

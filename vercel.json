@@ -3,11 +3,11 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "/api/index.js"
+      "destination": "/apps/studio/api/index.js"
     }
   ],
   "functions": {
-    "api/index.js": {
+    "apps/studio/api/index.js": {
       "maxDuration": 60
     }
   }

@@ -1,6 +1,10 @@
 node_modules/
-.env
-.env.local
+.venv/
+apps/studio/.env
+apps/studio/.env.local
+gateways/litellm/.env
 .vercel/
 npm-debug.log*
 *.log
+runtime/logs/
+runtime/data/
