@@ -46,7 +46,10 @@ function createNodeHandler() {
 
 async function getApp() {
   if (!appPromise) {
-    appPromise = bootstrapApp();
+    appPromise = bootstrapApp().catch((error) => {
+      appPromise = null;
+      throw error;
+    });
   }
   return appPromise;
 }

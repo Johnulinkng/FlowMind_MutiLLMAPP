@@ -2,6 +2,7 @@ node_modules/
 .venv/
 apps/studio/.env
 apps/studio/.env.local
+apps/studio/.vercel/
 gateways/litellm/.env
 .vercel/
 npm-debug.log*

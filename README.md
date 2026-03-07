@@ -10,6 +10,8 @@ This repository is organized as a small workspace instead of a flat app director
 - `runtime/`: local logs, pid files, and optional local data snapshots
 - `docs/`: notes and local reference material
 
+See `docs/workspace-architecture.md` for the responsibilities of each layer.
+
 ## Environment
 
 App settings live in `apps/studio/.env`.
@@ -34,10 +36,10 @@ Gateway provider keys live in `gateways/litellm/.env`.
 
 ## Local Run
 
-Install Node dependencies:
+Bootstrap the workspace:
 
-```bash
-npm install
+```powershell
+npm run bootstrap
 ```
 
 Start only the Studio app:
@@ -74,6 +76,9 @@ npm run migrate:mongo -- --uri "mongodb+srv://..."
 
 ## Deployment
 
-Vercel uses `apps/studio/api/index.js` as the serverless entrypoint.
+The Studio app is the deployable unit. On Vercel:
+- set the project root directory to `apps/studio`
+- keep `apps/studio/vercel.json` as the active config
+- provide a public `LITELLM_PROXY_BASE_URL`
 
 The deployed app still needs a public LiteLLM gateway. `LITELLM_PROXY_BASE_URL` cannot point at `http://127.0.0.1:4000` in a real Vercel deployment.
