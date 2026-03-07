@@ -9,3 +9,4 @@ npm-debug.log*
 *.log
 runtime/logs/
 runtime/data/
+runtime/bin/
