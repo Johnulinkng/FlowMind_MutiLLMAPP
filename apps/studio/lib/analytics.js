@@ -218,7 +218,7 @@ function buildRecent(logs, users, models, limit) {
       id: log.id,
       createdAt: log.createdAt,
       success: log.success,
-      promptPreview: log.promptPreview,
+      promptPreview: truncateText(log.promptPreview, 180),
       totalTokens: Number(log.totalTokens || 0),
       responseCost: round(Number(log.responseCost || 0), 6),
       durationMs: Number(log.durationMs || 0),
@@ -269,6 +269,14 @@ function sumBy(items, key) {
 function round(value, digits) {
   const factor = 10 ** digits;
   return Math.round(Number(value || 0) * factor) / factor;
+}
+
+function truncateText(value, maxLength) {
+  const normalized = String(value || "").trim();
+  if (!normalized || normalized.length <= maxLength) {
+    return normalized;
+  }
+  return `${normalized.slice(0, Math.max(0, maxLength - 1))}…`;
 }
 
 function formatLocalDayKey(value) {

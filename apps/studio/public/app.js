@@ -1051,24 +1051,53 @@ function renderRecentList(container, items, emptyText) {
   for (const item of items) {
     const node = document.createElement("article");
     node.className = "recent-item";
+    const summary = buildRecentSummary(item.promptPreview);
+    const identifier = item.identifier ? `<span class="muted">${escapeHtml(item.identifier)}</span>` : "";
+    const errorBlock =
+      !item.success && item.error
+        ? `<p class="recent-error">错误：${escapeHtml(item.error)}</p>`
+        : "";
+    const summaryBlock = summary
+      ? `
+        <details class="recent-summary">
+          <summary>查看请求摘要</summary>
+          <p class="muted">${escapeHtml(summary)}</p>
+        </details>
+      `
+      : "";
     node.innerHTML = `
       <div class="recent-top">
-        <strong>${escapeHtml(item.userName || item.displayName || item.modelLabel || "-")}</strong>
+        <div class="recent-headline">
+          <strong>${escapeHtml(item.userName || item.displayName || item.modelLabel || "-")}</strong>
+          ${identifier}
+        </div>
         <span class="tag">${escapeHtml(item.modelLabel || item.provider || "-")}</span>
       </div>
-      <p class="muted">${escapeHtml(item.promptPreview || "无摘要")}</p>
       <div class="recent-flags">
         ${item.hasImage ? '<span class="tag">图片</span>' : ""}
         ${item.useWebSearch ? '<span class="tag">搜索</span>' : ""}
         <span class="tag">${item.success ? "成功" : "失败"}</span>
       </div>
-      <div class="recent-top">
+      <div class="recent-top recent-meta">
         <span>${formatNumber(item.totalTokens || 0)} tok / ${formatCost(item.responseCost || 0)}</span>
         <span class="muted">${escapeHtml(formatDateTime(item.createdAt))}</span>
       </div>
+      ${summaryBlock}
+      ${errorBlock}
     `;
     container.appendChild(node);
   }
+}
+
+function buildRecentSummary(value) {
+  const summary = String(value || "").trim();
+  if (!summary) {
+    return "";
+  }
+  if (summary.length <= 120) {
+    return summary;
+  }
+  return `${summary.slice(0, 119)}…`;
 }
 
 async function api(url, options = {}) {

@@ -229,7 +229,14 @@ async function handleRegister(app, res, body) {
     lastLoginAt: null
   };
 
-  await app.store.createUser(user);
+  try {
+    await app.store.createUser(user);
+  } catch (error) {
+    if (isDuplicateKeyError(error)) {
+      return sendJson(res, 409, { error: "该邮箱或手机号已经存在。" });
+    }
+    throw error;
+  }
   return sendJson(res, 201, { ok: true, message: "注册成功。" });
 }
 
@@ -391,6 +398,10 @@ async function ensureBootstrapAdmin(store, bootstrapAdmin) {
     createdAt: new Date().toISOString(),
     lastLoginAt: null
   });
+}
+
+function isDuplicateKeyError(error) {
+  return Boolean(error && typeof error === "object" && error.code === 11000);
 }
 
 module.exports = {

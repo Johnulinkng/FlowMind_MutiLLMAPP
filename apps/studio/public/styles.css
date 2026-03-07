@@ -773,16 +773,53 @@ textarea {
   background: rgba(255, 255, 255, 0.54);
 }
 
+.recent-headline {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
 .recent-top {
   display: flex;
   justify-content: space-between;
   gap: 12px;
 }
 
+.recent-meta {
+  align-items: center;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
 .recent-flags {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.recent-summary {
+  padding-top: 10px;
+  border-top: 1px dashed rgba(74, 55, 38, 0.14);
+}
+
+.recent-summary summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 0.88rem;
+}
+
+.recent-summary p {
+  margin: 10px 0 0;
+  line-height: 1.72;
+}
+
+.recent-error {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(165, 71, 56, 0.1);
+  color: #7a382b;
+  line-height: 1.65;
 }
 
 .empty-state {
