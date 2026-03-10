@@ -32,10 +32,14 @@ const state = {
   userSearch: "",
   imageDataUrl: "",
   imageName: "",
+  searchPreferenceByModel: {},
   refreshTimer: null
 };
 
+let initialTranscriptMarkup = "";
+
 const ui = {
+  shell: document.getElementById("shell-root"),
   appTitle: document.getElementById("app-title"),
   healthDot: document.getElementById("health-dot"),
   healthText: document.getElementById("health-text"),
@@ -78,6 +82,12 @@ const ui = {
   imageDetail: document.getElementById("image-detail"),
   submitButton: document.getElementById("submit-button"),
   submitNote: document.getElementById("submit-note"),
+  clearConversation: document.getElementById("clear-conversation"),
+  selectedModelLabel: document.getElementById("selected-model-label"),
+  selectedModelStatus: document.getElementById("selected-model-status"),
+  selectedModelDescription: document.getElementById("selected-model-description"),
+  selectedModelProvider: document.getElementById("selected-model-provider"),
+  selectedModelCapabilities: document.getElementById("selected-model-capabilities"),
   personalCaption: document.getElementById("personal-caption"),
   personalSummary: document.getElementById("personal-summary"),
   personalTrend: document.getElementById("personal-trend"),
@@ -103,12 +113,14 @@ const ui = {
   inspectorModelRing: document.getElementById("inspector-model-ring"),
   inspectorModelLegend: document.getElementById("inspector-model-legend"),
   inspectorRecent: document.getElementById("inspector-recent"),
-  adminRecent: document.getElementById("admin-recent")
+  adminRecent: document.getElementById("admin-recent"),
+  promptPresetButtons: [...document.querySelectorAll(".preset-chip")]
 };
 
 boot();
 
 async function boot() {
+  initialTranscriptMarkup = ui.transcript.innerHTML;
   wireEvents();
   await refreshShell();
   scheduleRefresh();
@@ -145,6 +157,7 @@ function wireEvents() {
     state.inspectorDashboard = null;
     state.activeView = "workbench";
     clearComposer();
+    resetTranscript();
     render();
     focusPrimaryField();
   });
@@ -185,6 +198,27 @@ function wireEvents() {
   ui.userSearch.addEventListener("input", () => {
     state.userSearch = ui.userSearch.value.trim().toLowerCase();
     renderAdminUsers();
+  });
+
+  ui.searchToggle.addEventListener("change", () => {
+    const model = getSelectedModel();
+    if (!model) {
+      return;
+    }
+    state.searchPreferenceByModel[model.id] = ui.searchToggle.checked;
+  });
+
+  ui.clearConversation.addEventListener("click", () => {
+    resetTranscript();
+    clearComposer();
+    focusPrimaryField();
+  });
+
+  ui.promptPresetButtons.forEach((button) => {
+    button.addEventListener("click", () => {
+      ui.prompt.value = button.dataset.prompt || "";
+      ui.prompt.focus();
+    });
   });
 
   ui.composer.addEventListener("submit", handleSubmit);
@@ -289,6 +323,7 @@ async function login(payload) {
 
   clearAuthForms();
   setAuthFeedback("");
+  resetTranscript();
   await refreshShell();
   render();
   focusPrimaryField();
@@ -367,6 +402,7 @@ function render() {
   renderIdentity();
   renderAuthView();
   renderModelList();
+  renderSelectedModelSummary();
   renderWorkspace();
 }
 
@@ -421,6 +457,7 @@ function renderAuthView() {
   ui.authView.classList.toggle("hidden", loggedIn);
   ui.workspaceView.classList.toggle("hidden", !loggedIn);
   ui.authTabRegister.classList.toggle("hidden", !state.allowRegistration);
+  ui.shell.classList.toggle("workspace-mode", loggedIn);
   renderAuthMode();
 }
 
@@ -501,17 +538,44 @@ function renderComposerState() {
     return;
   }
 
+  const searchEnabled = getSearchPreferenceForModel(model);
+
   ui.searchToggle.disabled = !model.supportsSearch;
   ui.searchToggleShell.classList.toggle("disabled", !model.supportsSearch);
   ui.imageInput.disabled = !model.supportsImage;
   ui.imageDetail.disabled = !model.supportsImage;
+  ui.searchToggle.checked = searchEnabled;
 
   if (!model.supportsSearch) {
-    ui.searchToggle.checked = false;
+    state.searchPreferenceByModel[model.id] = false;
   }
   if (!model.supportsImage) {
     clearImage();
   }
+
+  ui.uploadZone.classList.toggle("disabled", !model.supportsImage);
+  renderSelectedModelSummary();
+}
+
+function renderSelectedModelSummary() {
+  const model = getSelectedModel();
+  if (!model) {
+    ui.selectedModelLabel.textContent = "-";
+    ui.selectedModelStatus.textContent = "待检测";
+    ui.selectedModelDescription.textContent = "选择一个模型以开始。";
+    ui.selectedModelProvider.textContent = "-";
+    ui.selectedModelCapabilities.textContent = "-";
+    ui.selectedModelStatus.classList.remove("tag-soft");
+    return;
+  }
+
+  const health = state.healthByModel[model.id];
+  ui.selectedModelLabel.textContent = model.label;
+  ui.selectedModelStatus.textContent = health?.label || "待检测";
+  ui.selectedModelDescription.textContent = model.description;
+  ui.selectedModelProvider.textContent = model.provider;
+  ui.selectedModelCapabilities.textContent = buildCapabilitiesLabel(model);
+  ui.selectedModelStatus.classList.toggle("tag-soft", health?.ok === true);
 }
 
 function renderPersonalView() {
@@ -558,7 +622,9 @@ function renderAdminView() {
   const summary = state.adminDashboard.summary || {};
   renderMetricGrid(ui.adminSummary, [
     { label: "全站请求", value: formatNumber(summary.requestCount || 0) },
+    { label: "注册用户", value: formatNumber(summary.userCount || 0) },
     { label: "活跃用户", value: formatNumber(summary.activeUsers || 0) },
+    { label: "失败请求", value: formatNumber(summary.failureCount || 0) },
     { label: "总 Token", value: formatNumber(summary.totalTokens || 0) },
     { label: "累计成本", value: formatCost(summary.responseCost || 0) },
     { label: "成功率", value: `${Number(summary.successRate || 0).toFixed(1)}%` },
@@ -752,12 +818,18 @@ async function handleSubmit(event) {
 function appendMessage({ role, title, meta, text, raw }) {
   const node = ui.messageTemplate.content.firstElementChild.cloneNode(true);
   node.classList.add(role);
-  node.querySelector(".message-role").textContent = role;
+  node.querySelector(".message-role").textContent = mapRoleLabel(role);
   node.querySelector(".message-title").textContent = title;
-  node.querySelector(".message-meta").textContent = meta;
+  node.querySelector(".message-meta").textContent = meta || "";
   node.querySelector(".message-text").textContent = text;
-  node.querySelector(".raw-json").textContent = JSON.stringify(raw, null, 2);
-  ui.transcript.prepend(node);
+  const rawBlock = node.querySelector(".raw-block");
+  if (!raw || role === "user") {
+    rawBlock.classList.add("hidden");
+  } else {
+    node.querySelector(".raw-json").textContent = JSON.stringify(raw, null, 2);
+  }
+  ui.transcript.appendChild(node);
+  ui.transcript.scrollTop = ui.transcript.scrollHeight;
 }
 
 function handleImageSelect(event) {
@@ -805,9 +877,19 @@ function clearImage() {
 
 function clearComposer() {
   ui.prompt.value = "";
-  ui.searchToggle.checked = false;
+  const model = getSelectedModel();
+  if (model) {
+    ui.searchToggle.checked = getSearchPreferenceForModel(model);
+  } else {
+    ui.searchToggle.checked = false;
+  }
   clearImage();
   ui.submitNote.textContent = "请求会按当前登录用户写入 MongoDB。";
+}
+
+function resetTranscript() {
+  ui.transcript.innerHTML = initialTranscriptMarkup;
+  ui.transcript.scrollTop = 0;
 }
 
 function clearAuthForms() {
@@ -850,6 +932,18 @@ function focusPrimaryField() {
 
 function getSelectedModel() {
   return state.models.find((model) => model.id === state.selectedModelId) || state.models[0] || null;
+}
+
+function getSearchPreferenceForModel(model) {
+  if (!model?.supportsSearch) {
+    return false;
+  }
+
+  if (state.searchPreferenceByModel[model.id] === undefined) {
+    state.searchPreferenceByModel[model.id] = true;
+  }
+
+  return Boolean(state.searchPreferenceByModel[model.id]);
 }
 
 function buildCapabilitiesLabel(model) {
@@ -1169,4 +1263,14 @@ function escapeHtml(value) {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
+}
+
+function mapRoleLabel(role) {
+  if (role === "user") {
+    return "你";
+  }
+  if (role === "assistant") {
+    return "模型";
+  }
+  return "系统";
 }
