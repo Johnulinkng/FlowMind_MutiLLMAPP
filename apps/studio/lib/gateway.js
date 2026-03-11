@@ -279,6 +279,15 @@ function buildModelStatuses(models, payload) {
   for (const endpoint of payload?.unhealthy_endpoints || []) {
     const model = models.find((item) => item.litellmModel === endpoint.model);
     if (model) {
+      if (isFalseNegativeHealthError(endpoint.error)) {
+        statuses[model.id] = {
+          ok: true,
+          label: "可用",
+          error: ""
+        };
+        continue;
+      }
+
       statuses[model.id] = {
         ok: false,
         label: "异常",
@@ -288,6 +297,11 @@ function buildModelStatuses(models, payload) {
   }
 
   return statuses;
+}
+
+function isFalseNegativeHealthError(error) {
+  const value = String(error || "");
+  return value.includes("max_tokens or model output limit was reached");
 }
 
 function buildOfflineStatuses(models) {

@@ -1,12 +1,12 @@
 model_list:
   - model_name: openai-studio
     litellm_params:
-      model: openai/gpt-4.1
+      model: openai/gpt-5.4
       api_key: os.environ/OPENAI_API_KEY
 
   - model_name: gemini-vision
     litellm_params:
-      model: gemini/gemini-2.5-flash
+      model: gemini/gemini-3.1-flash-image-preview
       api_key: os.environ/GEMINI_API_KEY
 
   - model_name: deepseek-chat
