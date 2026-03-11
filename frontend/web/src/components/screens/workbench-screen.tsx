@@ -1,9 +1,12 @@
 "use client";
 
 import type {
+  AppMeta,
   ChatResponse,
   HealthSnapshot,
   LlmModel,
+  ModelHealthStatus,
+  ServiceState,
   SessionPayload,
   UserDashboard
 } from "@/lib/contracts";
@@ -17,10 +20,13 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 
+import { DistributionList } from "@/components/distribution-list";
 import { ShellHeader } from "@/components/shell-header";
+import { StatusPill } from "@/components/status-pill";
 import { SummaryGrid } from "@/components/summary-grid";
+import { TopologyStrip } from "@/components/topology-strip";
 import { getAppMeta, getHealth, getModels, getMyDashboard, getSession, logout, sendChat } from "@/lib/browser-api";
-import { formatCost, formatDateTime, formatNumber, truncateText } from "@/lib/format";
+import { clampRatio, formatCost, formatDateTime, formatNumber, formatPercent, truncateText } from "@/lib/format";
 
 type TranscriptEntry = {
   id: string;
@@ -32,6 +38,7 @@ type TranscriptEntry = {
 
 export function WorkbenchScreen() {
   const router = useRouter();
+  const [meta, setMeta] = useState<AppMeta | null>(null);
   const [session, setSession] = useState<SessionPayload | null>(null);
   const [models, setModels] = useState<LlmModel[]>([]);
   const [health, setHealth] = useState<HealthSnapshot | null>(null);
@@ -51,8 +58,7 @@ export function WorkbenchScreen() {
 
     void (async () => {
       try {
-        await getAppMeta();
-        const nextSession = await getSession();
+        const [nextMeta, nextSession] = await Promise.all([getAppMeta(), getSession()]);
 
         if (!active) {
           return;
@@ -75,6 +81,7 @@ export function WorkbenchScreen() {
           return;
         }
 
+        setMeta(nextMeta);
         setSession(nextSession);
         setModels(nextModels);
         setHealth(nextHealth);
@@ -99,7 +106,12 @@ export function WorkbenchScreen() {
   }, [router]);
 
   const selectedModel = models.find((model) => model.id === selectedModelId) || models[0] || null;
-  const selectedModelHealth = selectedModel ? health?.modelStatuses[selectedModel.id] : null;
+  const selectedModelHealth = selectedModel ? health?.modelStatuses[selectedModel.id] : undefined;
+  const selectedModelTone = getModelStatusTone(selectedModelHealth);
+  const healthyServices = (health?.services || []).filter((service) => service.state === "healthy").length;
+  const totalServices = health?.services.length || 0;
+  const modelMixMax = Math.max(1, ...((dashboard?.modelMix || []).map((item) => item.count) || [1]));
+  const featureTotal = (dashboard?.featureMix || []).reduce((sum, item) => sum + item.value, 0);
 
   useEffect(() => {
     if (!selectedModel) {
@@ -240,60 +252,152 @@ export function WorkbenchScreen() {
       <ShellHeader
         current="workbench"
         title="Operator workbench"
-        subtitle="Run chat requests through the API gateway and keep model routing behind LiteLLM."
+        subtitle="Use the control plane for prompt operations while keeping auth, routing, and model credentials behind the backend boundary."
         user={session?.user}
         onLogout={handleLogout}
       />
+
+      <section className="workspace-hero-grid">
+        <article className="panel spotlight-panel">
+          <div className="section-heading compact">
+            <div>
+              <p className="eyebrow">Execution lane</p>
+              <h2>{selectedModel?.label || "Select a model"}</h2>
+            </div>
+            <StatusPill label={selectedModelHealth?.label || "Unknown"} tone={selectedModelTone} />
+          </div>
+
+          <div className="spotlight-grid">
+            <article className="spotlight-card">
+              <span>Provider</span>
+              <strong>{selectedModel?.provider || "-"}</strong>
+              <p>{selectedModel?.description || "Choose a model from the switchboard to load its runtime profile."}</p>
+              <div className="chip-row">
+                <span className={selectedModel?.supportsSearch ? "chip active" : "chip"}>Web search</span>
+                <span className={selectedModel?.supportsImage ? "chip active" : "chip"}>Image input</span>
+              </div>
+            </article>
+
+            <article className="spotlight-card">
+              <span>Runtime posture</span>
+              <strong>
+                {healthyServices}/{totalServices || 0} services healthy
+              </strong>
+              <p>
+                {meta?.deploymentTarget || "Deployment target unavailable"} · {meta?.stage || "unknown stage"} ·{" "}
+                {meta?.storageMode || "storage unknown"}
+              </p>
+              <div className="chip-row">
+                <span className={meta?.proxyBaseUrlConfigured ? "chip active" : "chip warning"}>LiteLLM proxy</span>
+                <span className="chip active">{meta?.backendApp || "api-gateway"}</span>
+              </div>
+            </article>
+          </div>
+
+          <TopologyStrip
+            compact
+            items={[
+              {
+                id: "frontend",
+                eyebrow: "Public",
+                title: meta?.frontendApp || "frontend/web",
+                detail: "Next.js page shell and same-origin proxy routes live here.",
+                tone: "accent",
+                statusLabel: meta?.stage?.toUpperCase() || "READY"
+              },
+              {
+                id: "gateway",
+                eyebrow: "Boundary",
+                title: "api-gateway",
+                detail: "Owns auth, chat dispatch, health checks, dashboards, and storage.",
+                tone: health?.services.find((service) => service.name === "api-gateway")?.state || "unknown",
+                statusLabel: health?.services.find((service) => service.name === "api-gateway")?.state || "unknown"
+              },
+              {
+                id: "router",
+                eyebrow: "Routing",
+                title: "LiteLLM",
+                detail: "Provider keys and model alias routing stay behind the gateway.",
+                tone: health?.services.find((service) => service.name === "litellm-gateway")?.state || "unknown",
+                statusLabel: health?.services.find((service) => service.name === "litellm-gateway")?.state || "unknown"
+              }
+            ]}
+          />
+        </article>
+
+        <article className="panel panel-stack runtime-side-panel">
+          <div className="section-heading compact">
+            <div>
+              <p className="eyebrow">Runtime checks</p>
+              <h2>Service readiness</h2>
+            </div>
+          </div>
+
+          <div className="service-status-grid">
+            {(health?.services || []).map((service) => (
+              <article key={service.name} className="service-card">
+                <div className="service-card-head">
+                  <strong>{service.name}</strong>
+                  <StatusPill label={service.state} tone={service.state} />
+                </div>
+                <p>{service.detail}</p>
+              </article>
+            ))}
+          </div>
+        </article>
+      </section>
 
       <section className="workspace-grid">
         <aside className="panel stack-panel">
           <div className="section-heading compact">
             <div>
-              <p className="eyebrow">Models</p>
-              <h2>Catalog</h2>
+              <p className="eyebrow">Switchboard</p>
+              <h2>Model catalog</h2>
             </div>
           </div>
 
           <div className="stack-list">
-            {models.map((model) => (
-              <button
-                key={model.id}
-                type="button"
-                className={selectedModelId === model.id ? "model-button active" : "model-button"}
-                onClick={() => setSelectedModelId(model.id)}
-              >
-                <strong>{model.label}</strong>
-                <span>{model.provider}</span>
-                <p>{model.description}</p>
-                <small>{health?.modelStatuses[model.id]?.label || "Unknown"}</small>
-              </button>
-            ))}
-          </div>
-
-          <div className="service-mini-list">
-            {(health?.services || []).map((service) => (
-              <div key={service.name} className="service-mini-row">
-                <strong>{service.name}</strong>
-                <span>{service.state}</span>
-              </div>
-            ))}
+            {models.map((model) => {
+              const status = health?.modelStatuses[model.id];
+              return (
+                <button
+                  key={model.id}
+                  type="button"
+                  className={selectedModelId === model.id ? "model-button active" : "model-button"}
+                  onClick={() => setSelectedModelId(model.id)}
+                >
+                  <div className="model-card-top">
+                    <div>
+                      <strong>{model.label}</strong>
+                      <span>{model.provider}</span>
+                    </div>
+                    <StatusPill label={status?.label || "Unknown"} tone={getModelStatusTone(status)} />
+                  </div>
+                  <p>{model.description}</p>
+                  <div className="chip-row">
+                    <span className={model.supportsSearch ? "chip active" : "chip"}>Search</span>
+                    <span className={model.supportsImage ? "chip active" : "chip"}>Image</span>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </aside>
 
         <section className="panel main-panel">
           <div className="section-heading compact">
             <div>
-              <p className="eyebrow">Composer</p>
+              <p className="eyebrow">Prompt lane</p>
               <h2>{selectedModel?.label || "Select a model"}</h2>
             </div>
-            <strong>{selectedModelHealth?.label || "Unknown"}</strong>
+            <StatusPill label={selectedModelHealth?.label || "Unknown"} tone={selectedModelTone} />
           </div>
 
           <form className="composer-form" onSubmit={handleSubmit}>
             <textarea
               value={prompt}
               onChange={(event) => setPrompt(event.target.value)}
-              placeholder="Ask the agent runtime, test a prompt, or run a multi-model idea."
+              placeholder="Ask the runtime to reason, summarize, compare models, or validate a workflow path."
               rows={8}
             />
 
@@ -305,7 +409,7 @@ export function WorkbenchScreen() {
                   onChange={(event) => setUseWebSearch(event.target.checked)}
                   disabled={!selectedModel?.supportsSearch}
                 />
-                <span>Enable web search</span>
+                <span>Enable web search augmentation</span>
               </label>
 
               <label className="file-field">
@@ -317,13 +421,19 @@ export function WorkbenchScreen() {
             {imageName ? <p className="field-note">Attached: {imageName}</p> : null}
 
             <button type="submit" className="primary-button" disabled={isPending}>
-              {isPending ? "Sending..." : "Send to gateway"}
+              {isPending ? "Dispatching..." : "Dispatch through gateway"}
             </button>
           </form>
 
           <div className="transcript-list">
             {transcript.length === 0 ? (
-              <p className="empty-state">No requests yet. Send the first message from the new workbench.</p>
+              <article className="message-card system">
+                <div className="message-head">
+                  <strong>Cold start</strong>
+                  <span>No interaction yet</span>
+                </div>
+                <p>The first request will appear here with model, latency, and token usage metadata.</p>
+              </article>
             ) : (
               transcript.map((entry) => (
                 <article key={entry.id} className={`message-card ${entry.role}`}>
@@ -338,39 +448,72 @@ export function WorkbenchScreen() {
           </div>
         </section>
 
-        <aside className="panel stack-panel">
-          <div className="section-heading compact">
-            <div>
-              <p className="eyebrow">Usage</p>
-              <h2>Personal dashboard</h2>
+        <aside className="panel panel-stack">
+          <SummaryGrid
+            items={[
+              {
+                label: "Requests",
+                value: formatNumber(dashboard?.summary.requestCount),
+                note: "Personal request volume"
+              },
+              {
+                label: "Success rate",
+                value: formatPercent(dashboard?.summary.successRate),
+                note: "Requests resolved without gateway error"
+              },
+              {
+                label: "Tokens",
+                value: formatNumber(dashboard?.summary.totalTokens),
+                note: "Prompt and completion combined"
+              },
+              {
+                label: "Spend",
+                value: formatCost(dashboard?.summary.responseCost),
+                note: "Reported by LiteLLM headers"
+              }
+            ]}
+          />
+
+          <DistributionList
+            eyebrow="Usage mix"
+            title="Model distribution"
+            emptyLabel="No model usage data yet."
+            items={(dashboard?.modelMix || []).slice(0, 4).map((item) => ({
+              id: item.modelId,
+              label: item.label,
+              meta: `${item.provider} · ${formatPercent(item.successRate)}`,
+              value: formatNumber(item.count),
+              ratio: clampRatio(item.count / modelMixMax),
+              note: `${formatNumber(item.totalTokens)} tok · ${formatCost(item.responseCost)}`
+            }))}
+          />
+
+          <DistributionList
+            eyebrow="Feature mix"
+            title="Tool usage"
+            emptyLabel="No feature usage yet."
+            items={(dashboard?.featureMix || []).map((item) => ({
+              id: item.label,
+              label: item.label,
+              value: formatNumber(item.value),
+              ratio: clampRatio(featureTotal ? item.value / featureTotal : 0),
+              note: "Derived from stored request logs."
+            }))}
+          />
+
+          <section className="distribution-section">
+            <div className="section-heading compact">
+              <div>
+                <p className="eyebrow">Recent</p>
+                <h2>Latest requests</h2>
+              </div>
             </div>
-          </div>
 
-          {dashboard ? (
-            <>
-              <SummaryGrid
-                items={[
-                  {
-                    label: "Requests",
-                    value: formatNumber(dashboard.summary.requestCount)
-                  },
-                  {
-                    label: "Success rate",
-                    value: `${dashboard.summary.successRate.toFixed(1)}%`
-                  },
-                  {
-                    label: "Tokens",
-                    value: formatNumber(dashboard.summary.totalTokens)
-                  },
-                  {
-                    label: "Spend",
-                    value: formatCost(dashboard.summary.responseCost)
-                  }
-                ]}
-              />
-
-              <div className="recent-list">
-                {dashboard.recent.map((item) => (
+            <div className="recent-list">
+              {(dashboard?.recent || []).length === 0 ? (
+                <p className="empty-state">No usage data yet.</p>
+              ) : (
+                (dashboard?.recent || []).map((item) => (
                   <article key={item.id} className="recent-card">
                     <div className="recent-head">
                       <strong>{item.modelLabel}</strong>
@@ -381,14 +524,24 @@ export function WorkbenchScreen() {
                       {formatNumber(item.totalTokens)} tok · {formatCost(item.responseCost)}
                     </small>
                   </article>
-                ))}
-              </div>
-            </>
-          ) : (
-            <p className="empty-state">No usage data yet.</p>
-          )}
+                ))
+              )}
+            </div>
+          </section>
         </aside>
       </section>
     </main>
   );
+}
+
+function getModelStatusTone(status: ModelHealthStatus | null | undefined): ServiceState {
+  if (!status || status.ok === null) {
+    return "unknown";
+  }
+
+  if (status.ok) {
+    return "healthy";
+  }
+
+  return status.label.toLowerCase() === "offline" ? "offline" : "degraded";
 }

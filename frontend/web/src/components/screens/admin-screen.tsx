@@ -1,17 +1,40 @@
 "use client";
 
-import type { AdminDashboard, SessionPayload, UserInspector } from "@/lib/contracts";
+import type {
+  AdminDashboard,
+  AppMeta,
+  HealthSnapshot,
+  LlmModel,
+  ModelHealthStatus,
+  ServiceState,
+  SessionPayload,
+  UserInspector
+} from "@/lib/contracts";
 import { startTransition, useDeferredValue, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
+import { DistributionList } from "@/components/distribution-list";
 import { ShellHeader } from "@/components/shell-header";
+import { StatusPill } from "@/components/status-pill";
 import { SummaryGrid } from "@/components/summary-grid";
-import { getAdminDashboard, getSession, getUserInspector, logout } from "@/lib/browser-api";
-import { formatCost, formatDateTime, formatNumber, truncateText } from "@/lib/format";
+import { TopologyStrip } from "@/components/topology-strip";
+import {
+  getAdminDashboard,
+  getAppMeta,
+  getHealth,
+  getModels,
+  getSession,
+  getUserInspector,
+  logout
+} from "@/lib/browser-api";
+import { clampRatio, formatCost, formatDateTime, formatNumber, formatPercent, truncateText } from "@/lib/format";
 
 export function AdminScreen() {
   const router = useRouter();
   const [session, setSession] = useState<SessionPayload | null>(null);
+  const [meta, setMeta] = useState<AppMeta | null>(null);
+  const [health, setHealth] = useState<HealthSnapshot | null>(null);
+  const [models, setModels] = useState<LlmModel[]>([]);
   const [dashboard, setDashboard] = useState<AdminDashboard | null>(null);
   const [inspector, setInspector] = useState<UserInspector | null>(null);
   const [days, setDays] = useState(30);
@@ -44,13 +67,22 @@ export function AdminScreen() {
           return;
         }
 
-        const nextDashboard = await getAdminDashboard(days);
+        const [nextDashboard, nextMeta, nextHealth, nextModels] = await Promise.all([
+          getAdminDashboard(days),
+          getAppMeta(),
+          getHealth(),
+          getModels()
+        ]);
+
         if (!active) {
           return;
         }
 
         setSession(nextSession);
         setDashboard(nextDashboard);
+        setMeta(nextMeta);
+        setHealth(nextHealth);
+        setModels(nextModels);
 
         const firstUserId = nextDashboard.userLeaderboard[0]?.userId;
         if (firstUserId) {
@@ -58,6 +90,8 @@ export function AdminScreen() {
           if (active) {
             setInspector(nextInspector);
           }
+        } else {
+          setInspector(null);
         }
       } catch (nextError) {
         if (!active) {
@@ -101,6 +135,10 @@ export function AdminScreen() {
     const haystack = `${item.displayName} ${item.identifier}`.toLowerCase();
     return haystack.includes(deferredSearch.trim().toLowerCase());
   });
+  const healthyServices = (health?.services || []).filter((service) => service.state === "healthy").length;
+  const providerMixMax = Math.max(1, ...((dashboard?.providerMix || []).map((item) => item.count) || [1]));
+  const modelMixMax = Math.max(1, ...((dashboard?.modelMix || []).map((item) => item.count) || [1]));
+  const featureTotal = (dashboard?.featureMix || []).reduce((sum, item) => sum + item.value, 0);
 
   if (loading) {
     return (
@@ -125,18 +163,70 @@ export function AdminScreen() {
     <main className="page-shell">
       <ShellHeader
         current="admin"
-        title="Administrator console"
-        subtitle="Monitor request volume, user behavior, and the state of the multi-service runtime."
+        title="Operations board"
+        subtitle="Expose the system in layers: public edge, backend boundary, AI routing, and user traffic."
         user={session?.user}
         onLogout={handleLogout}
       />
 
-      <section className="admin-layout">
-        <article className="panel">
+      <section className="ops-hero-grid">
+        <article className="panel spotlight-panel">
           <div className="section-heading compact">
             <div>
-              <p className="eyebrow">Overview</p>
-              <h2>Platform summary</h2>
+              <p className="eyebrow">Control plane</p>
+              <h2>Runtime topology</h2>
+            </div>
+            <StatusPill label={meta?.stage?.toUpperCase() || "UNKNOWN"} tone="accent" />
+          </div>
+
+          <p className="section-intro">
+            The frontend is only the entry shell. Authentication, routing, health, and model dispatch stay in the
+            gateway, and provider credentials remain inside LiteLLM.
+          </p>
+
+          <TopologyStrip
+            items={[
+              {
+                id: "frontend",
+                eyebrow: "Public edge",
+                title: meta?.frontendApp || "frontend/web",
+                detail: "Vercel-hosted Next.js shell with same-origin API proxy.",
+                tone: "accent",
+                statusLabel: meta?.deploymentTarget || "frontend"
+              },
+              {
+                id: "gateway",
+                eyebrow: "HTTP boundary",
+                title: meta?.backendApp || "api-gateway",
+                detail: "Owns auth, dashboards, Mongo access, chat dispatch, and health aggregation.",
+                tone: health?.services.find((service) => service.name === "api-gateway")?.state || "unknown",
+                statusLabel: health?.services.find((service) => service.name === "api-gateway")?.state || "unknown"
+              },
+              {
+                id: "agent",
+                eyebrow: "Private runtime",
+                title: "agent-orchestrator",
+                detail: "Reserved for workflow planning, tool orchestration, and future agent runtime logic.",
+                tone: health?.services.find((service) => service.name === "agent-orchestrator")?.state || "unknown",
+                statusLabel: health?.services.find((service) => service.name === "agent-orchestrator")?.state || "unknown"
+              },
+              {
+                id: "litellm",
+                eyebrow: "AI router",
+                title: "LiteLLM gateway",
+                detail: "Maps stable model IDs to upstream providers and hides provider keys.",
+                tone: health?.services.find((service) => service.name === "litellm-gateway")?.state || "unknown",
+                statusLabel: health?.services.find((service) => service.name === "litellm-gateway")?.state || "unknown"
+              }
+            ]}
+          />
+        </article>
+
+        <article className="panel panel-stack">
+          <div className="section-heading compact">
+            <div>
+              <p className="eyebrow">Platform summary</p>
+              <h2>What operators should watch</h2>
             </div>
             <div className="range-tabs">
               {[7, 14, 30].map((range) => (
@@ -152,67 +242,214 @@ export function AdminScreen() {
             </div>
           </div>
 
-          {dashboard ? (
-            <>
-              <SummaryGrid
-                items={[
-                  {
-                    label: "Requests",
-                    value: formatNumber(dashboard.summary.requestCount)
-                  },
-                  {
-                    label: "Active users",
-                    value: formatNumber(dashboard.summary.activeUsers || 0)
-                  },
-                  {
-                    label: "Tokens",
-                    value: formatNumber(dashboard.summary.totalTokens)
-                  },
-                  {
-                    label: "Spend",
-                    value: formatCost(dashboard.summary.responseCost)
-                  }
-                ]}
-              />
+          <SummaryGrid
+            items={[
+              {
+                label: "Requests",
+                value: formatNumber(dashboard?.summary.requestCount),
+                note: "Platform traffic over the selected range"
+              },
+              {
+                label: "Active users",
+                value: formatNumber(dashboard?.summary.activeUsers || 0),
+                note: "Users seen in stored request logs"
+              },
+              {
+                label: "Healthy services",
+                value: `${healthyServices}/${health?.services.length || 0}`,
+                note: "Service health aggregated by the gateway"
+              },
+              {
+                label: "Spend",
+                value: formatCost(dashboard?.summary.responseCost),
+                note: "Cost reported by LiteLLM response headers"
+              }
+            ]}
+          />
 
-              <div className="table-toolbar">
-                <input
-                  className="search-input"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Search a user by name or identifier"
-                />
-              </div>
-
-              <div className="leaderboard">
-                {filteredUsers.map((item) => (
-                  <button
-                    key={item.userId}
-                    type="button"
-                    className={inspector?.user.id === item.userId ? "leader-row active" : "leader-row"}
-                    onClick={() => handleSelectUser(item.userId)}
-                  >
-                    <div>
-                      <strong>{item.displayName}</strong>
-                      <span>{item.identifier || item.userId}</span>
-                    </div>
-                    <div>
-                      <strong>{formatNumber(item.requestCount)}</strong>
-                      <span>{item.successRate.toFixed(1)}%</span>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </>
-          ) : (
-            <p className="empty-state">No admin data yet.</p>
-          )}
+          <div className="ops-note-grid">
+            <article className="ops-note">
+              <strong>Proxy config</strong>
+              <p>{meta?.proxyBaseUrlConfigured ? "LiteLLM proxy is configured in the backend lane." : "LiteLLM proxy is not configured for this environment."}</p>
+            </article>
+            <article className="ops-note">
+              <strong>Storage mode</strong>
+              <p>{meta?.storageMode || "unknown"} with dashboards and inspector data sourced from gateway usage logs.</p>
+            </article>
+          </div>
         </article>
+      </section>
 
-        <article className="panel">
+      <section className="ops-runtime-grid">
+        <article className="panel panel-stack">
           <div className="section-heading compact">
             <div>
-              <p className="eyebrow">Inspector</p>
+              <p className="eyebrow">Runtime health</p>
+              <h2>Service board</h2>
+            </div>
+          </div>
+
+          <div className="service-status-grid">
+            {(health?.services || []).map((service) => (
+              <article key={service.name} className="service-card">
+                <div className="service-card-head">
+                  <strong>{service.name}</strong>
+                  <StatusPill label={service.state} tone={service.state} />
+                </div>
+                <p>{service.detail}</p>
+              </article>
+            ))}
+          </div>
+
+          <div className="section-heading compact">
+            <div>
+              <p className="eyebrow">Platform recent</p>
+              <h2>Newest traffic</h2>
+            </div>
+          </div>
+
+          <div className="recent-list">
+            {(dashboard?.recent || []).slice(0, 6).map((item) => (
+              <article key={item.id} className="recent-card">
+                <div className="recent-head">
+                  <strong>{item.userName}</strong>
+                  <span>{formatDateTime(item.createdAt)}</span>
+                </div>
+                <p>{truncateText(item.promptPreview, 100) || "No prompt preview saved."}</p>
+                <small>
+                  {item.modelLabel} · {formatNumber(item.totalTokens)} tok · {item.success ? "success" : "failed"}
+                </small>
+              </article>
+            ))}
+          </div>
+        </article>
+
+        <article className="panel panel-stack">
+          <div className="section-heading compact">
+            <div>
+              <p className="eyebrow">Model routing</p>
+              <h2>Catalog health</h2>
+            </div>
+          </div>
+
+          <div className="catalog-health-grid">
+            {models.map((model) => {
+              const status = health?.modelStatuses[model.id];
+              return (
+                <article key={model.id} className="catalog-health-card">
+                  <div className="catalog-health-head">
+                    <div>
+                      <strong>{model.label}</strong>
+                      <span>{model.provider}</span>
+                    </div>
+                    <StatusPill label={status?.label || "Unknown"} tone={getModelStatusTone(status)} />
+                  </div>
+                  <p>{model.description}</p>
+                  <div className="chip-row">
+                    <span className={model.supportsSearch ? "chip active" : "chip"}>Search</span>
+                    <span className={model.supportsImage ? "chip active" : "chip"}>Image</span>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+
+          <DistributionList
+            eyebrow="Routing mix"
+            title="Provider distribution"
+            emptyLabel="No provider usage data yet."
+            items={(dashboard?.providerMix || []).map((item) => ({
+              id: item.provider,
+              label: item.provider,
+              value: formatNumber(item.count),
+              ratio: clampRatio(item.count / providerMixMax),
+              note: `${formatNumber(item.totalTokens)} tok · ${formatCost(item.responseCost)}`
+            }))}
+          />
+
+          <DistributionList
+            eyebrow="Feature distribution"
+            title="Search and image usage"
+            emptyLabel="No feature data yet."
+            items={(dashboard?.featureMix || []).map((item) => ({
+              id: item.label,
+              label: item.label,
+              value: formatNumber(item.value),
+              ratio: clampRatio(featureTotal ? item.value / featureTotal : 0),
+              note: "Aggregated from request metadata."
+            }))}
+          />
+        </article>
+      </section>
+
+      <section className="admin-layout">
+        <article className="panel panel-stack">
+          <div className="section-heading compact">
+            <div>
+              <p className="eyebrow">User analysis</p>
+              <h2>Traffic leaderboard</h2>
+            </div>
+          </div>
+
+          <SummaryGrid
+            items={[
+              {
+                label: "Success rate",
+                value: formatPercent(dashboard?.summary.successRate),
+                note: "Across all recorded requests"
+              },
+              {
+                label: "Total tokens",
+                value: formatNumber(dashboard?.summary.totalTokens),
+                note: "Prompt and completion combined"
+              },
+              {
+                label: "Search calls",
+                value: formatNumber(dashboard?.summary.searchCount),
+                note: "Requests with search tool enabled"
+              },
+              {
+                label: "Image calls",
+                value: formatNumber(dashboard?.summary.imageCount),
+                note: "Requests containing image input"
+              }
+            ]}
+          />
+
+          <div className="table-toolbar">
+            <input
+              className="search-input"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search a user by name or identifier"
+            />
+          </div>
+
+          <div className="leaderboard">
+            {filteredUsers.map((item) => (
+              <button
+                key={item.userId}
+                type="button"
+                className={inspector?.user.id === item.userId ? "leader-row active" : "leader-row"}
+                onClick={() => handleSelectUser(item.userId)}
+              >
+                <div>
+                  <strong>{item.displayName}</strong>
+                  <span>{item.identifier || item.userId}</span>
+                </div>
+                <div>
+                  <strong>{formatNumber(item.requestCount)}</strong>
+                  <span>{formatPercent(item.successRate)}</span>
+                </div>
+              </button>
+            ))}
+          </div>
+        </article>
+
+        <article className="panel panel-stack">
+          <div className="section-heading compact">
+            <div>
+              <p className="eyebrow">Selected user</p>
               <h2>{inspector?.user.displayName || "Select a user"}</h2>
             </div>
           </div>
@@ -223,21 +460,39 @@ export function AdminScreen() {
                 items={[
                   {
                     label: "Requests",
-                    value: formatNumber(inspector.summary.requestCount)
+                    value: formatNumber(inspector.summary.requestCount),
+                    note: inspector.user.email || inspector.user.phone || inspector.user.id
                   },
                   {
                     label: "Success rate",
-                    value: `${inspector.summary.successRate.toFixed(1)}%`
+                    value: formatPercent(inspector.summary.successRate),
+                    note: "Per-user request health"
                   },
                   {
                     label: "Tokens",
-                    value: formatNumber(inspector.summary.totalTokens)
+                    value: formatNumber(inspector.summary.totalTokens),
+                    note: "Usage volume"
                   },
                   {
                     label: "Last seen",
-                    value: formatDateTime(inspector.summary.lastSeen)
+                    value: formatDateTime(inspector.summary.lastSeen),
+                    note: inspector.user.role
                   }
                 ]}
+              />
+
+              <DistributionList
+                eyebrow="User mix"
+                title="Per-user model usage"
+                emptyLabel="No user model data yet."
+                items={inspector.modelMix.map((item) => ({
+                  id: item.modelId,
+                  label: item.label,
+                  meta: `${item.provider} · ${formatPercent(item.successRate)}`,
+                  value: formatNumber(item.count),
+                  ratio: clampRatio(item.count / Math.max(1, ...inspector.modelMix.map((entry) => entry.count))),
+                  note: `${formatNumber(item.totalTokens)} tok · ${formatCost(item.responseCost)}`
+                }))}
               />
 
               <div className="recent-list">
@@ -261,6 +516,52 @@ export function AdminScreen() {
           )}
         </article>
       </section>
+
+      <section className="ops-runtime-grid">
+        <article className="panel panel-stack">
+          <DistributionList
+            eyebrow="Traffic mix"
+            title="Model volume"
+            emptyLabel="No model distribution data yet."
+            items={(dashboard?.modelMix || []).map((item) => ({
+              id: item.modelId,
+              label: item.label,
+              meta: `${item.provider} · ${formatPercent(item.successRate)}`,
+              value: formatNumber(item.count),
+              ratio: clampRatio(item.count / modelMixMax),
+              note: `${formatNumber(item.totalTokens)} tok · ${formatCost(item.responseCost)}`
+            }))}
+          />
+        </article>
+
+        <article className="panel panel-stack">
+          <div className="section-heading compact">
+            <div>
+              <p className="eyebrow">Operator note</p>
+              <h2>Model switching policy</h2>
+            </div>
+          </div>
+
+          <ul className="plain-list">
+            <li>Keep stable public model IDs in `backend/services/api-gateway/src/modules/catalog/model-catalog.ts`.</li>
+            <li>Map those IDs to upstream providers in `gateways/litellm/flowmind_proxy.yaml`.</li>
+            <li>Do not hardcode provider model names in frontend pages or agent logic.</li>
+            <li>When capability changes, update `supportsSearch` and `supportsImage` alongside the routing config.</li>
+          </ul>
+        </article>
+      </section>
     </main>
   );
+}
+
+function getModelStatusTone(status: ModelHealthStatus | null | undefined): ServiceState {
+  if (!status || status.ok === null) {
+    return "unknown";
+  }
+
+  if (status.ok) {
+    return "healthy";
+  }
+
+  return status.label.toLowerCase() === "offline" ? "offline" : "degraded";
 }

@@ -1,12 +1,14 @@
+"use client";
+
 import type { ServiceState } from "@/lib/contracts";
 
-const styles: Record<ServiceState, string> = {
-  healthy: "pill healthy",
-  degraded: "pill degraded",
-  offline: "pill offline",
-  unknown: "pill unknown"
+type StatusTone = ServiceState | "accent" | "neutral";
+
+type StatusPillProps = {
+  label: string;
+  tone?: StatusTone;
 };
 
-export function StatusPill({ state }: { state: ServiceState }) {
-  return <span className={styles[state]}>{state}</span>;
+export function StatusPill({ label, tone = "neutral" }: StatusPillProps) {
+  return <span className={`pill ${tone}`}>{label}</span>;
 }

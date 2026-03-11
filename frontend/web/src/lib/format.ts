@@ -6,6 +6,18 @@ export function formatCost(value: number | string | undefined) {
   return `$${Number(value || 0).toFixed(4)}`;
 }
 
+export function formatPercent(value: number | string | undefined, fractionDigits = 1) {
+  return `${Number(value || 0).toFixed(fractionDigits)}%`;
+}
+
+export function clampRatio(value: number | undefined) {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+
+  return Math.max(0, Math.min(1, Number(value)));
+}
+
 export function formatDateTime(value: string | null | undefined) {
   if (!value) {
     return "-";

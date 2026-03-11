@@ -6,6 +6,8 @@ import type { AppMeta } from "@/lib/contracts";
 
 import { getAppMeta, getSession, login, register } from "@/lib/browser-api";
 import { ShellHeader } from "@/components/shell-header";
+import { StatusPill } from "@/components/status-pill";
+import { TopologyStrip } from "@/components/topology-strip";
 
 export function LoginScreen() {
   const router = useRouter();
@@ -79,12 +81,20 @@ export function LoginScreen() {
     <main className="page-shell">
       <ShellHeader
         current="login"
-        title="Sign in to the FlowMind platform."
-        subtitle="The frontend stays thin, the API gateway owns auth, and LiteLLM stays behind service boundaries."
+        title="Sign in to FlowMind"
+        subtitle="A thin Next.js edge, a TypeScript backend boundary, and a model router hidden behind service edges."
       />
 
       <section className="auth-layout">
         <article className="panel auth-panel">
+          <div className="section-heading compact">
+            <div>
+              <p className="eyebrow">Access</p>
+              <h2>{mode === "login" ? "Operator sign-in" : "Create an account"}</h2>
+            </div>
+            <StatusPill label={meta?.stage?.toUpperCase() || "STAGE"} tone="accent" />
+          </div>
+
           <div className="auth-tabs">
             <button
               type="button"
@@ -140,18 +150,64 @@ export function LoginScreen() {
             {error ? <p className="form-error">{error}</p> : null}
 
             <button type="submit" className="primary-button" disabled={busy}>
-              {busy ? "Working..." : mode === "login" ? "Sign in" : "Create account"}
+              {busy ? "Working..." : mode === "login" ? "Enter control plane" : "Create account"}
             </button>
           </form>
         </article>
 
-        <article className="panel info-panel">
-          <p className="eyebrow">Runtime Notes</p>
-          <h2>What changed</h2>
+        <article className="panel info-panel panel-stack">
+          <div className="section-heading compact">
+            <div>
+              <p className="eyebrow">System shape</p>
+              <h2>What this frontend is responsible for</h2>
+            </div>
+          </div>
+
+          <TopologyStrip
+            compact
+            items={[
+              {
+                id: "edge",
+                eyebrow: "Public",
+                title: meta?.frontendApp || "frontend/web",
+                detail: "Handles page rendering and same-origin API proxying.",
+                tone: "accent",
+                statusLabel: meta?.deploymentTarget || "frontend"
+              },
+              {
+                id: "gateway",
+                eyebrow: "Backend",
+                title: meta?.backendApp || "api-gateway",
+                detail: "Owns auth, sessions, dashboards, and chat dispatch.",
+                tone: "neutral",
+                statusLabel: "boundary"
+              },
+              {
+                id: "router",
+                eyebrow: "AI router",
+                title: "LiteLLM",
+                detail: "Maps stable model IDs to provider-specific models and keys.",
+                tone: meta?.proxyBaseUrlConfigured ? "healthy" : "unknown",
+                statusLabel: meta?.proxyBaseUrlConfigured ? "configured" : "pending"
+              }
+            ]}
+          />
+
+          <div className="ops-note-grid">
+            <article className="ops-note">
+              <strong>Registration</strong>
+              <p>{meta?.allowRegistration ? "This environment allows self-service registration." : "Registration is currently restricted."}</p>
+            </article>
+            <article className="ops-note">
+              <strong>Storage</strong>
+              <p>{meta?.storageMode || "unknown"} sits behind the backend boundary and never flows into the browser bundle.</p>
+            </article>
+          </div>
+
           <ul className="plain-list">
-            <li>Auth is now handled by the `api-gateway` service, not the legacy UI server.</li>
-            <li>Next.js only talks to the backend through same-origin proxy routes.</li>
-            <li>Agent execution and LiteLLM access stay behind backend service boundaries.</li>
+            <li>The frontend does not hold provider keys or direct LiteLLM credentials.</li>
+            <li>Authentication is session-based and terminates at the API gateway.</li>
+            <li>Model switching should happen in backend catalog and LiteLLM routing config, not in page code.</li>
           </ul>
         </article>
       </section>
