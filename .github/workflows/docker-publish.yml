@@ -1,0 +1,55 @@
+name: Publish Containers
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "packages/**"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.base.json"
+      - ".github/workflows/docker-publish.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set image owner
+        id: vars
+        run: echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push API gateway
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: backend/services/api-gateway/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ steps.vars.outputs.owner }}/flowmind-api:latest
+            ghcr.io/${{ steps.vars.outputs.owner }}/flowmind-api:sha-${{ github.sha }}
+
+      - name: Build and push agent orchestrator
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: backend/services/agent-orchestrator/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ steps.vars.outputs.owner }}/flowmind-agent:latest
+            ghcr.io/${{ steps.vars.outputs.owner }}/flowmind-agent:sha-${{ github.sha }}

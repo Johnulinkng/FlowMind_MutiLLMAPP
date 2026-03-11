@@ -1,8 +1,7 @@
 $ErrorActionPreference = "Stop"
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$studioDir = Join-Path $projectRoot "apps\studio"
-$venvPython = Join-Path $projectRoot ".venv\Scripts\python.exe"
+$composeEnv = Join-Path $projectRoot "deploy\.env"
 
 Write-Host "Installing Node workspace dependencies..."
 Push-Location $projectRoot
@@ -13,23 +12,20 @@ finally {
   Pop-Location
 }
 
-if (Test-Path $venvPython) {
-  Write-Host "Python runtime detected at $venvPython"
+if (Get-Command docker -ErrorAction SilentlyContinue) {
+  Write-Host "Docker detected."
 }
 else {
-  Write-Warning "Python runtime missing at $venvPython. Local LiteLLM startup will fail until .venv is restored."
+  Write-Warning "Docker is not installed or not on PATH. Local stack scripts require Docker Compose."
 }
 
-if (Test-Path (Join-Path $studioDir ".env")) {
-  Write-Host "Studio env file found."
+if (Test-Path $composeEnv) {
+  Write-Host "Compose env file found at deploy/.env."
 }
 else {
-  Write-Warning "Studio env file missing at apps/studio/.env"
+  Write-Warning "Missing deploy/.env. Copy deploy/.env.example and fill in MongoDB, LiteLLM, and provider credentials."
 }
 
-if (Test-Path (Join-Path $projectRoot "gateways\litellm\.env")) {
-  Write-Host "Gateway env file found."
-}
-else {
-  Write-Warning "Gateway env file missing at gateways/litellm/.env"
+if (Test-Path (Join-Path $projectRoot "legacy\studio-retired")) {
+  Write-Host "Legacy Studio archive found under legacy/studio-retired."
 }

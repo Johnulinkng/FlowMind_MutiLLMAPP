@@ -1,18 +1,31 @@
 {
-  "name": "flowmind-workspace",
-  "version": "1.0.0",
+  "name": "flowmind-platform",
+  "version": "2.0.0",
   "private": true,
-  "description": "Workspace for the FlowMind studio app, LiteLLM gateway config, and local tooling",
+  "description": "FlowMind monorepo with a Next.js frontend and TypeScript microservices.",
+  "packageManager": "npm@11.6.2",
   "workspaces": [
-    "apps/studio"
+    "frontend/web",
+    "backend/services/*",
+    "packages/*"
   ],
   "scripts": {
-    "start": "node .\\apps\\studio\\server.js",
-    "dev": "node .\\apps\\studio\\server.js",
-    "start:studio": "npm run start --workspace @flowmind/studio",
+    "dev": "concurrently -n web,api,agent -c cyan,green,magenta \"npm run dev --workspace @flowmind/web\" \"npm run dev --workspace @flowmind/api-gateway\" \"npm run dev --workspace @flowmind/agent-orchestrator\"",
+    "dev:web": "npm run dev --workspace @flowmind/web",
+    "dev:api": "npm run dev --workspace @flowmind/api-gateway",
+    "dev:agent": "npm run dev --workspace @flowmind/agent-orchestrator",
+    "build": "npm run build --workspace @flowmind/contracts && npm run build --workspace @flowmind/agent-orchestrator && npm run build --workspace @flowmind/api-gateway && npm run build --workspace @flowmind/web",
+    "start:web": "npm run start --workspace @flowmind/web",
+    "start:api": "npm run start --workspace @flowmind/api-gateway",
+    "start:agent": "npm run start --workspace @flowmind/agent-orchestrator",
     "bootstrap": "powershell -ExecutionPolicy Bypass -File .\\scripts\\bootstrap-workspace.ps1",
+    "stack:up": "powershell -ExecutionPolicy Bypass -File .\\scripts\\start-flowmind.ps1",
+    "stack:down": "powershell -ExecutionPolicy Bypass -File .\\scripts\\stop-flowmind.ps1",
     "start:stack": "powershell -ExecutionPolicy Bypass -File .\\scripts\\start-flowmind.ps1",
     "stop:stack": "powershell -ExecutionPolicy Bypass -File .\\scripts\\stop-flowmind.ps1",
-    "migrate:mongo": "node .\\scripts\\migrate-studio-data-to-mongo.js"
+    "migrate:legacy-studio": "node .\\scripts\\migrate-studio-data-to-mongo.js"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
   }
 }

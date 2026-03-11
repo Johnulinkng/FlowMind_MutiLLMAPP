@@ -1,84 +1,36 @@
-# FlowMind Multi-LLM Workspace
+# FlowMind Platform
 
-This repository is organized as a small workspace instead of a flat app directory.
+FlowMind is now organized as a production-oriented monorepo:
 
-## Layout
+- `frontend/web`: the active Next.js application deployed to Vercel
+- `backend/services/api-gateway`: the public TypeScript gateway for auth, chat, health, and dashboards
+- `backend/services/agent-orchestrator`: the private TypeScript microservice for agent planning
+- `packages/contracts`: shared TypeScript contracts
+- `gateways/litellm`: LiteLLM model routing and provider config
+- `deploy`: Docker Compose, Kubernetes, and deployment assets
+- `legacy/studio-retired`: archived legacy UI that no longer participates in builds or deploys
 
-- `apps/studio/`: the user-facing console, auth flow, Mongo-backed admin dashboard, and Vercel entrypoint
-- `gateways/litellm/`: LiteLLM proxy config and local gateway `.env`
-- `scripts/`: local start/stop scripts plus MongoDB setup and data migration helpers
-- `runtime/`: local logs, pid files, and optional local data snapshots
-- `docs/`: notes and local reference material
-
-See `docs/workspace-architecture.md` for the responsibilities of each layer.
-
-## Environment
-
-App settings live in `apps/studio/.env`.
-
-Required values:
-- `MONGODB_URI`
-- `MONGODB_DB_NAME`
-- `SESSION_SECRET`
-- `LITELLM_PROXY_BASE_URL`
-- `LITELLM_MASTER_KEY`
-
-Optional values:
-- `FLOWMIND_ALLOW_REGISTRATION`
-- `FLOWMIND_BOOTSTRAP_ADMIN_EMAIL`
-- `FLOWMIND_BOOTSTRAP_ADMIN_PASSWORD`
-- `FLOWMIND_BOOTSTRAP_ADMIN_PHONE`
-- `FLOWMIND_BOOTSTRAP_ADMIN_NAME`
-- `FLOWMIND_APP_TITLE`
-- `PORT`
-
-Gateway provider keys live in `gateways/litellm/.env`.
-
-## Local Run
-
-Bootstrap the workspace:
-
-```powershell
-npm run bootstrap
-```
-
-Start only the Studio app:
+## Core Commands
 
 ```bash
-npm start
+npm install
+npm run dev
+npm run build
+npm run stack:up
+npm run stack:down
 ```
 
-Start the full local stack:
+## Deployment Targets
 
-```powershell
-npm run start:stack
-```
+- `frontend/web` is the active Vercel deployable.
+- `backend/services/api-gateway` is the public backend entrypoint.
+- `backend/services/agent-orchestrator` stays private behind the gateway.
+- LiteLLM and MongoDB are infrastructure dependencies, not frontend concerns.
 
-Stop the full local stack:
+## Docs
 
-```powershell
-npm run stop:stack
-```
-
-## MongoDB
-
-Write a MongoDB URI into the app env file and configure the local MongoDB MCP server:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\set-mongodb.ps1 -MongoUri "mongodb+srv://..."
-```
-
-Migrate a local storage snapshot into MongoDB:
-
-```bash
-npm run migrate:mongo -- --uri "mongodb+srv://..."
-```
-
-## Deployment
-
-The Studio app is the deployable unit. On Vercel:
-- set the project root directory to `apps/studio`
-- keep `apps/studio/vercel.json` as the active config
-- provide a public `LITELLM_PROXY_BASE_URL`
-
-The deployed app still needs a public LiteLLM gateway. `LITELLM_PROXY_BASE_URL` cannot point at `http://127.0.0.1:4000` in a real Vercel deployment.
+- [Architecture](D:/FLOWMIND/FlowMind_MutiLLMAPP/docs/target-architecture.md)
+- [Deployment](D:/FLOWMIND/FlowMind_MutiLLMAPP/docs/deployment.md)
+- [Workspace Layout](D:/FLOWMIND/FlowMind_MutiLLMAPP/docs/workspace-architecture.md)
+- [LiteLLM Location](D:/FLOWMIND/FlowMind_MutiLLMAPP/gateways/litellm/README.md)
+- [Development Guide](D:/FLOWMIND/FlowMind_MutiLLMAPP/DEVELOPMENT_SCOPE.txt)

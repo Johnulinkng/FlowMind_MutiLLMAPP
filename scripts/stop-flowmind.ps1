@@ -1,14 +1,18 @@
-$ErrorActionPreference = "SilentlyContinue"
+$ErrorActionPreference = "Stop"
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$logsDir = Join-Path $projectRoot "runtime\logs"
+$composeFile = Join-Path $projectRoot "deploy\docker-compose.yml"
+$composeEnv = Join-Path $projectRoot "deploy\.env"
 
-if (Test-Path (Join-Path $logsDir "litellm.pid")) {
-  $proxyPid = Get-Content (Join-Path $logsDir "litellm.pid")
-  Stop-Process -Id $proxyPid -Force
+Push-Location $projectRoot
+try {
+  if (Test-Path $composeEnv) {
+    docker compose --env-file $composeEnv -f $composeFile down
+  }
+  else {
+    docker compose -f $composeFile down
+  }
 }
-
-if (Test-Path (Join-Path $logsDir "studio.pid")) {
-  $studioPid = Get-Content (Join-Path $logsDir "studio.pid")
-  Stop-Process -Id $studioPid -Force
+finally {
+  Pop-Location
 }

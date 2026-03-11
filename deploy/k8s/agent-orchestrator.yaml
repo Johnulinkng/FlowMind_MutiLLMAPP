@@ -1,0 +1,39 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: flowmind-agent-orchestrator
+  namespace: flowmind
+spec:
+  selector:
+    app: flowmind-agent-orchestrator
+  ports:
+    - port: 4501
+      targetPort: 4501
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flowmind-agent-orchestrator
+  namespace: flowmind
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: flowmind-agent-orchestrator
+  template:
+    metadata:
+      labels:
+        app: flowmind-agent-orchestrator
+    spec:
+      containers:
+        - name: agent-orchestrator
+          image: ghcr.io/johnulinkng/flowmind-agent:latest
+          ports:
+            - containerPort: 4501
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: AGENT_SERVICE_HOST
+              value: 0.0.0.0
+            - name: AGENT_SERVICE_PORT
+              value: "4501"

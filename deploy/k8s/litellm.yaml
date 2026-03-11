@@ -1,0 +1,95 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flowmind-litellm-config
+  namespace: flowmind
+data:
+  flowmind_proxy.yaml: |
+    model_list:
+      - model_name: openai-studio
+        litellm_params:
+          model: openai/gpt-5.4
+          api_key: os.environ/OPENAI_API_KEY
+
+      - model_name: gemini-vision
+        litellm_params:
+          model: gemini/gemini-3.1-flash-image-preview
+          api_key: os.environ/GEMINI_API_KEY
+
+      - model_name: deepseek-chat
+        litellm_params:
+          model: deepseek/deepseek-chat
+          api_key: os.environ/DEEPSEEK_API_KEY
+
+    litellm_settings:
+      drop_params: true
+      telemetry: false
+      num_retries: 2
+      request_timeout: 180
+
+    general_settings:
+      master_key: os.environ/LITELLM_MASTER_KEY
+      store_model_in_db: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: flowmind-litellm
+  namespace: flowmind
+spec:
+  selector:
+    app: flowmind-litellm
+  ports:
+    - port: 4000
+      targetPort: 4000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flowmind-litellm
+  namespace: flowmind
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: flowmind-litellm
+  template:
+    metadata:
+      labels:
+        app: flowmind-litellm
+    spec:
+      containers:
+        - name: litellm
+          image: docker.litellm.ai/berriai/litellm:main-latest
+          args: ["--config", "/app/config.yaml", "--port", "4000"]
+          ports:
+            - containerPort: 4000
+          env:
+            - name: LITELLM_MASTER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: flowmind-secrets
+                  key: LITELLM_MASTER_KEY
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: flowmind-secrets
+                  key: OPENAI_API_KEY
+            - name: GEMINI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: flowmind-secrets
+                  key: GEMINI_API_KEY
+            - name: DEEPSEEK_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: flowmind-secrets
+                  key: DEEPSEEK_API_KEY
+          volumeMounts:
+            - name: litellm-config
+              mountPath: /app/config.yaml
+              subPath: flowmind_proxy.yaml
+      volumes:
+        - name: litellm-config
+          configMap:
+            name: flowmind-litellm-config

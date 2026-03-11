@@ -4,7 +4,7 @@ const { MongoClient } = require("mongodb");
 
 const projectRoot = path.resolve(__dirname, "..");
 const localDataPath = path.join(projectRoot, "runtime", "data", "studio", "storage.json");
-const studioEnvPath = path.join(projectRoot, "apps", "studio", ".env");
+const studioEnvPath = path.join(projectRoot, "legacy", "studio-retired", ".env");
 
 loadEnv(studioEnvPath);
 

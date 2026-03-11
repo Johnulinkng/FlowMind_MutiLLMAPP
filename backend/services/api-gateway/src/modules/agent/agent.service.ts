@@ -1,0 +1,70 @@
+import type { AgentCapability, AgentPlan } from "@flowmind/contracts";
+import { Injectable, OnModuleDestroy } from "@nestjs/common";
+import { ClientProxy, ClientProxyFactory, Transport } from "@nestjs/microservices";
+import { firstValueFrom, timeout } from "rxjs";
+
+import { env } from "../../common/env";
+
+@Injectable()
+export class AgentClientService implements OnModuleDestroy {
+  private readonly client: ClientProxy = ClientProxyFactory.create({
+    transport: Transport.TCP,
+    options: {
+      host: env.AGENT_SERVICE_HOST,
+      port: env.AGENT_SERVICE_PORT
+    }
+  });
+
+  async getCapabilities(): Promise<AgentCapability[]> {
+    try {
+      return await firstValueFrom(
+        this.client.send<AgentCapability[]>("agent.capabilities", {}).pipe(timeout(2000))
+      );
+    } catch {
+      return [
+        {
+          id: "fallback-decomposition",
+          label: "Fallback Planning",
+          outcome: "Agent service is not reachable yet, using gateway-side fallback planning."
+        }
+      ];
+    }
+  }
+
+  async createPlan(goal: string): Promise<AgentPlan> {
+    try {
+      return await firstValueFrom(
+        this.client.send<AgentPlan>("agent.plan", { goal }).pipe(timeout(2000))
+      );
+    } catch {
+      return {
+        goal,
+        summary: "The agent orchestrator is offline, but the gateway can still suggest a rollout skeleton.",
+        steps: [
+          {
+            id: "gateway-contracts",
+            title: "Freeze API contracts",
+            owner: "shared",
+            detail: "Define stable DTOs before frontend and agent services drift apart."
+          },
+          {
+            id: "frontend-shell",
+            title: "Keep the Next.js app thin",
+            owner: "frontend",
+            detail: "Use the frontend as the operator console and keep execution logic behind the API gateway."
+          },
+          {
+            id: "agent-runtime",
+            title: "Recover private agent runtime",
+            owner: "agent",
+            detail: "Restore the orchestrator service and move tool calling plus workflow state there."
+          }
+        ]
+      };
+    }
+  }
+
+  async onModuleDestroy() {
+    await this.client.close();
+  }
+}

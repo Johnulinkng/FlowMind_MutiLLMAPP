@@ -1,0 +1,20 @@
+FlowMind development guide
+
+Active folders:
+- frontend/web: all user-facing Next.js pages, UI components, and frontend proxy routes
+- backend/services/api-gateway: auth, chat, health checks, dashboards, Mongo access, LiteLLM calls
+- backend/services/agent-orchestrator: agent planning, workflow state, tools, and future orchestration logic
+- packages/contracts: shared request/response types and domain contracts
+- deploy: Docker Compose, Kubernetes, and deployment-related assets
+- gateways/litellm: LiteLLM model routing config and provider wiring
+
+Usually ignore these folders:
+- legacy/studio-retired: retired legacy UI, reference only
+- runtime: local logs and transient runtime data
+- node_modules, .next, dist: generated artifacts
+
+Rule of thumb:
+- UI or page behavior change: work in frontend/web
+- business logic or data/API change: work in backend/services/api-gateway
+- agent workflow/tooling logic: work in backend/services/agent-orchestrator
+- schema/DTO drift between frontend and backend: update packages/contracts first

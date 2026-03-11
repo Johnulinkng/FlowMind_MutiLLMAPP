@@ -1,0 +1,42 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: flowmind-api-gateway
+  namespace: flowmind
+spec:
+  selector:
+    app: flowmind-api-gateway
+  ports:
+    - port: 4300
+      targetPort: 4300
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flowmind-api-gateway
+  namespace: flowmind
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: flowmind-api-gateway
+  template:
+    metadata:
+      labels:
+        app: flowmind-api-gateway
+    spec:
+      containers:
+        - name: api-gateway
+          image: ghcr.io/johnulinkng/flowmind-api:latest
+          ports:
+            - containerPort: 4300
+          envFrom:
+            - configMapRef:
+                name: flowmind-config
+            - secretRef:
+                name: flowmind-secrets
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: PORT
+              value: "4300"

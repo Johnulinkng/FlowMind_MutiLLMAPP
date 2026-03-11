@@ -1,0 +1,18 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: flowmind-api
+  namespace: flowmind
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: api.flowmind.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: flowmind-api-gateway
+                port:
+                  number: 4300

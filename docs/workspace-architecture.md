@@ -1,21 +1,32 @@
 # Workspace Architecture
 
-## Layers
+## Active Layers
 
-- `apps/studio`: the only deployable app in this repository. It owns UI, auth, analytics aggregation, and gateway dispatch.
-- `gateways/litellm`: provider-facing config for the local LiteLLM proxy. This keeps upstream model routing out of app code.
-- `scripts`: workspace-level automation such as bootstrap, start/stop, MongoDB wiring, and data migration.
-- `runtime`: local-only artifacts such as logs, pid files, and optional snapshots. Nothing here is part of the deployed app.
+- `frontend/web`
+  - Operator-facing Next.js app
+  - Same-origin proxy routes for backend access from Vercel
+- `backend/services/api-gateway`
+  - Public HTTP boundary
+  - Auth, session cookies, dashboards, chat dispatch, LiteLLM health checks
+- `backend/services/agent-orchestrator`
+  - Private workflow planning and future agent runtime logic
+- `packages/contracts`
+  - Shared DTOs for frontend and backend
+- `gateways/litellm`
+  - Model alias routing and provider-facing LiteLLM config
+- `deploy`
+  - Docker Compose, Kubernetes manifests, and CI/CD-aligned deployment assets
 
-## Why This Split
+## Archived Layer
 
-- App code and infrastructure glue no longer live in the same folder.
-- Vercel can target `apps/studio` directly without knowing about local runtime or Python tooling.
-- Local stack automation still lives at the repo root because it orchestrates multiple layers.
-- Adding a second app later does not require reshaping the existing Studio code again.
+- `legacy/studio-retired`
+  - Snapshot of the retired monolithic UI
+  - Kept only for historical reference and one-off migration work
+  - Not part of the active build, runtime, or deployment path
 
 ## Deployment Boundary
 
-- Deploy `apps/studio` to Vercel.
-- Run LiteLLM separately wherever you host your gateway.
-- Keep MongoDB, session secrets, and gateway base URL in the Studio environment, not in workspace-level files.
+- Frontend deploys on Vercel.
+- API gateway deploys as a public Node service.
+- Agent orchestrator deploys as a private Node service.
+- LiteLLM and MongoDB are infrastructure services behind the public frontend.

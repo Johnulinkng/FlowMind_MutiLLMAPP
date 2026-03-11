@@ -1,0 +1,15 @@
+node_modules
+.next
+dist
+.git
+.venv
+runtime
+*.log
+frontend/web/.env
+frontend/web/.env.local
+frontend/web/.vercel
+backend/services/api-gateway/.env
+backend/services/agent-orchestrator/.env
+gateways/litellm/.env
+legacy/studio-retired/.env
+legacy/studio-retired/.vercel

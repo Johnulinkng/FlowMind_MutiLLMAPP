@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flowmind-config
+  namespace: flowmind
+data:
+  FLOWMIND_APP_TITLE: "FlowMind Control Plane"
+  FLOWMIND_STAGE: "production"
+  FLOWMIND_ALLOW_REGISTRATION: "false"
+  FLOWMIND_CORS_ORIGIN: "https://flowmind.example.com"
+  FLOWMIND_COOKIE_SAME_SITE: "none"
+  FLOWMIND_SECURE_COOKIES: "true"
+  FLOWMIND_BOOTSTRAP_ADMIN_NAME: "FlowMind Admin"
+  MONGODB_DB_NAME: "flowmind_platform"
+  AGENT_SERVICE_HOST: "flowmind-agent-orchestrator"
+  AGENT_SERVICE_PORT: "4501"
+  LITELLM_PROXY_BASE_URL: "http://flowmind-litellm:4000"
