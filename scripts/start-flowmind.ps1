@@ -1,21 +1,24 @@
+param(
+  [switch]$NoBuild,
+  [switch]$SmokeTest,
+  [string]$BaseUrl = "http://127.0.0.1:3000"
+)
+
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "flowmind-stack-common.ps1")
 
-$projectRoot = Split-Path -Parent $PSScriptRoot
-$composeFile = Join-Path $projectRoot "deploy\docker-compose.yml"
-$composeEnv = Join-Path $projectRoot "deploy\.env"
+$context = Get-FlowMindComposeContext
+$arguments = @("up")
 
-if (-not (Test-Path $composeEnv)) {
-  throw "Missing deploy/.env. Copy deploy/.env.example to deploy/.env and fill in the required values."
+if (-not $NoBuild) {
+  $arguments += "--build"
 }
 
-Push-Location $projectRoot
-try {
-  docker compose --env-file $composeEnv -f $composeFile up --build -d
-}
-finally {
-  Pop-Location
-}
+$arguments += "-d"
 
-Write-Host "Web UI: http://127.0.0.1:3000"
-Write-Host "API Gateway: http://127.0.0.1:4300"
-Write-Host "LiteLLM: http://127.0.0.1:4000"
+Invoke-FlowMindCompose -Context $context -Arguments $arguments -RequireEnv
+Show-FlowMindEndpoints
+
+if ($SmokeTest) {
+  & node (Join-Path $context.ProjectRoot "scripts\smoke-flowmind.mjs") "--base-url" $BaseUrl
+}

@@ -21,9 +21,13 @@
     "bootstrap": "powershell -ExecutionPolicy Bypass -File .\\scripts\\bootstrap-workspace.ps1",
     "stack:up": "powershell -ExecutionPolicy Bypass -File .\\scripts\\start-flowmind.ps1",
     "stack:down": "powershell -ExecutionPolicy Bypass -File .\\scripts\\stop-flowmind.ps1",
+    "stack:restart": "powershell -ExecutionPolicy Bypass -File .\\scripts\\restart-flowmind.ps1",
+    "stack:status": "powershell -ExecutionPolicy Bypass -File .\\scripts\\status-flowmind.ps1",
+    "stack:logs": "powershell -ExecutionPolicy Bypass -File .\\scripts\\logs-flowmind.ps1",
     "start:stack": "powershell -ExecutionPolicy Bypass -File .\\scripts\\start-flowmind.ps1",
     "stop:stack": "powershell -ExecutionPolicy Bypass -File .\\scripts\\stop-flowmind.ps1",
-    "migrate:legacy-studio": "node .\\scripts\\migrate-studio-data-to-mongo.js"
+    "smoke:stack": "node .\\scripts\\smoke-flowmind.mjs --base-url http://127.0.0.1:3000",
+    "smoke:api": "node .\\scripts\\smoke-flowmind.mjs --base-url http://127.0.0.1:4300"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"

@@ -25,7 +25,3 @@ if (Test-Path $composeEnv) {
 else {
   Write-Warning "Missing deploy/.env. Copy deploy/.env.example and fill in MongoDB, LiteLLM, and provider credentials."
 }
-
-if (Test-Path (Join-Path $projectRoot "legacy\studio-retired")) {
-  Write-Host "Legacy Studio archive found under legacy/studio-retired."
-}

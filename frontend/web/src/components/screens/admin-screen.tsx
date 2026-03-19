@@ -14,10 +14,10 @@ import { startTransition, useDeferredValue, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { DistributionList } from "@/components/distribution-list";
+import { LaneBoard } from "@/components/lane-board";
 import { ShellHeader } from "@/components/shell-header";
 import { StatusPill } from "@/components/status-pill";
 import { SummaryGrid } from "@/components/summary-grid";
-import { TopologyStrip } from "@/components/topology-strip";
 import {
   getAdminDashboard,
   getAppMeta,
@@ -164,7 +164,7 @@ export function AdminScreen() {
       <ShellHeader
         current="admin"
         title="Operations board"
-        subtitle="Expose the system in layers: public edge, backend boundary, AI routing, and user traffic."
+        subtitle="Make the system readable by layer: public edge, API boundary, private runtime, AI router, and user traffic."
         user={session?.user}
         onLogout={handleLogout}
       />
@@ -173,24 +173,27 @@ export function AdminScreen() {
         <article className="panel spotlight-panel">
           <div className="section-heading compact">
             <div>
-              <p className="eyebrow">Control plane</p>
-              <h2>Runtime topology</h2>
+              <p className="eyebrow">System topology</p>
+              <h2>Who owns what</h2>
             </div>
             <StatusPill label={meta?.stage?.toUpperCase() || "UNKNOWN"} tone="accent" />
           </div>
 
           <p className="section-intro">
-            The frontend is only the entry shell. Authentication, routing, health, and model dispatch stay in the
-            gateway, and provider credentials remain inside LiteLLM.
+            Keep the browser thin, keep public contracts inside the gateway, keep orchestration private, and keep
+            provider-specific routing inside LiteLLM.
           </p>
 
-          <TopologyStrip
+          <LaneBoard
             items={[
               {
                 id: "frontend",
                 eyebrow: "Public edge",
                 title: meta?.frontendApp || "frontend/web",
-                detail: "Vercel-hosted Next.js shell with same-origin API proxy.",
+                owner: "Pages, proxy routes, browser session state",
+                detail: "This lane should render screens and proxy requests only. It should not know provider names or secrets.",
+                sourceLabel: "Deploy note",
+                sourceDetail: "Set FLOWMIND_API_BASE_URL on the frontend deployment.",
                 tone: "accent",
                 statusLabel: meta?.deploymentTarget || "frontend"
               },
@@ -198,7 +201,10 @@ export function AdminScreen() {
                 id: "gateway",
                 eyebrow: "HTTP boundary",
                 title: meta?.backendApp || "api-gateway",
-                detail: "Owns auth, dashboards, Mongo access, chat dispatch, and health aggregation.",
+                owner: "Auth, chat dispatch, health, dashboards, Mongo access",
+                detail: "This is the public contract layer and the only service the frontend should call directly.",
+                sourceLabel: "Source of truth",
+                sourceDetail: "backend/services/api-gateway",
                 tone: health?.services.find((service) => service.name === "api-gateway")?.state || "unknown",
                 statusLabel: health?.services.find((service) => service.name === "api-gateway")?.state || "unknown"
               },
@@ -206,7 +212,10 @@ export function AdminScreen() {
                 id: "agent",
                 eyebrow: "Private runtime",
                 title: "agent-orchestrator",
-                detail: "Reserved for workflow planning, tool orchestration, and future agent runtime logic.",
+                owner: "Planning, tools, internal workflow execution",
+                detail: "Future agent runtime behavior should stay here rather than being coupled to frontend routes or browser state.",
+                sourceLabel: "Service lane",
+                sourceDetail: "backend/services/agent-orchestrator",
                 tone: health?.services.find((service) => service.name === "agent-orchestrator")?.state || "unknown",
                 statusLabel: health?.services.find((service) => service.name === "agent-orchestrator")?.state || "unknown"
               },
@@ -214,7 +223,10 @@ export function AdminScreen() {
                 id: "litellm",
                 eyebrow: "AI router",
                 title: "LiteLLM gateway",
-                detail: "Maps stable model IDs to upstream providers and hides provider keys.",
+                owner: "Provider routing, aliases, retries, credentials",
+                detail: "Stable public model IDs map to upstream provider models here, not in page code and not in agent logic.",
+                sourceLabel: "Routing config",
+                sourceDetail: "gateways/litellm/flowmind_proxy.yaml",
                 tone: health?.services.find((service) => service.name === "litellm-gateway")?.state || "unknown",
                 statusLabel: health?.services.find((service) => service.name === "litellm-gateway")?.state || "unknown"
               }
@@ -226,7 +238,7 @@ export function AdminScreen() {
           <div className="section-heading compact">
             <div>
               <p className="eyebrow">Platform summary</p>
-              <h2>What operators should watch</h2>
+              <h2>Operator watchlist</h2>
             </div>
             <div className="range-tabs">
               {[7, 14, 30].map((range) => (
@@ -267,14 +279,22 @@ export function AdminScreen() {
             ]}
           />
 
-          <div className="ops-note-grid">
+          <div className="runbook-grid">
+            <article className="ops-note">
+              <strong>Frontend deploy</strong>
+              <p>When `frontend/web` returns 503 on `/api/meta`, check `FLOWMIND_API_BASE_URL` on the frontend deployment first.</p>
+            </article>
             <article className="ops-note">
               <strong>Proxy config</strong>
               <p>{meta?.proxyBaseUrlConfigured ? "LiteLLM proxy is configured in the backend lane." : "LiteLLM proxy is not configured for this environment."}</p>
             </article>
             <article className="ops-note">
               <strong>Storage mode</strong>
-              <p>{meta?.storageMode || "unknown"} with dashboards and inspector data sourced from gateway usage logs.</p>
+              <p>{meta?.storageMode || "unknown"} stores dashboard and inspector data behind the gateway boundary.</p>
+            </article>
+            <article className="ops-note">
+              <strong>Stack commands</strong>
+              <p>Use `npm run stack:up`, `npm run stack:restart`, `npm run stack:status`, and `npm run smoke:stack` for repeatable operations.</p>
             </article>
           </div>
         </article>
@@ -317,7 +337,7 @@ export function AdminScreen() {
                 </div>
                 <p>{truncateText(item.promptPreview, 100) || "No prompt preview saved."}</p>
                 <small>
-                  {item.modelLabel} · {formatNumber(item.totalTokens)} tok · {item.success ? "success" : "failed"}
+                  {item.modelLabel} | {formatNumber(item.totalTokens)} tok | {item.success ? "success" : "failed"}
                 </small>
               </article>
             ))}
@@ -363,7 +383,7 @@ export function AdminScreen() {
               label: item.provider,
               value: formatNumber(item.count),
               ratio: clampRatio(item.count / providerMixMax),
-              note: `${formatNumber(item.totalTokens)} tok · ${formatCost(item.responseCost)}`
+              note: `${formatNumber(item.totalTokens)} tok | ${formatCost(item.responseCost)}`
             }))}
           />
 
@@ -488,10 +508,10 @@ export function AdminScreen() {
                 items={inspector.modelMix.map((item) => ({
                   id: item.modelId,
                   label: item.label,
-                  meta: `${item.provider} · ${formatPercent(item.successRate)}`,
+                  meta: `${item.provider} | ${formatPercent(item.successRate)}`,
                   value: formatNumber(item.count),
                   ratio: clampRatio(item.count / Math.max(1, ...inspector.modelMix.map((entry) => entry.count))),
-                  note: `${formatNumber(item.totalTokens)} tok · ${formatCost(item.responseCost)}`
+                  note: `${formatNumber(item.totalTokens)} tok | ${formatCost(item.responseCost)}`
                 }))}
               />
 
@@ -504,7 +524,7 @@ export function AdminScreen() {
                     </div>
                     <p>{truncateText(item.promptPreview, 90) || "No prompt preview saved."}</p>
                     <small>
-                      {item.success ? "success" : "failed"} · {formatNumber(item.totalTokens)} tok ·{" "}
+                      {item.success ? "success" : "failed"} | {formatNumber(item.totalTokens)} tok |{" "}
                       {formatCost(item.responseCost)}
                     </small>
                   </article>
@@ -526,10 +546,10 @@ export function AdminScreen() {
             items={(dashboard?.modelMix || []).map((item) => ({
               id: item.modelId,
               label: item.label,
-              meta: `${item.provider} · ${formatPercent(item.successRate)}`,
+              meta: `${item.provider} | ${formatPercent(item.successRate)}`,
               value: formatNumber(item.count),
               ratio: clampRatio(item.count / modelMixMax),
-              note: `${formatNumber(item.totalTokens)} tok · ${formatCost(item.responseCost)}`
+              note: `${formatNumber(item.totalTokens)} tok | ${formatCost(item.responseCost)}`
             }))}
           />
         </article>
@@ -542,12 +562,32 @@ export function AdminScreen() {
             </div>
           </div>
 
-          <ul className="plain-list">
-            <li>Keep stable public model IDs in `backend/services/api-gateway/src/modules/catalog/model-catalog.ts`.</li>
-            <li>Map those IDs to upstream providers in `gateways/litellm/flowmind_proxy.yaml`.</li>
-            <li>Do not hardcode provider model names in frontend pages or agent logic.</li>
-            <li>When capability changes, update `supportsSearch` and `supportsImage` alongside the routing config.</li>
-          </ul>
+          <div className="runbook-grid">
+            <article className="ops-note">
+              <strong>Public IDs</strong>
+              <p>Keep stable public model IDs in `backend/services/api-gateway/src/modules/catalog/model-catalog.ts`.</p>
+            </article>
+            <article className="ops-note">
+              <strong>Real routing</strong>
+              <p>Map those IDs to upstream providers in `gateways/litellm/flowmind_proxy.yaml`.</p>
+            </article>
+            <article className="ops-note">
+              <strong>No hardcoding</strong>
+              <p>Do not hardcode provider model names in frontend pages or agent logic.</p>
+            </article>
+            <article className="ops-note">
+              <strong>Capability sync</strong>
+              <p>When capability changes, update `supportsSearch` and `supportsImage` alongside the routing config.</p>
+            </article>
+            <article className="ops-note">
+              <strong>Smoke path</strong>
+              <p>After switching a model, smoke-test `/api/health`, `/api/models`, plain text chat, search, and image input before release.</p>
+            </article>
+            <article className="ops-note">
+              <strong>Docs source</strong>
+              <p>Keep the guidance aligned with the current single-source development guide in `README.md`.</p>
+            </article>
+          </div>
         </article>
       </section>
     </main>

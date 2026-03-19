@@ -21,10 +21,10 @@ import {
 import { useRouter } from "next/navigation";
 
 import { DistributionList } from "@/components/distribution-list";
+import { LaneBoard } from "@/components/lane-board";
 import { ShellHeader } from "@/components/shell-header";
 import { StatusPill } from "@/components/status-pill";
 import { SummaryGrid } from "@/components/summary-grid";
-import { TopologyStrip } from "@/components/topology-strip";
 import { getAppMeta, getHealth, getModels, getMyDashboard, getSession, logout, sendChat } from "@/lib/browser-api";
 import { clampRatio, formatCost, formatDateTime, formatNumber, formatPercent, truncateText } from "@/lib/format";
 
@@ -175,7 +175,7 @@ export function WorkbenchScreen() {
     appendTranscript({
       role: "user",
       title: selectedModel.label,
-      meta: `${selectedModel.provider}${useWebSearch ? " · web search" : ""}${imageDataUrl ? " · image" : ""}`,
+      meta: `${selectedModel.provider}${useWebSearch ? " | web search" : ""}${imageDataUrl ? " | image" : ""}`,
       text: prompt.trim() || `[image upload: ${imageName || "unnamed"}]`
     });
 
@@ -221,7 +221,7 @@ export function WorkbenchScreen() {
     appendTranscript({
       role: "assistant",
       title: response.model || modelLabel,
-      meta: `${response.provider || provider} · ${response.durationMs} ms · ${formatNumber(
+      meta: `${response.provider || provider} | ${response.durationMs} ms | ${formatNumber(
         response.usage?.totalTokens || 0
       )} tok`,
       text: response.text || "The call succeeded, but there was no displayable text in the response."
@@ -239,7 +239,11 @@ export function WorkbenchScreen() {
   if (error) {
     return (
       <main className="page-shell">
-        <ShellHeader current="workbench" title="Workbench unavailable" subtitle="The frontend could not load the new backend." />
+        <ShellHeader
+          current="workbench"
+          title="Workbench unavailable"
+          subtitle="The frontend could not load the control plane."
+        />
         <article className="panel">
           <p className="form-error">{error}</p>
         </article>
@@ -252,7 +256,7 @@ export function WorkbenchScreen() {
       <ShellHeader
         current="workbench"
         title="Operator workbench"
-        subtitle="Use the control plane for prompt operations while keeping auth, routing, and model credentials behind the backend boundary."
+        subtitle="Dispatch prompts through one control plane while auth, routing, and provider credentials stay behind backend boundaries."
         user={session?.user}
         onLogout={handleLogout}
       />
@@ -261,7 +265,7 @@ export function WorkbenchScreen() {
         <article className="panel spotlight-panel">
           <div className="section-heading compact">
             <div>
-              <p className="eyebrow">Execution lane</p>
+              <p className="eyebrow">Dispatch surface</p>
               <h2>{selectedModel?.label || "Select a model"}</h2>
             </div>
             <StatusPill label={selectedModelHealth?.label || "Unknown"} tone={selectedModelTone} />
@@ -269,7 +273,7 @@ export function WorkbenchScreen() {
 
           <div className="spotlight-grid">
             <article className="spotlight-card">
-              <span>Provider</span>
+              <span>Serving profile</span>
               <strong>{selectedModel?.provider || "-"}</strong>
               <p>{selectedModel?.description || "Choose a model from the switchboard to load its runtime profile."}</p>
               <div className="chip-row">
@@ -284,7 +288,7 @@ export function WorkbenchScreen() {
                 {healthyServices}/{totalServices || 0} services healthy
               </strong>
               <p>
-                {meta?.deploymentTarget || "Deployment target unavailable"} · {meta?.stage || "unknown stage"} ·{" "}
+                {meta?.deploymentTarget || "Deployment target unavailable"} | {meta?.stage || "unknown stage"} |{" "}
                 {meta?.storageMode || "storage unknown"}
               </p>
               <div className="chip-row">
@@ -294,14 +298,16 @@ export function WorkbenchScreen() {
             </article>
           </div>
 
-          <TopologyStrip
-            compact
+          <LaneBoard
             items={[
               {
                 id: "frontend",
-                eyebrow: "Public",
+                eyebrow: "Public edge",
                 title: meta?.frontendApp || "frontend/web",
-                detail: "Next.js page shell and same-origin proxy routes live here.",
+                owner: "Page shell and same-origin API proxy",
+                detail: "Operators work here, but provider names and credentials stay out of this layer.",
+                sourceLabel: "Deploy note",
+                sourceDetail: "Set FLOWMIND_API_BASE_URL on the frontend deployment.",
                 tone: "accent",
                 statusLabel: meta?.stage?.toUpperCase() || "READY"
               },
@@ -309,15 +315,32 @@ export function WorkbenchScreen() {
                 id: "gateway",
                 eyebrow: "Boundary",
                 title: "api-gateway",
-                detail: "Owns auth, chat dispatch, health checks, dashboards, and storage.",
+                owner: "Auth, chat dispatch, health, dashboards, storage",
+                detail: "This is the public API boundary and the only layer the browser should call.",
+                sourceLabel: "Source of truth",
+                sourceDetail: "backend/services/api-gateway",
                 tone: health?.services.find((service) => service.name === "api-gateway")?.state || "unknown",
                 statusLabel: health?.services.find((service) => service.name === "api-gateway")?.state || "unknown"
               },
               {
+                id: "agent",
+                eyebrow: "Private runtime",
+                title: "agent-orchestrator",
+                owner: "Planning, tools, future agent workflows",
+                detail: "Keep long-running and internal orchestration logic here instead of leaking it into frontend routes.",
+                sourceLabel: "Service lane",
+                sourceDetail: "backend/services/agent-orchestrator",
+                tone: health?.services.find((service) => service.name === "agent-orchestrator")?.state || "unknown",
+                statusLabel: health?.services.find((service) => service.name === "agent-orchestrator")?.state || "unknown"
+              },
+              {
                 id: "router",
-                eyebrow: "Routing",
+                eyebrow: "AI router",
                 title: "LiteLLM",
-                detail: "Provider keys and model alias routing stay behind the gateway.",
+                owner: "Provider routing and upstream credentials",
+                detail: "Stable model IDs stay public. Provider aliases and keys stay inside the router.",
+                sourceLabel: "Routing config",
+                sourceDetail: "gateways/litellm/flowmind_proxy.yaml",
                 tone: health?.services.find((service) => service.name === "litellm-gateway")?.state || "unknown",
                 statusLabel: health?.services.find((service) => service.name === "litellm-gateway")?.state || "unknown"
               }
@@ -326,6 +349,32 @@ export function WorkbenchScreen() {
         </article>
 
         <article className="panel panel-stack runtime-side-panel">
+          <div className="section-heading compact">
+            <div>
+              <p className="eyebrow">Runbook</p>
+              <h2>What changes where</h2>
+            </div>
+          </div>
+
+          <div className="runbook-grid">
+            <article className="ops-note">
+              <strong>Public catalog</strong>
+              <p>Keep public model IDs and capability flags in `backend/services/api-gateway/src/modules/catalog/model-catalog.ts`.</p>
+            </article>
+            <article className="ops-note">
+              <strong>Provider routing</strong>
+              <p>Map those stable IDs to real upstream models in `gateways/litellm/flowmind_proxy.yaml`.</p>
+            </article>
+            <article className="ops-note">
+              <strong>Frontend rule</strong>
+              <p>Do not hardcode provider model names in page code or agent logic. Read the catalog from `/api/models`.</p>
+            </article>
+            <article className="ops-note">
+              <strong>Release smoke</strong>
+              <p>After a model swap, verify `/api/health`, `/api/models`, plain text chat, search, and image input for the affected model.</p>
+            </article>
+          </div>
+
           <div className="section-heading compact">
             <div>
               <p className="eyebrow">Runtime checks</p>
@@ -397,7 +446,7 @@ export function WorkbenchScreen() {
             <textarea
               value={prompt}
               onChange={(event) => setPrompt(event.target.value)}
-              placeholder="Ask the runtime to reason, summarize, compare models, or validate a workflow path."
+              placeholder="Ask the runtime to reason, summarize, compare routes, or validate a workflow path."
               rows={8}
             />
 
@@ -432,7 +481,7 @@ export function WorkbenchScreen() {
                   <strong>Cold start</strong>
                   <span>No interaction yet</span>
                 </div>
-                <p>The first request will appear here with model, latency, and token usage metadata.</p>
+                <p>The first request will appear here with model, latency, token usage, and gateway status.</p>
               </article>
             ) : (
               transcript.map((entry) => (
@@ -469,7 +518,7 @@ export function WorkbenchScreen() {
               {
                 label: "Spend",
                 value: formatCost(dashboard?.summary.responseCost),
-                note: "Reported by LiteLLM headers"
+                note: "Reported by LiteLLM response headers"
               }
             ]}
           />
@@ -481,10 +530,10 @@ export function WorkbenchScreen() {
             items={(dashboard?.modelMix || []).slice(0, 4).map((item) => ({
               id: item.modelId,
               label: item.label,
-              meta: `${item.provider} · ${formatPercent(item.successRate)}`,
+              meta: `${item.provider} | ${formatPercent(item.successRate)}`,
               value: formatNumber(item.count),
               ratio: clampRatio(item.count / modelMixMax),
-              note: `${formatNumber(item.totalTokens)} tok · ${formatCost(item.responseCost)}`
+              note: `${formatNumber(item.totalTokens)} tok | ${formatCost(item.responseCost)}`
             }))}
           />
 
@@ -521,7 +570,7 @@ export function WorkbenchScreen() {
                     </div>
                     <p>{truncateText(item.promptPreview, 90) || "No prompt preview saved."}</p>
                     <small>
-                      {formatNumber(item.totalTokens)} tok · {formatCost(item.responseCost)}
+                      {formatNumber(item.totalTokens)} tok | {formatCost(item.responseCost)}
                     </small>
                   </article>
                 ))

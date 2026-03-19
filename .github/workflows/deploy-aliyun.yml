@@ -1,0 +1,67 @@
+name: Deploy to Alibaba Cloud
+
+on:
+  push:
+    branches:
+      - main # 当推送到 main 分支时触发，你可以根据需要修改
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v3
+
+      - name: Copy project files to Server
+        uses: appleboy/scp-action@master
+        with:
+          host: ${{ secrets.ALIYUN_HOST }}
+          username: ${{ secrets.ALIYUN_USER }}
+          password: ${{ secrets.ALIYUN_PASSWORD }}
+          source: "."
+          target: "/app/FlowMind"
+          strip_components: 0
+          tar_tmp_path: "/tmp"
+          rm: true # 每次部署前清理旧文件，确保完全一致
+
+      - name: Execute Docker Compose on Server
+        uses: appleboy/ssh-action@master
+        with:
+          host: ${{ secrets.ALIYUN_HOST }}
+          username: ${{ secrets.ALIYUN_USER }}
+          password: ${{ secrets.ALIYUN_PASSWORD }}
+          script: |
+            # 1. 确保系统已安装 Docker（如果没有则自动安装）
+            if ! command -v docker &> /dev/null; then
+                echo "Docker is not installed. Installing Docker..."
+                curl -fsSL https://get.docker.com -o get-docker.sh
+                sh get-docker.sh
+                rm get-docker.sh
+            fi
+
+            # 2. 确保安装了 docker-compose 插件或独立版
+            if ! docker compose version &> /dev/null && ! docker-compose --version &> /dev/null; then
+                 echo "Docker Compose not found. Installing..."
+                 apt-get update && apt-get install -y docker-compose-plugin
+            fi
+
+            # 3. 进入项目目录
+            cd /app/FlowMind/deploy
+
+            # 4. 检查是否存在 .env 文件，如果没有，根据 example 复制一份 (你需要手动去服务器修改真实的 API KEY)
+            if [ ! -f .env ]; then
+              echo "Creating initial .env file..."
+              cp .env.example .env
+            fi
+
+            # 5. 构建并重启容器
+            # 使用 docker compose (V2) 或 docker-compose (V1)
+            if command -v docker-compose &> /dev/null; then
+              docker-compose up -d --build
+            else
+              docker compose up -d --build
+            fi
+
+            # 6. 清理不再使用的旧镜像和隐式构建缓存
+            docker image prune -f

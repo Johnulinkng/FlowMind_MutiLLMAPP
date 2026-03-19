@@ -15,7 +15,7 @@ async function handle(
   if (!backendBaseUrl) {
     return NextResponse.json(
       {
-        error: "FLOWMIND_API_BASE_URL is not configured for this deployment."
+        error: "FLOWMIND_API_BASE_URL is not configured for this frontend deployment. Set it to the public api-gateway URL."
       },
       {
         status: 503

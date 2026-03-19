@@ -5,9 +5,9 @@ import { useRouter } from "next/navigation";
 import type { AppMeta } from "@/lib/contracts";
 
 import { getAppMeta, getSession, login, register } from "@/lib/browser-api";
+import { LaneBoard } from "@/components/lane-board";
 import { ShellHeader } from "@/components/shell-header";
 import { StatusPill } from "@/components/status-pill";
-import { TopologyStrip } from "@/components/topology-strip";
 
 export function LoginScreen() {
   const router = useRouter();
@@ -82,7 +82,7 @@ export function LoginScreen() {
       <ShellHeader
         current="login"
         title="Sign in to FlowMind"
-        subtitle="A thin Next.js edge, a TypeScript backend boundary, and a model router hidden behind service edges."
+        subtitle="A browser shell for operators, a gateway for policy and auth, and a private model router that stays outside the frontend."
       />
 
       <section className="auth-layout">
@@ -158,56 +158,83 @@ export function LoginScreen() {
         <article className="panel info-panel panel-stack">
           <div className="section-heading compact">
             <div>
-              <p className="eyebrow">System shape</p>
-              <h2>What this frontend is responsible for</h2>
+              <p className="eyebrow">System map</p>
+              <h2>What each layer owns</h2>
             </div>
           </div>
 
-          <TopologyStrip
-            compact
+          <LaneBoard
             items={[
               {
                 id: "edge",
-                eyebrow: "Public",
+                eyebrow: "Public edge",
                 title: meta?.frontendApp || "frontend/web",
-                detail: "Handles page rendering and same-origin API proxying.",
+                owner: "Pages, session-aware navigation, same-origin proxy",
+                detail: "This layer renders screens and forwards browser calls. It does not know provider keys or upstream model names.",
+                sourceLabel: "Deploy switch",
+                sourceDetail: "Set FLOWMIND_API_BASE_URL on the frontend deployment.",
                 tone: "accent",
                 statusLabel: meta?.deploymentTarget || "frontend"
               },
               {
                 id: "gateway",
-                eyebrow: "Backend",
+                eyebrow: "HTTP boundary",
                 title: meta?.backendApp || "api-gateway",
-                detail: "Owns auth, sessions, dashboards, and chat dispatch.",
+                owner: "Auth, sessions, dashboards, health, chat dispatch",
+                detail: "The gateway exposes the public API and translates stable model IDs into routed LiteLLM calls.",
+                sourceLabel: "Source of truth",
+                sourceDetail: "backend/services/api-gateway",
                 tone: "neutral",
                 statusLabel: "boundary"
+              },
+              {
+                id: "agent",
+                eyebrow: "Private runtime",
+                title: "agent-orchestrator",
+                owner: "Workflow planning and future tool execution",
+                detail: "Agent logic stays behind the gateway so frontend and public clients do not couple to internal runtime behavior.",
+                sourceLabel: "Service lane",
+                sourceDetail: "backend/services/agent-orchestrator",
+                tone: "neutral",
+                statusLabel: "internal"
               },
               {
                 id: "router",
                 eyebrow: "AI router",
                 title: "LiteLLM",
-                detail: "Maps stable model IDs to provider-specific models and keys.",
+                owner: "Provider routing, retries, credentials, upstream aliases",
+                detail: "Stable public model IDs map to provider models here, not in the browser and not in agent code.",
+                sourceLabel: "Routing config",
+                sourceDetail: "gateways/litellm/flowmind_proxy.yaml",
                 tone: meta?.proxyBaseUrlConfigured ? "healthy" : "unknown",
                 statusLabel: meta?.proxyBaseUrlConfigured ? "configured" : "pending"
               }
             ]}
           />
 
-          <div className="ops-note-grid">
+          <div className="runbook-grid">
             <article className="ops-note">
-              <strong>Registration</strong>
+              <strong>Access mode</strong>
               <p>{meta?.allowRegistration ? "This environment allows self-service registration." : "Registration is currently restricted."}</p>
             </article>
             <article className="ops-note">
-              <strong>Storage</strong>
-              <p>{meta?.storageMode || "unknown"} sits behind the backend boundary and never flows into the browser bundle.</p>
+              <strong>Storage lane</strong>
+              <p>{meta?.storageMode || "unknown"} stays behind the backend boundary and never ships in the browser bundle.</p>
+            </article>
+            <article className="ops-note">
+              <strong>Model switch rule</strong>
+              <p>Change public IDs in `model-catalog.ts`, change provider routing in `flowmind_proxy.yaml`, and keep frontend pages provider-agnostic.</p>
+            </article>
+            <article className="ops-note">
+              <strong>Release reminder</strong>
+              <p>After a model swap, smoke-test `/api/health`, `/api/models`, text chat, search, and image input before release.</p>
             </article>
           </div>
 
-          <ul className="plain-list">
+          <ul className="plain-list signal-list">
             <li>The frontend does not hold provider keys or direct LiteLLM credentials.</li>
             <li>Authentication is session-based and terminates at the API gateway.</li>
-            <li>Model switching should happen in backend catalog and LiteLLM routing config, not in page code.</li>
+            <li>If deployed frontend requests return 503 on `/api/meta`, check `FLOWMIND_API_BASE_URL` first.</li>
           </ul>
         </article>
       </section>
