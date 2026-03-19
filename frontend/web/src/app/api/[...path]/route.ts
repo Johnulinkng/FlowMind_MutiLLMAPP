@@ -1,10 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 
-const configuredBackendBaseUrl =
-  process.env.FLOWMIND_API_BASE_URL ?? process.env.NEXT_PUBLIC_API_BASE_URL;
-const backendBaseUrl =
-  configuredBackendBaseUrl ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:4300" : null);
-
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
@@ -12,6 +7,10 @@ async function handle(
   request: NextRequest,
   context: { params: Promise<{ path: string[] }> }
 ) {
+  const configuredBackendBaseUrl =
+    process.env.FLOWMIND_API_BASE_URL ?? process.env.NEXT_PUBLIC_API_BASE_URL;
+  const backendBaseUrl =
+    configuredBackendBaseUrl ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:4300" : null);
   if (!backendBaseUrl) {
     return NextResponse.json(
       {
