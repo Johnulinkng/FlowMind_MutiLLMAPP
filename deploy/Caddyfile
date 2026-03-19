@@ -1,0 +1,3 @@
+flowmind.love, www.flowmind.love {
+    reverse_proxy web:3000
+}

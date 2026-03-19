@@ -99,8 +99,22 @@ services:
     environment:
       NODE_ENV: production
       FLOWMIND_API_BASE_URL: http://api-gateway:4300
+
+  caddy:
+    image: caddy:2
+    container_name: flowmind-caddy
+    restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
 
 volumes:
   mongodb_data:
+  caddy_data:
+  caddy_config:
