@@ -16,54 +16,93 @@ export interface InternalModelCatalogEntry extends LlmModel {
 
 export const internalModelCatalog: InternalModelCatalogEntry[] = [
   {
-    id: "openai-studio",
-    label: "GPT-5.4",
-    provider: "OpenAI",
-    litellmModel: "openai/gpt-5.4",
-    description: "Flagship reasoning and multimodal model for complex workflows.",
-    supportsImage: true,
-    supportsSearch: true,
-    gateway: {
-      endpoint: "/v1/responses",
-      requestMode: "responses",
-      maxOutputTokens: 900,
-      searchTool: {
-        type: "web_search_preview",
-        search_context_size: "medium"
-      }
-    }
-  },
-  {
-    id: "gemini-vision",
-    label: "Gemini 3.1 Flash",
+    id: "legal-supervisor",
+    label: "Legal Supervisor",
     provider: "Google",
-    litellmModel: "gemini/gemini-3.1-flash-image-preview",
-    description: "Lower-latency multimodal model for quick interactions and visual tasks.",
-    supportsImage: true,
+    litellmModel: "gemini/gemini-3.1-flash",
+    description: "Strongest reasoning model used for planning, decomposition, and high-level synthesis.",
+    supportsImage: false,
     supportsSearch: true,
     gateway: {
       endpoint: "/v1/chat/completions",
       requestMode: "chat",
-      temperature: 0.35,
-      maxTokens: 900,
-      searchTool: {
-        googleSearch: {}
-      }
+      temperature: 0.2,
+      maxTokens: 2048,
+      searchTool: { googleSearch: {} }
     }
   },
   {
-    id: "deepseek-chat",
-    label: "DeepSeek-V3.2",
+    id: "legal-research",
+    label: "Legal Research",
     provider: "DeepSeek",
     litellmModel: "deepseek/deepseek-chat",
-    description: "Stable text and code baseline for cost-sensitive workloads.",
+    description: "Fast model with search or tool support for retrieval-guided reasoning.",
+    supportsImage: false,
+    supportsSearch: true,
+    gateway: {
+      endpoint: "/v1/chat/completions",
+      requestMode: "chat",
+      temperature: 0.1,
+      maxTokens: 1024
+    }
+  },
+  {
+    id: "legal-drafting",
+    label: "Legal Drafting",
+    provider: "Local",
+    litellmModel: "hosted_vllm/internlm-law",
+    description: "Legal fine-tuned model for structured drafting and style alignment.",
     supportsImage: false,
     supportsSearch: false,
     gateway: {
       endpoint: "/v1/chat/completions",
       requestMode: "chat",
-      temperature: 0.35,
-      maxTokens: 900
+      temperature: 0.3,
+      maxTokens: 4000
+    }
+  },
+  {
+    id: "legal-review",
+    label: "Legal Review",
+    provider: "DeepSeek",
+    litellmModel: "deepseek/deepseek-chat",
+    description: "Accuracy-focused review model for consistency and citation checking.",
+    supportsImage: false,
+    supportsSearch: false,
+    gateway: {
+      endpoint: "/v1/chat/completions",
+      requestMode: "chat",
+      temperature: 0.0,
+      maxTokens: 2048
+    }
+  },
+  {
+    id: "legal-vision",
+    label: "Legal Vision",
+    provider: "Google",
+    litellmModel: "gemini/gemini-3.1-flash-image-preview",
+    description: "Multimodal model for images, scans, screenshots, or evidence attachments.",
+    supportsImage: true,
+    supportsSearch: false,
+    gateway: {
+      endpoint: "/v1/chat/completions",
+      requestMode: "chat",
+      temperature: 0.1,
+      maxTokens: 1024
+    }
+  },
+  {
+    id: "legal-embedding",
+    label: "Legal Embedding",
+    provider: "AliCloud",
+    litellmModel: "dashscope/text-embedding-v3",
+    description: "Embedding model for laws, cases, and patent documents.",
+    supportsImage: false,
+    supportsSearch: false,
+    gateway: {
+      endpoint: "/v1/embeddings",
+      requestMode: "responses",
+      maxTokens: 0
     }
   }
 ];

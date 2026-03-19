@@ -306,6 +306,7 @@ function sanitizeUser(user: StoredUser) {
     email: user.email || "",
     phone: user.phone || "",
     role: user.role,
+    orgId: user.orgId,
     createdAt: user.createdAt,
     lastLoginAt: user.lastLoginAt || null
   };

@@ -8,7 +8,8 @@ export interface StoredUser {
   email?: string;
   phone?: string;
   displayName: string;
-  role: "admin" | "user";
+  role: "admin" | "lawyer" | "user" | "viewer";
+  orgId: string;
   passwordSalt: string;
   passwordHash: string;
   createdAt: string;
@@ -153,13 +154,13 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
       this.users.updateMany(
         { $or: [{ email: null }, { email: "" }, { email: { $exists: false } }] } as any,
         {
-        $unset: { email: "" }
+          $unset: { email: "" }
         }
       ),
       this.users.updateMany(
         { $or: [{ phone: null }, { phone: "" }, { phone: { $exists: false } }] } as any,
         {
-        $unset: { phone: "" }
+          $unset: { phone: "" }
         }
       )
     ]);
@@ -178,7 +179,7 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
       existing.sparse === true ||
       JSON.stringify(existing.key ?? {}) !== JSON.stringify(input.key) ||
       JSON.stringify(existing.partialFilterExpression ?? null) !==
-        JSON.stringify(input.partialFilterExpression);
+      JSON.stringify(input.partialFilterExpression);
 
     if (!shouldRebuild) {
       return;

@@ -8,7 +8,7 @@ import { StoreService } from "../storage/store.service";
 
 @Injectable()
 export class GatewayService {
-  constructor(private readonly store: StoreService) {}
+  constructor(private readonly store: StoreService) { }
 
   getModelStatusesPlaceholder(label: string, error = ""): Record<string, ModelHealthStatus> {
     return Object.fromEntries(
@@ -110,7 +110,8 @@ export class GatewayService {
     const json = safeJson(raw);
     const durationMs = Date.now() - startedAt;
     const usage = normalizeUsage(json);
-    const error = response.ok ? "" : extractErrorMessage(json, raw);
+    const baseError = response.ok ? "" : extractErrorMessage(json, raw);
+    const error = baseError ? `[Model: ${model.id} | Status: ${response.status}] ${baseError}` : "";
     const responseCost = Number(response.headers.get("x-litellm-response-cost") || 0) || 0;
 
     await this.store.appendUsage({

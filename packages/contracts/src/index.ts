@@ -1,5 +1,5 @@
 export type ServiceState = "healthy" | "degraded" | "offline" | "unknown";
-export type UserRole = "admin" | "user";
+export type UserRole = "admin" | "lawyer" | "user" | "viewer";
 
 export interface AppMeta {
   name: string;
@@ -46,6 +46,7 @@ export interface UserProfile {
   email: string;
   phone: string;
   role: UserRole;
+  orgId: string;
   createdAt: string;
   lastLoginAt: string | null;
 }

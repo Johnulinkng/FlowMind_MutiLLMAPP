@@ -9,15 +9,18 @@ import {
 import type { UserProfile } from "@flowmind/contracts";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import * as crypto from "node:crypto";
+import * as bcrypt from "bcryptjs";
+import { SignJWT, jwtVerify } from "jose";
 
 import { env } from "../../common/env";
 import { StoreService, type StoredUser } from "../storage/store.service";
 
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7;
+const JWT_SECRET = new TextEncoder().encode(env.SESSION_SECRET);
 
 @Injectable()
 export class AuthService implements OnModuleInit {
-  constructor(private readonly store: StoreService) {}
+  constructor(private readonly store: StoreService) { }
 
   async onModuleInit() {
     if (!env.bootstrapAdmin) {
@@ -33,13 +36,14 @@ export class AuthService implements OnModuleInit {
       return;
     }
 
-    const passwordRecord = this.hashPassword(env.bootstrapAdmin.password);
+    const passwordRecord = await this.hashPassword(env.bootstrapAdmin.password);
     await this.store.createUser({
       id: createId("user"),
       email: env.bootstrapAdmin.email,
       phone: env.bootstrapAdmin.phone || undefined,
       displayName: env.bootstrapAdmin.displayName,
       role: "admin",
+      orgId: "system",
       passwordSalt: passwordRecord.salt,
       passwordHash: passwordRecord.hash,
       createdAt: new Date().toISOString(),
@@ -51,7 +55,7 @@ export class AuthService implements OnModuleInit {
     return env.allowRegistration;
   }
 
-  async register(body: { displayName?: string; identifier?: string; password?: string }) {
+  async register(body: { displayName?: string; identifier?: string; password?: string; orgId?: string }) {
     if (!env.allowRegistration) {
       throw new ForbiddenException("Registration is disabled.");
     }
@@ -67,13 +71,14 @@ export class AuthService implements OnModuleInit {
       throw new ConflictException("That email address or phone number already exists.");
     }
 
-    const passwordRecord = this.hashPassword(body.password);
+    const passwordRecord = await this.hashPassword(body.password);
     const user: StoredUser = {
       id: createId("user"),
       email: identifier.email || undefined,
       phone: identifier.phone || undefined,
       displayName,
       role: "user",
+      orgId: body.orgId || "default",
       passwordSalt: passwordRecord.salt,
       passwordHash: passwordRecord.hash,
       createdAt: new Date().toISOString(),
@@ -101,7 +106,7 @@ export class AuthService implements OnModuleInit {
     const password = String(body.password || "");
     const user = await this.store.findUserByIdentifier(identifier);
 
-    if (!user || !this.verifyPassword(password, user.passwordSalt, user.passwordHash)) {
+    if (!user || !(await this.verifyPassword(password, user.passwordHash))) {
       throw new UnauthorizedException("Invalid account or password.");
     }
 
@@ -113,7 +118,7 @@ export class AuthService implements OnModuleInit {
       throw new UnauthorizedException("Unable to load the current user.");
     }
 
-    const token = this.createSessionToken(freshUser);
+    const token = await this.createSessionToken(freshUser);
     this.setSessionCookie(reply, token);
 
     return {
@@ -141,7 +146,10 @@ export class AuthService implements OnModuleInit {
 
   async getCurrentUser(request: FastifyRequest) {
     const token = request.cookies?.flowmind_session;
-    const payload = this.verifySessionToken(token);
+    if (!token) {
+      return null;
+    }
+    const payload = await this.verifySessionToken(token);
 
     if (!payload?.uid) {
       return null;
@@ -157,6 +165,16 @@ export class AuthService implements OnModuleInit {
       throw new UnauthorizedException("Please sign in first.");
     }
 
+    return user;
+  }
+
+  async requireAuth(request: FastifyRequest) {
+    const user = await this.requireUser(request);
+    // Attach orgId to the request context implicitly or explicitly if needed by other components
+    // For now we return the user and its isolated orgId
+    if (!user.orgId) {
+      throw new ForbiddenException("Invalid tenant assignment.");
+    }
     return user;
   }
 
@@ -181,6 +199,7 @@ export class AuthService implements OnModuleInit {
       email: user.email || "",
       phone: user.phone || "",
       role: user.role,
+      orgId: user.orgId,
       createdAt: user.createdAt,
       lastLoginAt: user.lastLoginAt || null
     };
@@ -207,72 +226,48 @@ export class AuthService implements OnModuleInit {
     );
   }
 
-  private hashPassword(password: string | undefined, salt = crypto.randomBytes(16).toString("hex")) {
+  private async hashPassword(password: string | undefined): Promise<{ salt: string, hash: string }> {
     const secret = String(password || "");
     if (secret.length < 8) {
       throw new BadRequestException("Password must be at least 8 characters.");
     }
 
-    const hash = crypto.scryptSync(secret, salt, 64).toString("hex");
+    const salt = await bcrypt.genSalt(10);
+    const hash = await bcrypt.hash(secret, salt);
     return { salt, hash };
   }
 
-  private verifyPassword(password: string, salt: string, hash: string) {
-    const candidate = crypto.scryptSync(String(password || ""), salt, 64);
-    const expected = Buffer.from(hash, "hex");
-
-    return expected.length === candidate.length && crypto.timingSafeEqual(expected, candidate);
+  private async verifyPassword(password: string, hash: string) {
+    return bcrypt.compare(String(password || ""), hash);
   }
 
-  private createSessionToken(user: StoredUser) {
-    const payload = {
+  private async createSessionToken(user: StoredUser) {
+    const jwt = await new SignJWT({
       uid: user.id,
       role: user.role,
-      name: user.displayName,
-      exp: Date.now() + SESSION_TTL_MS
-    };
+      orgId: user.orgId,
+      name: user.displayName
+    })
+      .setProtectedHeader({ alg: "HS256" })
+      .setIssuedAt()
+      .setExpirationTime(Math.floor(Date.now() / 1000) + SESSION_TTL_MS / 1000)
+      .sign(JWT_SECRET);
 
-    const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
-    const signature = crypto
-      .createHmac("sha256", env.SESSION_SECRET)
-      .update(encoded)
-      .digest("base64url");
-
-    return `${encoded}.${signature}`;
+    return jwt;
   }
 
-  private verifySessionToken(token: string | undefined) {
-    if (!token || !token.includes(".")) {
-      return null;
-    }
-
-    const [encoded, signature] = token.split(".");
-    if (!encoded || !signature) {
-      return null;
-    }
-
-    const expected = crypto
-      .createHmac("sha256", env.SESSION_SECRET)
-      .update(encoded)
-      .digest("base64url");
-
-    const left = Buffer.from(signature);
-    const right = Buffer.from(expected);
-    if (left.length !== right.length || !crypto.timingSafeEqual(left, right)) {
-      return null;
-    }
-
+  private async verifySessionToken(token: string) {
     try {
-      const payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as {
+      const { payload } = await jwtVerify(token, JWT_SECRET, {
+        algorithms: ["HS256"],
+      });
+
+      return payload as {
         uid?: string;
+        orgId?: string;
+        role?: string;
         exp?: number;
       };
-
-      if (!payload.exp || payload.exp < Date.now()) {
-        return null;
-      }
-
-      return payload;
     } catch {
       return null;
     }
