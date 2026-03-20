@@ -16,11 +16,11 @@ model_list:
       model: deepseek/deepseek-chat
       api_key: os.environ/DEEPSEEK_API_KEY
 
-  - model_name: hosted_vllm/internlm-law
+  - model_name: legal-drafting
     litellm_params:
-      model: hosted_vllm/internlm-law
-      api_base: os.environ/HOSTED_VLLM_API_BASE
-      api_key: os.environ/HOSTED_VLLM_API_KEY
+      model: huggingface/internlm/internlm2-chat-7b
+      api_base: https://api-inference.huggingface.co/models/internlm/internlm2-chat-7b
+      api_key: os.environ/HUGGINGFACE_API_KEY
 
   - model_name: dashscope/text-embedding-v3
     litellm_params:

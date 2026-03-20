@@ -1,25 +1,6 @@
 import { DeepAgent } from "../base-agent";
-import { write_file } from "../tools";
+import { write_file, search_laws, search_cases, search_patents } from "../tools";
 import { FilesystemMiddleware } from "../middleware/filesystem";
-
-// Mock tools for research
-const search_laws = {
-    name: "search_laws",
-    description: "Search laws collection.",
-    execute: async (args: any) => ({ hits: ["Civil Code Article 1000"] })
-};
-
-const search_cases = {
-    name: "search_cases",
-    description: "Search case precedents.",
-    execute: async (args: any) => ({ hits: ["Case 2023-XY-123"] })
-};
-
-const search_patents = {
-    name: "search_patents",
-    description: "Search patent match.",
-    execute: async (args: any) => ({ hits: [] })
-};
 
 export const researchAgent = new DeepAgent(
     "researcher",

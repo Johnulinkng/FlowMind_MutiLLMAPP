@@ -44,3 +44,51 @@ export const task_subagent: Tool = {
         return { taskId: "mock-task-id", status: "submitted" };
     }
 };
+
+import { searchKnowledgeBase } from "../rag/qdrant.service";
+
+export const search_laws: Tool = {
+    name: "search_laws",
+    description: "Searches the laws_collection vector database for exact statutes and articles.",
+    execute: async (args) => {
+        const query = args.query || args.q || "";
+        if (!query) return { error: "Query is missing" };
+        try {
+            const results = await searchKnowledgeBase("laws_collection", query, 3);
+            return { results };
+        } catch (e: any) {
+            return { error: e.message };
+        }
+    }
+};
+
+export const search_cases: Tool = {
+    name: "search_cases",
+    description: "Searches the cases_collection vector database for judicial precedents.",
+    execute: async (args) => {
+        const query = args.query || args.q || "";
+        if (!query) return { error: "Query is missing" };
+        try {
+            const results = await searchKnowledgeBase("cases_collection", query, 3);
+            return { results };
+        } catch (e: any) {
+            return { error: e.message };
+        }
+    }
+};
+
+export const search_patents: Tool = {
+    name: "search_patents",
+    description: "Searches the patents_collection vector database for prior arts.",
+    execute: async (args) => {
+        const query = args.query || args.q || "";
+        if (!query) return { error: "Query is missing" };
+        try {
+            const results = await searchKnowledgeBase("patents_collection", query, 3);
+            return { results };
+        } catch (e: any) {
+            return { error: e.message };
+        }
+    }
+};
+
