@@ -18,6 +18,8 @@ import { createBus, destroyBus } from "./agent-bus";
 
 export async function runLegalStreamFromGateway(threadId: string, userQuery: string): Promise<void> {
     // Dynamic import resolves at node runtime regardless of TS rootDir
+    // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+    // @ts-ignore - cross-service import resolves at Node runtime via monorepo node_modules
     const { runLegalStream } = await import(
         "../../agent-orchestrator/src/legal/stream/legal-stream"
     );
