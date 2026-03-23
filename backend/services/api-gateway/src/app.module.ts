@@ -11,6 +11,8 @@ import { GatewayService } from "./modules/chat/gateway.service";
 import { DashboardController } from "./modules/dashboard/dashboard.controller";
 import { HealthController } from "./modules/health/health.controller";
 import { StoreService } from "./modules/storage/store.service";
+import { CasesController } from "./modules/cases/cases.controller";
+import { CasesService } from "./modules/cases/cases.service";
 
 @Module({
   controllers: [
