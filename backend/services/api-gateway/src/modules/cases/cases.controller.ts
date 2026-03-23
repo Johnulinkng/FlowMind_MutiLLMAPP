@@ -2,12 +2,14 @@ import { Controller, Get, Post, Body, Param, Req, ForbiddenException } from "@ne
 import type { FastifyRequest } from "fastify";
 import { AuthService } from "../auth/auth.service";
 import { CasesService } from "./cases.service";
+import { DocumentsService } from "./documents.service";
 
 @Controller("api/v1")
 export class CasesController {
     constructor(
         private readonly authService: AuthService,
-        private readonly casesService: CasesService
+        private readonly casesService: CasesService,
+        private readonly documentsService: DocumentsService
     ) { }
 
     @Post("cases")
@@ -53,4 +55,25 @@ export class CasesController {
         await this.casesService.getSession(sessionId, user.id); // Access check
         return this.casesService.getMessages(sessionId);
     }
+
+    // --- Documents ---
+
+    @Post("cases/:caseId/documents")
+    async uploadDocument(
+        @Req() request: FastifyRequest,
+        @Param("caseId") caseId: string,
+        @Body() body: { filename: string; base64Content: string }
+    ) {
+        const user = await this.authService.requireAuth(request);
+        return this.documentsService.uploadDocumentBase64(caseId, user.id, body.filename, body.base64Content);
+    }
+
+    @Get("cases/:caseId/documents")
+    async listDocuments(@Req() request: FastifyRequest, @Param("caseId") caseId: string) {
+        const user = await this.authService.requireAuth(request);
+        // Ownership check inside DocumentsService or here
+        await this.casesService.getCase(caseId, user.orgId, user.id);
+        return this.documentsService.listDocuments(caseId, user.id);
+    }
 }
+

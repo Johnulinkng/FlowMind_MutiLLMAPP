@@ -18,9 +18,8 @@ model_list:
 
   - model_name: legal-drafting
     litellm_params:
-      model: huggingface/internlm/internlm2-chat-7b
-      api_base: https://api-inference.huggingface.co/models/internlm/internlm2-chat-7b
-      api_key: os.environ/HUGGINGFACE_API_KEY
+      model: dashscope/qwen-plus
+      api_key: os.environ/DASHSCOPE_API_KEY
 
   - model_name: dashscope/text-embedding-v3
     litellm_params:

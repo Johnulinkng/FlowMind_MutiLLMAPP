@@ -70,6 +70,16 @@ export interface StoredUserPreference {
   lastUpdated: string;
 }
 
+export interface StoredDocument {
+  id: string;
+  caseId: string;
+  lawyerId: string;
+  filename: string;
+  mimeType: string;
+  storagePath: string; // Local path or OSS key
+  sizeBytes: number;
+  uploadedAt: string;
+}
 
 @Injectable()
 export class StoreService implements OnModuleInit, OnModuleDestroy {
@@ -82,6 +92,7 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
   public sessions!: Collection<StoredSession>;
   public messages!: Collection<StoredMessage>;
   public userPreferences!: Collection<StoredUserPreference>;
+  public documents!: Collection<StoredDocument>;
 
   async onModuleInit() {
     this.client = new MongoClient(env.MONGODB_URI, {
@@ -99,6 +110,7 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
     this.sessions = db.collection<StoredSession>("sessions");
     this.messages = db.collection<StoredMessage>("messages");
     this.userPreferences = db.collection<StoredUserPreference>("user_preferences");
+    this.documents = db.collection<StoredDocument>("documents");
 
     await this.normalizeLegacyUserIdentifiers();
     await Promise.all([
@@ -118,7 +130,10 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
       this.messages.createIndex({ sessionId: 1, createdAt: 1 }),
 
       this.userPreferences.createIndex({ id: 1 }, { unique: true }),
-      this.userPreferences.createIndex({ lawyerId: 1 }, { unique: true })
+      this.userPreferences.createIndex({ lawyerId: 1 }, { unique: true }),
+
+      this.documents.createIndex({ id: 1 }, { unique: true }),
+      this.documents.createIndex({ caseId: 1, uploadedAt: -1 })
     ]);
 
     await Promise.all([
