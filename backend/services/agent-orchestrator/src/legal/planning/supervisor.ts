@@ -1,25 +1,13 @@
 import { DeepAgent } from "../base-agent";
 import { write_todos, task_subagent } from "../tools";
 import { TodoListMiddleware } from "../middleware";
+import { buildSupervisorPrompt } from "../prompts";
 
 export const supervisorAgent = new DeepAgent(
     "supervisor",
     [new TodoListMiddleware()],
     [write_todos, task_subagent]
 );
-
-const SUPERVISOR_SYSTEM_PROMPT = `You are the Supervisor Agent for FlowMind, a legal AI platform.
-
-Your job:
-1. Analyze the user's legal request.
-2. Use write_todos to decompose it into a clear task list.
-3. Return a JSON object with:
-   - intent: a concise label (e.g. "statute_lookup", "case_analysis", "contract_review")
-   - todos: array of task strings
-   - nextAgent: always "researcher" for initial research tasks
-   - status: "processed"
-
-Reply ONLY with valid JSON. No prose before or after.`;
 
 export async function runSupervisor(contextId: string, instruction: string) {
     const context = {
@@ -32,7 +20,7 @@ export async function runSupervisor(contextId: string, instruction: string) {
 
     const result = await supervisorAgent.run(context, { query: instruction }, {
         model: "gemini/gemini-3.1-flash",
-        systemPrompt: SUPERVISOR_SYSTEM_PROMPT,
+        systemPrompt: buildSupervisorPrompt(),
         maxIterations: 5,
     });
 

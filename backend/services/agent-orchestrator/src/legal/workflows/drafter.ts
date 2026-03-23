@@ -35,7 +35,7 @@ export async function runDrafter(contextId: string) {
 
     const result = await draftingAgent.run(context, { action: "draft_document" }, {
         model: "legal-drafting",
-        systemPrompt: DRAFTER_SYSTEM_PROMPT,
+        systemPrompt: buildDrafterPrompt(),
         maxIterations: 6,
     });
 

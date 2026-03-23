@@ -20,7 +20,7 @@ Next.js BFF (Next.js API Route proxy)
 api-gateway (NestJS, port 4300)
   ├── POST /api/auth/...       ← auth
   ├── POST /api/chat           ← simple single-turn chat (existing)
-  └── GET  /api/v1/legal/stream?q=<query>   ← SSE legal agent stream (NEW)
+  └── GET  /api/v1/legal/stream?q=<query>   ← SSE legal agent stream
 
 agent-orchestrator (NestJS, internal)
   └── Supervisor -> Researcher -> Drafter loop
