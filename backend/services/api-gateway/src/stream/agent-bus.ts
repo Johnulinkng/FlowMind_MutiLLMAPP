@@ -1,0 +1,62 @@
+import { EventEmitter } from "node:events";
+
+/**
+ * AgentBus - per-session SSE event bus.
+ * Copied into api-gateway/src so TypeScript can resolve it without cross-service imports.
+ * The agent-orchestrator modules import from their own copy in legal/stream/agent-bus.ts.
+ */
+export class AgentBus extends EventEmitter {
+    constructor(public readonly threadId: string) {
+        super();
+    }
+
+    emit_status(agent: string, status: string, message: string) {
+        this.emit("event", {
+            type: "agent_status",
+            data: { agent, status, message, ts: Date.now() },
+        });
+    }
+
+    emit_tool(toolName: string, status: "running" | "success" | "error", query?: string, latencyMs?: number) {
+        this.emit("event", {
+            type: "tool_execution",
+            data: { tool_name: toolName, status, query, latency_ms: latencyMs, ts: Date.now() },
+        });
+    }
+
+    emit_vfs(path: string, content: string) {
+        this.emit("event", {
+            type: "vfs_update",
+            data: { path, content, ts: Date.now() },
+        });
+    }
+
+    emit_chunk(text: string) {
+        this.emit("event", {
+            type: "content_chunk",
+            data: { text, ts: Date.now() },
+        });
+    }
+
+    emit_done() {
+        this.emit("event", { type: "done", data: { ts: Date.now() } });
+        this.removeAllListeners();
+    }
+}
+
+const busRegistry = new Map<string, AgentBus>();
+
+export function createBus(threadId: string): AgentBus {
+    const bus = new AgentBus(threadId);
+    busRegistry.set(threadId, bus);
+    return bus;
+}
+
+export function getBus(threadId: string): AgentBus | undefined {
+    return busRegistry.get(threadId);
+}
+
+export function destroyBus(threadId: string): void {
+    busRegistry.get(threadId)?.removeAllListeners();
+    busRegistry.delete(threadId);
+}

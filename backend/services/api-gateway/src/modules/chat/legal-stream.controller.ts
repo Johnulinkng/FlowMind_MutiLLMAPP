@@ -3,8 +3,8 @@ import { Controller, Get, Query, Req, Res } from "@nestjs/common";
 import * as crypto from "node:crypto";
 
 import { AuthService } from "../auth/auth.service";
-import { createBus, destroyBus } from "../../../../../../../agent-orchestrator/src/legal/stream/agent-bus";
-import { runLegalStream } from "../../../../../../../agent-orchestrator/src/legal/stream/legal-stream";
+import { createBus, destroyBus } from "../../stream/agent-bus";
+import { runLegalStreamFromGateway } from "../../stream/legal-stream-bridge";
 
 /**
  * Legal Agent SSE Controller
