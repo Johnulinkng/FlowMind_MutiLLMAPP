@@ -6,6 +6,7 @@ import { AuthController } from "./modules/auth/auth.controller";
 import { AuthService } from "./modules/auth/auth.service";
 import { CatalogController } from "./modules/catalog/catalog.controller";
 import { ChatController } from "./modules/chat/chat.controller";
+import { LegalStreamController } from "./modules/chat/legal-stream.controller";
 import { GatewayService } from "./modules/chat/gateway.service";
 import { DashboardController } from "./modules/dashboard/dashboard.controller";
 import { HealthController } from "./modules/health/health.controller";
@@ -18,8 +19,9 @@ import { StoreService } from "./modules/storage/store.service";
     AgentController,
     AuthController,
     DashboardController,
-    ChatController
+    ChatController,
+    LegalStreamController
   ],
   providers: [StoreService, AuthService, AgentClientService, GatewayService]
 })
-export class AppModule {}
+export class AppModule { }

@@ -1,0 +1,156 @@
+"use client";
+
+import { useCallback, useRef, useState } from "react";
+
+export type AgentStatus = "idle" | "supervisor" | "researcher" | "drafter" | "done" | "error";
+
+export interface ToolEvent {
+    tool_name: string;
+    status: "running" | "success" | "error";
+    query?: string;
+    latency_ms?: number;
+    ts: number;
+}
+
+export interface AgentStatusEvent {
+    agent: string;
+    status: string;
+    message: string;
+    ts: number;
+}
+
+export interface VfsFile {
+    path: string;
+    content: string;
+}
+
+export interface AgentStreamState {
+    agentStatus: AgentStatus;
+    statusEvents: AgentStatusEvent[];
+    toolEvents: ToolEvent[];
+    vfsFiles: Record<string, string>;     // path -> content
+    draftChunks: string[];
+    draft: string;                         // full draft assembled from chunks
+    isStreaming: boolean;
+    error: string | null;
+}
+
+const INITIAL_STATE: AgentStreamState = {
+    agentStatus: "idle",
+    statusEvents: [],
+    toolEvents: [],
+    vfsFiles: {},
+    draftChunks: [],
+    draft: "",
+    isStreaming: false,
+    error: null,
+};
+
+/**
+ * useAgentStream - connects to the SSE legal agent stream and manages
+ * all real-time state for the 3-panel artifact UI.
+ *
+ * Usage:
+ *   const { state, run, abort } = useAgentStream();
+ *   await run("劳动合同违约金法律规定是什么？");
+ */
+export function useAgentStream() {
+    const [state, setState] = useState<AgentStreamState>(INITIAL_STATE);
+    const abortRef = useRef<AbortController | null>(null);
+
+    const run = useCallback(async (query: string) => {
+        // Abort any existing stream
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
+
+        setState({ ...INITIAL_STATE, isStreaming: true, agentStatus: "supervisor" });
+
+        const url = `/api/v1/legal/stream?q=${encodeURIComponent(query)}`;
+
+        try {
+            const response = await fetch(url, {
+                method: "GET",
+                headers: { Accept: "text/event-stream" },
+                signal: controller.signal,
+                cache: "no-store",
+            });
+
+            if (!response.ok || !response.body) {
+                throw new Error(`Stream failed: ${response.status}`);
+            }
+
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = "";
+
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+
+                buffer += decoder.decode(value, { stream: true });
+                const chunks = buffer.split("\n\n");
+                buffer = chunks.pop() ?? "";
+
+                for (const chunk of chunks) {
+                    const line = chunk.replace(/^data: /, "").trim();
+                    if (!line) continue;
+
+                    let event: { type: string; data: any };
+                    try {
+                        event = JSON.parse(line);
+                    } catch {
+                        continue;
+                    }
+
+                    setState(prev => applyEvent(prev, event));
+                }
+            }
+        } catch (err: any) {
+            if (err.name === "AbortError") return;
+            setState(prev => ({ ...prev, error: err.message, isStreaming: false, agentStatus: "error" }));
+        }
+    }, []);
+
+    const abort = useCallback(() => {
+        abortRef.current?.abort();
+        setState(prev => ({ ...prev, isStreaming: false, agentStatus: "idle" }));
+    }, []);
+
+    return { state, run, abort };
+}
+
+function applyEvent(prev: AgentStreamState, event: { type: string; data: any }): AgentStreamState {
+    switch (event.type) {
+        case "agent_status": {
+            const ev: AgentStatusEvent = event.data;
+            const agentStatus: AgentStatus =
+                ev.status === "error" ? "error" :
+                    (ev.agent as AgentStatus) ?? prev.agentStatus;
+            return {
+                ...prev,
+                agentStatus,
+                statusEvents: [...prev.statusEvents, ev],
+            };
+        }
+        case "tool_execution": {
+            const ev: ToolEvent = event.data;
+            return { ...prev, toolEvents: [...prev.toolEvents, ev] };
+        }
+        case "vfs_update": {
+            return {
+                ...prev,
+                vfsFiles: { ...prev.vfsFiles, [event.data.path]: event.data.content },
+            };
+        }
+        case "content_chunk": {
+            const newChunks = [...prev.draftChunks, event.data.text];
+            return { ...prev, draftChunks: newChunks, draft: newChunks.join("") };
+        }
+        case "done": {
+            return { ...prev, isStreaming: false, agentStatus: "done" };
+        }
+        default:
+            return prev;
+    }
+}
