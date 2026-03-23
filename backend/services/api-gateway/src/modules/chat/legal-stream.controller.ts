@@ -55,7 +55,7 @@ export class LegalStreamController {
         bus.on("event", write);
 
         try {
-            await runLegalStream(threadId, query.trim());
+            await runLegalStreamFromGateway(threadId, query.trim());
         } catch (err: any) {
             write({ type: "agent_status", data: { agent: "system", status: "error", message: err.message } });
             write({ type: "done", data: {} });
