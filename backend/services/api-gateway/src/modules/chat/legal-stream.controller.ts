@@ -4,6 +4,7 @@ import * as crypto from "node:crypto";
 
 import { AuthService } from "../auth/auth.service";
 import { CasesService } from "../cases/cases.service";
+import { MemoryService } from "../cases/memory.service";
 import { createBus, destroyBus } from "../../stream/agent-bus";
 import { runLegalStreamFromGateway } from "../../stream/legal-stream-bridge";
 
@@ -22,7 +23,8 @@ import { runLegalStreamFromGateway } from "../../stream/legal-stream-bridge";
 export class LegalStreamController {
     constructor(
         private readonly authService: AuthService,
-        private readonly casesService: CasesService
+        private readonly casesService: CasesService,
+        private readonly memoryService: MemoryService
     ) { }
 
     @Get("stream")
@@ -87,6 +89,10 @@ export class LegalStreamController {
             };
 
             await runLegalStreamFromGateway(threadId, query.trim(), promptContext);
+
+            // After successful generation, background extract long-term preferences
+            this.memoryService.extractUserPreferences(user.id, currentSessionId).catch(() => { });
+
         } catch (err: any) {
             write({ type: "agent_status", data: { agent: "system", status: "error", message: err.message } });
             write({ type: "done", data: {} });

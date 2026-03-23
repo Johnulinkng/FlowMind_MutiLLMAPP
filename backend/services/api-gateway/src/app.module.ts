@@ -13,6 +13,7 @@ import { HealthController } from "./modules/health/health.controller";
 import { StoreService } from "./modules/storage/store.service";
 import { CasesController } from "./modules/cases/cases.controller";
 import { CasesService } from "./modules/cases/cases.service";
+import { MemoryService } from "./modules/cases/memory.service";
 
 @Module({
   controllers: [
@@ -25,6 +26,6 @@ import { CasesService } from "./modules/cases/cases.service";
     LegalStreamController,
     CasesController
   ],
-  providers: [StoreService, AuthService, AgentClientService, GatewayService, CasesService]
+  providers: [StoreService, AuthService, AgentClientService, GatewayService, CasesService, MemoryService]
 })
 export class AppModule { }
