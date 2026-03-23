@@ -1,7 +1,7 @@
 import { DeepAgent } from "../base-agent";
 import { write_file, search_laws, search_cases, search_patents, list_files } from "../tools";
 import { FilesystemMiddleware } from "../middleware/filesystem";
-import { buildResearcherPrompt } from "../prompts";
+import { buildResearcherPrompt, type PromptContext } from "../prompts";
 
 export const researchAgent = new DeepAgent(
     "researcher",
@@ -9,7 +9,7 @@ export const researchAgent = new DeepAgent(
     [search_laws, search_cases, search_patents, write_file, list_files]
 );
 
-export async function runResearcher(contextId: string, task: string, intent: string = "") {
+export async function runResearcher(contextId: string, task: string, intent: string = "", promptContext?: PromptContext) {
     const context = {
         threadId: contextId,
         workspaceId: "default",
@@ -20,7 +20,7 @@ export async function runResearcher(contextId: string, task: string, intent: str
 
     const result = await researchAgent.run(context, { task, intent }, {
         model: "gemini/gemini-3.1-flash",
-        systemPrompt: buildResearcherPrompt(),
+        systemPrompt: buildResearcherPrompt(promptContext),
         maxIterations: 8,
     });
 

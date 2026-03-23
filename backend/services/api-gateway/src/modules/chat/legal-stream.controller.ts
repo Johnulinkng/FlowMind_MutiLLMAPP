@@ -3,6 +3,7 @@ import { Controller, Get, Query, Req, Res } from "@nestjs/common";
 import * as crypto from "node:crypto";
 
 import { AuthService } from "../auth/auth.service";
+import { CasesService } from "../cases/cases.service";
 import { createBus, destroyBus } from "../../stream/agent-bus";
 import { runLegalStreamFromGateway } from "../../stream/legal-stream-bridge";
 
@@ -19,15 +20,20 @@ import { runLegalStreamFromGateway } from "../../stream/legal-stream-bridge";
  */
 @Controller("api/v1/legal")
 export class LegalStreamController {
-    constructor(private readonly authService: AuthService) { }
+    constructor(
+        private readonly authService: AuthService,
+        private readonly casesService: CasesService
+    ) { }
 
     @Get("stream")
     async stream(
         @Req() request: FastifyRequest,
         @Res() reply: FastifyReply,
-        @Query("q") query: string
+        @Query("q") query: string,
+        @Query("sessionId") sessionId?: string,
+        @Query("caseId") caseId?: string
     ) {
-        await this.authService.requireUser(request);
+        const user = await this.authService.requireUser(request);
 
         if (!query?.trim()) {
             return reply.status(400).send({ error: "Query parameter 'q' is required." });
@@ -55,7 +61,32 @@ export class LegalStreamController {
         bus.on("event", write);
 
         try {
-            await runLegalStreamFromGateway(threadId, query.trim());
+            // Memory: Short-Term (Message History)
+            let conversationHistory = "";
+            let currentSessionId = sessionId;
+
+            // Auto-create case and session if missing, so chat can proceed simply
+            if (!currentSessionId) {
+                const targetCaseId = caseId ?? (await this.casesService.createCase(user.orgId, user.id, "Auto case")).id;
+                currentSessionId = (await this.casesService.createSession(targetCaseId, user.id, query.trim().substring(0, 20))).id;
+            }
+
+            // Always save user's current query
+            await this.casesService.saveMessage(currentSessionId, "user", query.trim());
+
+            // Build history string
+            const msgs = await this.casesService.getMessages(currentSessionId);
+            conversationHistory = msgs.map(m => `[${m.role.toUpperCase()}]: ${m.content}`).join("\n\n");
+
+            // Memory: Long-Term (Preferences)
+            const prefs = await this.casesService.getUserPreferences(user.id);
+
+            const promptContext = {
+                conversationHistory,
+                userPreferences: prefs?.preferences
+            };
+
+            await runLegalStreamFromGateway(threadId, query.trim(), promptContext);
         } catch (err: any) {
             write({ type: "agent_status", data: { agent: "system", status: "error", message: err.message } });
             write({ type: "done", data: {} });

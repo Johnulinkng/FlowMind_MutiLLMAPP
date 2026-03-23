@@ -16,14 +16,18 @@ import { createBus, destroyBus } from "./agent-bus";
  * works at Node level even if the TS compiler only sees src/.
  */
 
-export async function runLegalStreamFromGateway(threadId: string, userQuery: string): Promise<void> {
+export async function runLegalStreamFromGateway(
+    threadId: string,
+    userQuery: string,
+    promptContext?: { conversationHistory?: string; userPreferences?: string }
+): Promise<void> {
     // Dynamic import resolves at node runtime regardless of TS rootDir
     // eslint-disable-next-line @typescript-eslint/ban-ts-comment
     // @ts-ignore - cross-service import resolves at Node runtime via monorepo node_modules
     const { runLegalStream } = await import(
         "../../agent-orchestrator/src/legal/stream/legal-stream"
     );
-    await runLegalStream(threadId, userQuery);
+    await runLegalStream(threadId, userQuery, promptContext);
 }
 
 export { createBus, destroyBus } from "./agent-bus";

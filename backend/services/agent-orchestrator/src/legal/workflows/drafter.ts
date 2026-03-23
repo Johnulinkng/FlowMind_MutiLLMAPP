@@ -2,7 +2,7 @@ import { DeepAgent } from "../base-agent";
 import { read_file, write_file, execute_sandbox, list_files } from "../tools";
 import { FilesystemMiddleware } from "../middleware/filesystem";
 import { globalVFS } from "../middleware/filesystem";
-import { buildDrafterPrompt } from "../prompts";
+import { buildDrafterPrompt, type PromptContext } from "../prompts";
 
 export const draftingAgent = new DeepAgent(
     "drafter",
@@ -10,7 +10,7 @@ export const draftingAgent = new DeepAgent(
     [read_file, write_file, list_files, execute_sandbox]
 );
 
-export async function runDrafter(contextId: string) {
+export async function runDrafter(contextId: string, promptContext?: PromptContext) {
     const context = {
         threadId: contextId,
         workspaceId: "default",
@@ -21,7 +21,7 @@ export async function runDrafter(contextId: string) {
 
     const result = await draftingAgent.run(context, { action: "draft_document" }, {
         model: "legal-drafting",
-        systemPrompt: buildDrafterPrompt(),
+        systemPrompt: buildDrafterPrompt(promptContext),
         maxIterations: 6,
     });
 

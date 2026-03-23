@@ -1,7 +1,7 @@
 import { DeepAgent } from "../base-agent";
 import { write_todos, task_subagent } from "../tools";
 import { TodoListMiddleware } from "../middleware";
-import { buildSupervisorPrompt } from "../prompts";
+import { buildSupervisorPrompt, type PromptContext } from "../prompts";
 
 export const supervisorAgent = new DeepAgent(
     "supervisor",
@@ -9,7 +9,7 @@ export const supervisorAgent = new DeepAgent(
     [write_todos, task_subagent]
 );
 
-export async function runSupervisor(contextId: string, instruction: string) {
+export async function runSupervisor(contextId: string, instruction: string, promptContext?: PromptContext) {
     const context = {
         threadId: contextId,
         workspaceId: "default",
@@ -20,7 +20,7 @@ export async function runSupervisor(contextId: string, instruction: string) {
 
     const result = await supervisorAgent.run(context, { query: instruction }, {
         model: "gemini/gemini-3.1-flash",
-        systemPrompt: buildSupervisorPrompt(),
+        systemPrompt: buildSupervisorPrompt(promptContext),
         maxIterations: 5,
     });
 
