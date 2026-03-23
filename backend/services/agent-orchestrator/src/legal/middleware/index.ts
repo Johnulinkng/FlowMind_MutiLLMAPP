@@ -10,42 +10,33 @@ export interface Middleware {
     postProcess?: (context: AgentContext, output: any) => Promise<any>;
 }
 
+// Re-export FilesystemMiddleware from its dedicated module for convenience
+export { FilesystemMiddleware } from "./filesystem";
+
 export class TodoListMiddleware implements Middleware {
     name = "TodoListMiddleware";
-    async preProcess(context: AgentContext, input: any) {
-        // Inject current TODOS from context
-        return input;
-    }
-}
-
-export class FilesystemMiddleware implements Middleware {
-    name = "FilesystemMiddleware";
-    async preProcess(context: AgentContext, input: any) {
-        // Mount virtual FS to context
+    async preProcess(_context: AgentContext, input: any) {
         return input;
     }
 }
 
 export class SubAgentMiddleware implements Middleware {
     name = "SubAgentMiddleware";
-    async postProcess(context: AgentContext, output: any) {
-        // Handle subagent lifecycles
+    async postProcess(_context: AgentContext, output: any) {
         return output;
     }
 }
 
 export class SummarizationMiddleware implements Middleware {
     name = "SummarizationMiddleware";
-    async postProcess(context: AgentContext, output: any) {
-        // Compress conversational history when context grows too large
+    async postProcess(_context: AgentContext, output: any) {
         return output;
     }
 }
 
 export class SkillsMiddleware implements Middleware {
     name = "SkillsMiddleware";
-    async preProcess(context: AgentContext, input: any) {
-        // Inject reusable skills (e.g., patent templates)
+    async preProcess(_context: AgentContext, input: any) {
         return input;
     }
 }

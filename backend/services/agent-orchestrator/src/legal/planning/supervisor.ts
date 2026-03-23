@@ -8,6 +8,19 @@ export const supervisorAgent = new DeepAgent(
     [write_todos, task_subagent]
 );
 
+const SUPERVISOR_SYSTEM_PROMPT = `You are the Supervisor Agent for FlowMind, a legal AI platform.
+
+Your job:
+1. Analyze the user's legal request.
+2. Use write_todos to decompose it into a clear task list.
+3. Return a JSON object with:
+   - intent: a concise label (e.g. "statute_lookup", "case_analysis", "contract_review")
+   - todos: array of task strings
+   - nextAgent: always "researcher" for initial research tasks
+   - status: "processed"
+
+Reply ONLY with valid JSON. No prose before or after.`;
+
 export async function runSupervisor(contextId: string, instruction: string) {
     const context = {
         threadId: contextId,
@@ -15,12 +28,34 @@ export async function runSupervisor(contextId: string, instruction: string) {
         agentId: "supervisor",
     };
 
-    // In a real execution, here we call `legal-supervisor` from LiteLLM via API Gateway.
-    // Fallback logic for stateless agent deployments:
     console.log(`[Supervisor] Received task: ${instruction}`);
-    const result = await supervisorAgent.run(context, { query: instruction });
 
-    // Example planning step
-    console.log(`[Supervisor] Discarding to Researcher Agent...`);
-    return { ...result, nextAgent: "researcher", intent: "gather_facts" };
+    const result = await supervisorAgent.run(context, { query: instruction }, {
+        model: "gemini/gemini-3.1-flash",
+        systemPrompt: SUPERVISOR_SYSTEM_PROMPT,
+        maxIterations: 5,
+    });
+
+    let parsed: any = {};
+    try {
+        const raw = result.content ?? "";
+        // Strip markdown fences if LLM wraps JSON
+        const cleaned = raw.replace(/```json\n?/g, "").replace(/```\n?/g, "").trim();
+        parsed = JSON.parse(cleaned);
+    } catch {
+        parsed = {
+            intent: "general_legal_query",
+            todos: ["Research applicable statutes", "Find precedent cases"],
+            nextAgent: "researcher",
+            status: "processed",
+        };
+    }
+
+    return {
+        status: parsed.status ?? "processed",
+        intent: parsed.intent,
+        todos: parsed.todos,
+        nextAgent: parsed.nextAgent ?? "researcher",
+        iterations: result.iterations,
+    };
 }

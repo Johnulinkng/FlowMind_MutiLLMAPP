@@ -1,0 +1,81 @@
+/**
+ * LLM Client - wraps the LiteLLM proxy for OpenAI-compatible chat completions.
+ * All agent calls go through this client so we have a single audit point.
+ */
+
+const LITELLM_PROXY = process.env.LITELLM_PROXY_BASE_URL || "http://127.0.0.1:4000";
+const MASTER_KEY = process.env.LITELLM_MASTER_KEY || "change-this-litellm-master-key";
+
+export interface LLMMessage {
+    role: "system" | "user" | "assistant" | "tool";
+    content: string | null;
+    tool_call_id?: string;
+    tool_calls?: LLMToolCall[];
+    name?: string;
+}
+
+export interface LLMToolCall {
+    id: string;
+    type: "function";
+    function: {
+        name: string;
+        arguments: string; // JSON string
+    };
+}
+
+export interface LLMTool {
+    type: "function";
+    function: {
+        name: string;
+        description: string;
+        parameters?: Record<string, any>;
+    };
+}
+
+export interface LLMResponse {
+    id: string;
+    choices: Array<{
+        message: LLMMessage;
+        finish_reason: "stop" | "tool_calls" | "length";
+    }>;
+    usage?: {
+        prompt_tokens: number;
+        completion_tokens: number;
+        total_tokens: number;
+    };
+}
+
+export async function chatCompletion(
+    model: string,
+    messages: LLMMessage[],
+    tools?: LLMTool[],
+    maxTokens = 4096
+): Promise<LLMResponse> {
+    const body: Record<string, any> = {
+        model,
+        messages,
+        max_tokens: maxTokens,
+        temperature: 0.1,
+    };
+
+    if (tools && tools.length > 0) {
+        body.tools = tools;
+        body.tool_choice = "auto";
+    }
+
+    const response = await fetch(`${LITELLM_PROXY}/v1/chat/completions`, {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${MASTER_KEY}`,
+        },
+        body: JSON.stringify(body),
+    });
+
+    if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(`LiteLLM [${model}] error ${response.status}: ${errText}`);
+    }
+
+    return response.json() as Promise<LLMResponse>;
+}
