@@ -22,8 +22,9 @@ import { CasesService } from "./modules/cases/cases.service";
     AuthController,
     DashboardController,
     ChatController,
-    LegalStreamController
+    LegalStreamController,
+    CasesController
   ],
-  providers: [StoreService, AuthService, AgentClientService, GatewayService]
+  providers: [StoreService, AuthService, AgentClientService, GatewayService, CasesService]
 })
 export class AppModule { }
