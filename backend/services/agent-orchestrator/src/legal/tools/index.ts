@@ -17,7 +17,7 @@ export const read_file: Tool = {
     name: "read_file",
     description: "Reads a file from the virtual filesystem.",
     execute: async (args) => {
-        return { content: "mock file content" };
+        return { error: "Not implemented in current Demo Phase." };
     }
 };
 
@@ -33,7 +33,7 @@ export const execute_sandbox: Tool = {
     name: "execute",
     description: "Executes code in a sandbox (e.g. lightweight QuickJS sandbox or Python).",
     execute: async (args) => {
-        return { result: "mock execution output" };
+        return { error: "Sandbox infrastructure requires Phase 5 deployment." };
     }
 };
 
@@ -41,7 +41,7 @@ export const task_subagent: Tool = {
     name: "task",
     description: "Wakes up a sub-agent and asynchronously collects results.",
     execute: async (args) => {
-        return { taskId: "mock-task-id", status: "submitted" };
+        return { error: "Subagent spawning requires Phase 5 queue system." };
     }
 };
 

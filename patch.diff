@@ -1,0 +1,394 @@
+﻿diff --git a/backend/services/agent-orchestrator/package.json b/backend/services/agent-orchestrator/package.json
+index bdccc47..ef50063 100644
+--- a/backend/services/agent-orchestrator/package.json
++++ b/backend/services/agent-orchestrator/package.json
+@@ -8,10 +8,11 @@
+     "start": "node dist/main.js"
+   },
+   "dependencies": {
++    "@flowmind/contracts": "file:../../../packages/contracts",
+     "@nestjs/common": "^11.1.6",
+     "@nestjs/core": "^11.1.6",
+     "@nestjs/microservices": "^11.1.6",
+-    "@flowmind/contracts": "file:../../../packages/contracts",
++    "@qdrant/js-client-rest": "^1.17.0",
+     "dotenv": "^17.2.0",
+     "reflect-metadata": "^0.2.2",
+     "rxjs": "^7.8.2"
+diff --git a/backend/services/agent-orchestrator/scripts/ingest_rag.ts b/backend/services/agent-orchestrator/scripts/ingest_rag.ts
+new file mode 100644
+index 0000000..530804e
+--- /dev/null
++++ b/backend/services/agent-orchestrator/scripts/ingest_rag.ts
+@@ -0,0 +1,88 @@
++import { qdrant, getEmbedding } from "../src/legal/rag/qdrant.service";
++import * as fs from "fs";
++import * as path from "path";
++
++/**
++ * Script usage: 
++ * npx ts-node scripts/ingest_rag.ts <collection_name> <jsonl_file_path>
++ */
++async function ingest() {
++    const [, , collectionName, filePath] = process.argv;
++
++    if (!collectionName || !filePath) {
++        console.error("Usage: npx ts-node ingest_rag.ts <collectionName> <jsonlFilePath>");
++        process.exit(1);
++    }
++
++    const absolutePath = path.resolve(process.cwd(), filePath);
++    if (!fs.existsSync(absolutePath)) {
++        console.error(`File not found: ${absolutePath}`);
++        process.exit(1);
++    }
++
++    console.log(`Ensuring collection ${collectionName} exists...`);
++    try {
++        await qdrant.createCollection(collectionName, {
++            vectors: {
++                size: 1024, // Dashscope text-embedding-v3 is exactly 1024 dims
++                distance: "Cosine"
++            }
++        });
++        console.log(`Collection ${collectionName} created.`);
++    } catch (e: any) {
++        if (e.message?.includes("already exists") || e.status === 409) {
++            console.log(`Collection ${collectionName} already exists.`);
++        } else {
++            console.warn("Collection creation warning:", e.message);
++        }
++    }
++
++    console.log(`Reading dataset lines from ${absolutePath}...`);
++    const lines = fs.readFileSync(absolutePath, "utf-8").split("\n").filter(l => l.trim().length > 0);
++
++    let batchPoints = [];
++    let batchIdOffset = Date.now(); // random seed id
++
++    for (let i = 0; i < lines.length; i++) {
++        try {
++            const data = JSON.parse(lines[i]);
++            // The text to embed (e.g., merging title and article text for context)
++            const textToEmbed = data.text || data.content || JSON.stringify(data);
++            if (!textToEmbed) continue;
++
++            console.log(`Embedding document ${i + 1}/${lines.length}...`);
++            const vector = await getEmbedding(textToEmbed);
++
++            batchPoints.push({
++                id: batchIdOffset + i,
++                vector: vector,
++                payload: {
++                    text: textToEmbed,
++                    source: data.source || "Chinese-Laws",
++                    metadata: data
++                }
++            });
++
++            // flush batch
++            if (batchPoints.length >= 10 || i === lines.length - 1) {
++                process.stdout.write(`Upserting batch to Qdrant... `);
++                await qdrant.upsert(collectionName, {
++                    wait: true,
++                    points: batchPoints
++                });
++                console.log("Done.");
++                batchPoints = []; // reset
++            }
++
++        } catch (err) {
++            console.error(`Error processing line ${i + 1}:`, err);
++        }
++    }
++
++    console.log("鉁?Ingestion complete.");
++}
++
++ingest().catch(e => {
++    console.error("Fatal:", e);
++    process.exit(1);
++});
+diff --git a/backend/services/agent-orchestrator/src/legal/rag/qdrant.service.ts b/backend/services/agent-orchestrator/src/legal/rag/qdrant.service.ts
+new file mode 100644
+index 0000000..1e1448a
+--- /dev/null
++++ b/backend/services/agent-orchestrator/src/legal/rag/qdrant.service.ts
+@@ -0,0 +1,43 @@
++import { QdrantClient } from "@qdrant/js-client-rest";
++
++const QDRANT_URL = process.env.QDRANT_URL || "http://127.0.0.1:6333";
++const LITELLM_PROXY = process.env.LITELLM_PROXY_BASE_URL || "http://127.0.0.1:4000";
++const MASTER_KEY = process.env.LITELLM_MASTER_KEY || "change-this-litellm-master-key";
++
++export const qdrant = new QdrantClient({ url: QDRANT_URL });
++
++/**
++ * Request vector embeddings from our Litellm Proxy (which invokes dashscope/text-embedding-v3)
++ */
++export async function getEmbedding(text: string): Promise<number[]> {
++    const response = await fetch(`${LITELLM_PROXY}/v1/embeddings`, {
++        method: "POST",
++        headers: {
++            "Content-Type": "application/json",
++            "Authorization": `Bearer ${MASTER_KEY}`
++        },
++        body: JSON.stringify({
++            model: "dashscope/text-embedding-v3",
++            input: text
++        })
++    });
++
++    if (!response.ok) {
++        throw new Error(`Litellm embedding failed: ${await response.text()}`);
++    }
++
++    const data = await response.json();
++    return data.data[0].embedding;
++}
++
++export async function searchKnowledgeBase(collectionName: string, query: string, limit = 5) {
++    const vector = await getEmbedding(query);
++
++    const results = await qdrant.search(collectionName, {
++        vector,
++        limit,
++        with_payload: true
++    });
++
++    return results.map(r => r.payload?.text).join("\n\n---\n\n");
++}
+diff --git a/backend/services/agent-orchestrator/src/legal/tools/index.ts b/backend/services/agent-orchestrator/src/legal/tools/index.ts
+index 18d0c8d..2e69e5b 100644
+--- a/backend/services/agent-orchestrator/src/legal/tools/index.ts
++++ b/backend/services/agent-orchestrator/src/legal/tools/index.ts
+@@ -44,3 +44,51 @@ export const task_subagent: Tool = {
+         return { taskId: "mock-task-id", status: "submitted" };
+     }
+ };
++
++import { searchKnowledgeBase } from "../rag/qdrant.service";
++
++export const search_laws: Tool = {
++    name: "search_laws",
++    description: "Searches the laws_collection vector database for exact statutes and articles.",
++    execute: async (args) => {
++        const query = args.query || args.q || "";
++        if (!query) return { error: "Query is missing" };
++        try {
++            const results = await searchKnowledgeBase("laws_collection", query, 3);
++            return { results };
++        } catch (e: any) {
++            return { error: e.message };
++        }
++    }
++};
++
++export const search_cases: Tool = {
++    name: "search_cases",
++    description: "Searches the cases_collection vector database for judicial precedents.",
++    execute: async (args) => {
++        const query = args.query || args.q || "";
++        if (!query) return { error: "Query is missing" };
++        try {
++            const results = await searchKnowledgeBase("cases_collection", query, 3);
++            return { results };
++        } catch (e: any) {
++            return { error: e.message };
++        }
++    }
++};
++
++export const search_patents: Tool = {
++    name: "search_patents",
++    description: "Searches the patents_collection vector database for prior arts.",
++    execute: async (args) => {
++        const query = args.query || args.q || "";
++        if (!query) return { error: "Query is missing" };
++        try {
++            const results = await searchKnowledgeBase("patents_collection", query, 3);
++            return { results };
++        } catch (e: any) {
++            return { error: e.message };
++        }
++    }
++};
++
+diff --git a/backend/services/agent-orchestrator/src/legal/workflows/researcher.ts b/backend/services/agent-orchestrator/src/legal/workflows/researcher.ts
+index 0b9c812..ff2d315 100644
+--- a/backend/services/agent-orchestrator/src/legal/workflows/researcher.ts
++++ b/backend/services/agent-orchestrator/src/legal/workflows/researcher.ts
+@@ -1,26 +1,7 @@
+ import { DeepAgent } from "../base-agent";
+-import { write_file } from "../tools";
++import { write_file, search_laws, search_cases, search_patents } from "../tools";
+ import { FilesystemMiddleware } from "../middleware/filesystem";
+ 
+-// Mock tools for research
+-const search_laws = {
+-    name: "search_laws",
+-    description: "Search laws collection.",
+-    execute: async (args: any) => ({ hits: ["Civil Code Article 1000"] })
+-};
+-
+-const search_cases = {
+-    name: "search_cases",
+-    description: "Search case precedents.",
+-    execute: async (args: any) => ({ hits: ["Case 2023-XY-123"] })
+-};
+-
+-const search_patents = {
+-    name: "search_patents",
+-    description: "Search patent match.",
+-    execute: async (args: any) => ({ hits: [] })
+-};
+-
+ export const researchAgent = new DeepAgent(
+     "researcher",
+     [new FilesystemMiddleware()],
+diff --git a/deploy/.env b/deploy/.env
+index 6f282b6..7cafa05 100644
+--- a/deploy/.env
++++ b/deploy/.env
+@@ -15,6 +15,7 @@ FLOWMIND_BOOTSTRAP_ADMIN_PASSWORD=
+ FLOWMIND_BOOTSTRAP_ADMIN_PHONE=
+ FLOWMIND_BOOTSTRAP_ADMIN_NAME=FlowMind Admin
+ LITELLM_MASTER_KEY=change-this-litellm-master-key
++HUGGINGFACE_API_KEY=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
+ OPENAI_API_KEY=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
+ GEMINI_API_KEY=AIzaSyApROOtmMjvtk7r1kcY8pGOKCYGKKgYdQA
+ DEEPSEEK_API_KEY=
+diff --git a/deploy/docker-compose.yml b/deploy/docker-compose.yml
+index 9478403..2f96ee0 100644
+--- a/deploy/docker-compose.yml
++++ b/deploy/docker-compose.yml
+@@ -16,6 +16,14 @@ services:
+       interval: 15s
+       timeout: 10s
+       retries: 10
++  qdrant:
++    image: qdrant/qdrant:latest
++    container_name: flowmind-qdrant
++    restart: unless-stopped
++    ports:
++      - "6333:6333"
++    volumes:
++      - qdrant_data:/qdrant/storage
+ 
+   litellm:
+     image: docker.litellm.ai/berriai/litellm:main-latest
+@@ -27,6 +35,7 @@ services:
+       OPENAI_API_KEY: ${OPENAI_API_KEY}
+       GEMINI_API_KEY: ${GEMINI_API_KEY}
+       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
++      HUGGINGFACE_API_KEY: ${HUGGINGFACE_API_KEY}
+     ports:
+       - "4000:4000"
+     volumes:
+@@ -47,6 +56,7 @@ services:
+       NODE_ENV: production
+       AGENT_SERVICE_HOST: 0.0.0.0
+       AGENT_SERVICE_PORT: 4501
++      QDRANT_URL: http://qdrant:6333
+     ports:
+       - "4501:4501"
+ 
+@@ -116,5 +126,6 @@ services:
+ 
+ volumes:
+   mongodb_data:
++  qdrant_data:
+   caddy_data:
+   caddy_config:
+diff --git a/gateways/litellm/flowmind_proxy.yaml b/gateways/litellm/flowmind_proxy.yaml
+index 7546e50..92122e3 100644
+--- a/gateways/litellm/flowmind_proxy.yaml
++++ b/gateways/litellm/flowmind_proxy.yaml
+@@ -16,11 +16,11 @@ model_list:
+       model: deepseek/deepseek-chat
+       api_key: os.environ/DEEPSEEK_API_KEY
+ 
+-  - model_name: hosted_vllm/internlm-law
++  - model_name: legal-drafting
+     litellm_params:
+-      model: hosted_vllm/internlm-law
+-      api_base: os.environ/HOSTED_VLLM_API_BASE
+-      api_key: os.environ/HOSTED_VLLM_API_KEY
++      model: huggingface/internlm/internlm2-chat-7b
++      api_base: https://api-inference.huggingface.co/models/internlm/internlm2-chat-7b
++      api_key: os.environ/HUGGINGFACE_API_KEY
+ 
+   - model_name: dashscope/text-embedding-v3
+     litellm_params:
+diff --git a/package-lock.json b/package-lock.json
+index 56fb279..2bee6db 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -32,6 +32,7 @@
+         "@nestjs/common": "^11.1.6",
+         "@nestjs/core": "^11.1.6",
+         "@nestjs/microservices": "^11.1.6",
++        "@qdrant/js-client-rest": "^1.17.0",
+         "dotenv": "^17.2.0",
+         "reflect-metadata": "^0.2.2",
+         "rxjs": "^7.8.2"
+@@ -1610,6 +1611,33 @@
+       "integrity": "sha512-k2ENnmBugE/rzQfEcdWHcCY+/FM3VLzH9cYEsbdsoqrvzAKRhUZeRNhAZvB8OitQJ1TBed3yqWtdjzS6wJKBwg==",
+       "license": "MIT"
+     },
++    "node_modules/@qdrant/js-client-rest": {
++      "version": "1.17.0",
++      "resolved": "https://registry.npmjs.org/@qdrant/js-client-rest/-/js-client-rest-1.17.0.tgz",
++      "integrity": "sha512-aZFQeirWVqWAa1a8vJ957LMzcXkFHGbsoRhzc8AkGfg6V0jtK8PlG8/eyyc2xhYsR961FDDx1Tx6nyE0K7lS+A==",
++      "license": "Apache-2.0",
++      "dependencies": {
++        "@qdrant/openapi-typescript-fetch": "1.2.6",
++        "undici": "^6.23.0"
++      },
++      "engines": {
++        "node": ">=18.17.0",
++        "pnpm": ">=8"
++      },
++      "peerDependencies": {
++        "typescript": ">=4.7"
++      }
++    },
++    "node_modules/@qdrant/openapi-typescript-fetch": {
++      "version": "1.2.6",
++      "resolved": "https://registry.npmjs.org/@qdrant/openapi-typescript-fetch/-/openapi-typescript-fetch-1.2.6.tgz",
++      "integrity": "sha512-oQG/FejNpItrxRHoyctYvT3rwGZOnK4jr3JdppO/c78ktDvkWiPXPHNsrDf33K9sZdRb6PR7gi4noIapu5q4HA==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=18.0.0",
++        "pnpm": ">=8"
++      }
++    },
+     "node_modules/@rollup/rollup-android-arm-eabi": {
+       "version": "4.59.0",
+       "resolved": "https://registry.npmjs.org/@rollup/rollup-android-arm-eabi/-/rollup-android-arm-eabi-4.59.0.tgz",
+@@ -3945,8 +3973,8 @@
+       "version": "5.9.3",
+       "resolved": "https://registry.npmjs.org/typescript/-/typescript-5.9.3.tgz",
+       "integrity": "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==",
+-      "dev": true,
+       "license": "Apache-2.0",
++      "peer": true,
+       "bin": {
+         "tsc": "bin/tsc",
+         "tsserver": "bin/tsserver"
+@@ -3986,6 +4014,15 @@
+         "url": "https://github.com/sponsors/sindresorhus"
+       }
+     },
++    "node_modules/undici": {
++      "version": "6.24.1",
++      "resolved": "https://registry.npmjs.org/undici/-/undici-6.24.1.tgz",
++      "integrity": "sha512-sC+b0tB1whOCzbtlx20fx3WgCXwkW627p4EA9uM+/tNNPkSS+eSEld6pAs9nDv7WbY1UUljBMYPtu9BCOrCWKA==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=18.17"
++      }
++    },
+     "node_modules/undici-types": {
+       "version": "7.16.0",
+       "resolved": "https://registry.npmjs.org/undici-types/-/undici-types-7.16.0.tgz",

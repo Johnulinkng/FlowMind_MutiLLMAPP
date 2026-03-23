@@ -16,7 +16,7 @@ export async function runSupervisor(contextId: string, instruction: string) {
     };
 
     // In a real execution, here we call `legal-supervisor` from LiteLLM via API Gateway.
-    // Mock fallback logic since API Gateway has no DB:
+    // Fallback logic for stateless agent deployments:
     console.log(`[Supervisor] Received task: ${instruction}`);
     const result = await supervisorAgent.run(context, { query: instruction });
 
