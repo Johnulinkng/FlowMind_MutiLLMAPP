@@ -35,13 +35,53 @@ export interface UsageLogRecord {
   error: string;
 }
 
+export interface StoredCase {
+  id: string;
+  orgId: string;
+  lawyerId: string;
+  title: string;
+  status: "open" | "closed";
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StoredSession {
+  id: string;
+  caseId: string;
+  lawyerId: string;
+  threadId: string; // The AgentBus threadId
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StoredMessage {
+  id: string;
+  sessionId: string;
+  role: "user" | "assistant" | "system" | "tool";
+  content: string;
+  createdAt: string;
+}
+
+export interface StoredUserPreference {
+  id: string;
+  lawyerId: string;
+  preferences: string; // Extracted long-term memory summary
+  lastUpdated: string;
+}
+
+
 @Injectable()
 export class StoreService implements OnModuleInit, OnModuleDestroy {
   readonly mode = "mongodb" as const;
 
   private client!: MongoClient;
-  private users!: Collection<StoredUser>;
-  private usageLogs!: Collection<UsageLogRecord>;
+  public users!: Collection<StoredUser>;
+  public usageLogs!: Collection<UsageLogRecord>;
+  public cases!: Collection<StoredCase>;
+  public sessions!: Collection<StoredSession>;
+  public messages!: Collection<StoredMessage>;
+  public userPreferences!: Collection<StoredUserPreference>;
 
   async onModuleInit() {
     this.client = new MongoClient(env.MONGODB_URI, {
@@ -55,13 +95,30 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
     const db = this.client.db(env.MONGODB_DB_NAME);
     this.users = db.collection<StoredUser>("users");
     this.usageLogs = db.collection<UsageLogRecord>("usage_logs");
+    this.cases = db.collection<StoredCase>("cases");
+    this.sessions = db.collection<StoredSession>("sessions");
+    this.messages = db.collection<StoredMessage>("messages");
+    this.userPreferences = db.collection<StoredUserPreference>("user_preferences");
 
     await this.normalizeLegacyUserIdentifiers();
     await Promise.all([
       this.users.createIndex({ id: 1 }, { unique: true }),
       this.usageLogs.createIndex({ id: 1 }, { unique: true }),
       this.usageLogs.createIndex({ userId: 1, createdAt: -1 }),
-      this.usageLogs.createIndex({ createdAt: -1 })
+      this.usageLogs.createIndex({ createdAt: -1 }),
+
+      this.cases.createIndex({ id: 1 }, { unique: true }),
+      this.cases.createIndex({ orgId: 1, lawyerId: 1 }),
+
+      this.sessions.createIndex({ id: 1 }, { unique: true }),
+      this.sessions.createIndex({ caseId: 1 }),
+      this.sessions.createIndex({ threadId: 1 }, { unique: true }),
+
+      this.messages.createIndex({ id: 1 }, { unique: true }),
+      this.messages.createIndex({ sessionId: 1, createdAt: 1 }),
+
+      this.userPreferences.createIndex({ id: 1 }, { unique: true }),
+      this.userPreferences.createIndex({ lawyerId: 1 }, { unique: true })
     ]);
 
     await Promise.all([
