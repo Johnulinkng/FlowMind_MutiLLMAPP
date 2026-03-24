@@ -23,8 +23,9 @@ model_list:
 
   - model_name: dashscope/text-embedding-v3
     litellm_params:
-      model: gemini/text-embedding-004
-      api_key: os.environ/GEMINI_API_KEY
+      model: openai/text-embedding-3-small
+      api_key: os.environ/OPENAI_API_KEY
+      dimensions: 768
 
 litellm_settings:
   drop_params: true
