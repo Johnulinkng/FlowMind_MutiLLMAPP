@@ -62,7 +62,7 @@ async function ingest(filePath: string) {
         console.log(`📦 Creating collection ${COLLECTION_NAME}...`);
         await client.createCollection(COLLECTION_NAME, {
             vectors: {
-                size: 1024, // DashScope text-embedding-v3 dimension
+                size: 768, // DashScope text-embedding-v3 dimension
                 distance: "Cosine",
                 on_disk: true
             },

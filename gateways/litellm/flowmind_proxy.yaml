@@ -1,14 +1,14 @@
 model_list:
   - model_name: gemini/gemini-3.1-flash
     litellm_params:
-      model: dashscope/qwen-max
-      api_key: os.environ/DASHSCOPE_API_KEY
+      model: gemini/gemini-1.5-flash
+      api_key: os.environ/GEMINI_API_KEY
       rpm: 60
       tpm: 200000
 
   - model_name: gemini/gemini-3.1-flash-image-preview
     litellm_params:
-      model: gemini/gemini-3.1-flash-image-preview
+      model: gemini/gemini-1.5-flash
       api_key: os.environ/GEMINI_API_KEY
 
   - model_name: deepseek/deepseek-chat
@@ -18,13 +18,13 @@ model_list:
 
   - model_name: legal-drafting
     litellm_params:
-      model: dashscope/qwen-plus
-      api_key: os.environ/DASHSCOPE_API_KEY
+      model: gemini/gemini-1.5-pro
+      api_key: os.environ/GEMINI_API_KEY
 
   - model_name: dashscope/text-embedding-v3
     litellm_params:
-      model: dashscope/text-embedding-v3
-      api_key: os.environ/DASHSCOPE_API_KEY
+      model: gemini/text-embedding-004
+      api_key: os.environ/GEMINI_API_KEY
 
 litellm_settings:
   drop_params: true
