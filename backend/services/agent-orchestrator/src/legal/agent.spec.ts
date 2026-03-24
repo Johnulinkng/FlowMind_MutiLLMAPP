@@ -21,7 +21,7 @@ test("Layer 3: DeepAgent Execution Pipeline Constraints", async (t: any) => {
 
         // Assert Researcher Output State
         assert.strictEqual(result.status, "success", "Researcher execution failed");
-        assert.strictEqual(result.facts_written, true, "Researcher must verify VFS sync");
+        assert.ok(result.files_written.length > 0, "Researcher must verify VFS sync");
     });
 
     await t.test("3. Drafting Agent executes rendering logic purely from isolated VFS facts", async () => {
