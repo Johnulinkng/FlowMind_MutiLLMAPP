@@ -1,25 +1,23 @@
 model_list:
   - model_name: gemini/gemini-3.1-flash
     litellm_params:
-      model: gemini/gemini-1.5-flash
-      api_key: os.environ/GEMINI_API_KEY
-      rpm: 60
-      tpm: 200000
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_API_KEY
 
   - model_name: gemini/gemini-3.1-flash-image-preview
     litellm_params:
-      model: gemini/gemini-1.5-flash
-      api_key: os.environ/GEMINI_API_KEY
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_API_KEY
 
   - model_name: deepseek/deepseek-chat
     litellm_params:
-      model: deepseek/deepseek-chat
-      api_key: os.environ/DEEPSEEK_API_KEY
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_API_KEY
 
   - model_name: legal-drafting
     litellm_params:
-      model: gemini/gemini-1.5-pro
-      api_key: os.environ/GEMINI_API_KEY
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_API_KEY
 
   - model_name: dashscope/text-embedding-v3
     litellm_params:
