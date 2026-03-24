@@ -63,7 +63,14 @@ async function ingest(filePath: string) {
         await client.createCollection(COLLECTION_NAME, {
             vectors: {
                 size: 1024, // DashScope text-embedding-v3 dimension
-                distance: "Cosine"
+                distance: "Cosine",
+                on_disk: true
+            },
+            hnsw_config: {
+                on_disk: true
+            },
+            optimizers_config: {
+                default_segment_number: 2
             }
         });
     }
@@ -149,8 +156,20 @@ async function flushBatch(texts: string[], ids: string[], payloads: any[]) {
 
 const argTarget = process.argv[2];
 if (!argTarget) {
-    console.error("Usage: npx tsx scripts/ingest_chinese_laws.ts <path_to_data_file>");
+    console.error("Usage: npx tsx scripts/ingest_chinese_laws.ts <path_to_data_file_or_directory>");
     process.exit(1);
 }
 
-ingest(argTarget).catch(console.error);
+async function run(target: string) {
+    if (fs.statSync(target).isDirectory()) {
+        console.log(`📂 Target is a directory. Reading all text files...`);
+        const files = fs.readdirSync(target).filter(f => f.endsWith('.txt') || f.endsWith('.jsonl'));
+        for (const file of files) {
+            await ingest(`${target}/${file}`);
+        }
+    } else {
+        await ingest(target);
+    }
+}
+
+run(argTarget).catch(console.error);
