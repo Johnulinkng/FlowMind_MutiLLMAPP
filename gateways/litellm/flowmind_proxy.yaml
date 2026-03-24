@@ -1,8 +1,8 @@
 model_list:
   - model_name: gemini/gemini-3.1-flash
     litellm_params:
-      model: gemini/gemini-3.1-flash
-      api_key: os.environ/GEMINI_API_KEY
+      model: dashscope/qwen-max
+      api_key: os.environ/DASHSCOPE_API_KEY
       rpm: 60
       tpm: 200000
 
