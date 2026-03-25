@@ -21,10 +21,11 @@ export async function runLegalStreamFromGateway(
     userQuery: string,
     promptContext?: { conversationHistory?: string; userPreferences?: string }
 ): Promise<void> {
-    // Dynamic import resolves at node runtime regardless of TS rootDir
-    // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-    // @ts-ignore - cross-service import resolves at Node runtime via monorepo node_modules
-    const { runLegalStream } = await import(
+    // We use a Function constructor trick to completely hide this dynamic import
+    // from TypeScript (`tsc`). If TS sees the string literal path, it tries to parse
+    // the target file, which fails because it's outside api-gateway/tsconfig.json's rootDir.
+    const importDynamic = new Function("modulePath", "return import(modulePath)");
+    const { runLegalStream } = await importDynamic(
         "../../agent-orchestrator/src/legal/stream/legal-stream"
     );
     await runLegalStream(threadId, userQuery, promptContext);

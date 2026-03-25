@@ -12,11 +12,12 @@ COPY backend/services/agent-orchestrator/package.json backend/services/agent-orc
 RUN npm ci
 
 COPY packages/contracts packages/contracts
+COPY backend/services/agent-orchestrator backend/services/agent-orchestrator
 COPY backend/services/api-gateway backend/services/api-gateway
 
 RUN npm run build --workspace @flowmind/contracts \
- && npm run build --workspace @flowmind/api-gateway \
- && npm prune --omit=dev
+    && npm run build --workspace @flowmind/api-gateway \
+    && npm prune --omit=dev
 
 FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
