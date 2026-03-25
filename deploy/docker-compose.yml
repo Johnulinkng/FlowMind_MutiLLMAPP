@@ -16,6 +16,7 @@ services:
       interval: 15s
       timeout: 10s
       retries: 10
+
   qdrant:
     image: qdrant/qdrant:latest
     container_name: flowmind-qdrant
@@ -48,9 +49,7 @@ services:
       retries: 10
 
   agent-orchestrator:
-    build:
-      context: ..
-      dockerfile: backend/services/agent-orchestrator/Dockerfile
+    image: ghcr.io/johnulinkng/flowmind-agent:latest
     container_name: flowmind-agent-orchestrator
     restart: unless-stopped
     environment:
@@ -58,13 +57,13 @@ services:
       AGENT_SERVICE_HOST: 0.0.0.0
       AGENT_SERVICE_PORT: 4501
       QDRANT_URL: http://qdrant:6333
+      LITELLM_PROXY_BASE_URL: http://litellm:4000
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
     ports:
       - "4501:4501"
 
   api-gateway:
-    build:
-      context: ..
-      dockerfile: backend/services/api-gateway/Dockerfile
+    image: ghcr.io/johnulinkng/flowmind-api:latest
     container_name: flowmind-api-gateway
     restart: unless-stopped
     depends_on:
@@ -99,9 +98,7 @@ services:
       - "4300:4300"
 
   web:
-    build:
-      context: ..
-      dockerfile: frontend/web/Dockerfile
+    image: ghcr.io/johnulinkng/flowmind-web:latest
     container_name: flowmind-web
     restart: unless-stopped
     depends_on:

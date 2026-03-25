@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "backend/**"
+      - "frontend/**"
       - "packages/**"
       - "package.json"
       - "package-lock.json"
@@ -53,3 +54,13 @@ jobs:
           tags: |
             ghcr.io/${{ steps.vars.outputs.owner }}/flowmind-agent:latest
             ghcr.io/${{ steps.vars.outputs.owner }}/flowmind-agent:sha-${{ github.sha }}
+
+      - name: Build and push web frontend
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: frontend/web/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ steps.vars.outputs.owner }}/flowmind-web:latest
+            ghcr.io/${{ steps.vars.outputs.owner }}/flowmind-web:sha-${{ github.sha }}

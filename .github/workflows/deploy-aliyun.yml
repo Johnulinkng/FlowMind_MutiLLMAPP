@@ -3,7 +3,7 @@ name: Deploy to Alibaba Cloud
 on:
   push:
     branches:
-      - main # 当推送到 main 分支时触发，你可以根据需要修改
+      - main
 
 jobs:
   deploy:
@@ -11,7 +11,7 @@ jobs:
 
     steps:
       - name: Checkout Source Code
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
       - name: Copy project files to Server
         uses: appleboy/scp-action@master
@@ -23,7 +23,39 @@ jobs:
           target: "/app/FlowMind"
           strip_components: 0
           tar_tmp_path: "/tmp"
-          rm: true # 每次部署前清理旧文件，确保完全一致
+          rm: true
+
+      - name: Write .env from GitHub Secrets
+        uses: appleboy/ssh-action@master
+        with:
+          host: ${{ secrets.ALIYUN_HOST }}
+          username: ${{ secrets.ALIYUN_USER }}
+          password: ${{ secrets.ALIYUN_PASSWORD }}
+          script: |
+            cat > /app/FlowMind/deploy/.env << 'ENVEOF'
+            FLOWMIND_APP_TITLE=FlowMind Legal AI
+            FLOWMIND_STAGE=production
+            FLOWMIND_ALLOW_REGISTRATION=false
+            FLOWMIND_CORS_ORIGIN=https://www.flowmind.love
+            FLOWMIND_COOKIE_SAME_SITE=none
+            FLOWMIND_SECURE_COOKIES=true
+            FLOWMIND_COOKIE_DOMAIN=
+            MONGODB_DB_NAME=flowmind_platform
+            MONGODB_ROOT_USERNAME=flowmind
+            MONGODB_ROOT_PASSWORD=${{ secrets.MONGODB_ROOT_PASSWORD }}
+            MONGODB_URI=mongodb://flowmind:${{ secrets.MONGODB_ROOT_PASSWORD }}@mongodb:27017/flowmind_platform?authSource=admin
+            SESSION_SECRET=${{ secrets.SESSION_SECRET }}
+            FLOWMIND_BOOTSTRAP_ADMIN_EMAIL=${{ secrets.ADMIN_EMAIL }}
+            FLOWMIND_BOOTSTRAP_ADMIN_PASSWORD=${{ secrets.ADMIN_PASSWORD }}
+            FLOWMIND_BOOTSTRAP_ADMIN_PHONE=${{ secrets.ADMIN_PHONE }}
+            FLOWMIND_BOOTSTRAP_ADMIN_NAME=FlowMind Admin
+            LITELLM_MASTER_KEY=${{ secrets.LITELLM_MASTER_KEY }}
+            OPENAI_API_KEY=${{ secrets.OPENAI_API_KEY }}
+            GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}
+            DEEPSEEK_API_KEY=${{ secrets.DEEPSEEK_API_KEY }}
+            DASHSCOPE_API_KEY=${{ secrets.DASHSCOPE_API_KEY }}
+            HUGGINGFACE_API_KEY=${{ secrets.HUGGINGFACE_API_KEY }}
+            ENVEOF
 
       - name: Execute Docker Compose on Server
         uses: appleboy/ssh-action@master
@@ -32,7 +64,7 @@ jobs:
           username: ${{ secrets.ALIYUN_USER }}
           password: ${{ secrets.ALIYUN_PASSWORD }}
           script: |
-            # 1. 确保系统已安装 Docker（如果没有则自动安装）
+            # 1. Ensure Docker is installed
             if ! command -v docker &> /dev/null; then
                 echo "Docker is not installed. Installing Docker..."
                 curl -fsSL https://get.docker.com -o get-docker.sh
@@ -40,28 +72,25 @@ jobs:
                 rm get-docker.sh
             fi
 
-            # 2. 确保安装了 docker-compose 插件或独立版
+            # 2. Ensure docker compose plugin is available
             if ! docker compose version &> /dev/null && ! docker-compose --version &> /dev/null; then
                  echo "Docker Compose not found. Installing..."
                  apt-get update && apt-get install -y docker-compose-plugin
             fi
 
-            # 3. 进入项目目录
+            # 3. Log in to GHCR to pull pre-built images
+            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+
+            # 4. Enter project directory and deploy
             cd /app/FlowMind/deploy
 
-            # 4. 检查是否存在 .env 文件，如果没有，根据 example 复制一份 (你需要手动去服务器修改真实的 API KEY)
-            if [ ! -f .env ]; then
-              echo "Creating initial .env file..."
-              cp .env.example .env
-            fi
-
-            # 5. 构建并重启容器
-            # 使用 docker compose (V2) 或 docker-compose (V1)
             if command -v docker-compose &> /dev/null; then
-              docker-compose up -d --build
+              docker-compose pull
+              docker-compose up -d
             else
-              docker compose up -d --build
+              docker compose pull
+              docker compose up -d
             fi
 
-            # 6. 清理不再使用的旧镜像和隐式构建缓存
+            # 5. Clean up dangling images
             docker image prune -f
