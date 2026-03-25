@@ -1,0 +1,359 @@
+"use client";
+
+import { useState, useRef, useCallback, useEffect } from "react";
+import type { AgentStatusEvent, AgentStatus, ToolEvent } from "@/hooks/useAgentStream";
+
+interface Suggestion { label: string; body: string; }
+
+interface ChatColumnProps {
+    statusEvents: AgentStatusEvent[];
+    toolEvents: ToolEvent[];
+    isStreaming: boolean;
+    agentStatus: AgentStatus;
+    draft: string;
+    error: string | null;
+    suggestions: Suggestion[];
+    hasDraft: boolean;
+    onSubmit: (query: string) => void;
+}
+
+type ChatMsg = { id: string; role: "user" | "assistant"; text: string; files?: string[] };
+
+type AgentThought = {
+    id: string;
+    steps: { label: string; state: "pending" | "active" | "done" | "error" }[];
+    tools: ToolEvent[];
+    collapsed: boolean;
+};
+
+/* -------- helpers -------- */
+const STEP_LABELS: Record<string, string> = {
+    supervisor: "Analyzing intent & planning task",
+    researcher: "Searching law database & precedents",
+    drafter: "Drafting legal document",
+    done: "Complete",
+    error: "Error occurred",
+};
+
+function buildSteps(status: AgentStatus) {
+    const seq: AgentStatus[] = ["supervisor", "researcher", "drafter"];
+    const activeIdx = seq.indexOf(status as any);
+    return seq.map((s, i) => ({
+        label: STEP_LABELS[s] ?? s,
+        state: i < activeIdx ? "done" : i === activeIdx ? "active" : "pending",
+    }));
+}
+
+export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, error, suggestions, hasDraft, onSubmit }: ChatColumnProps) {
+    const [input, setInput] = useState("");
+    const [files, setFiles] = useState<File[]>([]);
+    const [isDragging, setIsDragging] = useState(false);
+    const [messages, setMessages] = useState<ChatMsg[]>([]);
+    const [thought, setThought] = useState<AgentThought | null>(null);
+    const [thoughtOpen, setThoughtOpen] = useState(true);
+    const fileInputRef = useRef<HTMLInputElement>(null);
+    const bottomRef = useRef<HTMLDivElement>(null);
+    const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const pendingQueryRef = useRef<string>("");
+
+    // Sync agent state into "thought" model
+    useEffect(() => {
+        if (agentStatus === "idle") return;
+        setThought({
+            id: `thought_${Date.now()}`,
+            steps: buildSteps(agentStatus) as any,
+            tools: toolEvents,
+            collapsed: false,
+        });
+    }, [agentStatus, toolEvents]);
+
+    // When drafter starts, append assistant message that grows with draft
+    useEffect(() => {
+        if (agentStatus === "done" && draft) {
+            setMessages(prev => {
+                const already = prev.some(m => m.id === "draft_msg");
+                if (already) return prev.map(m => m.id === "draft_msg" ? { ...m, text: draft } : m);
+                return [...prev, { id: "draft_msg", role: "assistant", text: draft }];
+            });
+        }
+    }, [agentStatus, draft]);
+
+    useEffect(() => {
+        bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    }, [messages, thought, isStreaming]);
+
+    function handleSend() {
+        if (!input.trim() && files.length === 0) return;
+        const fileNames = files.map(f => f.name);
+        const userMsg: ChatMsg = {
+            id: `user_${Date.now()}`,
+            role: "user",
+            text: input.trim() || "(Attached file)",
+            files: fileNames.length > 0 ? fileNames : undefined,
+        };
+        setMessages(prev => [...prev, userMsg]);
+        setThought(null);
+        pendingQueryRef.current = input.trim();
+        setInput("");
+        setFiles([]);
+        onSubmit(userMsg.text);
+    }
+
+    function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+        if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            handleSend();
+        }
+    }
+
+    function handleTextareaChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
+        setInput(e.target.value);
+        // auto height
+        const t = e.target;
+        t.style.height = "auto";
+        t.style.height = Math.min(t.scrollHeight, 220) + "px";
+    }
+
+    // Drag & Drop
+    const handleDragEnter = useCallback((e: React.DragEvent) => { e.preventDefault(); setIsDragging(true); }, []);
+    const handleDragLeave = useCallback((e: React.DragEvent) => { e.preventDefault(); setIsDragging(false); }, []);
+    const handleDragOver = useCallback((e: React.DragEvent) => { e.preventDefault(); }, []);
+    const handleDrop = useCallback((e: React.DragEvent) => {
+        e.preventDefault();
+        setIsDragging(false);
+        const dropped = Array.from(e.dataTransfer.files).filter(f =>
+            f.name.endsWith(".pdf") || f.name.endsWith(".docx") || f.name.endsWith(".doc") || f.type.startsWith("image/")
+        );
+        if (dropped.length > 0) setFiles(prev => [...prev, ...dropped]);
+    }, []);
+
+    function handleFileInput(e: React.ChangeEvent<HTMLInputElement>) {
+        if (e.target.files) setFiles(prev => [...prev, ...Array.from(e.target.files!)]);
+    }
+
+    function removeFile(idx: number) {
+        setFiles(prev => prev.filter((_, i) => i !== idx));
+    }
+
+    const isEmpty = messages.length === 0 && !isStreaming && !hasDraft;
+
+    return (
+        <div className="chat-col">
+            <div className="chat-messages">
+                {isEmpty ? (
+                    <EmptyState suggestions={suggestions} onSuggest={q => { setInput(q); textareaRef.current?.focus(); }} />
+                ) : (
+                    <>
+                        {messages.map(msg => (
+                            <div key={msg.id} className={`msg-row ${msg.role}`}>
+                                <div className="msg-inner">
+                                    {msg.files && (
+                                        <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginBottom: "6px", justifyContent: msg.role === "user" ? "flex-end" : "flex-start" }}>
+                                            {msg.files.map(f => (
+                                                <span key={f} className="msg-file-badge">
+                                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
+                                                    {f}
+                                                </span>
+                                            ))}
+                                        </div>
+                                    )}
+                                    <div className="msg-bubble">{msg.text}</div>
+                                </div>
+                            </div>
+                        ))}
+
+                        {/* Live thinking trace while streaming */}
+                        {(isStreaming || agentStatus === "error") && thought && (
+                            <ThinkingTrace
+                                thought={{ ...thought, tools: toolEvents }}
+                                agentStatus={agentStatus}
+                                open={thoughtOpen}
+                                onToggle={() => setThoughtOpen(o => !o)}
+                            />
+                        )}
+
+                        {error && (
+                            <div className="thinking-trace">
+                                <div style={{ padding: "12px 16px", borderRadius: "var(--r-sm)", background: "var(--red-soft)", border: "1px solid rgba(184,92,82,0.3)", color: "var(--red)", fontSize: "0.85rem" }}>
+                                    <strong>Error:</strong> {error}
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Live typewriter for draft while drafter is active */}
+                        {agentStatus === "drafter" && draft && (
+                            <div className="msg-row assistant">
+                                <div className="msg-inner">
+                                    <div className="msg-bubble" style={{ color: "var(--ink-muted)", fontSize: "0.88rem", fontStyle: "italic" }}>
+                                        Drafting document
+                                        <span className="typewriter-caret" />
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </>
+                )}
+                <div ref={bottomRef} />
+            </div>
+
+            {/* Input Bar */}
+            <div className="input-bar"
+                onDragEnter={handleDragEnter}
+                onDragLeave={handleDragLeave}
+                onDragOver={handleDragOver}
+                onDrop={handleDrop}
+            >
+                <div className="input-bar-inner">
+                    {files.length > 0 && (
+                        <div className="input-attachments">
+                            {files.map((f, i) => (
+                                <span key={i} className="attachment-chip">
+                                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16" /><polyline points="14 2 14 8 20 8" /></svg>
+                                    {f.name}
+                                    <button onClick={() => removeFile(i)} aria-label="Remove file">&times;</button>
+                                </span>
+                            ))}
+                        </div>
+                    )}
+
+                    <div className={`input-box${isDragging ? " drag-over" : ""}`}>
+                        {isDragging && (
+                            <div className="drag-overlay">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" /></svg>
+                                Drop PDF, DOCX, or image
+                            </div>
+                        )}
+
+                        <textarea
+                            ref={textareaRef}
+                            className="input-textarea"
+                            value={input}
+                            onChange={handleTextareaChange}
+                            onKeyDown={handleKeyDown}
+                            disabled={isStreaming}
+                            placeholder={isStreaming ? "AI is processing..." : "Ask about a law, describe your case, or drag-and-drop a document..."}
+                            rows={1}
+                            style={{ height: "24px" }}
+                        />
+
+                        <div className="input-actions">
+                            <input ref={fileInputRef} type="file" multiple accept=".pdf,.docx,.doc,image/*" onChange={handleFileInput} style={{ display: "none" }} />
+                            <button
+                                className="input-icon-btn"
+                                type="button"
+                                onClick={() => fileInputRef.current?.click()}
+                                disabled={isStreaming}
+                                title="Attach document"
+                            >
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                    <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+                                </svg>
+                            </button>
+
+                            {isStreaming ? (
+                                <button className="input-icon-btn" type="button" onClick={() => { }} style={{ color: "var(--brand)" }}>
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="10" /></svg>
+                                </button>
+                            ) : (
+                                <button
+                                    className="input-send-btn"
+                                    type="button"
+                                    onClick={handleSend}
+                                    disabled={!input.trim() && files.length === 0}
+                                    title="Send (Enter)"
+                                >
+                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                                        <line x1="22" y1="2" x2="11" y2="13" />
+                                        <polygon points="22 2 15 22 11 13 2 9 22 2" />
+                                    </svg>
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                    <p className="input-hint">Enter to send &middot; Shift+Enter for newline &middot; Drag & drop PDF/DOCX</p>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function EmptyState({ suggestions, onSuggest }: { suggestions: Suggestion[]; onSuggest: (q: string) => void }) {
+    return (
+        <div className="chat-empty">
+            <div className="chat-empty-logo">FM</div>
+            <h2>Legal AI Assistant</h2>
+            <p>Powered by DeepAgent multi-model orchestration. Research law databases, draft documents, and analyze cases — all in one place.</p>
+            <div className="suggestion-grid">
+                {suggestions.map(s => (
+                    <button key={s.label} className="suggestion-card" onClick={() => onSuggest(s.body)}>
+                        <strong>{s.label}</strong>
+                        {s.body.length > 68 ? s.body.slice(0, 68) + "..." : s.body}
+                    </button>
+                ))}
+            </div>
+        </div>
+    );
+}
+
+function ThinkingTrace({ thought, agentStatus, open, onToggle }: {
+    thought: AgentThought;
+    agentStatus: AgentStatus;
+    open: boolean;
+    onToggle: () => void;
+}) {
+    const isDone = agentStatus === "done";
+    const isError = agentStatus === "error";
+
+    return (
+        <div className="thinking-trace">
+            <button
+                className={`thinking-disclosure${open ? " open" : ""}${isDone ? " done" : ""}${isError ? " error" : ""}`}
+                onClick={onToggle}
+            >
+                <span className="thinking-dot" />
+                <span>
+                    {isDone ? "Completed" : isError ? "Failed" : STEP_LABELS[agentStatus] ?? "Thinking"}
+                </span>
+                {thought.tools.length > 0 && (
+                    <span className="pill-mini subtle" style={{ marginLeft: "4px" }}>
+                        {thought.tools.filter(t => t.status === "success").length}/{thought.tools.length} tools
+                    </span>
+                )}
+                <span className="thinking-chevron">&#9660;</span>
+            </button>
+
+            {open && (
+                <div className="thinking-body">
+                    <div className="step-track">
+                        {thought.steps.map((s, i) => (
+                            <div key={i} className={`step-item ${s.state}`}>
+                                <span className="step-icon">
+                                    {s.state === "done" ? "✓" : s.state === "active" ? <span className="spin">↻</span> : s.state === "error" ? "✕" : "○"}
+                                </span>
+                                {s.label}
+                            </div>
+                        ))}
+                    </div>
+
+                    {thought.tools.length > 0 && (
+                        <>
+                            <div style={{ height: 1, background: "var(--border)", margin: "4px 0" }} />
+                            <div className="tool-calls">
+                                {thought.tools.map((t, i) => (
+                                    <div key={i} className="tool-call-row">
+                                        <span className="tool-call-name">{t.tool_name}</span>
+                                        {t.query && <span className="tool-call-args">("{t.query}")</span>}
+                                        <span className={`tool-call-status ${t.status}`}>
+                                            {t.status === "running" ? <span className="spin">↻</span> : t.status === "success" ? "✓" : "✕"}
+                                        </span>
+                                        {t.latency_ms && <span className="tool-call-latency">{t.latency_ms}ms</span>}
+                                    </div>
+                                ))}
+                            </div>
+                        </>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}

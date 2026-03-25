@@ -1,5 +1,5 @@
-import { WorkbenchScreen } from "@/components/screens/workbench-screen";
+import { AgentWorkbenchScreen } from "@/components/screens/agent-workbench-screen";
 
 export default function WorkbenchPage() {
-  return <WorkbenchScreen />;
+  return <AgentWorkbenchScreen />;
 }

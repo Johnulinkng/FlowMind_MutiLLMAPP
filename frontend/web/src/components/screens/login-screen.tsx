@@ -1,243 +1,156 @@
 "use client";
 
-import { startTransition, useEffect, useState, type FormEvent } from "react";
+import { useState, useRef, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import type { AppMeta } from "@/lib/contracts";
-
-import { getAppMeta, getSession, login, register } from "@/lib/browser-api";
-import { LaneBoard } from "@/components/lane-board";
-import { ShellHeader } from "@/components/shell-header";
-import { StatusPill } from "@/components/status-pill";
+import { startTransition } from "react";
+import { login, register } from "@/lib/browser-api";
 
 export function LoginScreen() {
   const router = useRouter();
-  const [meta, setMeta] = useState<AppMeta | null>(null);
   const [mode, setMode] = useState<"login" | "register">("login");
-  const [displayName, setDisplayName] = useState("");
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [displayName, setDisplayName] = useState("");
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
 
-  useEffect(() => {
-    let active = true;
-
-    void (async () => {
-      try {
-        const [nextMeta, session] = await Promise.all([getAppMeta(), getSession()]);
-        if (!active) {
-          return;
-        }
-
-        setMeta(nextMeta);
-        if (!nextMeta.allowRegistration) {
-          setMode("login");
-        }
-
-        if (session.user) {
-          startTransition(() => {
-            router.replace(session.user?.role === "admin" ? "/admin" : "/workbench");
-          });
-        }
-      } catch (nextError) {
-        if (!active) {
-          return;
-        }
-
-        setError(nextError instanceof Error ? nextError.message : "Unable to load the platform.");
-      }
-    })();
-
-    return () => {
-      active = false;
-    };
-  }, [router]);
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setBusy(true);
+  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
     setError("");
+    setLoading(true);
 
     try {
       if (mode === "login") {
         await login({ identifier, password });
       } else {
         await register({ displayName, identifier, password });
-        await login({ identifier, password });
       }
-
-      const nextSession = await getSession();
-      startTransition(() => {
-        router.replace(nextSession.user?.role === "admin" ? "/admin" : "/workbench");
-      });
-    } catch (nextError) {
-      setError(nextError instanceof Error ? nextError.message : "Request failed.");
+      startTransition(() => router.replace("/workbench"));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Request failed. Please try again.");
     } finally {
-      setBusy(false);
+      setLoading(false);
     }
   }
 
   return (
-    <main className="page-shell">
-      <ShellHeader
-        current="login"
-        title="Sign in to FlowMind"
-        subtitle="A browser shell for operators, a gateway for policy and auth, and a private model router that stays outside the frontend."
-      />
+    <div className="auth-shell">
+      {/* Left brand panel */}
+      <div className="auth-left">
+        <div className="auth-left-content">
+          <div className="auth-brand">
+            <div className="logo-mark">FM</div>
+            <span className="logo-text">FlowMind</span>
+          </div>
 
-      <section className="auth-layout">
-        <article className="panel auth-panel">
-          <div className="section-heading compact">
-            <div>
-              <p className="eyebrow">Access</p>
-              <h2>{mode === "login" ? "Operator sign-in" : "Create an account"}</h2>
-            </div>
-            <StatusPill label={meta?.stage?.toUpperCase() || "STAGE"} tone="accent" />
+          <h1>
+            AI-powered<br />
+            <span>legal intelligence</span>
+          </h1>
+
+          <p>
+            A professional legal AI workspace with multi-model orchestration,
+            RAG-indexed law databases, and real-time document drafting.
+          </p>
+
+          <div className="auth-features">
+            {[
+              "Supervisor orchestrates Researcher and Drafter agents automatically",
+              "Searches 430,000+ legal precedents and 55,000+ statutes in real-time",
+              "Generates court-ready legal documents with one request",
+              "All reasoning is fully transparent — see every tool call as it happens",
+            ].map(f => (
+              <div key={f} className="auth-feature">
+                <div className="auth-feature-dot" />
+                <span>{f}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Right auth panel */}
+      <div className="auth-right">
+        <form className="auth-form-card" onSubmit={handleSubmit}>
+          <div>
+            <p className="auth-form-title">{mode === "login" ? "Sign in" : "Create account"}</p>
+            <p className="auth-form-sub">
+              {mode === "login" ? "Access your legal workspace." : "Start your legal AI workspace today."}
+            </p>
           </div>
 
           <div className="auth-tabs">
             <button
               type="button"
-              className={mode === "login" ? "tab-button active" : "tab-button"}
-              onClick={() => setMode("login")}
+              className={`auth-tab${mode === "login" ? " active" : ""}`}
+              onClick={() => { setMode("login"); setError(""); }}
             >
-              Login
+              Sign in
             </button>
             <button
               type="button"
-              className={mode === "register" ? "tab-button active" : "tab-button"}
-              onClick={() => setMode("register")}
-              disabled={!meta?.allowRegistration}
+              className={`auth-tab${mode === "register" ? " active" : ""}`}
+              onClick={() => { setMode("register"); setError(""); }}
             >
               Register
             </button>
           </div>
 
-          <form className="auth-form" onSubmit={handleSubmit}>
-            {mode === "register" ? (
-              <label className="field">
-                <span>Display name</span>
-                <input
-                  value={displayName}
-                  onChange={(event) => setDisplayName(event.target.value)}
-                  placeholder="Your team-facing name"
-                  required
-                />
-              </label>
-            ) : null}
-
-            <label className="field">
-              <span>Email or phone</span>
+          {mode === "register" && (
+            <div className="form-field">
+              <label className="form-label" htmlFor="displayName">Full name</label>
               <input
-                value={identifier}
-                onChange={(event) => setIdentifier(event.target.value)}
-                placeholder="name@example.com or 13800138000"
+                id="displayName"
+                className="form-input"
+                type="text"
+                placeholder="e.g. Zhang Wei"
+                value={displayName}
+                onChange={e => setDisplayName(e.target.value)}
                 required
+                autoComplete="name"
               />
-            </label>
-
-            <label className="field">
-              <span>Password</span>
-              <input
-                type="password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                placeholder="At least 8 characters"
-                required
-              />
-            </label>
-
-            {error ? <p className="form-error">{error}</p> : null}
-
-            <button type="submit" className="primary-button" disabled={busy}>
-              {busy ? "Working..." : mode === "login" ? "Enter control plane" : "Create account"}
-            </button>
-          </form>
-        </article>
-
-        <article className="panel info-panel panel-stack">
-          <div className="section-heading compact">
-            <div>
-              <p className="eyebrow">System map</p>
-              <h2>What each layer owns</h2>
             </div>
+          )}
+
+          <div className="form-field">
+            <label className="form-label" htmlFor="identifier">Email or username</label>
+            <input
+              id="identifier"
+              className="form-input"
+              type="text"
+              placeholder="your@email.com"
+              value={identifier}
+              onChange={e => setIdentifier(e.target.value)}
+              required
+              autoComplete="username"
+            />
           </div>
 
-          <LaneBoard
-            items={[
-              {
-                id: "edge",
-                eyebrow: "Public edge",
-                title: meta?.frontendApp || "frontend/web",
-                owner: "Pages, session-aware navigation, same-origin proxy",
-                detail: "This layer renders screens and forwards browser calls. It does not know provider keys or upstream model names.",
-                sourceLabel: "Deploy switch",
-                sourceDetail: "Set FLOWMIND_API_BASE_URL on the frontend deployment.",
-                tone: "accent",
-                statusLabel: meta?.deploymentTarget || "frontend"
-              },
-              {
-                id: "gateway",
-                eyebrow: "HTTP boundary",
-                title: meta?.backendApp || "api-gateway",
-                owner: "Auth, sessions, dashboards, health, chat dispatch",
-                detail: "The gateway exposes the public API and translates stable model IDs into routed LiteLLM calls.",
-                sourceLabel: "Source of truth",
-                sourceDetail: "backend/services/api-gateway",
-                tone: "neutral",
-                statusLabel: "boundary"
-              },
-              {
-                id: "agent",
-                eyebrow: "Private runtime",
-                title: "agent-orchestrator",
-                owner: "Workflow planning and future tool execution",
-                detail: "Agent logic stays behind the gateway so frontend and public clients do not couple to internal runtime behavior.",
-                sourceLabel: "Service lane",
-                sourceDetail: "backend/services/agent-orchestrator",
-                tone: "neutral",
-                statusLabel: "internal"
-              },
-              {
-                id: "router",
-                eyebrow: "AI router",
-                title: "LiteLLM",
-                owner: "Provider routing, retries, credentials, upstream aliases",
-                detail: "Stable public model IDs map to provider models here, not in the browser and not in agent code.",
-                sourceLabel: "Routing config",
-                sourceDetail: "gateways/litellm/flowmind_proxy.yaml",
-                tone: meta?.proxyBaseUrlConfigured ? "healthy" : "unknown",
-                statusLabel: meta?.proxyBaseUrlConfigured ? "configured" : "pending"
-              }
-            ]}
-          />
-
-          <div className="runbook-grid">
-            <article className="ops-note">
-              <strong>Access mode</strong>
-              <p>{meta?.allowRegistration ? "This environment allows self-service registration." : "Registration is currently restricted."}</p>
-            </article>
-            <article className="ops-note">
-              <strong>Storage lane</strong>
-              <p>{meta?.storageMode || "unknown"} stays behind the backend boundary and never ships in the browser bundle.</p>
-            </article>
-            <article className="ops-note">
-              <strong>Model switch rule</strong>
-              <p>Change public IDs in `model-catalog.ts`, change provider routing in `flowmind_proxy.yaml`, and keep frontend pages provider-agnostic.</p>
-            </article>
-            <article className="ops-note">
-              <strong>Release reminder</strong>
-              <p>After a model swap, smoke-test `/api/health`, `/api/models`, text chat, search, and image input before release.</p>
-            </article>
+          <div className="form-field">
+            <label className="form-label" htmlFor="password">Password</label>
+            <input
+              id="password"
+              className="form-input"
+              type="password"
+              placeholder="••••••••"
+              value={password}
+              onChange={e => setPassword(e.target.value)}
+              required
+              autoComplete={mode === "login" ? "current-password" : "new-password"}
+            />
           </div>
 
-          <ul className="plain-list signal-list">
-            <li>The frontend does not hold provider keys or direct LiteLLM credentials.</li>
-            <li>Authentication is session-based and terminates at the API gateway.</li>
-            <li>If deployed frontend requests return 503 on `/api/meta`, check `FLOWMIND_API_BASE_URL` first.</li>
-          </ul>
-        </article>
-      </section>
-    </main>
+          {error && <div className="form-error">{error}</div>}
+
+          <button type="submit" className="btn-primary" disabled={loading}>
+            {loading ? "Please wait..." : mode === "login" ? "Sign in" : "Create account"}
+          </button>
+
+          <p style={{ fontSize: "0.75rem", color: "var(--ink-faint)", textAlign: "center" }}>
+            By continuing you agree to FlowMind Legal AI Terms of Service.
+          </p>
+        </form>
+      </div>
+    </div>
   );
 }

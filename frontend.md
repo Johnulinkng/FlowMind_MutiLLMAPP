@@ -319,3 +319,74 @@ GET /api/catalog/models   -> [{ id, label, provider, ... }]
 - **One `EventSource` per session.** `useAgentStream` enforces this via `AbortController`.
 - All auth tokens go in the `Authorization: Bearer <jwt>` header. Never in query params.
 - The Next.js proxy at `/api/[...path]/route.ts` transparently forwards SSE streams including the `content-type: text/event-stream` header.
+
+---
+
+## 9. UI Component Architecture (Premium Redesign)
+
+### App Shell (`components/screens/agent-workbench-screen.tsx`)
+
+Top-level shell. Manages per-session conversation list, sidebar, topbar, and conditionally renders `ArtifactsPanel` when drafting begins.
+
+```
+AgentWorkbenchScreen
+  ├── <aside class="sidebar">     — conversation history + user menu
+  ├── <main class="main-area">
+  │     ├── <div class="topbar">  — current matter title + status badge
+  │     └── <div class="content-pane">
+  │           ├── <ChatColumn>    — always visible
+  │           └── <ArtifactsPanel> — slides in when agentStatus === "drafter" | "done"
+```
+
+**Artifacts trigger condition:**
+```typescript
+const hasDraft = !!state.draft || state.agentStatus === "drafter" || state.agentStatus === "done";
+// hasDraft === true => ArtifactsPanel renders with CSS animation panel-slide-in
+```
+
+---
+
+### ChatColumn (`components/agent/chat-column.tsx`)
+
+Handles all user interaction. Consumes `useAgentStream` state to display inline thinking traces.
+
+| Feature | Implementation |
+|---|---|
+| Drag & drop file upload | `onDragEnter` / `onDrop` on `.input-bar` div |
+| Auto-resize textarea | `scrollHeight` recalc on every `onChange` |
+| Message bubbles | `.msg-row.user` / `.msg-row.assistant` with animation |
+| Inline thinking trace | `<ThinkingTrace>` collapsible — shows step tracker + tool call rows |
+| Empty state | `<EmptyState>` with 4 suggestion cards |
+
+**ThinkingTrace collapses** into a single pill showing tool count once the agent is done.
+
+**Tool call row format** (from `tool_execution` SSE events):
+```
+search_laws("违约金上限")   ✓  340ms
+write_file("draft.txt")     ↻  running
+```
+
+---
+
+### ArtifactsPanel (`components/agent/artifacts-panel.tsx`)
+
+Two-tab canvas:
+
+| Tab | Content | Source Data |
+|---|---|---|
+| `Document` | Full draft with typewriter caret, copy + export buttons | `state.draft` (assembled `content_chunk` events) |
+| `Sources (N)` | Citation cards auto-typed law / case / patent | `state.vfsFiles["facts.txt"]` via `vfs_update` event |
+
+**Skeleton loading** renders while `isGenerating && !draft`.
+
+**Export** downloads draft as `.md` via `Blob` + `URL.createObjectURL`.
+
+---
+
+### Login Screen (`components/screens/login-screen.tsx`)
+
+Two-column layout: brand panel left, auth form right. Tabs between Sign in / Register. Calls:
+- `POST /api/auth/login`
+- `POST /api/auth/register`
+
+Redirects to `/workbench` on success.

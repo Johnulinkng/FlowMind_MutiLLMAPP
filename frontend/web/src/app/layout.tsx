@@ -13,18 +13,20 @@ const sans = Noto_Sans_SC({
 const display = Space_Grotesk({
   subsets: ["latin"],
   variable: "--font-display",
-  weight: ["400", "500", "700"]
+  weight: ["400", "500", "600", "700"]
 });
 
 export const metadata: Metadata = {
-  title: "FlowMind Control Plane",
-  description: "Next.js frontend for the FlowMind multi-service control plane."
+  title: "FlowMind Legal AI",
+  description: "AI-powered legal intelligence platform — multi-model orchestration for legal research, document drafting, and case analysis.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
-    <html lang="zh-CN">
-      <body className={`${sans.variable} ${display.variable}`}>{children}</body>
+    <html lang="zh-CN" suppressHydrationWarning>
+      <body className={`${sans.variable} ${display.variable}`} suppressHydrationWarning>
+        {children}
+      </body>
     </html>
   );
 }
