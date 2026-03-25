@@ -72,12 +72,14 @@ export function useAgentStream() {
             const response = await fetch(url, {
                 method: "GET",
                 headers: { Accept: "text/event-stream" },
+                credentials: "include",   // send session cookie so gateway auth passes
                 signal: controller.signal,
                 cache: "no-store",
             });
 
             if (!response.ok || !response.body) {
-                throw new Error(`Stream failed: ${response.status}`);
+                const text = await response.text().catch(() => "");
+                throw new Error(`Stream failed: ${response.status}${text ? ` — ${text}` : ""}`);
             }
 
             const reader = response.body.getReader();
