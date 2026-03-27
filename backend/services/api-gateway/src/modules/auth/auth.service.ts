@@ -3,7 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
-  OnModuleInit,
+  OnApplicationBootstrap,
   UnauthorizedException
 } from "@nestjs/common";
 import type { UserProfile } from "@flowmind/contracts";
@@ -19,10 +19,10 @@ const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7;
 const JWT_SECRET = new TextEncoder().encode(env.SESSION_SECRET);
 
 @Injectable()
-export class AuthService implements OnModuleInit {
+export class AuthService implements OnApplicationBootstrap {
   constructor(private readonly store: StoreService) { }
 
-  async onModuleInit() {
+  async onApplicationBootstrap() {
     if (!env.bootstrapAdmin) {
       return;
     }
