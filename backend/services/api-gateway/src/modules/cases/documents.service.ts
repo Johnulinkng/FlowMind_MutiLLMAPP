@@ -163,10 +163,14 @@ export class DocumentsService {
         
         // Use Gemini 3.1 Flash for rapid structured extraction
         let prompt = "";
-        if (type === "patent_app") {
+        if (type === "translation") {
+            prompt = `You are an elite bilingual legal/patent translator. Split the source text into logical paragraphs and translate each into professional legal Chinese (or English if source is Chinese).
+Return ONLY JSON data structure: { "sections": [{ "source": "original string", "target": "translated string" }] }.
+TEXT: ${text.slice(0, 15000)}`;
+        } else if (type === "patent_app") {
             prompt = `You are a Patent Intelligence AI. Extract the Patent Application Number (patentNo) and Patent Title (name) from the text.
 Return strictly JSON formatting: { "patentNo": string, "name": string }. If not found, use empty strings.
-TEXT: ${text.slice(0, 5000)}`;
+TEXT: ${text.slice(0, 8000)}`;
         } else if (type === "oa_notice") {
             prompt = `You are an Office Action Extraction AI. Extract the examiner's opinions into an array of objects.
 For each opinion, extract 'opinionType' (must be novelty, inventive_step, clarity, formal, or other), 'claimNo' (which claims are affected, string), and 'coreIssue' (brief summary).
@@ -195,7 +199,23 @@ TEXT: ${text.slice(0, 10000)}`;
         const rawJson = content.replace(/```json/g, '').replace(/```/g, '').trim();
         const data = JSON.parse(rawJson);
 
-        if (type === "patent_app") {
+        if (type === "translation" && Array.isArray(data.sections)) {
+            const sections = data.sections.map((s: any, i: number) => ({
+                id: i.toString(),
+                source: s.source,
+                target: s.target,
+                status: 'translated'
+            }));
+            await this.store.translations.insertOne({
+                id: crypto.randomUUID().replace(/-/g, ""),
+                documentId: docId,
+                srcLang: "auto",
+                tgtLang: "zh",
+                sections: sections,
+                version: 1
+            });
+            console.log(`[DocumentService] Embedded Translation for Document ${docId}`);
+        } else if (type === "patent_app") {
             const update: any = {};
             if (data.patentNo) update.patentNo = data.patentNo;
             if (data.name) update.title = data.name; // Use it to auto-update case title if it was generic
@@ -220,5 +240,15 @@ TEXT: ${text.slice(0, 10000)}`;
 
     async listDocuments(caseId: string, lawyerId: string) {
         return this.store.documents.find({ caseId, lawyerId }).sort({ uploadedAt: -1 }).toArray();
+    }
+
+    async listTranslations(caseId: string, lawyerId: string) {
+        // Find docs for case
+        const docs = await this.listDocuments(caseId, lawyerId);
+        const docIds = docs.map(d => d.id);
+        
+        if (docIds.length === 0) return [];
+        
+        return this.store.translations.find({ documentId: { $in: docIds } }).toArray();
     }
 }

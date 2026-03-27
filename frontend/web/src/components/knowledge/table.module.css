@@ -1,0 +1,151 @@
+.tablePanel {
+  width: 100%;
+  max-width: 1100px;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: var(--shadow-md);
+}
+
+.tableHead {
+  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+
+.searchBox {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: var(--r-full);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  width: 320px;
+  transition: all var(--t-fast);
+}
+
+.searchBox:focus-within {
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 3px rgba(212,187,156,0.1);
+}
+
+.searchIcon {
+  color: var(--ink-faint);
+}
+
+.searchInput {
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.85rem;
+  width: 100%;
+  outline: none;
+}
+
+.searchInput::placeholder {
+  color: var(--ink-faint);
+}
+
+.countBadge {
+  font-size: 0.75rem;
+  padding: 4px 12px;
+  border-radius: var(--r-full);
+  background: var(--bg-elevated);
+  color: var(--ink-muted);
+  border: 1px solid var(--border);
+}
+
+.tableWrapper {
+  overflow-y: auto;
+  max-height: 500px;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.table th {
+  position: sticky;
+  top: 0;
+  background: rgba(22, 22, 22, 0.95);
+  backdrop-filter: blur(8px);
+  padding: 12px 20px;
+  text-align: left;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--ink-faint);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--border-strong);
+  z-index: 10;
+}
+
+.table td {
+  padding: 14px 20px;
+  font-size: 0.85rem;
+  border-bottom: 1px solid var(--border);
+  transition: background var(--t-fast);
+}
+
+.table tbody tr:hover td {
+  background: var(--bg-hover);
+}
+
+.termZh {
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.termEn {
+  color: var(--brand);
+  font-family: var(--font-display), sans-serif;
+  letter-spacing: -0.01em;
+}
+
+.domainBadge {
+  display: inline-block;
+  font-size: 0.7rem;
+  padding: 2px 8px;
+  border-radius: var(--r-sm);
+  background: var(--teal-soft);
+  color: var(--teal);
+}
+
+.sourceCol {
+  color: var(--ink-muted);
+  font-size: 0.75rem;
+}
+
+.emptyRow {
+  text-align: center;
+  padding: 40px !important;
+  color: var(--ink-muted);
+}
+
+.loadingBox {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 60px;
+  color: var(--ink-muted);
+  font-size: 0.9rem;
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+  color: var(--teal);
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}

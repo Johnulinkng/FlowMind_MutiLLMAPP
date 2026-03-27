@@ -335,3 +335,35 @@ Two-column layout: brand panel left, auth form right. Tabs between Sign in / Reg
 - `POST /api/auth/register`
 
 Redirects to `/workbench` on success.
+
+---
+
+## 10. Terminology Management UI (`app/knowledge/page.tsx`)
+
+**Layout:** Full page Knowledge Base Data Table with a left sidebar navigation. Follows the `globals.css` Glassmorphism variables for a premium, dark-mode styling.
+
+### API Hooks:
+- `GET /api/v1/terminology`: Fetches array of institution terms.
+- `POST /api/v1/terminology`: Adds a single term via an inline form row.
+- `POST /api/v1/terminology/import`: Uploads base64 encoded Excel via a dedicated drag-and-drop landing component.
+
+### Component Structure:
+- `KnowledgeLayout`: Outer wrapper with Sidebar (navigates between Terms, Cases, and Patents).
+- `TerminologyTable`: High-end glassmorphic paginated table showing `zh`, `en`, `domain`, `source`. Row-level micro-hover effects.
+- `TerminologyUploader`: Modal or Header Drag-Drop area, intelligently parses `.xlsx` to base64, tracking progress to the backend.
+
+---
+
+## 11. Dual-Pane Document Editor (`app/workbench/[caseId]/editor/page.tsx`)
+
+**Layout:** Immersive ~50:50 split Full-screen Editor mode. The primary system top navigation and sidebar are hidden to maximize document view canvas.
+
+### Data Structure (Draft Tracking)
+- `OriginalPane` (Left): Renders source document segment by segment (Read-only).
+- `TranslationPane` (Right): Renders editable content blocks aligned vertically with the Original source.
+
+### Premium UI Features:
+1. **Synced Scrolling:** Left and right panes track scroll positions equivalently.
+2. **Paragraph-Level Mapping:** Hovering over a paragraph in the original pane illuminates the corresponding translated block, and vice-versa.
+3. **Terminology Glow:** Exact matches from the terminology dictionary (`GET /api/v1/terminology`) gently glow. Hovering over a term reveals its canonical translation.
+4. **Header Overlay:** Minimalist glass top bar provides a "Back to Workbench" button and progress/save indicators taking up minimal vertical height.

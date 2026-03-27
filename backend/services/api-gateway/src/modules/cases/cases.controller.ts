@@ -81,5 +81,12 @@ export class CasesController {
         await this.casesService.getCase(caseId, user.orgId, user.id);
         return this.documentsService.listDocuments(caseId, user.id);
     }
+
+    @Get("cases/:caseId/translations")
+    async listTranslations(@Req() request: FastifyRequest, @Param("caseId") caseId: string) {
+        const user = await this.authService.requireAuth(request);
+        await this.casesService.getCase(caseId, user.orgId, user.id);
+        return this.documentsService.listTranslations(caseId, user.id);
+    }
 }
 
