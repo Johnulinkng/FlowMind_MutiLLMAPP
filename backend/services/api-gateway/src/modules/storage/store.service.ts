@@ -40,7 +40,8 @@ export interface StoredCase {
   orgId: string;
   lawyerId: string;
   title: string;
-  status: "open" | "closed";
+  patentNo?: string;
+  status: "draft" | "active" | "open" | "closed" | "archived";
   createdAt: string;
   updatedAt: string;
 }
@@ -74,11 +75,39 @@ export interface StoredDocument {
   id: string;
   caseId: string;
   lawyerId: string;
+  type?: "patent_app" | "oa_notice" | "oa_reply" | "translation" | string;
+  parseStatus?: "pending" | "processing" | "completed" | "failed";
   filename: string;
   mimeType: string;
   storagePath: string; // Local path or OSS key
   sizeBytes: number;
   uploadedAt: string;
+}
+
+export interface StoredOAOpinion {
+  id: string;
+  documentId: string;
+  opinionType: "novelty" | "inventive_step" | "clarity" | "formal" | string;
+  claimNo: string;
+  coreIssue: string;
+}
+
+export interface StoredTranslation {
+  id: string;
+  documentId: string;
+  srcLang: string;
+  tgtLang: string;
+  sections: Array<{ id: string; source: string; target: string; status?: string }>;
+  version: number;
+}
+
+export interface StoredTerm {
+  id: string;
+  orgId: string;
+  zh: string;
+  en: string;
+  domain: string;
+  source: "system" | "import" | "manual";
 }
 
 @Injectable()
@@ -93,6 +122,9 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
   public messages!: Collection<StoredMessage>;
   public userPreferences!: Collection<StoredUserPreference>;
   public documents!: Collection<StoredDocument>;
+  public oaOpinions!: Collection<StoredOAOpinion>;
+  public translations!: Collection<StoredTranslation>;
+  public terms!: Collection<StoredTerm>;
 
   async onModuleInit() {
     this.client = new MongoClient(env.MONGODB_URI, {
@@ -111,6 +143,9 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
     this.messages = db.collection<StoredMessage>("messages");
     this.userPreferences = db.collection<StoredUserPreference>("user_preferences");
     this.documents = db.collection<StoredDocument>("documents");
+    this.oaOpinions = db.collection<StoredOAOpinion>("oa_opinions");
+    this.translations = db.collection<StoredTranslation>("translations");
+    this.terms = db.collection<StoredTerm>("terms");
 
     await this.normalizeLegacyUserIdentifiers();
     await Promise.all([
@@ -133,7 +168,16 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
       this.userPreferences.createIndex({ lawyerId: 1 }, { unique: true }),
 
       this.documents.createIndex({ id: 1 }, { unique: true }),
-      this.documents.createIndex({ caseId: 1, uploadedAt: -1 })
+      this.documents.createIndex({ caseId: 1, uploadedAt: -1 }),
+
+      this.oaOpinions.createIndex({ id: 1 }, { unique: true }),
+      this.oaOpinions.createIndex({ documentId: 1 }),
+
+      this.translations.createIndex({ id: 1 }, { unique: true }),
+      this.translations.createIndex({ documentId: 1, version: -1 }),
+
+      this.terms.createIndex({ id: 1 }, { unique: true }),
+      this.terms.createIndex({ orgId: 1, zh: 1 })
     ]);
 
     await Promise.all([

@@ -15,6 +15,8 @@ import { CasesController } from "./modules/cases/cases.controller";
 import { CasesService } from "./modules/cases/cases.service";
 import { MemoryService } from "./modules/cases/memory.service";
 import { DocumentsService } from "./modules/cases/documents.service";
+import { TermsController } from "./modules/terminology/terms.controller";
+import { TermsService } from "./modules/terminology/terms.service";
 
 @Module({
   controllers: [
@@ -25,7 +27,8 @@ import { DocumentsService } from "./modules/cases/documents.service";
     DashboardController,
     ChatController,
     LegalStreamController,
-    CasesController
+    CasesController,
+    TermsController
   ],
   providers: [
     StoreService,
@@ -34,7 +37,8 @@ import { DocumentsService } from "./modules/cases/documents.service";
     GatewayService,
     CasesService,
     MemoryService,
-    DocumentsService
+    DocumentsService,
+    TermsService
   ]
 })
 export class AppModule { }

@@ -39,11 +39,15 @@ export class DocumentsService {
         const buffer = Buffer.from(base64Content, 'base64');
         await fs.writeFile(storagePath, buffer);
 
+        const docType = this.inferTypeFromFilename(filename);
+
         const doc: StoredDocument = {
             id,
             caseId,
             lawyerId,
             filename,
+            type: docType,
+            parseStatus: "pending",
             mimeType: "application/octet-stream", // simplify MIME
             storagePath: storagePath,
             sizeBytes: buffer.length,
@@ -53,14 +57,28 @@ export class DocumentsService {
         await this.store.documents.insertOne(doc);
 
         // Async Background Processing: Document Parsing, Chunking, and Embedding
-        this.processDocument(doc.id, storagePath, filename).catch(err => {
+        this.processDocument(doc.id, caseId, storagePath, filename, docType).catch(err => {
             console.error(`Failed to process document ${id}`, err);
+            this.store.documents.updateOne({ id }, { $set: { parseStatus: "failed" } });
         });
 
         return doc;
     }
 
-    private async processDocument(docId: string, filePath: string, filename: string) {
+    private inferTypeFromFilename(filename: string): string {
+        const lower = filename.toLowerCase();
+        if (lower.includes("oa") || lower.includes("审查意见") || lower.includes("office action")) {
+            return "oa_notice";
+        }
+        if (lower.includes("申") || lower.includes("app") || lower.includes("请求")) {
+            return "patent_app";
+        }
+        return "translation";
+    }
+
+    private async processDocument(docId: string, caseId: string, filePath: string, filename: string, docType: string) {
+        await this.store.documents.updateOne({ id: docId }, { $set: { parseStatus: "processing" } });
+
         let text = "";
         const ext = path.extname(filename).toLowerCase();
 
@@ -127,6 +145,76 @@ export class DocumentsService {
             
         } catch (e) {
             console.error(`[DocumentService] Embedding failed for ${filename}`, e);
+        }
+
+        // 5. Intelligent Extraction via LiteLLM
+        try {
+            await this.extractDocumentIntelligence(docId, caseId, text, docType);
+            await this.store.documents.updateOne({ id: docId }, { $set: { parseStatus: "completed" } });
+        } catch (err) {
+            console.error(`[DocumentService] Intelligent Extraction failed for ${filename}`, err);
+            await this.store.documents.updateOne({ id: docId }, { $set: { parseStatus: "failed" } });
+        }
+    }
+
+    private async extractDocumentIntelligence(docId: string, caseId: string, text: string, type: string) {
+        const LITELLM_PROXY = process.env.LITELLM_PROXY_BASE_URL || "http://127.0.0.1:4000";
+        const MASTER_KEY = process.env.LITELLM_MASTER_KEY || "change-this-litellm-master-key";
+        
+        // Use Gemini 3.1 Flash for rapid structured extraction
+        let prompt = "";
+        if (type === "patent_app") {
+            prompt = `You are a Patent Intelligence AI. Extract the Patent Application Number (patentNo) and Patent Title (name) from the text.
+Return strictly JSON formatting: { "patentNo": string, "name": string }. If not found, use empty strings.
+TEXT: ${text.slice(0, 5000)}`;
+        } else if (type === "oa_notice") {
+            prompt = `You are an Office Action Extraction AI. Extract the examiner's opinions into an array of objects.
+For each opinion, extract 'opinionType' (must be novelty, inventive_step, clarity, formal, or other), 'claimNo' (which claims are affected, string), and 'coreIssue' (brief summary).
+Return strictly JSON formatting: { "opinions": [{ "opinionType": string, "claimNo": string, "coreIssue": string }] }.
+TEXT: ${text.slice(0, 10000)}`;
+        } else {
+            return;
+        }
+
+        const response = await fetch(`${LITELLM_PROXY}/v1/chat/completions`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Authorization": `Bearer ${MASTER_KEY}` },
+            body: JSON.stringify({
+                model: "gemini/gemini-3.1-flash",
+                messages: [{ role: "user", content: prompt }],
+                response_format: { type: "json_object" },
+                temperature: 0.1
+            })
+        });
+
+        if (!response.ok) throw new Error("LiteLLM request failed");
+        
+        const resBody = await response.json();
+        const content = resBody.choices[0].message.content;
+        // Gemini json output might be wrapped in markdown
+        const rawJson = content.replace(/```json/g, '').replace(/```/g, '').trim();
+        const data = JSON.parse(rawJson);
+
+        if (type === "patent_app") {
+            const update: any = {};
+            if (data.patentNo) update.patentNo = data.patentNo;
+            if (data.name) update.title = data.name; // Use it to auto-update case title if it was generic
+            if (Object.keys(update).length > 0) {
+                await this.store.cases.updateOne({ id: caseId }, { $set: update });
+                console.log(`[DocumentService] Extracted Application Info for Case ${caseId}:`, update);
+            }
+        } else if (type === "oa_notice" && Array.isArray(data.opinions)) {
+            const opinions = data.opinions.map((o: any) => ({
+                id: crypto.randomUUID().replace(/-/g, ""),
+                documentId: docId,
+                opinionType: o.opinionType || "other",
+                claimNo: o.claimNo || "all",
+                coreIssue: o.coreIssue || "Unspecified"
+            }));
+            if (opinions.length > 0) {
+                await this.store.oaOpinions.insertMany(opinions);
+                console.log(`[DocumentService] Extracted ${opinions.length} OA Opinions for Document ${docId}`);
+            }
         }
     }
 
