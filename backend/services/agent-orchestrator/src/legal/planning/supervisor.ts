@@ -44,6 +44,7 @@ export async function runSupervisor(contextId: string, instruction: string, prom
         intent: parsed.intent,
         todos: parsed.todos,
         nextAgent: parsed.nextAgent ?? "researcher",
+        directReply: parsed.directReply ?? null,
         iterations: result.iterations,
     };
 }

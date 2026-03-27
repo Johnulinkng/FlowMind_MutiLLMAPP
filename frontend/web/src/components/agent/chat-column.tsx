@@ -67,13 +67,13 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
         });
     }, [agentStatus, toolEvents]);
 
-    // When drafter starts, append assistant message that grows with draft
+    // When drafter finishes, append an assistant message that references the artifact panel
     useEffect(() => {
         if (agentStatus === "done" && draft) {
             setMessages(prev => {
                 const already = prev.some(m => m.id === "draft_msg");
-                if (already) return prev.map(m => m.id === "draft_msg" ? { ...m, text: draft } : m);
-                return [...prev, { id: "draft_msg", role: "assistant", text: draft }];
+                if (already) return prev;
+                return [...prev, { id: "draft_msg", role: "assistant", text: "__DRAFT_READY__" }];
             });
         }
     }, [agentStatus, draft]);
@@ -157,7 +157,14 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                                             ))}
                                         </div>
                                     )}
-                                    <div className="msg-bubble">{msg.text}</div>
+                                    {msg.text === "__DRAFT_READY__" ? (
+                                        <div className="msg-bubble" style={{ background: "var(--bg-elevated)", border: "1px solid var(--border)", display: "flex", alignItems: "center", gap: "8px", fontSize: "0.85rem", color: "var(--ink-muted)" }}>
+                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--brand)" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
+                                            Legal memo drafted — see <strong style={{ color: "var(--brand)" }}>Document panel</strong>
+                                        </div>
+                                    ) : (
+                                        <div className="msg-bubble">{msg.text}</div>
+                                    )}
                                 </div>
                             </div>
                         ))}

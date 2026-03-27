@@ -114,12 +114,17 @@ export function useAgentStream() {
         }
     }, []);
 
+    const reset = useCallback(() => {
+        abortRef.current?.abort();
+        setState(INITIAL_STATE);
+    }, []);
+
     const abort = useCallback(() => {
         abortRef.current?.abort();
         setState(prev => ({ ...prev, isStreaming: false, agentStatus: "idle" }));
     }, []);
 
-    return { state, run, abort };
+    return { state, run, abort, reset };
 }
 
 function applyEvent(prev: AgentStreamState, event: { type: string; data: any }): AgentStreamState {

@@ -27,7 +27,7 @@ export function AgentWorkbenchScreen() {
     const [loading, setLoading] = useState(true);
     const [conversations, setConversations] = useState<ConversationEntry[]>([]);
     const [activeConvId, setActiveConvId] = useState<string | null>(null);
-    const { state, run, abort } = useAgentStream();
+    const { state, run, abort, reset } = useAgentStream();
     const convIdRef = useRef<string | null>(null);
 
     useEffect(() => {
@@ -68,6 +68,7 @@ export function AgentWorkbenchScreen() {
 
     function handleNewChat() {
         abort();
+        reset();
         setActiveConvId(null);
     }
 
@@ -76,7 +77,8 @@ export function AgentWorkbenchScreen() {
         : "LA";
 
     const currentStatus = state.isStreaming ? "streaming" : state.agentStatus === "done" ? "done" : state.agentStatus === "error" ? "error" : "idle";
-    const hasDraft = !!state.draft || (state.agentStatus === "drafter" || state.agentStatus === "done");
+    // Only show artifact panel when there is actual draft content
+    const hasDraft = !!state.draft;
 
     if (loading) {
         return (
