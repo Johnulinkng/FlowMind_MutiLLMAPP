@@ -20,7 +20,7 @@ export async function runDrafter(contextId: string, promptContext?: PromptContex
     console.log(`[Drafter] Reading VFS and drafting legal output...`);
 
     const result = await draftingAgent.run(context, { action: "draft_document" }, {
-        model: "legal-drafting",
+        model: "gemini/gemini-3.1-pro",
         systemPrompt: buildDrafterPrompt(promptContext),
         maxIterations: 6,
     });

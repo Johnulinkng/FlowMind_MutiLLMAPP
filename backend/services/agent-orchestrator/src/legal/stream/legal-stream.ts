@@ -39,7 +39,7 @@ export async function runLegalStream(
 
             if (!replyText) {
                 const response = await chatCompletion(
-                    "gemini/gemini-3.1-flash",
+                    "gpt-5.4",
                     [
                         { role: "system", content: buildCasualChatPrompt() },
                         { role: "user", content: userQuery },
