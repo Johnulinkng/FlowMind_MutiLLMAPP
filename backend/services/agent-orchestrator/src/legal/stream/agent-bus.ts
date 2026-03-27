@@ -40,6 +40,13 @@ export class AgentBus extends EventEmitter {
         });
     }
 
+    emit_reply_chunk(text: string) {
+        this.emit("event", {
+            type: "reply_chunk",
+            data: { text, ts: Date.now() },
+        });
+    }
+
     emit_done() {
         this.emit("event", { type: "done", data: { ts: Date.now() } });
         this.removeAllListeners();

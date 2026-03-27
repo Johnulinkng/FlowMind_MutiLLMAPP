@@ -2,7 +2,7 @@
 
 import { useCallback, useRef, useState } from "react";
 
-export type AgentStatus = "idle" | "supervisor" | "researcher" | "drafter" | "done" | "error";
+export type AgentStatus = "idle" | "supervisor" | "researcher" | "drafter" | "assistant" | "done" | "error";
 
 export interface ToolEvent {
     tool_name: string;
@@ -31,6 +31,8 @@ export interface AgentStreamState {
     vfsFiles: Record<string, string>;     // path -> content
     draftChunks: string[];
     draft: string;                         // full draft assembled from chunks
+    replyChunks: string[];
+    directReply: string;                   // inline reply for casual chat
     isStreaming: boolean;
     error: string | null;
 }
@@ -42,6 +44,8 @@ const INITIAL_STATE: AgentStreamState = {
     vfsFiles: {},
     draftChunks: [],
     draft: "",
+    replyChunks: [],
+    directReply: "",
     isStreaming: false,
     error: null,
 };
@@ -153,6 +157,10 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
         case "content_chunk": {
             const newChunks = [...prev.draftChunks, event.data.text];
             return { ...prev, draftChunks: newChunks, draft: newChunks.join("") };
+        }
+        case "reply_chunk": {
+            const newChunks = [...prev.replyChunks, event.data.text];
+            return { ...prev, replyChunks: newChunks, directReply: newChunks.join("") };
         }
         case "done": {
             return { ...prev, isStreaming: false, agentStatus: "done" };

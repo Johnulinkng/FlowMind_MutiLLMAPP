@@ -54,7 +54,7 @@ export async function runLegalStream(
             // Stream the reply in chunks
             const chunkSize = 60;
             for (let i = 0; i < replyText.length; i += chunkSize) {
-                bus.emit_chunk(replyText.slice(i, i + chunkSize));
+                bus.emit_reply_chunk(replyText.slice(i, i + chunkSize));
             }
 
             bus.emit_status("assistant", "done", "Reply complete");

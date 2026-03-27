@@ -173,6 +173,7 @@ export function AgentWorkbenchScreen() {
                         isStreaming={state.isStreaming}
                         agentStatus={state.agentStatus}
                         draft={state.draft}
+                        directReply={state.directReply}
                         error={state.error}
                         suggestions={SUGGESTIONS}
                         hasDraft={hasDraft}

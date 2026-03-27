@@ -11,6 +11,7 @@ interface ChatColumnProps {
     isStreaming: boolean;
     agentStatus: AgentStatus;
     draft: string;
+    directReply: string;
     error: string | null;
     suggestions: Suggestion[];
     hasDraft: boolean;
@@ -31,6 +32,7 @@ const STEP_LABELS: Record<string, string> = {
     supervisor: "Analyzing intent & planning task",
     researcher: "Searching law database & precedents",
     drafter: "Drafting legal document",
+    assistant: "Composing reply",
     done: "Complete",
     error: "Error occurred",
 };
@@ -44,7 +46,7 @@ function buildSteps(status: AgentStatus) {
     }));
 }
 
-export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, error, suggestions, hasDraft, onSubmit }: ChatColumnProps) {
+export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, error, suggestions, hasDraft, onSubmit }: ChatColumnProps) {
     const [input, setInput] = useState("");
     const [files, setFiles] = useState<File[]>([]);
     const [isDragging, setIsDragging] = useState(false);
@@ -77,6 +79,17 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
             });
         }
     }, [agentStatus, draft]);
+
+    // When casual chat finishes, append an assistant message that shows the real inline chat string
+    useEffect(() => {
+        if (agentStatus === "done" && directReply) {
+            setMessages(prev => {
+                const already = prev.some(m => m.id === "reply_msg");
+                if (already) return prev.map(m => m.id === "reply_msg" ? { ...m, text: directReply } : m);
+                return [...prev, { id: "reply_msg", role: "assistant", text: directReply }];
+            });
+        }
+    }, [agentStatus, directReply]);
 
     useEffect(() => {
         bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -193,6 +206,18 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                                 <div className="msg-inner">
                                     <div className="msg-bubble" style={{ color: "var(--ink-muted)", fontSize: "0.88rem", fontStyle: "italic" }}>
                                         Drafting document
+                                        <span className="typewriter-caret" />
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Live typewriter for casual chat */}
+                        {agentStatus === "assistant" && directReply && (
+                            <div className="msg-row assistant">
+                                <div className="msg-inner">
+                                    <div className="msg-bubble">
+                                        {directReply}
                                         <span className="typewriter-caret" />
                                     </div>
                                 </div>
