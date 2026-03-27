@@ -18,7 +18,7 @@ jobs:
         with:
           host: ${{ secrets.ALIYUN_HOST }}
           username: ${{ secrets.ALIYUN_USER }}
-          password: ${{ secrets.ALIYUN_PASSWORD }}
+          key: ${{ secrets.ALIYUN_SSH_KEY }}
           source: "."
           target: "/app/FlowMind"
           strip_components: 0
@@ -30,7 +30,7 @@ jobs:
         with:
           host: ${{ secrets.ALIYUN_HOST }}
           username: ${{ secrets.ALIYUN_USER }}
-          password: ${{ secrets.ALIYUN_PASSWORD }}
+          key: ${{ secrets.ALIYUN_SSH_KEY }}
           script: |
             cat > /app/FlowMind/deploy/.env << 'ENVEOF'
             FLOWMIND_APP_TITLE=FlowMind Legal AI
@@ -62,7 +62,7 @@ jobs:
         with:
           host: ${{ secrets.ALIYUN_HOST }}
           username: ${{ secrets.ALIYUN_USER }}
-          password: ${{ secrets.ALIYUN_PASSWORD }}
+          key: ${{ secrets.ALIYUN_SSH_KEY }}
           script: |
             # 1. Ensure Docker is installed
             if ! command -v docker &> /dev/null; then
@@ -78,17 +78,16 @@ jobs:
                  apt-get update && apt-get install -y docker-compose-plugin
             fi
 
-            # 3. Log in to GHCR to pull pre-built images
-            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
-
+            # 3. Use local docker-compose source building instead of pulling GHCR
+            
             # 4. Enter project directory and deploy
             cd /app/FlowMind/deploy
 
             if command -v docker-compose &> /dev/null; then
-              docker-compose pull
+              docker-compose build
               docker-compose up -d
             else
-              docker compose pull
+              docker compose build
               docker compose up -d
             fi
 

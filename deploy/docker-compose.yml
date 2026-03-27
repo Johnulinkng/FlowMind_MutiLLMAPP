@@ -49,7 +49,8 @@ services:
       retries: 10
 
   agent-orchestrator:
-    image: ghcr.io/johnulinkng/flowmind-agent:latest
+    build: ../backend/services/agent-orchestrator
+    image: flowmind-agent:local
     container_name: flowmind-agent-orchestrator
     restart: unless-stopped
     environment:
@@ -63,7 +64,8 @@ services:
       - "4501:4501"
 
   api-gateway:
-    image: ghcr.io/johnulinkng/flowmind-api:latest
+    build: ../backend/services/api-gateway
+    image: flowmind-api:local
     container_name: flowmind-api-gateway
     restart: unless-stopped
     depends_on:
@@ -98,7 +100,8 @@ services:
       - "4300:4300"
 
   web:
-    image: ghcr.io/johnulinkng/flowmind-web:latest
+    build: ../frontend/web
+    image: flowmind-web:local
     container_name: flowmind-web
     restart: unless-stopped
     depends_on:
