@@ -64,6 +64,26 @@ export class AgentClientService implements OnModuleDestroy {
     }
   }
 
+  streamLegalRequest(threadId: string, userQuery: string, promptContext: any, bus: any): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const obs = this.client.send("agent.legal.stream", { threadId, userQuery, promptContext });
+      
+      obs.subscribe({
+        next: (event: any) => {
+          bus.emit("event", event);
+        },
+        error: (err: any) => {
+          bus.emit_status("system", "error", err.message || "TCP stream error");
+          bus.emit_done();
+          reject(err);
+        },
+        complete: () => {
+          resolve();
+        }
+      });
+    });
+  }
+
   async onModuleDestroy() {
     await this.client.close();
   }

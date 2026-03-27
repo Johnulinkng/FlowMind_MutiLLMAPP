@@ -6,7 +6,7 @@ import { AuthService } from "../auth/auth.service";
 import { CasesService } from "../cases/cases.service";
 import { MemoryService } from "../cases/memory.service";
 import { createBus, destroyBus } from "../../stream/agent-bus";
-import { runLegalStreamFromGateway } from "../../stream/legal-stream-bridge";
+import { AgentClientService } from "../agent/agent.service";
 
 /**
  * Legal Agent SSE Controller
@@ -24,7 +24,8 @@ export class LegalStreamController {
     constructor(
         private readonly authService: AuthService,
         private readonly casesService: CasesService,
-        private readonly memoryService: MemoryService
+        private readonly memoryService: MemoryService,
+        private readonly agentClientService: AgentClientService
     ) { }
 
     @Get("stream")
@@ -88,7 +89,7 @@ export class LegalStreamController {
                 userPreferences: prefs?.preferences
             };
 
-            await runLegalStreamFromGateway(threadId, query.trim(), promptContext);
+            await this.agentClientService.streamLegalRequest(threadId, query.trim(), promptContext, bus);
 
             // After successful generation, background extract long-term preferences
             this.memoryService.extractUserPreferences(user.id, currentSessionId).catch(() => { });
