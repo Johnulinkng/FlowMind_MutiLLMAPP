@@ -49,6 +49,12 @@ export class CasesController {
         return this.casesService.listSessions(caseId, user.id);
     }
 
+    @Get("sessions")
+    async listAllSessions(@Req() request: FastifyRequest) {
+        const user = await this.authService.requireAuth(request);
+        return this.casesService.listAllSessions(user.id);
+    }
+
     @Get("sessions/:sessionId/messages")
     async getMessages(@Req() request: FastifyRequest, @Param("sessionId") sessionId: string) {
         const user = await this.authService.requireAuth(request);

@@ -62,7 +62,7 @@ export function useAgentStream() {
     const [state, setState] = useState<AgentStreamState>(INITIAL_STATE);
     const abortRef = useRef<AbortController | null>(null);
 
-    const run = useCallback(async (query: string) => {
+    const run = useCallback(async (query: string, sessionId?: string) => {
         // Abort any existing stream
         abortRef.current?.abort();
         const controller = new AbortController();
@@ -70,7 +70,10 @@ export function useAgentStream() {
 
         setState({ ...INITIAL_STATE, isStreaming: true, agentStatus: "supervisor" });
 
-        const url = `/api/v1/legal/stream?q=${encodeURIComponent(query)}`;
+        let url = `/api/v1/legal/stream?q=${encodeURIComponent(query)}`;
+        if (sessionId) {
+            url += `&sessionId=${encodeURIComponent(sessionId)}`;
+        }
 
         try {
             const response = await fetch(url, {

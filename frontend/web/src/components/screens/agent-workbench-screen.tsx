@@ -2,7 +2,7 @@
 
 import { useState, useEffect, startTransition, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { getSession, logout } from "@/lib/browser-api";
+import { getSession, logout, getLegalSessions, getLegalMessages } from "@/lib/browser-api";
 import { useAgentStream } from "@/hooks/useAgentStream";
 import { ChatColumn } from "@/components/agent/chat-column";
 import { ArtifactsPanel } from "@/components/agent/artifacts-panel";
@@ -27,9 +27,11 @@ export function AgentWorkbenchScreen() {
     const [loading, setLoading] = useState(true);
     const [conversations, setConversations] = useState<ConversationEntry[]>([]);
     const [activeConvId, setActiveConvId] = useState<string | null>(null);
+    const [initialMessages, setInitialMessages] = useState<any[]>([]);
     const { state, run, abort, reset } = useAgentStream();
     const convIdRef = useRef<string | null>(null);
 
+    // Initial load: fetch session user and past conversations
     useEffect(() => {
         let active = true;
         void (async () => {
@@ -41,12 +43,54 @@ export function AgentWorkbenchScreen() {
                     return;
                 }
                 setSession(s);
+
+                // Fetch history
+                try {
+                    const sessions = await getLegalSessions();
+                    if (active && sessions.length > 0) {
+                        const history = sessions.map((s: any) => ({
+                            id: s.id,
+                            label: s.title || "Untitled Matter",
+                            date: new Date(s.createdAt).toLocaleDateString("zh-CN", { month: "short", day: "numeric" })
+                        }));
+                        setConversations(history);
+                    }
+                } catch (e) {
+                    // Ignore fail for empty history
+                }
             } finally {
                 if (active) setLoading(false);
             }
         })();
         return () => { active = false; };
     }, [router]);
+
+    // When active Conv ID changes (e.g. clicking history item), fetch its messages
+    useEffect(() => {
+        if (!activeConvId || activeConvId.startsWith("conv_")) {
+            setInitialMessages([]);
+            return;
+        }
+        
+        // it's a real sessionId from backend
+        let active = true;
+        void (async () => {
+            try {
+                const msgs = await getLegalMessages(activeConvId);
+                if (active) {
+                    const formatted = msgs.map((m: any) => ({
+                        id: m.id,
+                        role: m.role,
+                        text: m.content
+                    }));
+                    setInitialMessages(formatted);
+                }
+            } catch (e) {
+                if (active) setInitialMessages([]);
+            }
+        })();
+        return () => { active = false; };
+    }, [activeConvId]);
 
     async function handleLogout() {
         await logout();
@@ -63,7 +107,15 @@ export function AgentWorkbenchScreen() {
         setConversations(prev => [{ id: newId, label: shortLabel, date: dateStr }, ...prev]);
         setActiveConvId(newId);
         convIdRef.current = newId;
-        run(query);
+
+        // Pass newId to useAgentStream so the Backend links streaming to it if it exists.
+        // Wait, newId is fake "conv_XX". If we are in an existing session, we should pass activeConvId!
+        
+        let targetSessionId = activeConvId && !activeConvId.startsWith("conv_") ? activeConvId : undefined;
+        // Actually, if activeConvId is null or "conv_", the backend will auto-create a session and case.
+        // The problem is we can't easily sync the created backend ID to the URL right now unless the backend streams it back.
+        // We'll pass targetSessionId if it's a real historic session.
+        run(query, targetSessionId);
     }
 
     function handleNewChat() {
@@ -77,8 +129,8 @@ export function AgentWorkbenchScreen() {
         : "LA";
 
     const currentStatus = state.isStreaming ? "streaming" : state.agentStatus === "done" ? "done" : state.agentStatus === "error" ? "error" : "idle";
-    // Only show artifact panel when there is actual draft content
-    const hasDraft = !!state.draft;
+    // Only show artifact panel when there is actual VFS file content (e.g. facts.txt or draft.txt generated)
+    const hasArtifact = !!state.draft || !!state.vfsFiles["facts.txt"];
 
     if (loading) {
         return (
@@ -176,11 +228,12 @@ export function AgentWorkbenchScreen() {
                         directReply={state.directReply}
                         error={state.error}
                         suggestions={SUGGESTIONS}
-                        hasDraft={hasDraft}
+                        hasDraft={hasArtifact}
+                        initialMessages={initialMessages}
                         onSubmit={handleSubmit}
                     />
 
-                    {hasDraft && (
+                    {hasArtifact && (
                         <ArtifactsPanel
                             draft={state.draft}
                             sources={state.vfsFiles["facts.txt"] ?? ""}

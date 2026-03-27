@@ -1,6 +1,7 @@
 import type { Middleware, AgentContext } from "./middleware";
 import type { Tool } from "./tools";
 import { chatCompletion, type LLMMessage, type LLMTool } from "./llm/client";
+import { getBus } from "./stream/agent-bus";
 
 export interface AgentRunOptions {
     model: string;
@@ -61,6 +62,8 @@ export class DeepAgent {
 
         // 4. Tool lookup map
         const toolMap = new Map(this.tools.map(t => [t.name, t]));
+        
+        const bus = getBus(context.threadId);
 
         // 5. Agentic loop
         const maxIterations = opts.maxIterations ?? 10;
@@ -69,6 +72,7 @@ export class DeepAgent {
 
         while (iterations < maxIterations) {
             iterations++;
+            bus?.emit_status(this.id, "start", `Thinking (Iteration ${iterations}/${maxIterations})...`);
 
             const response = await chatCompletion(opts.model, messages, toolSchemas);
             const choice = response.choices[0];
@@ -80,6 +84,15 @@ export class DeepAgent {
             messages.push(lastMessage);
 
             if (choice.finish_reason === "stop") {
+                bus?.emit_status(this.id, "done", `Response complete`);
+                // If the assistant said something directly that's not a tool call, stream it
+                if (lastMessage.content) {
+                    const content = lastMessage.content;
+                    const chunkSize = 60;
+                    for (let i = 0; i < content.length; i += chunkSize) {
+                        bus?.emit_reply_chunk(content.slice(i, i + chunkSize));
+                    }
+                }
                 break;
             }
 
@@ -88,17 +101,34 @@ export class DeepAgent {
                 for (const tc of lastMessage.tool_calls) {
                     const toolFn = toolMap.get(tc.function.name);
                     let toolResult: any;
+                    
+                    bus?.emit_tool(tc.function.name, "running", tc.function.arguments);
+                    const startTime = Date.now();
 
                     if (toolFn) {
                         try {
                             const args = JSON.parse(tc.function.arguments || "{}");
                             toolResult = await toolFn.execute(args);
+                            
+                            // Let the frontend know of vfs updates
+                            if (tc.function.name === "write_file") {
+                                bus?.emit_vfs(args.path, args.content);
+                                if (args.path.endsWith(".txt")) {
+                                    // Make typewriter effect work for draft.txt
+                                    const chunkSize = 80;
+                                    for (let i = 0; i < args.content.length; i += chunkSize) {
+                                        bus?.emit_chunk(args.content.slice(i, i + chunkSize));
+                                    }
+                                }
+                            }
                         } catch (e: any) {
                             toolResult = { error: `Tool execution failed: ${e.message}` };
                         }
                     } else {
                         toolResult = { error: `Unknown tool: ${tc.function.name}` };
                     }
+                    
+                    bus?.emit_tool(tc.function.name, toolResult.error ? "error" : "success", undefined, Date.now() - startTime);
 
                     messages.push({
                         role: "tool",

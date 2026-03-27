@@ -56,6 +56,10 @@ export class CasesService {
         return this.store.sessions.find({ caseId, lawyerId }).sort({ updatedAt: -1 }).toArray();
     }
 
+    async listAllSessions(lawyerId: string) {
+        return this.store.sessions.find({ lawyerId }).sort({ updatedAt: -1 }).toArray();
+    }
+
     async getSession(id: string, lawyerId: string) {
         const s = await this.store.sessions.findOne({ id, lawyerId });
         if (!s) throw new NotFoundException("Session not found");

@@ -18,7 +18,10 @@
     "dotenv": "^17.2.0",
     "fastify": "^5.2.1",
     "jose": "^6.2.2",
+    "mammoth": "^1.12.0",
     "mongodb": "^6.18.0",
+    "openai": "^6.33.0",
+    "pdf-parse": "^2.4.5",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "zod": "^4.1.5"
@@ -26,6 +29,7 @@
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^24.0.13",
+    "@types/pdf-parse": "^1.1.5",
     "tsx": "^4.20.5",
     "typescript": "^5.8.2"
   }

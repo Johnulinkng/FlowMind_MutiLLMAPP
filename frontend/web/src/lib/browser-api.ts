@@ -95,3 +95,11 @@ export function sendChat(payload: ChatRequest) {
     body: payload
   });
 }
+
+export function getLegalSessions() {
+  return request<any[]>("/api/v1/sessions");
+}
+
+export function getLegalMessages(sessionId: string) {
+  return request<any[]>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`);
+}

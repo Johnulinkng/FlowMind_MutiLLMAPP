@@ -15,6 +15,7 @@ interface ChatColumnProps {
     error: string | null;
     suggestions: Suggestion[];
     hasDraft: boolean;
+    initialMessages?: ChatMsg[];
     onSubmit: (query: string) => void;
 }
 
@@ -37,20 +38,28 @@ const STEP_LABELS: Record<string, string> = {
     error: "Error occurred",
 };
 
-function buildSteps(status: AgentStatus) {
-    const seq: AgentStatus[] = ["supervisor", "researcher", "drafter"];
-    const activeIdx = seq.indexOf(status as any);
-    return seq.map((s, i) => ({
-        label: STEP_LABELS[s] ?? s,
-        state: i < activeIdx ? "done" : i === activeIdx ? "active" : "pending",
-    }));
+function buildSteps(statusEvents: AgentStatusEvent[]) {
+    const stepsMap = new Map<string, { label: string; state: "pending" | "active" | "done" | "error" }>();
+    for (const s of statusEvents) {
+        if (!stepsMap.has(s.agent)) {
+            stepsMap.set(s.agent, { 
+                label: s.message || STEP_LABELS[s.agent] || s.agent, 
+                state: s.status === "error" ? "error" : s.status === "done" ? "done" : "active" 
+            });
+        } else {
+            const step = stepsMap.get(s.agent)!;
+            step.state = s.status === "error" ? "error" : s.status === "done" ? "done" : "active";
+            if (s.message) step.label = s.message;
+        }
+    }
+    return Array.from(stepsMap.values());
 }
 
-export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, error, suggestions, hasDraft, onSubmit }: ChatColumnProps) {
+export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, error, suggestions, hasDraft, initialMessages, onSubmit }: ChatColumnProps) {
     const [input, setInput] = useState("");
     const [files, setFiles] = useState<File[]>([]);
     const [isDragging, setIsDragging] = useState(false);
-    const [messages, setMessages] = useState<ChatMsg[]>([]);
+    const [messages, setMessages] = useState<ChatMsg[]>(initialMessages || []);
     const [thought, setThought] = useState<AgentThought | null>(null);
     const [thoughtOpen, setThoughtOpen] = useState(true);
     const fileInputRef = useRef<HTMLInputElement>(null);
@@ -63,11 +72,11 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
         if (agentStatus === "idle") return;
         setThought({
             id: `thought_${Date.now()}`,
-            steps: buildSteps(agentStatus) as any,
+            steps: buildSteps(statusEvents) as any,
             tools: toolEvents,
             collapsed: false,
         });
-    }, [agentStatus, toolEvents]);
+    }, [agentStatus, toolEvents, statusEvents]);
 
     // When drafter finishes, append an assistant message that references the artifact panel
     useEffect(() => {
