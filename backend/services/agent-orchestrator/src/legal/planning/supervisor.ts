@@ -19,7 +19,7 @@ export async function runSupervisor(contextId: string, instruction: string, prom
     console.log(`[Supervisor] Received task: ${instruction}`);
 
     const result = await supervisorAgent.run(context, { query: instruction }, {
-        model: "gpt-5.4",
+        model: "gemini/gemini-3.1-flash",
         systemPrompt: buildSupervisorPrompt(promptContext),
         maxIterations: 5,
     });
@@ -27,13 +27,10 @@ export async function runSupervisor(contextId: string, instruction: string, prom
     let parsed: any = {};
     try {
         const raw = result.content ?? "";
-        // Extract just the JSON block
-        const match = raw.match(/\{[\s\S]*\}/);
-        if (match) {
-            parsed = JSON.parse(match[0]);
-        } else {
-            throw new Error("No JSON found");
-        }
+        // Extract JSON block even if LLM includes conversational text
+        const jsonMatch = raw.match(/\{[\s\S]*\}/);
+        const cleaned = jsonMatch ? jsonMatch[0] : raw;
+        parsed = JSON.parse(cleaned);
     } catch {
         parsed = {
             intent: "general_legal_query",

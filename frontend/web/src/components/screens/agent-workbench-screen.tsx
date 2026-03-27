@@ -167,7 +167,7 @@ export function AgentWorkbenchScreen() {
                 {/* Content: chat + optional artifacts panel */}
                 <div className="content-pane">
                     <ChatColumn
-                        key={activeConvId || "empty"}
+                        key={activeConvId || "empty_state"}
                         statusEvents={state.statusEvents}
                         toolEvents={state.toolEvents}
                         isStreaming={state.isStreaming}
