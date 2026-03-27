@@ -25,7 +25,7 @@ export default function TerminologyUploader() {
       const base64 = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.readAsDataURL(file);
-        reader.onload = () => resolve((reader.result as string).split(",")[1]);
+        reader.onload = () => resolve((reader.result?.toString() || "").split(",")[1] || "");
         reader.onerror = error => reject(error);
       });
 
@@ -59,7 +59,8 @@ export default function TerminologyUploader() {
     e.preventDefault();
     setIsHovering(false);
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      handleFile(e.dataTransfer.files[0]);
+      const file = e.dataTransfer.files[0] as File;
+      if (file) handleFile(file);
     }
   };
 
@@ -76,7 +77,10 @@ export default function TerminologyUploader() {
         accept=".xlsx,.csv" 
         hidden 
         ref={fileInputRef} 
-        onChange={(e) => e.target.files && handleFile(e.target.files[0])} 
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) handleFile(file);
+        }} 
       />
       
       {loading ? (
