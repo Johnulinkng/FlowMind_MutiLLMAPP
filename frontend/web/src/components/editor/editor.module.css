@@ -7,6 +7,26 @@
   flex-direction: column;
 }
 
+.loaderBox {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  color: var(--ink-muted);
+  font-size: 0.95rem;
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+  color: var(--brand);
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Header */
 .header {
   height: 52px;
   border-bottom: 1px solid var(--border);
@@ -56,19 +76,22 @@
   margin: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 
-.title span {
-  font-size: 0.8rem;
-  color: var(--ink-faint);
-  font-weight: 400;
+.unsavedBadge {
+  font-size: 0.7rem;
+  padding: 2px 8px;
+  border-radius: var(--r-full);
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-weight: 600;
 }
 
 .headerRight {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
 }
 
 .statusBadge {
@@ -96,19 +119,31 @@
   transition: opacity var(--t-fast);
 }
 
-.primaryBtn:hover { opacity: 0.85; }
+.primaryBtn:hover:not(:disabled) { opacity: 0.85; }
+.primaryBtn:disabled { opacity: 0.4; cursor: not-allowed; }
 
-.iconBtn {
+.secondaryBtn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
   background: transparent;
-  border: none;
   color: var(--ink-muted);
+  font-size: 0.82rem;
+  font-weight: 500;
   cursor: pointer;
-  padding: 4px;
+  transition: all var(--t-fast);
 }
 
-.iconBtn:hover { color: var(--ink); }
+.secondaryBtn:hover {
+  background: var(--bg-hover);
+  color: var(--ink);
+  border-color: var(--border-strong);
+}
 
-/* Grid Layout Splitting */
+/* Split Canvas */
 .canvasSplit {
   flex: 1;
   display: grid;
@@ -136,11 +171,12 @@
 }
 
 .paneHeader h3 {
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   font-weight: 600;
   color: var(--ink-muted);
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
+  margin: 0;
 }
 
 .langBadge {
@@ -157,7 +193,7 @@
   padding: 24px 32px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
   scroll-behavior: smooth;
 }
 
@@ -176,25 +212,31 @@
   box-shadow: var(--shadow-sm);
 }
 
+.rowModified {
+  border-left: 3px solid var(--amber);
+}
+
 .blockId {
   font-size: 0.72rem;
   font-weight: 600;
   color: var(--ink-faint);
   padding-top: 4px;
   min-width: 24px;
+  user-select: none;
 }
 
 .blockContentReadonly {
-  font-size: 0.95rem;
-  line-height: 1.75;
+  font-size: 0.92rem;
+  line-height: 1.78;
   color: var(--ink);
+  flex: 1;
 }
 
 .blockInput {
   flex: 1;
-  font-size: 0.95rem;
-  line-height: 1.75;
-  color: var(--brand); /* Distinguish translation color */
+  font-size: 0.92rem;
+  line-height: 1.78;
+  color: var(--brand);
   border: none;
   background: transparent;
   resize: none;
@@ -203,6 +245,57 @@
   padding: 0;
 }
 
+.blockInput::placeholder { color: var(--ink-faint); }
+
+.blockInput:focus {
+  color: var(--ink);
+}
+
 .bottomPadding {
-  height: 50vh;
+  height: 40vh;
+}
+
+/* Terminology glow */
+.termGlow {
+  color: var(--teal);
+  border-bottom: 1px dashed var(--teal);
+  cursor: help;
+  transition: color var(--t-fast), background var(--t-fast);
+}
+
+.termGlow:hover {
+  background: var(--teal-soft);
+  color: var(--ink);
+  border-radius: 2px;
+}
+
+/* Terminology tooltip */
+.termTooltip {
+  position: fixed;
+  z-index: 10001;
+  background: var(--bg-elevated-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-shadow: var(--shadow-md);
+  pointer-events: none;
+  animation: tooltip-in 0.12s ease both;
+}
+
+@keyframes tooltip-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.termTooltip strong {
+  font-size: 0.8rem;
+  color: var(--teal);
+}
+
+.termTooltip span {
+  font-size: 0.82rem;
+  color: var(--ink);
 }

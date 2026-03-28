@@ -104,27 +104,54 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
         bottomRef.current?.scrollIntoView({ behavior: "smooth" });
     }, [messages, thought, isStreaming]);
 
-    function handleSend() {
+    async function handleSend() {
         if (!input.trim() && files.length === 0) return;
         const fileNames = files.map(f => f.name);
         const userMsg: ChatMsg = {
             id: `user_${Date.now()}`,
             role: "user",
-            text: input.trim() || "(Attached file)",
+            text: input.trim() || "(Attached files)",
             files: fileNames.length > 0 ? fileNames : undefined,
         };
         setMessages(prev => [...prev, userMsg]);
         setThought(null);
-        pendingQueryRef.current = input.trim();
+        const query = input.trim();
+        pendingQueryRef.current = query;
         setInput("");
+
+        // Upload files first, then append URLs as context to query
+        let queryWithContext = query;
+        if (files.length > 0) {
+            const uploadedUrls: string[] = [];
+            for (const file of files) {
+                try {
+                    const fd = new FormData();
+                    fd.append("file", file);
+                    const res = await fetch("/api/v1/storage/upload", {
+                        method: "POST",
+                        credentials: "include",
+                        body: fd,
+                    });
+                    if (res.ok) {
+                        const { url } = await res.json();
+                        uploadedUrls.push(url);
+                    }
+                } catch {
+                    // File upload failed silently — proceed with text query only
+                }
+            }
+            if (uploadedUrls.length > 0) {
+                queryWithContext = `${query}\n\n[Attached documents]:\n${uploadedUrls.join("\n")}`;
+            }
+        }
         setFiles([]);
-        onSubmit(userMsg.text);
+        onSubmit(queryWithContext);
     }
 
     function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
         if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
-            handleSend();
+            void handleSend();
         }
     }
 
@@ -299,7 +326,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                                 <button
                                     className="input-send-btn"
                                     type="button"
-                                    onClick={handleSend}
+                                    onClick={() => void handleSend()}
                                     disabled={!input.trim() && files.length === 0}
                                     title="Send (Enter)"
                                 >

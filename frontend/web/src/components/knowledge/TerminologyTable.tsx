@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { Search, Loader2 } from "lucide-react";
+import React, { useEffect, useState, useCallback } from "react";
+import { Search, Loader2, Plus, Trash2 } from "lucide-react";
 import styles from "./table.module.css";
 
 type Term = {
@@ -12,20 +12,22 @@ type Term = {
   source?: string;
 };
 
+type AddFormState = { zh: string; en: string; domain: string };
+
+const EMPTY_FORM: AddFormState = { zh: "", en: "", domain: "" };
+
 export default function TerminologyTable() {
   const [terms, setTerms] = useState<Term[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [showAdd, setShowAdd] = useState(false);
+  const [form, setForm] = useState<AddFormState>(EMPTY_FORM);
+  const [addLoading, setAddLoading] = useState(false);
 
-  useEffect(() => {
-    fetchTerms();
-  }, []);
-
-  const fetchTerms = async () => {
+  const fetchTerms = useCallback(async () => {
     try {
-      const token = localStorage.getItem("token") || "";
       const res = await fetch("/api/v1/terminology", {
-        headers: { "Authorization": `Bearer ${token}` }
+        credentials: "include",
       });
       if (!res.ok) throw new Error("Failed to fetch");
       const data = await res.json();
@@ -35,43 +37,105 @@ export default function TerminologyTable() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  const filtered = terms.filter(t => 
+  useEffect(() => { fetchTerms(); }, [fetchTerms]);
+
+  const filtered = terms.filter(t =>
     t.zh.includes(search) || t.en.toLowerCase().includes(search.toLowerCase())
   );
+
+  async function handleAdd(e: React.FormEvent) {
+    e.preventDefault();
+    if (!form.zh.trim() || !form.en.trim()) return;
+    setAddLoading(true);
+    try {
+      const res = await fetch("/api/v1/terminology", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ zh: form.zh.trim(), en: form.en.trim(), domain: form.domain.trim() || undefined }),
+      });
+      if (!res.ok) throw new Error("Failed to add term");
+      setForm(EMPTY_FORM);
+      setShowAdd(false);
+      await fetchTerms();
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setAddLoading(false);
+    }
+  }
 
   return (
     <div className={styles.tablePanel}>
       <header className={styles.tableHead}>
         <div className={styles.searchBox}>
           <Search size={16} className={styles.searchIcon} />
-          <input 
-            type="text" 
-            placeholder="搜索原生术语或英文映射..."
+          <input
+            type="text"
+            placeholder="Search term or mapping..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className={styles.searchInput}
           />
         </div>
-        <div className={styles.countBadge}>
-          已收录 {terms.length} 条核心规范
+        <div className={styles.headRight}>
+          <div className={styles.countBadge}>
+            {terms.length} terms indexed
+          </div>
+          <button className={styles.addBtn} onClick={() => setShowAdd(s => !s)}>
+            <Plus size={14} />
+            Add term
+          </button>
         </div>
       </header>
+
+      {showAdd && (
+        <form className={styles.addRow} onSubmit={handleAdd}>
+          <input
+            className={styles.addInput}
+            placeholder="Chinese term (ZH)"
+            value={form.zh}
+            onChange={e => setForm(f => ({ ...f, zh: e.target.value }))}
+            required
+          />
+          <input
+            className={styles.addInput}
+            placeholder="English mapping (EN)"
+            value={form.en}
+            onChange={e => setForm(f => ({ ...f, en: e.target.value }))}
+            required
+          />
+          <input
+            className={styles.addInput}
+            placeholder="Domain (optional)"
+            value={form.domain}
+            onChange={e => setForm(f => ({ ...f, domain: e.target.value }))}
+          />
+          <button type="submit" className={styles.addSubmit} disabled={addLoading}>
+            {addLoading ? <Loader2 size={14} className={styles.spin} /> : "Save"}
+          </button>
+          <button type="button" className={styles.addCancel} onClick={() => setShowAdd(false)}>
+            Cancel
+          </button>
+        </form>
+      )}
 
       <div className={styles.tableWrapper}>
         {loading ? (
           <div className={styles.loadingBox}>
-            <Loader2 className={styles.spin} size={24} /> 正在同步云端词库
+            <Loader2 className={styles.spin} size={24} />
+            Syncing terminology database...
           </div>
         ) : (
           <table className={styles.table}>
             <thead>
               <tr>
-                <th>原学术语 (ZH)</th>
-                <th>权威映射 (EN)</th>
-                <th>技术图谱领域</th>
-                <th>数据源追溯</th>
+                <th>Source Term (ZH)</th>
+                <th>Canonical Mapping (EN)</th>
+                <th>Domain</th>
+                <th>Source</th>
               </tr>
             </thead>
             <tbody>
@@ -82,13 +146,13 @@ export default function TerminologyTable() {
                   <td>
                     {t.domain && <span className={styles.domainBadge}>{t.domain}</span>}
                   </td>
-                  <td className={styles.sourceCol}>{t.source || "System"}</td>
+                  <td className={styles.sourceCol}>{t.source || "system"}</td>
                 </tr>
               ))}
               {filtered.length === 0 && (
                 <tr>
                   <td colSpan={4} className={styles.emptyRow}>
-                    未命中任何机构词汇，请放宽搜索维度。
+                    No terms matched. Try a different search.
                   </td>
                 </tr>
               )}

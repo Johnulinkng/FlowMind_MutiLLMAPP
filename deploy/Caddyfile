@@ -1,3 +1,22 @@
+www.flowmind.love {
+    # Auto-HTTPS via Let's Encrypt
+    reverse_proxy web:3000 {
+        # Extend timeouts for SSE streams (legal agent can run up to 3 minutes)
+        transport http {
+            response_header_timeout 0
+            read_timeout             0
+        }
+        flush_interval -1
+        header_up X-Forwarded-Proto https
+    }
+}
+
+# Redirect bare domain to www
+flowmind.love {
+    redir https://www.flowmind.love{uri} permanent
+}
+
+# Fallback: handle plain IP / health probe over HTTP
 :80 {
-    reverse_proxy web:3000
+    redir https://www.flowmind.love{uri} permanent
 }

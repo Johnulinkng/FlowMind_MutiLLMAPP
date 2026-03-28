@@ -4,7 +4,7 @@ import React, { useState, useRef } from "react";
 import { UploadCloud, CheckCircle, AlertTriangle, Loader2 } from "lucide-react";
 import styles from "./uploader.module.css";
 
-export default function TerminologyUploader() {
+export default function TerminologyUploader({ onSuccess }: { onSuccess?: () => void }) {
   const [isHovering, setIsHovering] = useState(false);
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState<"idle" | "success" | "error">("idle");
@@ -14,7 +14,7 @@ export default function TerminologyUploader() {
   const handleFile = async (file: File) => {
     if (!file.name.endsWith(".xlsx") && !file.name.endsWith(".csv")) {
       setStatus("error");
-      setMessage("仅支持 .xlsx 或 .csv 格式");
+      setMessage("Only .xlsx or .csv files are accepted");
       return;
     }
 
@@ -29,27 +29,26 @@ export default function TerminologyUploader() {
         reader.onerror = error => reject(error);
       });
 
-      const token = localStorage.getItem("token") || "";
       const res = await fetch("/api/v1/terminology/import", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${token}`
-        },
-        body: JSON.stringify({ base64Content: base64 })
+        credentials: "include",          // cookie-based auth — no localStorage
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ base64Content: base64 }),
       });
 
-      if (!res.ok) throw new Error("Upload Failed");
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || "Upload failed");
+      }
 
       const data = await res.json();
       setStatus("success");
-      setMessage(`成功导入 ${data.insertedCount} 条术语`);
-      
-      // Auto reset
+      setMessage(`Imported ${data.insertedCount} terms successfully`);
+      onSuccess?.();
       setTimeout(() => setStatus("idle"), 4000);
     } catch (err: any) {
       setStatus("error");
-      setMessage(err.message || "未知上传错误");
+      setMessage(err.message || "Unknown upload error");
     } finally {
       setLoading(false);
     }
@@ -58,51 +57,49 @@ export default function TerminologyUploader() {
   const onDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsHovering(false);
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      const file = e.dataTransfer.files[0] as File;
-      if (file) handleFile(file);
-    }
+    const file = e.dataTransfer.files?.[0];
+    if (file) handleFile(file);
   };
 
   return (
-    <div 
+    <div
       className={`${styles.uploadBox} ${isHovering ? styles.dragOver : ""}`}
       onDragOver={(e) => { e.preventDefault(); setIsHovering(true); }}
       onDragLeave={(e) => { e.preventDefault(); setIsHovering(false); }}
       onDrop={onDrop}
       onClick={() => fileInputRef.current?.click()}
     >
-      <input 
-        type="file" 
-        accept=".xlsx,.csv" 
-        hidden 
-        ref={fileInputRef} 
+      <input
+        type="file"
+        accept=".xlsx,.csv"
+        hidden
+        ref={fileInputRef}
         onChange={(e) => {
           const file = e.target.files?.[0];
           if (file) handleFile(file);
-        }} 
+        }}
       />
-      
+
       {loading ? (
-        <React.Fragment>
+        <>
           <Loader2 className={styles.spin} size={16} />
-          <span>正在解码并安全入库...</span>
-        </React.Fragment>
+          <span>Parsing and ingesting into knowledge base...</span>
+        </>
       ) : status === "success" ? (
-        <React.Fragment>
+        <>
           <CheckCircle className={styles.iconSuccess} size={16} />
           <span className={styles.textSuccess}>{message}</span>
-        </React.Fragment>
+        </>
       ) : status === "error" ? (
-        <React.Fragment>
+        <>
           <AlertTriangle className={styles.iconError} size={16} />
           <span className={styles.textError}>{message}</span>
-        </React.Fragment>
+        </>
       ) : (
-        <React.Fragment>
+        <>
           <UploadCloud size={18} className={styles.iconNormal} />
-          <span>拖拽或点击上传机构字典 (.xlsx)</span>
-        </React.Fragment>
+          <span>Drag or click to import terminology dictionary (.xlsx)</span>
+        </>
       )}
     </div>
   );

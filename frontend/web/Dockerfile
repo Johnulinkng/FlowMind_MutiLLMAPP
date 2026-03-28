@@ -1,29 +1,37 @@
 # syntax=docker/dockerfile:1.7
 
-FROM node:22-bookworm-slim AS build
+FROM node:22-alpine AS deps
 WORKDIR /app
-
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY frontend/web/package.json frontend/web/package.json
 COPY backend/services/api-gateway/package.json backend/services/api-gateway/package.json
 COPY backend/services/agent-orchestrator/package.json backend/services/agent-orchestrator/package.json
-
 RUN npm ci
 
-COPY frontend/web frontend/web
+FROM node:22-alpine AS build
+WORKDIR /app
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=deps /app/package.json  /app/package-lock.json /app/tsconfig.base.json ./
+COPY --from=deps /app/frontend/web/package.json ./frontend/web/package.json
+COPY frontend/web ./frontend/web
+# next.config.ts output:"standalone" produces .next/standalone
+RUN npm run build --workspace @flowmind/web
 
-RUN npm run build --workspace @flowmind/web \
- && npm prune --omit=dev
-
-FROM node:22-bookworm-slim AS runtime
+FROM node:22-alpine AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000
+ENV HOSTNAME=0.0.0.0
 
-COPY --from=build /app/package.json /app/package-lock.json /app/tsconfig.base.json ./
-COPY --from=build /app/node_modules ./node_modules
-COPY --from=build /app/frontend/web ./frontend/web
+RUN addgroup --system --gid 1001 nodejs && \
+    adduser  --system --uid 1001 nextjs
 
+# Standalone bundle: self-contained, identical action hashes on every boot
+COPY --from=build --chown=nextjs:nodejs /app/frontend/web/.next/standalone ./
+COPY --from=build --chown=nextjs:nodejs /app/frontend/web/.next/static  ./frontend/web/.next/static
+COPY --from=build --chown=nextjs:nodejs /app/frontend/web/public          ./frontend/web/public
+
+USER nextjs
 EXPOSE 3000
 
-CMD ["npm", "run", "start", "--workspace", "@flowmind/web"]
+CMD ["node", "frontend/web/server.js"]
