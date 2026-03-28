@@ -44,11 +44,29 @@ export class LegalStreamController {
 
         const threadId = `thread_${crypto.randomUUID().replace(/-/g, "")}`;
 
+        let currentSessionId = sessionId;
+
+        try {
+            // Auto-create case and session if missing, so chat can proceed simply
+            if (!currentSessionId) {
+                const targetCaseId = caseId ?? (await this.casesService.createCase(user.orgId, user.id, "Auto case")).id;
+                currentSessionId = (await this.casesService.createSession(targetCaseId, user.id, query.trim().substring(0, 20))).id;
+            }
+
+            // Always save user's current query
+            await this.casesService.saveMessage(currentSessionId, "user", query.trim());
+        } catch (err: any) {
+            return reply.status(500).send({ error: "Failed to create session context", details: err.message });
+        }
+
         // SSE headers
         reply.raw.setHeader("Content-Type", "text/event-stream");
         reply.raw.setHeader("Cache-Control", "no-cache");
         reply.raw.setHeader("Connection", "keep-alive");
         reply.raw.setHeader("X-Thread-Id", threadId);
+        if (currentSessionId) {
+            reply.raw.setHeader("X-Session-Id", currentSessionId);
+        }
         reply.raw.flushHeaders?.();
 
         const write = (event: { type: string; data: any }) => {
@@ -64,18 +82,13 @@ export class LegalStreamController {
         bus.on("event", write);
 
         try {
-            // Memory: Short-Term (Message History)
-            let conversationHistory = "";
-            let currentSessionId = sessionId;
-
-            // Auto-create case and session if missing, so chat can proceed simply
-            if (!currentSessionId) {
-                const targetCaseId = caseId ?? (await this.casesService.createCase(user.orgId, user.id, "Auto case")).id;
-                currentSessionId = (await this.casesService.createSession(targetCaseId, user.id, query.trim().substring(0, 20))).id;
+            // Emit the session creation early as a stream fallback in case reverse proxies strip custom headers
+            if (!sessionId && currentSessionId) {
+                write({ type: "session_created", data: { sessionId: currentSessionId } });
             }
 
-            // Always save user's current query
-            await this.casesService.saveMessage(currentSessionId, "user", query.trim());
+            // Memory: Short-Term (Message History)
+            let conversationHistory = "";
 
             // Build history string
             const msgs = await this.casesService.getMessages(currentSessionId);

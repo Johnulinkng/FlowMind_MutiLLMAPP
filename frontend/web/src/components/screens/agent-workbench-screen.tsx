@@ -27,7 +27,7 @@ export function AgentWorkbenchScreen() {
     const [loading, setLoading] = useState(true);
     const [conversations, setConversations] = useState<ConversationEntry[]>([]);
     const [activeConvId, setActiveConvId] = useState<string>(() => `conv_${Date.now()}`);
-    const [initialMessages, setInitialMessages] = useState<any[]>([]);
+    const [messages, setMessages] = useState<any[]>([]);
     const [showUserMenu, setShowUserMenu] = useState(false);
     const { state, run, abort, reset } = useAgentStream();
     const convIdRef = useRef<string | null>(null);
@@ -69,7 +69,7 @@ export function AgentWorkbenchScreen() {
     // When active Conv ID changes (e.g. clicking history item), fetch its messages
     useEffect(() => {
         if (!activeConvId || activeConvId.startsWith("conv_")) {
-            setInitialMessages([]);
+            setMessages([]);
             return;
         }
         
@@ -84,14 +84,25 @@ export function AgentWorkbenchScreen() {
                         role: m.role,
                         text: m.content
                     }));
-                    setInitialMessages(formatted);
+                    setMessages(formatted);
                 }
             } catch (e) {
-                if (active) setInitialMessages([]);
+                if (active) setMessages([]);
             }
         })();
         return () => { active = false; };
     }, [activeConvId]);
+
+    // Listen for atomic server session initialization
+    useEffect(() => {
+        if (state.sessionId && activeConvId.startsWith("conv_")) {
+            const realId = state.sessionId;
+            // Update the sidebar item's ID smoothly without flashing
+            setConversations(prev => prev.map(c => c.id === activeConvId ? { ...c, id: realId } : c));
+            setActiveConvId(realId);
+            convIdRef.current = realId;
+        }
+    }, [state.sessionId, activeConvId]);
 
     async function handleLogout() {
         await logout();
@@ -121,7 +132,7 @@ export function AgentWorkbenchScreen() {
         abort();
         reset();
         setActiveConvId(`conv_${Date.now()}`); // Pre-generate the next chat window ID
-        setInitialMessages([]);
+        setMessages([]);
     }
 
     const userInitials = session?.user?.displayName
@@ -244,7 +255,6 @@ export function AgentWorkbenchScreen() {
                 {/* Content: chat + optional artifacts panel */}
                 <div className="content-pane">
                     <ChatColumn
-                        key={activeConvId}
                         statusEvents={state.statusEvents}
                         toolEvents={state.toolEvents}
                         isStreaming={state.isStreaming}
@@ -254,7 +264,8 @@ export function AgentWorkbenchScreen() {
                         error={state.error}
                         suggestions={SUGGESTIONS}
                         hasDraft={hasArtifact}
-                        initialMessages={initialMessages}
+                        messages={messages}
+                        setMessages={setMessages}
                         onSubmit={handleSubmit}
                         activeConvId={activeConvId}
                     />

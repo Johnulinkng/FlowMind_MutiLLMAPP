@@ -34,6 +34,7 @@ export interface AgentStreamState {
     replyChunks: string[];
     directReply: string;                   // inline reply for casual chat
     isStreaming: boolean;
+    sessionId: string | null;
     error: string | null;
 }
 
@@ -47,6 +48,7 @@ const INITIAL_STATE: AgentStreamState = {
     replyChunks: [],
     directReply: "",
     isStreaming: false,
+    sessionId: null,
     error: null,
 };
 
@@ -87,6 +89,11 @@ export function useAgentStream() {
             if (!response.ok || !response.body) {
                 const text = await response.text().catch(() => "");
                 throw new Error(`Stream failed: ${response.status}${text ? ` — ${text}` : ""}`);
+            }
+
+            const headerSessionId = response.headers.get("x-session-id");
+            if (headerSessionId) {
+                setState(prev => ({ ...prev, sessionId: headerSessionId }));
             }
 
             const reader = response.body.getReader();
@@ -145,6 +152,12 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
                 ...prev,
                 agentStatus,
                 statusEvents: [...prev.statusEvents, ev],
+            };
+        }
+        case "session_created": {
+            return {
+                ...prev,
+                sessionId: event.data.sessionId,
             };
         }
         case "tool_execution": {

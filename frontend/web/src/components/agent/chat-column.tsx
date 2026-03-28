@@ -15,8 +15,9 @@ interface ChatColumnProps {
     error: string | null;
     suggestions: Suggestion[];
     hasDraft: boolean;
-    initialMessages?: ChatMsg[];
     activeConvId: string | null;
+    messages: ChatMsg[];
+    setMessages: React.Dispatch<React.SetStateAction<ChatMsg[]>>;
     onSubmit: (query: string) => void;
 }
 
@@ -56,11 +57,10 @@ function buildSteps(statusEvents: AgentStatusEvent[]) {
     return Array.from(stepsMap.values());
 }
 
-export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, error, suggestions, hasDraft, initialMessages, onSubmit, activeConvId }: ChatColumnProps) {
+export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, activeConvId }: ChatColumnProps) {
     const [input, setInput] = useState("");
     const [files, setFiles] = useState<File[]>([]);
     const [isDragging, setIsDragging] = useState(false);
-    const [messages, setMessages] = useState<ChatMsg[]>(initialMessages || []);
     const [thought, setThought] = useState<AgentThought | null>(null);
     const [thoughtOpen, setThoughtOpen] = useState(true);
     const fileInputRef = useRef<HTMLInputElement>(null);
