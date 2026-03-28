@@ -66,6 +66,7 @@ jobs:
             DASHSCOPE_API_KEY=${{ secrets.DASHSCOPE_API_KEY }}
             HUGGINGFACE_API_KEY=${{ secrets.HUGGINGFACE_API_KEY }}
             ENVEOF
+            sed -i 's/\r//g' deploy/.env
 
             # 5. Bring up Docker Containers
             cd deploy
