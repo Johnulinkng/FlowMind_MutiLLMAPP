@@ -99,24 +99,23 @@ export function AgentWorkbenchScreen() {
     }
 
     function handleSubmit(query: string) {
-        // Create a new conversation entry  
-        const newId = `conv_${Date.now()}`;
-        const shortLabel = query.length > 42 ? query.slice(0, 42) + "..." : query;
-        const now = new Date();
-        const dateStr = now.toLocaleDateString("zh-CN", { month: "short", day: "numeric" });
+        if (!activeConvId) {
+            // Empty state: Create a new conversation entry  
+            const newId = `conv_${Date.now()}`;
+            const shortLabel = query.length > 42 ? query.slice(0, 42) + "..." : query;
+            const now = new Date();
+            const dateStr = now.toLocaleDateString("zh-CN", { month: "short", day: "numeric" });
 
-        setConversations(prev => [{ id: newId, label: shortLabel, date: dateStr }, ...prev]);
-        setActiveConvId(newId);
-        convIdRef.current = newId;
+            setConversations(prev => [{ id: newId, label: shortLabel, date: dateStr }, ...prev]);
+            setActiveConvId(newId);
+            convIdRef.current = newId;
 
-        // Pass newId to useAgentStream so the Backend links streaming to it if it exists.
-        // Wait, newId is fake "conv_XX". If we are in an existing session, we should pass activeConvId!
-        
-        let targetSessionId = activeConvId && !activeConvId.startsWith("conv_") ? activeConvId : undefined;
-        // Actually, if activeConvId is null or "conv_", the backend will auto-create a session and case.
-        // The problem is we can't easily sync the created backend ID to the URL right now unless the backend streams it back.
-        // We'll pass targetSessionId if it's a real historic session.
-        run(query, targetSessionId);
+            run(query, undefined);
+        } else {
+            // Already inside a conversation: re-use the target sessionId if it's historic
+            let targetSessionId = !activeConvId.startsWith("conv_") ? activeConvId : undefined;
+            run(query, targetSessionId);
+        }
     }
 
     function handleNewChat() {

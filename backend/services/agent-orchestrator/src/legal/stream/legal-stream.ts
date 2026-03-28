@@ -19,7 +19,7 @@ export async function runLegalStream(
     globalVFS.attachThread(threadId);
 
     try {
-        bus.emit_status("orchestrator", "start", `Initializing deep thought process...`);
+        bus.emit_status("supervisor", "start", `Analyzing intent...`);
 
         const allTools = [search_laws, search_cases, search_patents, write_file, read_file, write_todos];
         const middlewares = [new TodoListMiddleware(), new FilesystemMiddleware()];

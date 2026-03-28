@@ -70,6 +70,7 @@ export async function chatCompletion(
             "Authorization": `Bearer ${MASTER_KEY}`,
         },
         body: JSON.stringify(body),
+        signal: AbortSignal.timeout(120000)
     });
 
     if (!response.ok) {

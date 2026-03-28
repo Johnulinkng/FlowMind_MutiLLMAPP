@@ -72,7 +72,21 @@ export class DeepAgent {
 
         while (iterations < maxIterations) {
             iterations++;
-            bus?.emit_status(this.id, "start", `Thinking (Iteration ${iterations}/${maxIterations})...`);
+            
+            // Map the generic agent intent to the frontend's 3-panel semantic steps
+            let uiAgentState = this.id;
+            // Default to supervisor for initial planning
+            if (iterations === 1) uiAgentState = "supervisor";
+            // If the last message contained search tools, we are researching
+            if (lastMessage.tool_calls?.some(t => t.function.name.startsWith("search_"))) {
+                uiAgentState = "researcher";
+            }
+            // If the last message contained write_file, we are drafting
+            if (lastMessage.tool_calls?.some(t => t.function.name === "write_file")) {
+                uiAgentState = "drafter";
+            }
+
+            bus?.emit_status(uiAgentState, "start", `Reasoning step ${iterations}...`);
 
             const response = await chatCompletion(opts.model, messages, toolSchemas);
             const choice = response.choices[0];
