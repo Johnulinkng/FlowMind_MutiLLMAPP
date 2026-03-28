@@ -1,14 +1,14 @@
 import { Controller, Get, Query, Req, HttpException, HttpStatus } from "@nestjs/common";
 import { AuthService } from "../auth/auth.service";
+import { AgentClientService } from "../agent/agent.service";
 import type { FastifyRequest } from "fastify";
 
 @Controller("api/v1/knowledge")
 export class KnowledgeController {
-    private readonly orchestratorUrl: string;
-
-    constructor(private readonly authService: AuthService) {
-        this.orchestratorUrl = process.env.AGENT_ORCHESTRATOR_URL ?? "http://agent-orchestrator:3100";
-    }
+    constructor(
+        private readonly authService: AuthService,
+        private readonly agentService: AgentClientService
+    ) {}
 
     @Get("search")
     async search(
@@ -25,10 +25,9 @@ export class KnowledgeController {
         }
 
         try {
-            const url = `${this.orchestratorUrl}/internal/rag/search?q=${encodeURIComponent(q)}&collection=${collection}`;
-            const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-            if (!res.ok) throw new Error(`Orchestrator search returned ${res.status}`);
-            return res.json();
+            const res = await this.agentService.searchVectorDb(q, collection);
+            if (res.error) throw new Error(res.error);
+            return res;
         } catch (err: any) {
             throw new HttpException(`RAG search failed: ${err.message}`, HttpStatus.BAD_GATEWAY);
         }
@@ -38,10 +37,7 @@ export class KnowledgeController {
     async health(@Req() request: FastifyRequest) {
         await this.authService.requireAuth(request);
         try {
-            const url = `${this.orchestratorUrl}/internal/rag/health`;
-            const res = await fetch(url, { signal: AbortSignal.timeout(8_000) });
-            if (!res.ok) throw new Error(`Orchestrator health returned ${res.status}`);
-            return res.json();
+            return await this.agentService.getVectorDbHealth();
         } catch (err: any) {
             // Return degraded status instead of error so the UI can render it
             return {

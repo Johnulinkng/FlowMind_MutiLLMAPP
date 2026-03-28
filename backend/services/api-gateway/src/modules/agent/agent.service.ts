@@ -64,6 +64,26 @@ export class AgentClientService implements OnModuleDestroy {
     }
   }
 
+  async searchVectorDb(q: string, collection: string): Promise<any> {
+    try {
+      return await firstValueFrom(
+        this.client.send("rag.search", { q, collection }).pipe(timeout(12000))
+      );
+    } catch (err: any) {
+      return { error: err.message || "RAG Search timeout" };
+    }
+  }
+
+  async getVectorDbHealth(): Promise<any> {
+    try {
+      return await firstValueFrom(
+        this.client.send("rag.health", {}).pipe(timeout(6000))
+      );
+    } catch (err: any) {
+      throw new Error(err.message || "RAG Health timeout");
+    }
+  }
+
   streamLegalRequest(threadId: string, userQuery: string, promptContext: any, bus: any): Promise<void> {
     return new Promise((resolve, reject) => {
       const obs = this.client.send("agent.legal.stream", { threadId, userQuery, promptContext });

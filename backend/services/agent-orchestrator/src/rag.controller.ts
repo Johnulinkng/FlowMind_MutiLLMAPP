@@ -1,4 +1,5 @@
-import { Controller, Get, Query } from "@nestjs/common";
+import { Controller } from "@nestjs/common";
+import { MessagePattern, Payload } from "@nestjs/microservices";
 import { searchKnowledgeBase, qdrant } from "./legal/rag/qdrant.service";
 
 const COLLECTION_MAP: Record<string, string> = {
@@ -7,14 +8,14 @@ const COLLECTION_MAP: Record<string, string> = {
     patents: "patents_collection",
 };
 
-@Controller("internal/rag")
+@Controller()
 export class RagInternalController {
-    @Get("search")
-    async search(
-        @Query("q") q: string,
-        @Query("collection") collection: string = "laws"
-    ) {
+    @MessagePattern("rag.search")
+    async search(@Payload() data: { q: string, collection?: string }) {
+        const q = data.q;
+        const collection = data.collection || "laws";
         if (!q?.trim()) return { error: "q is required" };
+        
         const collectionName = COLLECTION_MAP[collection] ?? "laws_collection";
         try {
             const results = await searchKnowledgeBase(collectionName, q, 5);
@@ -24,7 +25,7 @@ export class RagInternalController {
         }
     }
 
-    @Get("health")
+    @MessagePattern("rag.health")
     async health() {
         const collections = ["laws", "cases", "patents"];
         const statuses: Record<string, { status: string; docCount: number }> = {};
