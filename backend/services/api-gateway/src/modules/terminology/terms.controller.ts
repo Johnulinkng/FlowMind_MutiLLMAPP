@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Req } from "@nestjs/common";
+import { Controller, Get, Post, Delete, Param, Body, Req } from "@nestjs/common";
 import { TermsService } from "./terms.service";
 import { AuthService } from "../auth/auth.service";
 import type { FastifyRequest } from "fastify";
@@ -43,5 +43,11 @@ export class TermsController {
       const parsed = ImportExcelSchema.parse(rawBody);
 
       return this.termsService.importFromExcel(user.orgId, parsed.base64Content);
+  }
+
+  @Delete(":id")
+  async deleteTerm(@Param("id") id: string, @Req() request: FastifyRequest) {
+      const user = await this.authService.requireAuth(request);
+      return this.termsService.deleteTerm(user.orgId, id);
   }
 }

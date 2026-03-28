@@ -17,6 +17,7 @@ import { MemoryService } from "./modules/cases/memory.service";
 import { DocumentsService } from "./modules/cases/documents.service";
 import { TermsController } from "./modules/terminology/terms.controller";
 import { TermsService } from "./modules/terminology/terms.service";
+import { KnowledgeController } from "./modules/knowledge/knowledge.controller";
 
 @Module({
   controllers: [
@@ -28,7 +29,8 @@ import { TermsService } from "./modules/terminology/terms.service";
     ChatController,
     LegalStreamController,
     CasesController,
-    TermsController
+    TermsController,
+    KnowledgeController
   ],
   providers: [
     StoreService,

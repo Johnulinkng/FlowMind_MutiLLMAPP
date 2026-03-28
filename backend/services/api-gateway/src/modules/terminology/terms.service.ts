@@ -67,4 +67,12 @@ export class TermsService {
             throw new BadRequestException(`Failed to parse Excel file: ${err.message}`);
         }
     }
+
+    async deleteTerm(orgId: string, termId: string) {
+        const result = await this.store.terms.deleteOne({ id: termId, orgId });
+        if (result.deletedCount === 0) {
+            throw new BadRequestException(`Term not found or access denied`);
+        }
+        return { deleted: true, id: termId };
+    }
 }

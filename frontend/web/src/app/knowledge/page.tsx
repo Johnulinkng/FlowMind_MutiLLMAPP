@@ -1,40 +1,82 @@
 "use client";
 
-import React from "react";
-import { BookOpen, Scale, FileText, Database, ShieldAlert, Cpu } from "lucide-react";
-import TerminologyUploader from "@/components/knowledge/TerminologyUploader";
-import TerminologyTable from "@/components/knowledge/TerminologyTable";
+import React, { useState, useCallback } from "react";
+import Link from "next/link";
+import { Database, BookOpen, Scale, FileText, Activity, ArrowLeft } from "lucide-react";
+import TerminologyPanel from "@/components/knowledge/TerminologyPanel";
+import CasePrecedentsPanel from "@/components/knowledge/CasePrecedentsPanel";
+import PatentIPPanel from "@/components/knowledge/PatentIPPanel";
+import RAGHealthPanel from "@/components/knowledge/RAGHealthPanel";
 import styles from "./knowledge.module.css";
 
+type Section = "terminology" | "cases" | "patents" | "health";
+
+const NAV_ITEMS: { id: Section; icon: React.ReactNode; label: string; sublabel: string }[] = [
+  { id: "terminology", icon: <BookOpen size={16} />, label: "Terminology Base", sublabel: "Bilingual glossary" },
+  { id: "cases",       icon: <Scale size={16} />,      label: "Case Precedents",  sublabel: "Laws & judgments" },
+  { id: "patents",     icon: <FileText size={16} />,   label: "Patent IP Base",   sublabel: "Prior art library" },
+  { id: "health",      icon: <Activity size={16} />,   label: "RAG Health",       sublabel: "Collection status" },
+];
+
 export default function KnowledgeBasePage() {
+  const [active, setActive] = useState<Section>("terminology");
+
+  const renderPanel = useCallback(() => {
+    switch (active) {
+      case "terminology": return <TerminologyPanel />;
+      case "cases":       return <CasePrecedentsPanel />;
+      case "patents":     return <PatentIPPanel />;
+      case "health":      return <RAGHealthPanel />;
+    }
+  }, [active]);
+
+  const current = NAV_ITEMS.find(n => n.id === active)!;
+
   return (
     <div className={styles.container}>
-      {/* Knowledge Sidebar */}
+      {/* Sidebar */}
       <aside className={styles.sidebar}>
         <div className={styles.sidebarHeader}>
           <Database size={18} className={styles.brandIcon} />
           <h2>Knowledge Engine</h2>
         </div>
 
+        {/* Back navigation */}
+        <Link href="/workbench" className={styles.backLink}>
+          <ArrowLeft size={14} />
+          Back to Workbench
+        </Link>
+
         <nav className={styles.nav}>
           <div className={styles.navSection}>CORPORATE MEMORY</div>
-          <button className={`${styles.navItem} ${styles.active}`}>
-            <BookOpen size={16} /> Terminology Base
-          </button>
-          <button className={styles.navItem}>
-            <Scale size={16} /> Case Precedents
-          </button>
-          <button className={styles.navItem}>
-            <FileText size={16} /> Patent IP Base
-          </button>
+          {NAV_ITEMS.slice(0, 3).map(item => (
+            <button
+              key={item.id}
+              className={`${styles.navItem}${active === item.id ? ` ${styles.active}` : ""}`}
+              onClick={() => setActive(item.id)}
+            >
+              {item.icon}
+              <span className={styles.navLabel}>
+                <span className={styles.navMain}>{item.label}</span>
+                <span className={styles.navSub}>{item.sublabel}</span>
+              </span>
+            </button>
+          ))}
 
-          <div className={styles.navSection} style={{ marginTop: 24 }}>SYSTEM INTEGRATION</div>
-          <button className={styles.navItem}>
-            <ShieldAlert size={16} /> RAG Diagnostics
-          </button>
-          <button className={styles.navItem}>
-            <Cpu size={16} /> DashVector Cluster
-          </button>
+          <div className={styles.navSection} style={{ marginTop: 24 }}>SYSTEM</div>
+          {NAV_ITEMS.slice(3).map(item => (
+            <button
+              key={item.id}
+              className={`${styles.navItem}${active === item.id ? ` ${styles.active}` : ""}`}
+              onClick={() => setActive(item.id)}
+            >
+              {item.icon}
+              <span className={styles.navLabel}>
+                <span className={styles.navMain}>{item.label}</span>
+                <span className={styles.navSub}>{item.sublabel}</span>
+              </span>
+            </button>
+          ))}
         </nav>
       </aside>
 
@@ -42,26 +84,13 @@ export default function KnowledgeBasePage() {
       <main className={styles.mainBoard}>
         <header className={styles.topbar}>
           <div className={styles.titleArea}>
-            <h1>Terminology Management</h1>
-            <span className={styles.subtitle}>Cross-language bilingual calibration engine</span>
-          </div>
-
-          <div className={styles.actions}>
-            <button className={styles.btnSecondary}>Export Dictionary</button>
-            <TerminologyUploader />
+            <h1>{current.label}</h1>
+            <span className={styles.subtitle}>{current.sublabel}</span>
           </div>
         </header>
 
         <section className={styles.contentArea}>
-          <div className={styles.instructions}>
-            <p>
-              Knowledge base data is protected by <strong>Tenant Isolation</strong> at the infrastructure level.
-              Upload Excel (.xlsx) to bulk-import institutional legal terminology. The AI agent will strictly
-              follow vocabulary alignment policies defined here during bilingual translation and document drafting.
-            </p>
-          </div>
-
-          <TerminologyTable />
+          {renderPanel()}
         </section>
       </main>
     </div>
