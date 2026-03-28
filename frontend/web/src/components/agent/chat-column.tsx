@@ -16,6 +16,7 @@ interface ChatColumnProps {
     suggestions: Suggestion[];
     hasDraft: boolean;
     initialMessages?: ChatMsg[];
+    activeConvId: string | null;
     onSubmit: (query: string) => void;
 }
 
@@ -55,7 +56,7 @@ function buildSteps(statusEvents: AgentStatusEvent[]) {
     return Array.from(stepsMap.values());
 }
 
-export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, error, suggestions, hasDraft, initialMessages, onSubmit }: ChatColumnProps) {
+export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, error, suggestions, hasDraft, initialMessages, onSubmit, activeConvId }: ChatColumnProps) {
     const [input, setInput] = useState("");
     const [files, setFiles] = useState<File[]>([]);
     const [isDragging, setIsDragging] = useState(false);
@@ -123,18 +124,27 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
         let queryWithContext = query;
         if (files.length > 0) {
             const uploadedUrls: string[] = [];
+            const caseId = activeConvId && !activeConvId.startsWith("conv_") ? activeConvId : `temp_${Date.now()}`;
+            
             for (const file of files) {
                 try {
-                    const fd = new FormData();
-                    fd.append("file", file);
-                    const res = await fetch("/api/v1/storage/upload", {
+                    const reader = new FileReader();
+                    const b64Promise = new Promise<string>((resolve, reject) => {
+                        reader.onload = () => resolve((reader.result as string).split(',')[1] || "");
+                        reader.onerror = reject;
+                        reader.readAsDataURL(file);
+                    });
+                    const base64Content = await b64Promise;
+                    
+                    const res = await fetch(`/api/v1/cases/${caseId}/documents`, {
                         method: "POST",
+                        headers: { "Content-Type": "application/json" },
                         credentials: "include",
-                        body: fd,
+                        body: JSON.stringify({ filename: file.name, base64Content }),
                     });
                     if (res.ok) {
-                        const { url } = await res.json();
-                        uploadedUrls.push(url);
+                        const { document } = await res.json();
+                        uploadedUrls.push(`storage://${caseId}/${document.id}`);
                     }
                 } catch {
                     // File upload failed silently — proceed with text query only

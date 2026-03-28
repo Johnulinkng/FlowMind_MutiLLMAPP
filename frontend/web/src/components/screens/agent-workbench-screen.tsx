@@ -28,6 +28,7 @@ export function AgentWorkbenchScreen() {
     const [conversations, setConversations] = useState<ConversationEntry[]>([]);
     const [activeConvId, setActiveConvId] = useState<string | null>(null);
     const [initialMessages, setInitialMessages] = useState<any[]>([]);
+    const [showUserMenu, setShowUserMenu] = useState(false);
     const { state, run, abort, reset } = useAgentStream();
     const convIdRef = useRef<string | null>(null);
 
@@ -158,6 +159,14 @@ export function AgentWorkbenchScreen() {
                     New matter
                 </button>
 
+                <a href="/knowledge" className="sidebar-new-chat" style={{ marginTop: '8px', background: 'transparent', border: '1px solid var(--border)', color: 'var(--ink)' }}>
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                        <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+                    </svg>
+                    Knowledge Engine
+                </a>
+
                 {conversations.length > 0 && (
                     <>
                         <p className="sidebar-section-label">Recent</p>
@@ -180,18 +189,35 @@ export function AgentWorkbenchScreen() {
                 )}
 
                 <div className="sidebar-footer">
-                    <button className="sidebar-user-card" onClick={handleLogout} title="Sign out">
-                        <div className="user-avatar">{userInitials}</div>
-                        <div className="user-meta">
-                            <div className="user-name">{session?.user?.displayName || session?.user?.email || "Lawyer"}</div>
-                            <div className="user-role">{session?.user?.role === "admin" ? "Admin" : "Attorney"}</div>
-                        </div>
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ color: "var(--ink-faint)", flexShrink: 0 }}>
-                            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-                            <polyline points="16 17 21 12 16 7" />
-                            <line x1="21" y1="12" x2="9" y2="12" />
-                        </svg>
-                    </button>
+                    <div style={{ position: "relative" }}>
+                        {showUserMenu && (
+                            <div className="user-popover" style={{ position: "absolute", bottom: "100%", left: "0", right: "0", marginBottom: "8px", background: "var(--bg-elevated)", border: "1px solid var(--border)", borderRadius: "var(--r-md)", padding: "4px", boxShadow: "0 4px 12px rgba(0,0,0,0.2)" }}>
+                                <button
+                                    onClick={handleLogout}
+                                    style={{ display: "flex", alignItems: "center", gap: "8px", width: "100%", padding: "10px", background: "transparent", border: "none", color: "var(--red)", fontSize: "0.85rem", cursor: "pointer", borderRadius: "var(--r-sm)" }}
+                                    onMouseOver={(e) => e.currentTarget.style.background = "var(--red-soft)"}
+                                    onMouseOut={(e) => e.currentTarget.style.background = "transparent"}
+                                >
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                                        <polyline points="16 17 21 12 16 7" />
+                                        <line x1="21" y1="12" x2="9" y2="12" />
+                                    </svg>
+                                    Sign out
+                                </button>
+                            </div>
+                        )}
+                        <button className="sidebar-user-card" onClick={() => setShowUserMenu(!showUserMenu)} title="Account Settings">
+                            <div className="user-avatar">{userInitials}</div>
+                            <div className="user-meta">
+                                <div className="user-name">{session?.user?.displayName || session?.user?.email || "Lawyer"}</div>
+                                <div className="user-role">{session?.user?.role === "admin" ? "Admin" : "Attorney"}</div>
+                            </div>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ color: "var(--ink-faint)", flexShrink: 0 }}>
+                                <polyline points="6 9 12 15 18 9" />
+                            </svg>
+                        </button>
+                    </div>
                 </div>
             </aside>
 
@@ -231,6 +257,7 @@ export function AgentWorkbenchScreen() {
                         hasDraft={hasArtifact}
                         initialMessages={initialMessages}
                         onSubmit={handleSubmit}
+                        activeConvId={activeConvId}
                     />
 
                     {hasArtifact && (
