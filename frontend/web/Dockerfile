@@ -26,10 +26,11 @@ ENV HOSTNAME=0.0.0.0
 RUN addgroup --system --gid 1001 nodejs && \
     adduser  --system --uid 1001 nextjs
 
-# Standalone bundle: self-contained, identical action hashes on every boot
+# Standalone bundle: self-contained server with embedded node_modules
 COPY --from=build --chown=nextjs:nodejs /app/frontend/web/.next/standalone ./
 COPY --from=build --chown=nextjs:nodejs /app/frontend/web/.next/static  ./frontend/web/.next/static
-COPY --from=build --chown=nextjs:nodejs /app/frontend/web/public          ./frontend/web/public
+# Public assets come from the source tree, not the build output
+COPY --from=build --chown=nextjs:nodejs /app/frontend/web/public        ./frontend/web/public
 
 USER nextjs
 EXPOSE 3000
