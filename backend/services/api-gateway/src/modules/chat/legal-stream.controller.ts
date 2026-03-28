@@ -69,8 +69,17 @@ export class LegalStreamController {
         }
         reply.raw.flushHeaders?.();
 
+        let conversationHistory = "";
+        let finalReplyBuffer = "";
+        let generatedDraft = false;
+
         const write = (event: { type: string; data: any }) => {
             try {
+                if (event.type === "reply_chunk" && event.data?.text) {
+                    finalReplyBuffer += event.data.text;
+                } else if (event.type === "vfs_update" || event.type === "content_chunk") {
+                    generatedDraft = true;
+                }
                 reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
             } catch {
                 // Client disconnected
@@ -87,9 +96,6 @@ export class LegalStreamController {
                 write({ type: "session_created", data: { sessionId: currentSessionId } });
             }
 
-            // Memory: Short-Term (Message History)
-            let conversationHistory = "";
-
             // Build history string
             const msgs = await this.casesService.getMessages(currentSessionId);
             conversationHistory = msgs.map(m => `[${m.role.toUpperCase()}]: ${m.content}`).join("\n\n");
@@ -103,6 +109,13 @@ export class LegalStreamController {
             };
 
             await this.agentClientService.streamLegalRequest(threadId, query.trim(), promptContext, bus);
+
+            // Persist the agent's finalized answer back into MongoDB
+            if (finalReplyBuffer.trim()) {
+                await this.casesService.saveMessage(currentSessionId, "assistant", finalReplyBuffer.trim());
+            } else if (generatedDraft) {
+                await this.casesService.saveMessage(currentSessionId, "assistant", "__DRAFT_READY__");
+            }
 
             // After successful generation, background extract long-term preferences
             this.memoryService.extractUserPreferences(user.id, currentSessionId).catch(() => { });

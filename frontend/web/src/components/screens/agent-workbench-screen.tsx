@@ -73,6 +73,9 @@ export function AgentWorkbenchScreen() {
             return;
         }
         
+        // clear screen immediately to avoid stale state
+        setMessages([]);
+
         // it's a real sessionId from backend
         let active = true;
         void (async () => {
