@@ -67,6 +67,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     const bottomRef = useRef<HTMLDivElement>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const pendingQueryRef = useRef<string>("");
+    const currentReplyRef = useRef<string>("");
 
     // Sync agent state into "thought" model
     useEffect(() => {
@@ -83,9 +84,10 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     useEffect(() => {
         if (agentStatus === "done" && draft) {
             setMessages(prev => {
-                const already = prev.some(m => m.id === "draft_msg");
+                const draftId = currentReplyRef.current ? currentReplyRef.current + "_draft" : `draft_${Date.now()}`;
+                const already = prev.some(m => m.id === draftId);
                 if (already) return prev;
-                return [...prev, { id: "draft_msg", role: "assistant", text: "__DRAFT_READY__" }];
+                return [...prev, { id: draftId, role: "assistant", text: "__DRAFT_READY__" }];
             });
         }
     }, [agentStatus, draft]);
@@ -94,9 +96,10 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     useEffect(() => {
         if (agentStatus === "done" && directReply) {
             setMessages(prev => {
-                const already = prev.some(m => m.id === "reply_msg");
-                if (already) return prev.map(m => m.id === "reply_msg" ? { ...m, text: directReply } : m);
-                return [...prev, { id: "reply_msg", role: "assistant", text: directReply }];
+                const replyId = currentReplyRef.current || `reply_${Date.now()}`;
+                const already = prev.some(m => m.id === replyId);
+                if (already) return prev.map(m => m.id === replyId ? { ...m, text: directReply } : m);
+                return [...prev, { id: replyId, role: "assistant", text: directReply }];
             });
         }
     }, [agentStatus, directReply]);
@@ -116,6 +119,8 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
         };
         setMessages(prev => [...prev, userMsg]);
         setThought(null);
+        currentReplyRef.current = `reply_${Date.now()}`;
+        
         const query = input.trim();
         pendingQueryRef.current = query;
         setInput("");

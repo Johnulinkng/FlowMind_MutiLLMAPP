@@ -26,7 +26,7 @@ export function AgentWorkbenchScreen() {
     const [session, setSession] = useState<SessionPayload | null>(null);
     const [loading, setLoading] = useState(true);
     const [conversations, setConversations] = useState<ConversationEntry[]>([]);
-    const [activeConvId, setActiveConvId] = useState<string | null>(null);
+    const [activeConvId, setActiveConvId] = useState<string>(() => `conv_${Date.now()}`);
     const [initialMessages, setInitialMessages] = useState<any[]>([]);
     const [showUserMenu, setShowUserMenu] = useState(false);
     const { state, run, abort, reset } = useAgentStream();
@@ -99,17 +99,16 @@ export function AgentWorkbenchScreen() {
     }
 
     function handleSubmit(query: string) {
-        if (!activeConvId) {
-            // Empty state: Create a new conversation entry  
-            const newId = `conv_${Date.now()}`;
+        let isNewConversation = !conversations.some(c => c.id === activeConvId);
+
+        if (isNewConversation) {
+            // Empty state: It's the first message of this generated ID. Add to sidebar.
             const shortLabel = query.length > 42 ? query.slice(0, 42) + "..." : query;
             const now = new Date();
             const dateStr = now.toLocaleDateString("zh-CN", { month: "short", day: "numeric" });
 
-            setConversations(prev => [{ id: newId, label: shortLabel, date: dateStr }, ...prev]);
-            setActiveConvId(newId);
-            convIdRef.current = newId;
-
+            setConversations(prev => [{ id: activeConvId, label: shortLabel, date: dateStr }, ...prev]);
+            convIdRef.current = activeConvId;
             run(query, undefined);
         } else {
             // Already inside a conversation: re-use the target sessionId if it's historic
@@ -121,7 +120,8 @@ export function AgentWorkbenchScreen() {
     function handleNewChat() {
         abort();
         reset();
-        setActiveConvId(null);
+        setActiveConvId(`conv_${Date.now()}`); // Pre-generate the next chat window ID
+        setInitialMessages([]);
     }
 
     const userInitials = session?.user?.displayName
@@ -225,7 +225,7 @@ export function AgentWorkbenchScreen() {
                 {/* Top bar */}
                 <div className="topbar">
                     <span className="topbar-title">
-                        {activeConvId
+                        {activeConvId && conversations.some(c => c.id === activeConvId)
                             ? conversations.find(c => c.id === activeConvId)?.label || "Matter"
                             : "New matter — Legal Agent Workspace"}
                     </span>
@@ -244,7 +244,7 @@ export function AgentWorkbenchScreen() {
                 {/* Content: chat + optional artifacts panel */}
                 <div className="content-pane">
                     <ChatColumn
-                        key={activeConvId || "empty_state"}
+                        key={activeConvId}
                         statusEvents={state.statusEvents}
                         toolEvents={state.toolEvents}
                         isStreaming={state.isStreaming}
