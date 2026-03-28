@@ -26,9 +26,11 @@ export class DocumentsService {
         base64Content: string
     ): Promise<StoredDocument> {
 
-        // Ensure case exists
-        const c = await this.store.cases.findOne({ id: caseId, lawyerId });
-        if (!c) throw new NotFoundException("Case not found");
+        // Ensure case exists for persistent cases
+        if (!caseId.startsWith("temp_")) {
+            const c = await this.store.cases.findOne({ id: caseId, lawyerId });
+            if (!c) throw new NotFoundException("Case not found");
+        }
 
         const id = this.createId("doc");
         const ext = path.extname(filename);
