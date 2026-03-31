@@ -70,7 +70,7 @@ export function useAgentStream() {
         const controller = new AbortController();
         abortRef.current = controller;
 
-        setState({ ...INITIAL_STATE, isStreaming: true, agentStatus: "supervisor" });
+        setState({ ...INITIAL_STATE, isStreaming: true, agentStatus: "supervisor", sessionId: sessionId || null });
 
         let url = `/api/v1/legal/stream?q=${encodeURIComponent(query)}`;
         if (sessionId) {

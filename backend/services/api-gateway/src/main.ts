@@ -11,14 +11,15 @@ import { corsOrigins, env } from "./common/env";
 async function bootstrap() {
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
-    new FastifyAdapter({ logger: true })
+    new FastifyAdapter({ logger: true, bodyLimit: 52428800 })
   );
 
   await app.register(cookie as any);
 
   app.enableCors({
     origin: corsOrigins,
-    credentials: true
+    credentials: true,
+    exposedHeaders: ["x-session-id", "x-thread-id"]
   });
 
   await app.listen({ host: "0.0.0.0", port: env.PORT });

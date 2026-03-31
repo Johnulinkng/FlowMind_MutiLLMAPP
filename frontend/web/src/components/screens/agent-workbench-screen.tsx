@@ -73,6 +73,11 @@ export function AgentWorkbenchScreen() {
             return;
         }
         
+        // If the ID was just updated from a temp conv_ ID by the stream, don't clear!
+        if (state.isStreaming) {
+            return;
+        }
+
         // clear screen immediately to avoid stale state
         setMessages([]);
 
@@ -188,7 +193,13 @@ export function AgentWorkbenchScreen() {
                                 <button
                                     key={c.id}
                                     className={`history-item${activeConvId === c.id ? " active" : ""}`}
-                                    onClick={() => setActiveConvId(c.id)}
+                                    onClick={() => {
+                                        if (activeConvId !== c.id) {
+                                            abort();
+                                            reset();
+                                            setActiveConvId(c.id);
+                                        }
+                                    }}
                                 >
                                     <svg className="hist-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
                                         <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
