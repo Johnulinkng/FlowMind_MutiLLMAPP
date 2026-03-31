@@ -5,6 +5,7 @@ import * as crypto from "node:crypto";
 import { AuthService } from "../auth/auth.service";
 import { CasesService } from "../cases/cases.service";
 import { MemoryService } from "../cases/memory.service";
+import { TermsService } from "../terminology/terms.service";
 import { createBus, destroyBus } from "../../stream/agent-bus";
 import { AgentClientService } from "../agent/agent.service";
 
@@ -25,6 +26,7 @@ export class LegalStreamController {
         private readonly authService: AuthService,
         private readonly casesService: CasesService,
         private readonly memoryService: MemoryService,
+        private readonly termsService: TermsService,
         private readonly agentClientService: AgentClientService
     ) { }
 
@@ -103,9 +105,16 @@ export class LegalStreamController {
             // Memory: Long-Term (Preferences)
             const prefs = await this.casesService.getUserPreferences(user.id);
 
+            // M4 Dictionary: Enforce unified terminology translations
+            const terms = await this.termsService.listTerms(user.orgId);
+            const formattedTerms = terms.length > 0 
+                ? terms.map(t => `- ${t.zh} -> ${t.en}`).join("\n") 
+                : "";
+
             const promptContext = {
                 conversationHistory,
-                userPreferences: prefs?.preferences
+                userPreferences: prefs?.preferences,
+                customTerminology: formattedTerms
             };
 
             await this.agentClientService.streamLegalRequest(threadId, query.trim(), promptContext, bus);

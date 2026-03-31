@@ -1,13 +1,22 @@
 www.flowmind.love {
     # Auto-HTTPS via Let's Encrypt
-    reverse_proxy web:3000 {
-        # Extend timeouts for SSE streams (legal agent can run up to 3 minutes)
-        transport http {
-            response_header_timeout 0
-            read_timeout             0
+    # Bypass Next.js API Proxy for large files/SSE
+    handle /api/* {
+        reverse_proxy api-gateway:4300 {
+            flush_interval -1
         }
-        flush_interval -1
-        header_up X-Forwarded-Proto https
+    }
+
+    # Frontend
+    handle {
+        reverse_proxy web:3000 {
+            transport http {
+                response_header_timeout 0
+                read_timeout             0
+            }
+            flush_interval -1
+            header_up X-Forwarded-Proto https
+        }
     }
 }
 

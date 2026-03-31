@@ -6,6 +6,7 @@ import { getSession, logout, getLegalSessions, getLegalMessages } from "@/lib/br
 import { useAgentStream } from "@/hooks/useAgentStream";
 import { ChatColumn } from "@/components/agent/chat-column";
 import { ArtifactsPanel } from "@/components/agent/artifacts-panel";
+import { DocumentsSidebar } from "@/components/cases/documents-sidebar";
 import type { SessionPayload } from "@/lib/contracts";
 
 type ConversationEntry = {
@@ -15,10 +16,10 @@ type ConversationEntry = {
 };
 
 const SUGGESTIONS = [
-    { label: "Review OA rejection", body: "Analyze the novelty and inventive step rejections in the attached OA and propose response strategies." },
-    { label: "Draft contract clause", body: "Draft a force majeure clause suitable for a technology licensing agreement under Chinese law." },
-    { label: "Case precedent search", body: "Find recent civil court precedents on breach of contract involving SaaS agreements." },
-    { label: "Legal opinion memo", body: "Prepare a legal opinion on the enforceability of a non-compete agreement for a Beijing tech company." },
+    { label: "审查意见(OA)答复梳理", body: "分析附带OA中的新颖性、创造性驳回意见，并提取核心问题、给出答复策略建议。" },
+    { label: "起草合同关键条款", body: "起草一份适用于中国法律体系下的技术许可协议违约责任与不可抗力条款。" },
+    { label: "相似判例与类案检索", body: "帮我寻找近期境内关于核心员工竞业限制违约、赔偿金争议的民事审判类案。" },
+    { label: "出具正式法律意见书", body: "针对某科技公司的数据出境合规性审查，起草一份结构化的基础法律意见书及排查要点。" },
 ];
 
 export function AgentWorkbenchScreen() {
@@ -29,6 +30,7 @@ export function AgentWorkbenchScreen() {
     const [activeConvId, setActiveConvId] = useState<string>(() => `conv_${Date.now()}`);
     const [messages, setMessages] = useState<any[]>([]);
     const [showUserMenu, setShowUserMenu] = useState(false);
+    const [showDocs, setShowDocs] = useState(false);
     const { state, run, abort, reset } = useAgentStream();
     const convIdRef = useRef<string | null>(null);
 
@@ -49,11 +51,11 @@ export function AgentWorkbenchScreen() {
                 try {
                     const sessions = await getLegalSessions();
                     if (active && sessions.length > 0) {
-                        const history = sessions.map((s: any) => ({
-                            id: s.id,
-                            label: s.title || "Untitled Matter",
-                            date: new Date(s.createdAt).toLocaleDateString("zh-CN", { month: "short", day: "numeric" })
-                        }));
+                            const history = sessions.map((s: any) => ({
+                                id: s.id,
+                                label: s.title || "未命名案卷",
+                                date: new Date(s.createdAt).toLocaleDateString("zh-CN", { month: "short", day: "numeric" })
+                            }));
                         setConversations(history);
                     }
                 } catch (e) {
@@ -155,7 +157,7 @@ export function AgentWorkbenchScreen() {
         return (
             <div className="full-page-loader">
                 <div className="loader-ring" />
-                <p className="loader-text">Connecting to FlowMind...</p>
+                <p className="loader-text">正在接入 FlowMind 法律大模型...</p>
             </div>
         );
     }
@@ -174,7 +176,7 @@ export function AgentWorkbenchScreen() {
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                         <path d="M12 5v14M5 12h14" />
                     </svg>
-                    New matter
+                    新建案卷
                 </button>
 
                 <a href="/knowledge" className="sidebar-new-chat" style={{ marginTop: '8px', background: 'transparent', border: '1px solid var(--border)', color: 'var(--ink)' }}>
@@ -182,12 +184,12 @@ export function AgentWorkbenchScreen() {
                         <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
                         <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
                     </svg>
-                    Knowledge Engine
+                    律所知识库
                 </a>
 
                 {conversations.length > 0 && (
                     <>
-                        <p className="sidebar-section-label">Recent</p>
+                        <p className="sidebar-section-label">历史案卷</p>
                         <div className="sidebar-history">
                             {conversations.map(c => (
                                 <button
@@ -227,15 +229,15 @@ export function AgentWorkbenchScreen() {
                                         <polyline points="16 17 21 12 16 7" />
                                         <line x1="21" y1="12" x2="9" y2="12" />
                                     </svg>
-                                    Sign out
+                                    退出登录
                                 </button>
                             </div>
                         )}
-                        <button className="sidebar-user-card" onClick={() => setShowUserMenu(!showUserMenu)} title="Account Settings">
+                        <button className="sidebar-user-card" onClick={() => setShowUserMenu(!showUserMenu)} title="账户设置">
                             <div className="user-avatar">{userInitials}</div>
                             <div className="user-meta">
-                                <div className="user-name">{session?.user?.displayName || session?.user?.email || "Lawyer"}</div>
-                                <div className="user-role">{session?.user?.role === "admin" ? "Admin" : "Attorney"}</div>
+                                <div className="user-name">{session?.user?.displayName || session?.user?.email || "律师"}</div>
+                                <div className="user-role">{session?.user?.role === "admin" ? "系统管理员" : "执业律师"}</div>
                             </div>
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ color: "var(--ink-faint)", flexShrink: 0 }}>
                                 <polyline points="6 9 12 15 18 9" />
@@ -251,23 +253,42 @@ export function AgentWorkbenchScreen() {
                 <div className="topbar">
                     <span className="topbar-title">
                         {activeConvId && conversations.some(c => c.id === activeConvId)
-                            ? conversations.find(c => c.id === activeConvId)?.label || "Matter"
-                            : "New matter — Legal Agent Workspace"}
+                            ? conversations.find(c => c.id === activeConvId)?.label || "新建案卷"
+                            : "新建案卷 — FlowMind 法律智能体工作台"}
                     </span>
 
                     <span className={`topbar-badge ${currentStatus}`}>
-                        {currentStatus === "streaming" ? "Analyzing" :
-                            currentStatus === "done" ? "Complete" :
-                                currentStatus === "error" ? "Error" : "Ready"}
+                        {currentStatus === "streaming" ? "深度分析中..." :
+                            currentStatus === "done" ? "已完成" :
+                                currentStatus === "error" ? "服务异常" : "Agent就绪"}
                     </span>
 
                     {state.isStreaming && (
-                        <button className="topbar-btn danger" onClick={abort}>Stop</button>
+                        <button className="topbar-btn danger" onClick={abort}>停止生成</button>
                     )}
+
+                    <button 
+                        className={`topbar-btn ${showDocs ? 'active' : ''}`} 
+                        onClick={() => setShowDocs(!showDocs)}
+                        style={{ marginLeft: 'auto', background: showDocs ? 'var(--bg-elevated)' : 'transparent', border: '1px solid var(--border)', color: 'var(--ink)' }}
+                        title="查看已上传案卷关联文档"
+                    >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: '6px' }}>
+                            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                        </svg>
+                        案卷文档池
+                    </button>
                 </div>
 
                 {/* Content: chat + optional artifacts panel */}
                 <div className="content-pane">
+                    {showDocs && (
+                        <DocumentsSidebar 
+                            caseId={!activeConvId?.startsWith("conv_") ? activeConvId : null} 
+                            open={showDocs} 
+                            onClose={() => setShowDocs(false)} 
+                        />
+                    )}
                     <ChatColumn
                         statusEvents={state.statusEvents}
                         toolEvents={state.toolEvents}
@@ -286,6 +307,7 @@ export function AgentWorkbenchScreen() {
 
                     {hasArtifact && (
                         <ArtifactsPanel
+                            caseId={!activeConvId?.startsWith("conv_") ? activeConvId : null}
                             draft={state.draft}
                             sources={state.vfsFiles["facts.txt"] ?? ""}
                             isGenerating={state.agentStatus === "drafter"}

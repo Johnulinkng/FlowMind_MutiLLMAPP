@@ -1,15 +1,17 @@
-import { Controller, Get, Post, Body, Param, Req, ForbiddenException } from "@nestjs/common";
-import type { FastifyRequest } from "fastify";
+import { Controller, Get, Post, Delete, Patch, Body, Param, Req, Res, ForbiddenException } from "@nestjs/common";
+import type { FastifyRequest, FastifyReply } from "fastify";
 import { AuthService } from "../auth/auth.service";
 import { CasesService } from "./cases.service";
 import { DocumentsService } from "./documents.service";
+import { ExportService } from "./export.service";
 
 @Controller("api/v1")
 export class CasesController {
     constructor(
         private readonly authService: AuthService,
         private readonly casesService: CasesService,
-        private readonly documentsService: DocumentsService
+        private readonly documentsService: DocumentsService,
+        private readonly exportService: ExportService
     ) { }
 
     @Post("cases")
@@ -77,11 +79,33 @@ export class CasesController {
     @Get("cases/:caseId/documents")
     async listDocuments(@Req() request: FastifyRequest, @Param("caseId") caseId: string) {
         const user = await this.authService.requireAuth(request);
-        // Ownership check inside DocumentsService or here
         if (!caseId.startsWith("temp_")) {
             await this.casesService.getCase(caseId, user.orgId, user.id);
         }
         return this.documentsService.listDocuments(caseId, user.id);
+    }
+
+    @Delete("cases/:caseId/documents/:docId")
+    async deleteDocument(@Req() request: FastifyRequest, @Param("caseId") caseId: string, @Param("docId") docId: string) {
+        const user = await this.authService.requireAuth(request);
+        if (!caseId.startsWith("temp_")) {
+            await this.casesService.getCase(caseId, user.orgId, user.id);
+        }
+        return this.documentsService.deleteDocument(caseId, user.id, docId);
+    }
+
+    @Patch("cases/:caseId/documents/:docId/status")
+    async updateDocumentStatus(
+        @Req() request: FastifyRequest,
+        @Param("caseId") caseId: string,
+        @Param("docId") docId: string,
+        @Body() body: { reviewStatus: string }
+    ) {
+        const user = await this.authService.requireAuth(request);
+        if (!caseId.startsWith("temp_")) {
+            await this.casesService.getCase(caseId, user.orgId, user.id);
+        }
+        return this.documentsService.updateDocumentStatus(caseId, user.id, docId, body.reviewStatus);
     }
 
     @Get("cases/:caseId/translations")
@@ -91,6 +115,26 @@ export class CasesController {
             await this.casesService.getCase(caseId, user.orgId, user.id);
         }
         return this.documentsService.listTranslations(caseId, user.id);
+    }
+
+    @Post("cases/:caseId/export/docx")
+    async exportDocx(
+        @Req() request: FastifyRequest, 
+        @Res() reply: FastifyReply,
+        @Param("caseId") caseId: string, 
+        @Body() body: { draftContent: string }
+    ) {
+        const user = await this.authService.requireAuth(request);
+        if (!caseId.startsWith("temp_")) {
+            await this.casesService.getCase(caseId, user.orgId, user.id);
+        }
+        
+        const buffer = await this.exportService.exportDocx(caseId, body.draftContent);
+        
+        reply
+            .header('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+            .header('Content-Disposition', `attachment; filename=flowmind_export_${Date.now()}.docx`)
+            .send(buffer);
     }
 
     // INTERNAL endpoint for the AI Agent Orchestrator to fetch documents attached in context

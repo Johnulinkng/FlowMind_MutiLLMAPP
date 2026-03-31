@@ -58,10 +58,12 @@ export class DocumentsService {
 
         await this.store.documents.insertOne(doc);
 
-        // Async Background Processing: Document Parsing, Chunking, and Embedding
-        this.processDocument(doc.id, caseId, storagePath, filename, docType).catch(err => {
-            console.error(`Failed to process document ${id}`, err);
-            this.store.documents.updateOne({ id }, { $set: { parseStatus: "failed" } });
+        // Async Background Processing: Document Parsing, Chunking, and Embedding (M4 decoupled flow)
+        setImmediate(() => {
+            this.processDocument(doc.id, caseId, storagePath, filename, docType).catch(err => {
+                console.error(`Failed to process document ${doc.id}`, err);
+                this.store.documents.updateOne({ id: doc.id }, { $set: { parseStatus: "failed" } });
+            });
         });
 
         return doc;
@@ -142,8 +144,34 @@ export class DocumentsService {
             const vecCount = embs.data?.length ?? 0;
             console.log(`[DocumentService] Generated ${vecCount} embeddings in ${Date.now() - embeddingStart}ms.`);
 
-            // 4. (TODO) Write to DashVector
-            console.log(`[DocumentService] TODO: Write embeddings to DashVector (Missing Endpoint)`);
+            // 4. Write embeddings to DashVector / Qdrant instances
+            const QDRANT_URL = process.env.QDRANT_URL || "http://qdrant:6333";
+            
+            if (vecCount > 0 && embs.data) {
+                const points = embs.data.map((embObj: any, idx: number) => ({
+                    id: require("crypto").randomUUID(),
+                    vector: embObj.embedding,
+                    payload: {
+                        caseId,
+                        docId,
+                        filename,
+                        chunkIndex: idx,
+                        text: chunks[idx]
+                    }
+                }));
+
+                const qdrantRes = await fetch(`${QDRANT_URL}/collections/cases_collection/points?wait=true`, {
+                    method: "PUT",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ points })
+                });
+
+                if (!qdrantRes.ok) {
+                    console.warn(`[DocumentService] Failed to index vectors: ${await qdrantRes.text()}`);
+                } else {
+                    console.log(`[DocumentService] Successfully indexed ${vecCount} points to RAG cases_collection!`);
+                }
+            }
             
         } catch (e) {
             console.error(`[DocumentService] Embedding failed for ${filename}`, e);
@@ -170,14 +198,18 @@ export class DocumentsService {
 Return ONLY JSON data structure: { "sections": [{ "source": "original string", "target": "translated string" }] }.
 TEXT: ${text.slice(0, 15000)}`;
         } else if (type === "patent_app") {
-            prompt = `You are a Patent Intelligence AI. Extract the Patent Application Number (patentNo) and Patent Title (name) from the text.
-Return strictly JSON formatting: { "patentNo": string, "name": string }. If not found, use empty strings.
-TEXT: ${text.slice(0, 8000)}`;
+            prompt = `你是一个专门用于提炼专利申请书(Patent App)核心信息的智能算法。
+请准确提取文本中的专利信息。返回严格的纯JSON格式：
+{ "patentNo": "申请号", "name": "发明名称标题", "abstract": "核心技术方案摘要" }。如果没有找到，请使用空字符串。
+TEXT: ${text.slice(0, 15000)}`;
         } else if (type === "oa_notice") {
-            prompt = `You are an Office Action Extraction AI. Extract the examiner's opinions into an array of objects.
-For each opinion, extract 'opinionType' (must be novelty, inventive_step, clarity, formal, or other), 'claimNo' (which claims are affected, string), and 'coreIssue' (brief summary).
-Return strictly JSON formatting: { "opinions": [{ "opinionType": string, "claimNo": string, "coreIssue": string }] }.
-TEXT: ${text.slice(0, 10000)}`;
+            prompt = `你是一个顶级的专利审查意见网络分析算法(OA Extraction AI)。精准阅读中文审查意见通知书（OA），提取审查员驳回的核心逻辑。
+请100%严格遵循JSON输出，提取 'opinions' 数组。针对每条独立意见，结构必须为：
+- 'opinionType' (必须为: 新颖性, 创造性, 清楚性问题, 形式缺陷, 或其他)
+- 'claimNo' (发生该缺陷对应的权利要求编号, 如 "1-3,5")
+- 'coreIssue' (浓缩为不超过50字的审查员核心意见)
+严禁带有 markdown 块。
+TEXT: ${text.slice(0, 20000)}`;
         } else {
             return;
         }
@@ -242,6 +274,27 @@ TEXT: ${text.slice(0, 10000)}`;
 
     async listDocuments(caseId: string, lawyerId: string) {
         return this.store.documents.find({ caseId, lawyerId }).sort({ uploadedAt: -1 }).toArray();
+    }
+
+    async deleteDocument(caseId: string, lawyerId: string, docId: string) {
+        const doc = await this.store.documents.findOne({ id: docId });
+        // Ensure ownership if not temp case
+        if (!caseId.startsWith("temp_") && doc?.lawyerId !== lawyerId) {
+            throw new Error("Unauthorized");
+        }
+        if (!doc) return { status: "deleted" };
+        
+        await this.store.documents.deleteOne({ id: docId });
+        return { status: "deleted" };
+    }
+
+    async updateDocumentStatus(caseId: string, lawyerId: string, docId: string, reviewStatus: string) {
+        const doc = await this.store.documents.findOne({ id: docId });
+        if (!caseId.startsWith("temp_") && doc?.lawyerId !== lawyerId) {
+            throw new Error("Unauthorized");
+        }
+        await this.store.documents.updateOne({ id: docId }, { $set: { reviewStatus: reviewStatus as any } });
+        return { status: "updated", reviewStatus };
     }
 
     async listTranslations(caseId: string, lawyerId: string) {

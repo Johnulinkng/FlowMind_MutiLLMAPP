@@ -75,8 +75,11 @@ export interface StoredDocument {
   id: string;
   caseId: string;
   lawyerId: string;
+  parentDocId?: string; // Phase M2: Tree schema for document chaining (OA -> Patent)
+  chainRole?: "root" | "node" | "leaf"; // Structural indicator
   type?: "patent_app" | "oa_notice" | "oa_reply" | "translation" | string;
   parseStatus?: "pending" | "processing" | "completed" | "failed";
+  reviewStatus?: "pending" | "approved" | "rejected";
   filename: string;
   mimeType: string;
   storagePath: string; // Local path or OSS key

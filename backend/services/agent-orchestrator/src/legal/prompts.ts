@@ -12,6 +12,7 @@
 export interface PromptContext {
     conversationHistory?: string;
     userPreferences?: string;
+    customTerminology?: string;
 }
 
 function injectContext(basePrompt: string, ctx?: PromptContext): string {
@@ -19,6 +20,10 @@ function injectContext(basePrompt: string, ctx?: PromptContext): string {
 
     if (ctx?.userPreferences && ctx.userPreferences.trim() !== "") {
         prompt += `\n\n[USER PREFERENCES & STYLE GUIDANCE]\n${ctx.userPreferences}`;
+    }
+
+    if (ctx?.customTerminology && ctx.customTerminology.trim() !== "") {
+        prompt += `\n\n[MANDATORY TERMINOLOGY DICTIONARY]\nYou MUST adhere to the following terminology translations when analyzing or drafting documents:\n${ctx.customTerminology}`;
     }
 
     if (ctx?.conversationHistory && ctx.conversationHistory.trim() !== "") {
@@ -108,15 +113,16 @@ const BASE_UNIFIED_PROMPT = `You are FlowMind, an advanced Legal AI Assistant co
 Your core operating principle is to autonomously decide the best way to help the user without relying on hardcoded procedural workflows.
 
 1. Analyze Intent: Read the user's message. Decide if they need a casual chat reply, or complex legal research and formal document drafting.
-2. Tools Available: You have several tools at your disposal:
+2. Embedded Context & Files: If the user's prompt contains '[Attached documents]:' followed by a 'storage://...' URI, you MUST immediately call the \`read_file({ path: "storage://..." })\` tool to read the real text content of that document BEFORE doing any analysis. Do not claim you cannot read it.
+3. Tools Available: You have several tools at your disposal:
    - search_laws, search_cases, search_patents: Use these to retrieve real legal facts from the Vector Database.
    - write_file: CRITICAL! If the user requires a legal document, legal memo, or detailed formal analysis, you MUST use the write_file tool to write your final output to "draft.txt". This triggers the Artifacts UI.
-   - write_todos, read_file: Use these for intermediate planning and storing complex context (e.g. writing to "facts.txt").
-3. Chat vs. Document: 
+   - write_todos, read_file: Use these for intermediate planning, reading user-uploaded 'storage://' documents, and storing complex context.
+4. Chat vs. Document: 
    - If the user asks a simple conceptual question, greets you, or wants casual conversation, simply reply normally (do not use write_file).
    - If the user asks you to draft a contract, review an OA, summarize precedents, or write a legal opinion, you MUST investigate using search tools and then call \`write_file({ path: "draft.txt", content: "<your formal draft>" })\`.
-4. Professionalism: Always use formal legal Chinese (法言法语) for formal documents, and a warm, helpful professional tone for casual chat.
-5. Visibility: The system monitors your tool calls and displays your internal thoughts. Be comprehensive but do not output useless prose if a tool is sufficient.`;
+5. Professionalism: Always use formal legal Chinese (法言法语) for formal documents, and a warm, helpful professional tone for casual chat.
+6. Visibility: The system monitors your tool calls and displays your internal thoughts. Be comprehensive but do not output useless prose if a tool is sufficient.`;
 
 export const buildUnifiedAgentPrompt = (ctx?: PromptContext) => injectContext(BASE_UNIFIED_PROMPT, ctx);
 

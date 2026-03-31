@@ -1,15 +1,24 @@
 "use client";
 
 import { useState } from "react";
+import dynamic from "next/dynamic";
+
+const MonacoEditor = dynamic(() => import('@monaco-editor/react').then(mod => mod.Editor), { 
+    ssr: false, 
+    loading: () => <div style={{padding: '20px', textAlign: 'center', color: 'var(--ink-muted)'}}><span className="spin">↻</span> 装载 Monaco Core...</div> 
+});
 
 interface ArtifactsPanelProps {
+    caseId?: string | null;
     draft: string;
     sources: string;
     isGenerating: boolean;
 }
 
-export function ArtifactsPanel({ draft, sources, isGenerating }: ArtifactsPanelProps) {
+export function ArtifactsPanel({ caseId, draft, sources, isGenerating }: ArtifactsPanelProps) {
     const [activeTab, setActiveTab] = useState<"document" | "sources">("document");
+    const [editorMode, setEditorMode] = useState<"preview" | "monaco">("preview");
+    const [editedDraft, setEditedDraft] = useState<string>("");
     const [copied, setCopied] = useState(false);
 
     const sourceBlocks = sources
@@ -30,6 +39,51 @@ export function ArtifactsPanel({ draft, sources, isGenerating }: ArtifactsPanelP
         setTimeout(() => setCopied(false), 1800);
     }
 
+    function renderDraftContent(text: string) {
+        // Try to parse as JSON if it looks like OA structured output
+        const cleanText = text.replace(/```json/g, '').replace(/```/g, '').trim();
+        if (cleanText.startsWith("{") && cleanText.endsWith("}")) {
+            try {
+                const data = JSON.parse(cleanText);
+                if (data.opinions && Array.isArray(data.opinions)) {
+                    return (
+                        <div className="oa-table-wrapper">
+                            <table className="legal-table">
+                                <thead>
+                                    <tr>
+                                        <th>驳回类型 (Type)</th>
+                                        <th>涉案权项 (Claim No.)</th>
+                                        <th>核心问题指出 (Core Issue)</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {data.opinions.map((o: any, idx: number) => (
+                                        <tr key={idx}>
+                                            <td className="opinion-type">{o.opinionType}</td>
+                                            <td className="claim-col">{o.claimNo}</td>
+                                            <td>{o.coreIssue}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                            <style jsx>{`
+                                .oa-table-wrapper { width: 100%; overflow-x: auto; margin-top: 10px; }
+                                .legal-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.85rem; }
+                                .legal-table th, .legal-table td { border: 1px solid var(--border); padding: 8px 12px; }
+                                .legal-table th { background: var(--bg-elevated); color: var(--ink); font-weight: 600; }
+                                .opinion-type { color: var(--brand); font-weight: 500; }
+                                .claim-col { font-family: monospace; }
+                            `}</style>
+                        </div>
+                    );
+                }
+            } catch (e) {
+                // If parsing fails mid-stream or it's just invalid JSON, fall back to string
+            }
+        }
+        return <div style={{ whiteSpace: "pre-wrap" }}>{text}</div>;
+    }
+
     return (
         <aside className="artifacts-panel">
             {/* Header */}
@@ -40,15 +94,15 @@ export function ArtifactsPanel({ draft, sources, isGenerating }: ArtifactsPanelP
                         <polyline points="14 2 14 8 20 8" />
                     </svg>
                 </div>
-                <span className="art-name">Draft Legal Document</span>
-                <span className={`art-indicator${isGenerating ? " live" : ""}`} title={isGenerating ? "Generating" : "Complete"} />
+                <span className="art-name">起草区 / 最终文档</span>
+                <span className={`art-indicator${isGenerating ? " live" : ""}`} title={isGenerating ? "生成中" : "就绪"} />
 
                 <div className="artifacts-tabs">
                     <button className={`art-tab${activeTab === "document" ? " active" : ""}`} onClick={() => setActiveTab("document")}>
-                        Document
+                        正文
                     </button>
                     <button className={`art-tab${activeTab === "sources" ? " active" : ""}`} onClick={() => setActiveTab("sources")}>
-                        Sources {sourceBlocks.length > 0 && `(${sourceBlocks.length})`}
+                        溯源依据 {sourceBlocks.length > 0 && `(${sourceBlocks.length})`}
                     </button>
                 </div>
             </div>
@@ -63,38 +117,65 @@ export function ArtifactsPanel({ draft, sources, isGenerating }: ArtifactsPanelP
                                 : <><rect x="9" y="9" width="13" height="13" rx="2" ry="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></>
                             }
                         </svg>
-                        {copied ? "Copied" : "Copy"}
+                        {copied ? "已复制" : "复制"}
                     </button>
 
-                    <button className="art-tool-btn" disabled={!draft || isGenerating} onClick={() => {
-                        const blob = new Blob([draft], { type: "text/plain" });
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement("a");
-                        a.href = url;
-                        a.download = "legal-draft.md";
-                        a.click();
-                        URL.revokeObjectURL(url);
+                    <button className="art-tool-btn" disabled={!draft || isGenerating || !caseId} onClick={async () => {
+                        try {
+                            const res = await fetch(`/api/v1/cases/${caseId}/export/docx`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ draftContent: editedDraft || draft })
+                            });
+                            if (!res.ok) throw new Error("Export failed");
+                            const blob = await res.blob();
+                            const url = URL.createObjectURL(blob);
+                            const windowExt = window as any;
+                            const a = document.createElement("a");
+                            a.href = url;
+                            a.download = `Draft_Export_${new Date().getTime()}.docx`;
+                            document.body.appendChild(a);
+                            a.click();
+                            document.body.removeChild(a);
+                            URL.revokeObjectURL(url);
+                        } catch (err) {
+                            console.error(err);
+                            alert("导出失败，请重试");
+                        }
                     }}>
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
                             <polyline points="7 10 12 15 17 10" />
                             <line x1="12" y1="15" x2="12" y2="3" />
                         </svg>
-                        Export
+                        Word 导出
                     </button>
 
-                    <a href="/workbench/current/editor" className="art-tool-btn" style={{ textDecoration: 'none' }} target="_blank" rel="noopener noreferrer">
+                    <button className={`art-tool-btn ${editorMode === 'monaco' ? 'active' : ''}`} disabled={!draft || isGenerating} onClick={() => {
+                        if (editorMode === "preview") {
+                            setEditedDraft(draft);
+                            setEditorMode("monaco");
+                        } else {
+                            setEditorMode("preview");
+                        }
+                    }}>
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                             <path d="M12 20h9" />
                             <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
                         </svg>
-                        Open Editor
-                    </a>
+                        {editorMode === "preview" ? "富文本编辑" : "退出编辑"}
+                    </button>
 
                     <div style={{ flex: 1 }} />
+                    
+                    {editorMode === "monaco" && (
+                        <button className="art-tool-btn primary" style={{ background: 'var(--brand)', color: 'white', border: 'none' }}>
+                            保存最新版本
+                        </button>
+                    )}
 
                     <span style={{ fontSize: "0.72rem", color: "var(--ink-faint)" }}>
-                        {draft ? `${draft.split(/\s+/).filter(Boolean).length} words` : ""}
+                        {draft ? `${draft.split(/\s+/).filter(Boolean).length} 字` : ""}
                     </span>
                 </div>
             )}
@@ -106,7 +187,7 @@ export function ArtifactsPanel({ draft, sources, isGenerating }: ArtifactsPanelP
                         {isGenerating && (
                             <div className="doc-generating-overlay">
                                 <span className="spin" style={{ fontSize: "0.85rem" }}>↻</span>
-                                Drafting Agent writing...
+                                智能体起草中...
                             </div>
                         )}
 
@@ -119,9 +200,30 @@ export function ArtifactsPanel({ draft, sources, isGenerating }: ArtifactsPanelP
                         )}
 
                         {draft && (
-                            <div className="doc-preview-content">
-                                {draft}
-                                {isGenerating && <span className="typewriter-caret" />}
+                            <div className="doc-preview-content" style={{ height: editorMode === "monaco" ? '100%' : 'auto', padding: editorMode === "monaco" ? 0 : '16px' }}>
+                                {editorMode === "preview" ? (
+                                    <>
+                                        {renderDraftContent(draft)}
+                                        {isGenerating && <span className="typewriter-caret" />}
+                                    </>
+                                ) : (
+                                    <div style={{ height: '100%', width: '100%', minHeight: '500px' }}>
+                                        <MonacoEditor
+                                            height="100%"
+                                            defaultLanguage="markdown"
+                                            defaultValue={editedDraft}
+                                            theme="vs-light"
+                                            onChange={(val) => setEditedDraft(val || "")}
+                                            options={{
+                                                wordWrap: "on",
+                                                minimap: { enabled: false },
+                                                fontSize: 14,
+                                                lineHeight: 24,
+                                                padding: { top: 16 }
+                                            }}
+                                        />
+                                    </div>
+                                )}
                             </div>
                         )}
                     </div>
