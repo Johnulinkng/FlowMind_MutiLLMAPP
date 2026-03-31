@@ -148,7 +148,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                         body: JSON.stringify({ filename: file.name, base64Content }),
                     });
                     if (res.ok) {
-                        const { document } = await res.json();
+                        const document = await res.json();
                         uploadedUrls.push(`storage://${caseId}/${document.id}`);
                     }
                 } catch {
