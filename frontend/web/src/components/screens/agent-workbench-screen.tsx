@@ -218,6 +218,18 @@ export function AgentWorkbenchScreen() {
                     <div style={{ position: "relative" }}>
                         {showUserMenu && (
                             <div className="user-popover" style={{ position: "absolute", bottom: "100%", left: "0", right: "0", marginBottom: "8px", background: "var(--bg-elevated)", border: "1px solid var(--border)", borderRadius: "var(--r-md)", padding: "4px", boxShadow: "0 4px 12px rgba(0,0,0,0.2)" }}>
+                                <a
+                                    href="/admin"
+                                    style={{ display: "flex", alignItems: "center", gap: "8px", width: "100%", padding: "10px", background: "transparent", border: "none", color: "var(--ink)", fontSize: "0.85rem", cursor: "pointer", borderRadius: "var(--r-sm)", textDecoration: "none" }}
+                                    onMouseOver={(e) => e.currentTarget.style.background = "var(--bg-hover)"}
+                                    onMouseOut={(e) => e.currentTarget.style.background = "transparent"}
+                                >
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                        <circle cx="12" cy="12" r="3" />
+                                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                                    </svg>
+                                    系统管理设置
+                                </a>
                                 <button
                                     onClick={handleLogout}
                                     style={{ display: "flex", alignItems: "center", gap: "8px", width: "100%", padding: "10px", background: "transparent", border: "none", color: "var(--red)", fontSize: "0.85rem", cursor: "pointer", borderRadius: "var(--r-sm)" }}

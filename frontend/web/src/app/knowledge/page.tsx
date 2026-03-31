@@ -12,10 +12,10 @@ import styles from "./knowledge.module.css";
 type Section = "terminology" | "cases" | "patents" | "health";
 
 const NAV_ITEMS: { id: Section; icon: React.ReactNode; label: string; sublabel: string }[] = [
-  { id: "terminology", icon: <BookOpen size={16} />, label: "Terminology Base", sublabel: "Bilingual glossary" },
-  { id: "cases",       icon: <Scale size={16} />,      label: "Case Precedents",  sublabel: "Laws & judgments" },
-  { id: "patents",     icon: <FileText size={16} />,   label: "Patent IP Base",   sublabel: "Prior art library" },
-  { id: "health",      icon: <Activity size={16} />,   label: "RAG Health",       sublabel: "Collection status" },
+  { id: "terminology", icon: <BookOpen size={16} />, label: "专利翻译词典", sublabel: "双语术语库" },
+  { id: "cases",       icon: <Scale size={16} />,      label: "类案判例库",    sublabel: "民事与刑事卷宗" },
+  { id: "patents",     icon: <FileText size={16} />,   label: "专利参考库",    sublabel: "现有技术文献" },
+  { id: "health",      icon: <Activity size={16} />,   label: "RAG 健康监控",  sublabel: "向量集连通状态" },
 ];
 
 export default function KnowledgeBasePage() {
@@ -38,17 +38,17 @@ export default function KnowledgeBasePage() {
       <aside className={styles.sidebar}>
         <div className={styles.sidebarHeader}>
           <Database size={18} className={styles.brandIcon} />
-          <h2>Knowledge Engine</h2>
+          <h2>律所知识引擎</h2>
         </div>
 
         {/* Back navigation */}
         <Link href="/workbench" className={styles.backLink}>
           <ArrowLeft size={14} />
-          Back to Workbench
+          返回工作台
         </Link>
 
         <nav className={styles.nav}>
-          <div className={styles.navSection}>CORPORATE MEMORY</div>
+          <div className={styles.navSection}>律所知识资产库</div>
           {NAV_ITEMS.slice(0, 3).map(item => (
             <button
               key={item.id}
@@ -63,7 +63,7 @@ export default function KnowledgeBasePage() {
             </button>
           ))}
 
-          <div className={styles.navSection} style={{ marginTop: 24 }}>SYSTEM</div>
+          <div className={styles.navSection} style={{ marginTop: 24 }}>系统监控</div>
           {NAV_ITEMS.slice(3).map(item => (
             <button
               key={item.id}

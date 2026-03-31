@@ -140,21 +140,21 @@ export default function TerminologyPanel() {
           <Search size={14} className={styles.searchIcon} />
           <input
             type="text"
-            placeholder="Search term or mapping..."
+            placeholder="搜索原文或翻译..."
             value={search}
             onChange={e => setSearch(e.target.value)}
             className={styles.searchInput}
           />
         </div>
         <div className={styles.actionRight}>
-          <span className={styles.countBadge}>{terms.length} terms indexed</span>
-          <button className={styles.btnIcon} onClick={handleExport} title="Export as TSV">
-            <Download size={14} /> Export
+          <span className={styles.countBadge}>{terms.length} 条术语</span>
+          <button className={styles.btnIcon} onClick={handleExport} title="导出为 TSV">
+            <Download size={14} /> 导出
           </button>
           <label
             className={`${styles.btnIcon} ${uploadLoading ? styles.uploading : ""}`}
             style={{ cursor: "pointer" }}
-            title="Import .xlsx dictionary"
+            title="导入 .xlsx 字典"
           >
             {uploadLoading
               ? <Loader2 size={14} className={styles.spin} />
@@ -164,7 +164,7 @@ export default function TerminologyPanel() {
               ? <AlertTriangle size={14} style={{ color: "var(--red)" }} />
               : <UploadCloud size={14} />
             }
-            {uploadLoading ? "Importing..." : uploadStatus === "success" ? uploadMsg : uploadStatus === "error" ? uploadMsg : "Import .xlsx"}
+            {uploadLoading ? "导入中..." : uploadStatus === "success" ? uploadMsg : uploadStatus === "error" ? uploadMsg : "导入 .xlsx"}
             <input
               ref={fileInputRef}
               type="file"
@@ -174,7 +174,7 @@ export default function TerminologyPanel() {
             />
           </label>
           <button className={styles.btnPrimary} onClick={() => setShowAdd(s => !s)}>
-            <Plus size={14} /> Add term
+            <Plus size={14} /> 新增术语
           </button>
         </div>
       </div>
@@ -183,27 +183,27 @@ export default function TerminologyPanel() {
       {showAdd && (
         <form className={styles.addRow} onSubmit={handleAdd}>
           <input className={styles.addInput} placeholder="中文术语" value={form.zh} onChange={e => setForm(f => ({ ...f, zh: e.target.value }))} required />
-          <input className={styles.addInput} placeholder="English mapping" value={form.en} onChange={e => setForm(f => ({ ...f, en: e.target.value }))} required />
-          <input className={styles.addInput} placeholder="Domain (optional)" value={form.domain} onChange={e => setForm(f => ({ ...f, domain: e.target.value }))} />
+          <input className={styles.addInput} placeholder="英文或标准映射 (必填)" value={form.en} onChange={e => setForm(f => ({ ...f, en: e.target.value }))} required />
+          <input className={styles.addInput} placeholder="适用领域 (选填)" value={form.domain} onChange={e => setForm(f => ({ ...f, domain: e.target.value }))} />
           <button type="submit" className={styles.addSubmit} disabled={addLoading}>
-            {addLoading ? <Loader2 size={14} className={styles.spin} /> : "Save"}
+            {addLoading ? <Loader2 size={14} className={styles.spin} /> : "保存"}
           </button>
-          <button type="button" className={styles.addCancel} onClick={() => setShowAdd(false)}>Cancel</button>
+          <button type="button" className={styles.addCancel} onClick={() => setShowAdd(false)}>取消</button>
         </form>
       )}
 
       {/* Table */}
       <div className={styles.tableWrapper}>
         {loading ? (
-          <div className={styles.loadingBox}><Loader2 className={styles.spin} size={22} /> Syncing terminology base...</div>
+          <div className={styles.loadingBox}><Loader2 className={styles.spin} size={22} /> 正在同步字典库...</div>
         ) : (
           <table className={styles.table}>
             <thead>
               <tr>
-                <th>Source Term (ZH)</th>
-                <th>Canonical Mapping (EN)</th>
-                <th>Domain</th>
-                <th>Source</th>
+                <th>原文 (ZH)</th>
+                <th>规范术语翻译 (EN)</th>
+                <th>领域</th>
+                <th>来源</th>
                 <th style={{ width: 48 }}></th>
               </tr>
             </thead>
@@ -233,7 +233,7 @@ export default function TerminologyPanel() {
                 );
               })}
               {filtered.length === 0 && (
-                <tr><td colSpan={5} className={styles.emptyRow}>No terms found. Add or import a dictionary to get started.</td></tr>
+                <tr><td colSpan={5} className={styles.emptyRow}>暂无术语。请新增或上传字典文件以初始化。</td></tr>
               )}
             </tbody>
           </table>

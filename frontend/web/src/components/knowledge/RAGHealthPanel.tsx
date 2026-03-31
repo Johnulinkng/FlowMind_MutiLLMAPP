@@ -16,9 +16,9 @@ type HealthData = {
 };
 
 const COLLECTION_META: Record<string, { label: string; description: string; dataSource: string }> = {
-  laws:    { label: "Statutes & Laws",   description: "Chinese-Laws dataset",    dataSource: "Chinese-Laws · STARD" },
-  cases:   { label: "Case Precedents",   description: "Judicial decisions index", dataSource: "LeCaRDv2 · STARD" },
-  patents: { label: "Patent IP Base",    description: "Prior art library",        dataSource: "PatentMatch · Private" },
+  laws:    { label: "法律法规表",   description: "Chinese-Laws dataset",    dataSource: "Chinese-Laws · STARD" },
+  cases:   { label: "类案判例库",   description: "Judicial decisions index", dataSource: "LeCaRDv2 · STARD" },
+  patents: { label: "专利产权库",    description: "Prior art library",        dataSource: "PatentMatch · Private" },
 };
 
 function StatusIcon({ status }: { status: CollectionHealth["status"] }) {
@@ -28,7 +28,7 @@ function StatusIcon({ status }: { status: CollectionHealth["status"] }) {
 }
 
 function statusLabel(s: CollectionHealth["status"]) {
-  return s === "ok" ? "Healthy" : s === "empty" ? "Empty — awaiting data ingestion" : "Unreachable";
+  return s === "ok" ? "运行正常" : s === "empty" ? "表为空 — 等待数据索引" : "服务断联";
 }
 
 export default function RAGHealthPanel() {
@@ -67,10 +67,10 @@ export default function RAGHealthPanel() {
       <div className={styles.headerRow}>
         <div className={styles.headerLeft}>
           <Activity size={16} style={{ color: "var(--brand)" }} />
-          <span>Vector Database Health</span>
+          <span>向量数据库状态与健康度监控</span>
           {data && (
             <span className={`${styles.overallBadge} ${data.status === "ok" ? styles.badgeOk : styles.badgeDegraded}`}>
-              {data.status === "ok" ? "All Systems Operational" : "Degraded"}
+              {data.status === "ok" ? "全部系统节点正常 (All Operational)" : "部分降级 (Degraded)"}
             </span>
           )}
         </div>
@@ -81,14 +81,14 @@ export default function RAGHealthPanel() {
           title="Refresh"
         >
           <RefreshCw size={14} className={refreshing ? styles.spin : ""} />
-          {refreshing ? "Refreshing..." : "Refresh"}
+          {refreshing ? "刷新中..." : "刷新状态"}
         </button>
       </div>
 
       {loading ? (
         <div className={styles.loadingBox}>
           <Loader2 size={22} className={styles.spin} />
-          Checking collection status...
+          正在检查数据集合连通状态...
         </div>
       ) : (
         <>
@@ -104,7 +104,7 @@ export default function RAGHealthPanel() {
                   </div>
                   <div className={styles.docCount}>
                     {col.docCount.toLocaleString()}
-                    <span className={styles.docLabel}>vectors indexed</span>
+                    <span className={styles.docLabel}>条向量关联结</span>
                   </div>
                   <div className={styles.cardMeta}>
                     <span className={styles.statusText}>{statusLabel(col.status)}</span>
@@ -120,15 +120,15 @@ export default function RAGHealthPanel() {
               <AlertCircle size={14} />
               <span>
                 {data.error
-                  ? `Connection error: ${data.error}`
-                  : "Some collections are empty or unreachable. Data ingestion may be pending."}
+                  ? `网络层拦截或报错: ${data.error}`
+                  : "部分表结构可能为空或不可直连，后台 RAG 节点可能正处于自愈期。"}
               </span>
             </div>
           )}
 
           <div className={styles.infoBox}>
-            <p><strong>Empty collections</strong> mean data has not yet been ingested. The AI agent will still function using its training knowledge and will add a disclaimer in its output.</p>
-            <p style={{ marginTop: 8 }}><strong>Unreachable</strong> means the Qdrant service itself cannot be contacted. Check the <code>qdrant</code> container status.</p>
+            <p><strong>自动补全与自愈机制：</strong>系统底层网关检测到异常断空（Empty）表名时，将自动下发补建指令适配基于 DashScope V3 维度的向量模型支持，您依然可以正常继续业务交互而不会导致崩溃宕机。</p>
+            <p style={{ marginTop: 8 }}><strong>无响应（Unreachable）</strong> 意为 Qdrant TCP 连接断裂，您可能需要检查 Docker 的持久卷配置是否存在权限拦截。</p>
           </div>
         </>
       )}

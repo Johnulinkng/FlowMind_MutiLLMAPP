@@ -39,8 +39,8 @@ export default function PatentIPPanel() {
       <div className={styles.description}>
         <FileText size={16} style={{ color: "var(--brand)", flexShrink: 0 }} />
         <p>
-          Search the <strong>patents_collection</strong> vector database for prior art and IP precedents.
-          The Research Agent uses this during patent OA reply generation and novelty analysis.
+          从 <strong>patents_collection</strong> 向量库中检索相似专利与现有技术库。
+          审查意见（OA）答复起草与新颖性判定 Agent 均会调用该底层能力。
         </p>
       </div>
 
@@ -53,37 +53,37 @@ export default function PatentIPPanel() {
               type="text"
               value={query}
               onChange={e => setQuery(e.target.value)}
-              placeholder="e.g. neural network inference optimization method"
+              placeholder="例如: 神经网络推理优化方法"
             />
           </div>
           <button type="submit" className={styles.searchBtn} disabled={loading || !query.trim()}>
             {loading ? <Loader2 size={15} className={styles.spin} /> : <Search size={15} />}
-            {loading ? "Searching..." : "Search Patents"}
+            {loading ? "检索中..." : "检索专利库"}
           </button>
         </div>
       </form>
 
       {error && (
         <div className={styles.errorBox}>
-          <strong>Search error:</strong> {error}
+          <strong>检索异常：</strong> {error}
         </div>
       )}
 
       {results !== null && !error && (
         <div className={styles.resultsBox}>
           <div className={styles.resultsHeader}>
-            <span>Retrieved context from <strong>patents_collection</strong></span>
-            <span className={styles.resultNote}>This is the exact context your AI agent sees</span>
+            <span>正在从 <strong>patents_collection</strong> 提取专利片区</span>
+            <span className={styles.resultNote}>这些片段将直接作为 Agent 分析事实的确切依据</span>
           </div>
-          <pre className={styles.resultsPre}>{results || "No matching patents found in this collection."}</pre>
+          <pre className={styles.resultsPre}>{results || "库内暂无命中的相关专利文献。"}</pre>
         </div>
       )}
 
       {results === null && !loading && !error && (
         <div className={styles.emptyState}>
           <FileText size={32} style={{ color: "var(--ink-faint)", marginBottom: 12 }} />
-          <p>Search the patent prior art database used by the AI agent during OA reply drafting.</p>
-          <p className={styles.emptyHint}>Try: "machine learning inference" · "wireless communication protocol" · "chemical synthesis"</p>
+          <p>从底层测试 Agent 专利起草时所使用的私有知识产权图谱与现有技术池。</p>
+          <p className={styles.emptyHint}>尝试搜索："机器学习图推理" · "5G 无线通信协议架构" · "大分子化学合成工艺"</p>
         </div>
       )}
     </div>
