@@ -39,26 +39,49 @@ export class DeepAgent {
         // 2. Build initial message list
         const messages: LLMMessage[] = [
             { role: "system", content: opts.systemPrompt },
-            { role: "user", content: JSON.stringify(currentInput) },
+            { role: "user", content: typeof currentInput === "string" ? currentInput : JSON.stringify(currentInput) },
         ];
 
         // 3. Build tool schema for the LLM
-        const toolSchemas: LLMTool[] = this.tools.map(t => ({
-            type: "function",
-            function: {
-                name: t.name,
-                description: t.description,
-                parameters: {
-                    type: "object",
-                    properties: {
-                        query: { type: "string", description: "The search query or content." },
-                        path: { type: "string", description: "File path in the virtual filesystem." },
-                        content: { type: "string", description: "File content to write." },
-                        todos: { type: "array", items: { type: "string" }, description: "TODO list items." },
+        const toolSchemas: LLMTool[] = this.tools.map(t => {
+            const properties: Record<string, any> = {};
+            
+            if (t.name.startsWith("search_")) {
+                properties.query = { type: "string", description: "The search query to search for." };
+            } else if (t.name === "read_file") {
+                properties.path = { type: "string", description: "File path or storage URI (e.g. storage://...) to read." };
+            } else if (t.name === "write_file") {
+                properties.path = { type: "string", description: "File path in the virtual filesystem." };
+                properties.content = { type: "string", description: "File content to write." };
+            } else if (t.name === "write_todos") {
+                properties.todos = { type: "array", items: { type: "string" }, description: "TODO list items." };
+            } else if (t.name === "generate_oa_reply") {
+                properties.caseId = { type: "string", description: "The case ID." };
+                properties.strategy = { type: "string", description: "The rebuttal strategy." };
+            } else if (t.name === "translate_document") {
+                properties.orgId = { type: "string", description: "The org ID." };
+                properties.documentId = { type: "string", description: "Document ID to translate." };
+                properties.srcLang = { type: "string", description: "Source language (e.g. zh)." };
+                properties.tgtLang = { type: "string", description: "Target language (e.g. en)." };
+            } else {
+                properties.query = { type: "string", description: "Generic query." };
+                properties.path = { type: "string", description: "Generic path." };
+                properties.content = { type: "string", description: "Generic content." };
+            }
+
+            return {
+                type: "function",
+                function: {
+                    name: t.name,
+                    description: t.description,
+                    parameters: {
+                        type: "object",
+                        properties: properties,
+                        required: Object.keys(properties)
                     },
                 },
-            },
-        }));
+            };
+        });
 
         // 4. Tool lookup map
         const toolMap = new Map(this.tools.map(t => [t.name, t]));

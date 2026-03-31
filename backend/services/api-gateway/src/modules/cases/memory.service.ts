@@ -38,7 +38,7 @@ Output ONLY the final bulleted list of preferences. If no preferences can be inf
             const response = await this.gatewayService.dispatchChat(
                 { id: lawyerId, displayName: "System Memory Extractor" },
                 {
-                    model: "gemini/gemini-3.1-flash",
+                    model: "legal-supervisor",
                     prompt
                 }
             );
