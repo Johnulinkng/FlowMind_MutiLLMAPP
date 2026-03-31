@@ -32,15 +32,23 @@ export class RagInternalController {
 
         for (const key of collections) {
             const collectionName = COLLECTION_MAP[key]!;
-            try {
-                const info = await qdrant.getCollection(collectionName);
-                statuses[key] = {
-                    status: "ok",
-                    docCount: info.points_count ?? 0,
-                };
-            } catch {
-                statuses[key] = { status: "empty", docCount: 0 };
-            }
+                try {
+                    const info = await qdrant.getCollection(collectionName);
+                    statuses[key] = {
+                        status: "ok",
+                        docCount: info.points_count ?? 0,
+                    };
+                } catch {
+                    // Try to auto-create missing collection (DashScope text-embedding-v3 uses 1024 dims)
+                    try {
+                        await qdrant.createCollection(collectionName, {
+                            vectors: { size: 1024, distance: "Cosine" }
+                        });
+                        statuses[key] = { status: "ok", docCount: 0 };
+                    } catch (createErr) {
+                        statuses[key] = { status: "unreachable", docCount: 0 };
+                    }
+                }
         }
 
         const allOk = Object.values(statuses).every(s => s.status === "ok");
