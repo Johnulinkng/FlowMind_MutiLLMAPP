@@ -253,4 +253,33 @@ TEXT: ${text.slice(0, 10000)}`;
         
         return this.store.translations.find({ documentId: { $in: docIds } }).toArray();
     }
+
+    async getDocumentText(docId: string): Promise<string> {
+        const doc = await this.store.documents.findOne({ id: docId });
+        if (!doc) throw new NotFoundException("Document not found");
+
+        const ext = path.extname(doc.filename).toLowerCase();
+        let text = "";
+        
+        try {
+            if (ext === ".pdf") {
+                const pdf = require("pdf-parse");
+                const dataBuffer = await fs.readFile(doc.storagePath);
+                const pdfData = await pdf(dataBuffer);
+                text = pdfData.text;
+            } else if (ext === ".docx" || ext === ".doc") {
+                const result = await mammoth.extractRawText({ path: doc.storagePath });
+                text = result.value;
+            } else if (ext === ".txt" || ext === ".md") {
+                text = await fs.readFile(doc.storagePath, "utf-8");
+            } else {
+                throw new Error("Unsupported document type for direct text analysis.");
+            }
+        } catch (err) {
+            console.error(`Failed to read document text for ${docId}:`, err);
+            throw new Error(`Failed to extract text from document: ${doc.filename}`);
+        }
+        
+        return text;
+    }
 }

@@ -92,5 +92,13 @@ export class CasesController {
         }
         return this.documentsService.listTranslations(caseId, user.id);
     }
+
+    // INTERNAL endpoint for the AI Agent Orchestrator to fetch documents attached in context
+    @Get("internal/documents/:docId/text")
+    async getDocumentText(@Param("docId") docId: string) {
+        // Simple security check can be added if needed, but since it's internal we just return text
+        const text = await this.documentsService.getDocumentText(docId);
+        return { text };
+    }
 }
 
