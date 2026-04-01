@@ -79,8 +79,10 @@ export class CasesController {
     @Get("cases/:caseId/documents")
     async listDocuments(@Req() request: FastifyRequest, @Param("caseId") caseId: string) {
         const user = await this.authService.requireAuth(request);
-        if (!caseId.startsWith("temp_")) {
+        if (!caseId.startsWith("temp_") && !caseId.startsWith("session_")) {
             await this.casesService.getCase(caseId, user.orgId, user.id);
+        } else if (caseId.startsWith("session_")) {
+            await this.casesService.getSession(caseId, user.id);
         }
         return this.documentsService.listDocuments(caseId, user.id);
     }
@@ -88,8 +90,10 @@ export class CasesController {
     @Delete("cases/:caseId/documents/:docId")
     async deleteDocument(@Req() request: FastifyRequest, @Param("caseId") caseId: string, @Param("docId") docId: string) {
         const user = await this.authService.requireAuth(request);
-        if (!caseId.startsWith("temp_")) {
+        if (!caseId.startsWith("temp_") && !caseId.startsWith("session_")) {
             await this.casesService.getCase(caseId, user.orgId, user.id);
+        } else if (caseId.startsWith("session_")) {
+            await this.casesService.getSession(caseId, user.id);
         }
         return this.documentsService.deleteDocument(caseId, user.id, docId);
     }
@@ -102,8 +106,10 @@ export class CasesController {
         @Body() body: { reviewStatus: string }
     ) {
         const user = await this.authService.requireAuth(request);
-        if (!caseId.startsWith("temp_")) {
+        if (!caseId.startsWith("temp_") && !caseId.startsWith("session_")) {
             await this.casesService.getCase(caseId, user.orgId, user.id);
+        } else if (caseId.startsWith("session_")) {
+            await this.casesService.getSession(caseId, user.id);
         }
         return this.documentsService.updateDocumentStatus(caseId, user.id, docId, body.reviewStatus);
     }
