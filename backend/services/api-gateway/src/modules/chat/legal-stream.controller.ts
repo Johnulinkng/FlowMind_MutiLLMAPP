@@ -8,6 +8,7 @@ import { MemoryService } from "../cases/memory.service";
 import { TermsService } from "../terminology/terms.service";
 import { createBus, destroyBus } from "../../stream/agent-bus";
 import { AgentClientService } from "../agent/agent.service";
+import { DocumentsService } from "../cases/documents.service";
 
 /**
  * Legal Agent SSE Controller
@@ -25,6 +26,7 @@ export class LegalStreamController {
     constructor(
         private readonly authService: AuthService,
         private readonly casesService: CasesService,
+        private readonly documentsService: DocumentsService,
         private readonly memoryService: MemoryService,
         private readonly termsService: TermsService,
         private readonly agentClientService: AgentClientService
@@ -59,6 +61,26 @@ export class LegalStreamController {
             await this.casesService.saveMessage(currentSessionId, "user", query.trim());
         } catch (err: any) {
             return reply.status(500).send({ error: "Failed to create session context", details: err.message });
+        }
+
+        // Auto-inject document content to bypass LLM function calling laziness
+        let expandedQuery = query.trim();
+        const docRegex = /storage:\/\/[^\s\/]+\/([\w_:-]+)/g;
+        let match;
+        let injectedDocs = "";
+        while ((match = docRegex.exec(expandedQuery)) !== null) {
+            const docId = match[1];
+            if (docId) {
+                try {
+                    const text = await this.documentsService.getDocumentText(docId);
+                    injectedDocs += `\n\n--- Attachment Data (${docId}) ---\n${text.substring(0, 80000)}`; 
+                } catch (e: any) {
+                    injectedDocs += `\n\n--- Attachment Data (${docId}) ---\n[Error: ${e.message}]`;
+                }
+            }
+        }
+        if (injectedDocs) {
+            expandedQuery += `\n\n[SYSTEM INSTRUCTION: The user attached the following documents. Please analyze them strictly based on the content below rather than using read_file tool calls]:\n${injectedDocs}`;
         }
 
         // SSE headers
@@ -117,7 +139,7 @@ export class LegalStreamController {
                 customTerminology: formattedTerms
             };
 
-            await this.agentClientService.streamLegalRequest(threadId, query.trim(), promptContext, bus);
+            await this.agentClientService.streamLegalRequest(threadId, expandedQuery, promptContext, bus);
 
             // Persist the agent's finalized answer back into MongoDB
             if (finalReplyBuffer.trim()) {
