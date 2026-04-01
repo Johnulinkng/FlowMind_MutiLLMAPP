@@ -8,6 +8,11 @@ const MonacoEditor = dynamic(() => import('@monaco-editor/react').then(mod => mo
     loading: () => <div style={{padding: '20px', textAlign: 'center', color: 'var(--ink-muted)'}}><span className="spin">↻</span> 装载 Monaco Core...</div> 
 });
 
+const MonacoDiffEditor = dynamic(() => import('@monaco-editor/react').then(mod => mod.DiffEditor), { 
+    ssr: false, 
+    loading: () => <div style={{padding: '20px', textAlign: 'center', color: 'var(--ink-muted)'}}><span className="spin">↻</span> 装载 Monaco Diff Core...</div> 
+});
+
 interface ArtifactsPanelProps {
     caseId?: string | null;
     draft: string;
@@ -17,7 +22,7 @@ interface ArtifactsPanelProps {
 
 export function ArtifactsPanel({ caseId, draft, sources, isGenerating }: ArtifactsPanelProps) {
     const [activeTab, setActiveTab] = useState<"document" | "sources">("document");
-    const [editorMode, setEditorMode] = useState<"preview" | "monaco">("preview");
+    const [editorMode, setEditorMode] = useState<"preview" | "monaco" | "diff">("preview");
     const [editedDraft, setEditedDraft] = useState<string>("");
     const [copied, setCopied] = useState(false);
 
@@ -152,8 +157,8 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating }: Artifac
                     </button>
 
                     <button className={`art-tool-btn ${editorMode === 'monaco' ? 'active' : ''}`} disabled={!draft || isGenerating} onClick={() => {
-                        if (editorMode === "preview") {
-                            setEditedDraft(draft);
+                        if (editorMode !== "monaco") {
+                            setEditedDraft(editedDraft || draft);
                             setEditorMode("monaco");
                         } else {
                             setEditorMode("preview");
@@ -163,14 +168,29 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating }: Artifac
                             <path d="M12 20h9" />
                             <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
                         </svg>
-                        {editorMode === "preview" ? "富文本编辑" : "退出编辑"}
+                        单栏修改
+                    </button>
+
+                    <button className={`art-tool-btn ${editorMode === 'diff' ? 'active' : ''}`} disabled={!draft || isGenerating} onClick={() => {
+                        if (editorMode !== "diff") {
+                            setEditedDraft(editedDraft || draft);
+                            setEditorMode("diff");
+                        } else {
+                            setEditorMode("preview");
+                        }
+                    }}>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                            <line x1="12" y1="3" x2="12" y2="21" />
+                        </svg>
+                        双栏对比 (Diff)
                     </button>
 
                     <div style={{ flex: 1 }} />
                     
-                    {editorMode === "monaco" && (
-                        <button className="art-tool-btn primary" style={{ background: 'var(--brand)', color: 'white', border: 'none' }}>
-                            保存最新版本
+                    {(editorMode === "monaco" || editorMode === "diff") && (
+                        <button className="art-tool-btn primary" style={{ background: 'var(--brand)', color: 'white', border: 'none' }} onClick={() => setEditorMode("preview")}>
+                            完成并预览
                         </button>
                     )}
 
@@ -200,18 +220,43 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating }: Artifac
                         )}
 
                         {draft && (
-                            <div className="doc-preview-content" style={{ height: editorMode === "monaco" ? '100%' : 'auto', padding: editorMode === "monaco" ? 0 : '16px' }}>
+                            <div className="doc-preview-content" style={{ height: editorMode !== "preview" ? '100%' : 'auto', padding: editorMode !== "preview" ? 0 : '16px', overflow: editorMode !== "preview" ? "hidden" : "auto" }}>
                                 {editorMode === "preview" ? (
                                     <>
-                                        {renderDraftContent(draft)}
+                                        {renderDraftContent(editedDraft || draft)}
                                         {isGenerating && <span className="typewriter-caret" />}
                                     </>
+                                ) : editorMode === "diff" ? (
+                                    <div style={{ height: '100%', width: '100%', minHeight: '500px' }}>
+                                        <MonacoDiffEditor
+                                            height="100%"
+                                            language="markdown"
+                                            original={draft}
+                                            modified={editedDraft || draft}
+                                            theme="vs-light"
+                                            options={{
+                                                wordWrap: "on",
+                                                minimap: { enabled: false },
+                                                fontSize: 14,
+                                                lineHeight: 24,
+                                                padding: { top: 16 },
+                                                renderSideBySide: true,
+                                                readOnly: false
+                                            }}
+                                            onMount={(editor) => {
+                                                const modifiedEditor = editor.getModifiedEditor();
+                                                modifiedEditor.onDidChangeModelContent(() => {
+                                                    setEditedDraft(modifiedEditor.getValue());
+                                                });
+                                            }}
+                                        />
+                                    </div>
                                 ) : (
                                     <div style={{ height: '100%', width: '100%', minHeight: '500px' }}>
                                         <MonacoEditor
                                             height="100%"
                                             defaultLanguage="markdown"
-                                            defaultValue={editedDraft}
+                                            defaultValue={editedDraft || draft}
                                             theme="vs-light"
                                             onChange={(val) => setEditedDraft(val || "")}
                                             options={{

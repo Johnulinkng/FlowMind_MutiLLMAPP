@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Loader2 } from "lucide-react";
 
 interface AppDocument {
     id: string;
@@ -21,6 +23,10 @@ interface DocumentsSidebarProps {
 export function DocumentsSidebar({ caseId, open, onClose }: DocumentsSidebarProps) {
     const [docs, setDocs] = useState<AppDocument[]>([]);
     const [loading, setLoading] = useState(false);
+    
+    // Dialog state
+    const [confirmOpen, setConfirmOpen] = useState(false);
+    const [docToDelete, setDocToDelete] = useState<{ id: string; filename: string } | null>(null);
 
     useEffect(() => {
         if (!caseId || !open) return;
@@ -49,16 +55,21 @@ export function DocumentsSidebar({ caseId, open, onClose }: DocumentsSidebarProp
         return () => clearInterval(timer);
     }, [caseId, open]);
 
-    const handleDelete = async (docId: string, filename: string) => {
-        // [防呆二次确认]
-        if (!window.confirm(`【防呆确认】您确定要永久删除文档 "${filename}" 吗？此操作将级联删除其产生的草稿与缓存，且无法撤销。`)) {
-            return;
-        }
+    const promptDelete = (docId: string, filename: string) => {
+        setDocToDelete({ id: docId, filename });
+        setConfirmOpen(true);
+    };
+
+    const handleDeleteConfirm = async () => {
+        if (!docToDelete) return;
+        const { id, filename } = docToDelete;
+        setConfirmOpen(false);
+        setDocToDelete(null);
 
         try {
-            const res = await fetch(`/api/v1/cases/${caseId}/documents/${docId}`, { method: "DELETE" });
+            const res = await fetch(`/api/v1/cases/${caseId}/documents/${id}`, { method: "DELETE" });
             if (res.ok) {
-                setDocs(prev => prev.filter(d => d.id !== docId));
+                setDocs(prev => prev.filter(d => d.id !== id));
             }
         } catch (e) {
             console.error("Failed to delete doc", e);
@@ -99,14 +110,14 @@ export function DocumentsSidebar({ caseId, open, onClose }: DocumentsSidebarProp
                         <div key={doc.id} className="doc-card">
                             <div className="doc-card-header">
                                 <span className="doc-name" title={doc.filename}>{doc.filename}</span>
-                                <button className="doc-del-btn" onClick={() => handleDelete(doc.id, doc.filename)} title="永久删除">
+                                <button className="doc-del-btn" onClick={() => promptDelete(doc.id, doc.filename)} title="永久删除">
                                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
                                 </button>
                             </div>
                             
                             <div className="doc-meta">
                                 <span>类型: {doc.docType || "未知"}</span>
-                                <span>状态: {doc.parseStatus === "completed" ? "解析完毕" : doc.parseStatus === "failed" ? "解析失败" : "排队中..."}</span>
+                                <span>状态: {doc.parseStatus === "completed" ? "解析完毕" : doc.parseStatus === "failed" ? "解析失败" : <span style={{display:'inline-flex', alignItems:'center', gap: '4px'}}><Loader2 size={12} className="spin" />排队中</span>}</span>
                             </div>
 
                             <div className="doc-actions">
@@ -126,6 +137,14 @@ export function DocumentsSidebar({ caseId, open, onClose }: DocumentsSidebarProp
                     ))
                 )}
             </div>
+            
+            <ConfirmDialog
+                isOpen={confirmOpen}
+                title="删除文档确认"
+                message={`您确定要永久删除文档 "${docToDelete?.filename}" 吗？此操作将级联删除其产生的草稿与缓存，且无法撤销。`}
+                onConfirm={handleDeleteConfirm}
+                onCancel={() => setConfirmOpen(false)}
+            />
 
             <style jsx>{`
                 .documents-sidebar {

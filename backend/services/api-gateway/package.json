@@ -15,6 +15,7 @@
     "@nestjs/microservices": "^11.1.6",
     "@nestjs/platform-fastify": "^11.1.6",
     "bcryptjs": "^3.0.3",
+    "docx": "^9.6.1",
     "docxtemplater": "^3.68.3",
     "docxtemplater-image-module-free": "^1.1.1",
     "dotenv": "^17.2.0",

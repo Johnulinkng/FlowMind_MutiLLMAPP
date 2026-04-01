@@ -42,7 +42,7 @@ export class TermsController {
       const user = await this.authService.requireAuth(request);
       const parsed = ImportExcelSchema.parse(rawBody);
 
-      return this.termsService.importFromExcel(user.orgId, parsed.base64Content);
+      return this.termsService.importDictionary(user.orgId, parsed.base64Content);
   }
 
   @Delete(":id")

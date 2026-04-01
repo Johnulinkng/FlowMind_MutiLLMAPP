@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { Search, Plus, Trash2, Loader2, UploadCloud, CheckCircle, AlertTriangle, Download } from "lucide-react";
 import styles from "./table.module.css";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
 type Term = { _id?: string; id?: string; zh: string; en: string; domain?: string; source?: string };
 type AddForm = { zh: string; en: string; domain: string };
@@ -22,6 +23,10 @@ export default function TerminologyPanel() {
   const [uploadStatus, setUploadStatus] = useState<"idle" | "success" | "error">("idle");
   const [uploadMsg, setUploadMsg] = useState("");
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+
+  // Confirm Dialog State
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [termToDelete, setTermToDelete] = useState<Term | null>(null);
 
   const fetchTerms = useCallback(async () => {
     try {
@@ -64,10 +69,19 @@ export default function TerminologyPanel() {
     }
   }
 
-  async function handleDelete(term: Term) {
+  function promptDelete(term: Term) {
+    setTermToDelete(term);
+    setConfirmOpen(true);
+  }
+
+  async function handleDeleteConfirm() {
+    if (!termToDelete) return;
+    const term = termToDelete;
     const id = term.id ?? term._id ?? "";
     if (!id) return;
-    if (!confirm(`Delete "${term.zh} → ${term.en}"?`)) return;
+    
+    setConfirmOpen(false);
+    setTermToDelete(null);
     setDeletingId(id);
     try {
       const res = await fetch(`/api/v1/terminology/${id}`, {
@@ -154,7 +168,7 @@ export default function TerminologyPanel() {
           <label
             className={`${styles.btnIcon} ${uploadLoading ? styles.uploading : ""}`}
             style={{ cursor: "pointer" }}
-            title="导入 .xlsx 字典"
+            title="导入 Excel/CSV 字典"
           >
             {uploadLoading
               ? <Loader2 size={14} className={styles.spin} />
@@ -220,7 +234,7 @@ export default function TerminologyPanel() {
                       <button
                         className={styles.deleteBtn}
                         disabled={deletingId === id}
-                        onClick={() => handleDelete(t)}
+                        onClick={() => promptDelete(t)}
                         title="Delete term"
                       >
                         {deletingId === id
@@ -239,6 +253,14 @@ export default function TerminologyPanel() {
           </table>
         )}
       </div>
+
+      <ConfirmDialog
+        isOpen={confirmOpen}
+        title="删除术语确认"
+        message={`您确定要永久删除字典项目 "${termToDelete?.zh} → ${termToDelete?.en}" 吗？此操作将同步至大模型知识库且无法撤销。`}
+        onConfirm={handleDeleteConfirm}
+        onCancel={() => setConfirmOpen(false)}
+      />
     </div>
   );
 }

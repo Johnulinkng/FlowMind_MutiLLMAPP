@@ -27,13 +27,13 @@ export class TermsService {
         return term;
     }
 
-    async importFromExcel(orgId: string, base64Content: string) {
+    async importDictionary(orgId: string, base64Content: string) {
         try {
             const buffer = Buffer.from(base64Content, 'base64');
             const workbook = xlsx.read(buffer, { type: 'buffer' });
             
             if (workbook.SheetNames.length === 0) {
-                throw new BadRequestException("Excel file is empty");
+                throw new BadRequestException("File is empty or unrecognized format");
             }
 
             const sheetName = workbook.SheetNames[0] as string;
@@ -64,7 +64,7 @@ export class TermsService {
 
             return { imported: termsToInsert.length };
         } catch (err: any) {
-            throw new BadRequestException(`Failed to parse Excel file: ${err.message}`);
+            throw new BadRequestException(`Failed to parse file: ${err.message}`);
         }
     }
 
