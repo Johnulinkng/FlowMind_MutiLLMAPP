@@ -90,8 +90,13 @@ export class DocumentsService {
         if (ext === ".pdf") {
             const pdf = require("pdf-parse");
             const dataBuffer = await fs.readFile(filePath);
-            const pdfData = await pdf(dataBuffer);
-            text = pdfData.text;
+            try {
+                const pdfData = await pdf(dataBuffer);
+                text = pdfData.text;
+            } catch (pdfErr) {
+                console.warn(`[DocumentService] pdf-parse failed internally for ${filename}, falling back to empty text:`, pdfErr);
+                text = "";
+            }
         } else if (ext === ".docx") {
             const result = await mammoth.extractRawText({ path: filePath });
             text = result.value;
@@ -318,8 +323,13 @@ TEXT: ${text.slice(0, 20000)}`;
             if (ext === ".pdf") {
                 const pdf = require("pdf-parse");
                 const dataBuffer = await fs.readFile(doc.storagePath);
-                const pdfData = await pdf(dataBuffer);
-                text = pdfData.text;
+                try {
+                    const pdfData = await pdf(dataBuffer);
+                    text = pdfData.text;
+                } catch (pdfErr) {
+                    console.warn(`[DocumentService] pdf-parse fatal throw on ${doc.filename}, forcing scanned document fallback. Error:`, pdfErr);
+                    text = "";
+                }
             } else if (ext === ".docx" || ext === ".doc") {
                 const result = await mammoth.extractRawText({ path: doc.storagePath });
                 text = result.value;
