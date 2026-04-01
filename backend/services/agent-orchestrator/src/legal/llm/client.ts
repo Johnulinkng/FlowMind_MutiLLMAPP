@@ -8,7 +8,7 @@ const MASTER_KEY = process.env.LITELLM_MASTER_KEY || "change-this-litellm-master
 
 export interface LLMMessage {
     role: "system" | "user" | "assistant" | "tool";
-    content: string | null;
+    content: string | null | any[];
     tool_call_id?: string;
     tool_calls?: LLMToolCall[];
     name?: string;

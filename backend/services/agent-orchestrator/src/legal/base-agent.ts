@@ -39,7 +39,7 @@ export class DeepAgent {
         // 2. Build initial message list
         const messages: LLMMessage[] = [
             { role: "system", content: opts.systemPrompt },
-            { role: "user", content: typeof currentInput === "string" ? currentInput : JSON.stringify(currentInput) },
+            { role: "user", content: Array.isArray(currentInput) ? currentInput : (typeof currentInput === "string" ? currentInput : JSON.stringify(currentInput)) },
         ];
 
         // 3. Build tool schema for the LLM
@@ -123,7 +123,7 @@ export class DeepAgent {
             if (choice.finish_reason === "stop") {
                 bus?.emit_status(this.id, "done", `Response complete`);
                 // If the assistant said something directly that's not a tool call, stream it
-                if (lastMessage.content) {
+                if (typeof lastMessage.content === "string") {
                     const content = lastMessage.content;
                     const chunkSize = 60;
                     for (let i = 0; i < content.length; i += chunkSize) {

@@ -13,6 +13,7 @@ export interface PromptContext {
     conversationHistory?: string;
     userPreferences?: string;
     customTerminology?: string;
+    fileUris?: string[];
 }
 
 function injectContext(basePrompt: string, ctx?: PromptContext): string {

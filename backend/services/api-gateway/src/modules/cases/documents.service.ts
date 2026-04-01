@@ -83,6 +83,14 @@ export class DocumentsService {
     private async processDocument(docId: string, caseId: string, filePath: string, filename: string, docType: string) {
         await this.store.documents.updateOne({ id: docId }, { $set: { parseStatus: "processing" } });
 
+        // 0. Production Standard: ALWAYS upload to Gemini Cloud File API to get the persistent file_id for the frontend Chat loop.
+        let geminiFileUri: string | undefined;
+        try {
+            geminiFileUri = await this.ensureGeminiFile(docId, filePath, filename);
+        } catch (uploadErr) {
+            console.error(`[DocumentService] Failed to secure Gemini File API persistence for ${filename}:`, uploadErr);
+        }
+
         let text = "";
         const ext = path.extname(filename).toLowerCase();
         const txtPath = `${filePath}.txt`;
@@ -107,15 +115,17 @@ export class DocumentsService {
                 text = result.value;
             } else if (ext === ".txt") {
                 text = await fs.readFile(filePath, "utf-8");
+            } else if (ext === ".png" || ext === ".jpg" || ext === ".jpeg") {
+                text = ""; // purely visual
             } else {
                 console.log(`[DocumentService] Skipping unsupported file parsing for ${filename}`);
                 return; // unsupported for embedding
             }
 
             if (!text || text.trim().length < 50) {
-                if (ext === ".pdf" || ext === ".docx") {
+                if ((ext === ".pdf" || ext === ".docx" || ext === ".png" || ext === ".jpg") && geminiFileUri) {
                     console.log(`[DocumentService] Text too short, suspecting scanned image. Triggering Gemini 3.1 Pro OCR Fallback...`);
-                    text = await this.extractTextViaGemini(docId, filePath, filename);
+                    text = await this.extractTextViaGeminiURI(geminiFileUri);
                 }
             }
             
@@ -294,39 +304,54 @@ TEXT: ${text.slice(0, 20000)}`;
         }
     }
 
-    private async extractTextViaGemini(docId: string, filePath: string, filename: string): Promise<string> {
+    async ensureGeminiFile(docId: string, filePath: string, filename: string): Promise<string> {
         try {
-            console.log(`[DocumentService] Uplinking ${filename} via Gemini File API...`);
-            const { GoogleGenerativeAI } = require("@google/generative-ai");
             const { GoogleAIFileManager } = require("@google/generative-ai/server");
             const apiKey = process.env.GEMINI_API_KEY;
             
-            if (!apiKey) throw new Error("GEMINI_API_KEY goes unconfigured.");
+            if (!apiKey) throw new Error("GEMINI_API_KEY unconfigured.");
 
             const doc = await this.store.documents.findOne({ id: docId });
             const fileManager = new GoogleAIFileManager(apiKey);
             let geminiFileUri = doc?.geminiFileUri;
 
-            // Enforce 48 hour limit (using 47 hours for safety)
+            // 48 hour limit bounds checking (47 hrs buffer)
             const isExpired = !doc?.geminiFileUploadedAt || (Date.now() - doc.geminiFileUploadedAt > 169200000);
 
             if (!geminiFileUri || isExpired) {
-                const mimeType = filename.endsWith(".pdf") ? "application/pdf" : "text/plain";
+                const ext = filename.toLowerCase();
+                let mimeType = "application/octet-stream";
+                if (ext.endsWith(".pdf")) mimeType = "application/pdf";
+                else if (ext.endsWith(".png")) mimeType = "image/png";
+                else if (ext.endsWith(".jpg") || ext.endsWith(".jpeg")) mimeType = "image/jpeg";
+                else if (ext.endsWith(".txt")) mimeType = "text/plain";
+                
                 const uploadResult = await fileManager.uploadFile(filePath, {
                     mimeType,
                     displayName: filename,
                 });
                 geminiFileUri = uploadResult.file.uri;
-                console.log(`[DocumentService] Uploaded ${filename} to Gemini. File URI: ${geminiFileUri}`);
+                console.log(`[DocumentService] Production Standard: Uploaded ${filename} to Gemini File API. URI: ${geminiFileUri}`);
 
                 await this.store.documents.updateOne(
                     { id: docId },
                     { $set: { geminiFileUri, geminiFileUploadedAt: Date.now() } } as any
                 );
             } else {
-                 console.log(`[DocumentService] Reusing active Gemini File API object: ${geminiFileUri}`);
+                 console.log(`[DocumentService] Reusing active Gemini File API URI: ${geminiFileUri}`);
             }
+            if (!geminiFileUri) throw new Error("Failed to secure Gemini File URI");
+            return geminiFileUri;
+        } catch (err) {
+            console.error("[DocumentService] Gemini Cloud Persistence failed:", err);
+            throw err;
+        }
+    }
 
+    private async extractTextViaGeminiURI(geminiFileUri: string): Promise<string> {
+        try {
+            const { GoogleGenerativeAI } = require("@google/generative-ai");
+            const apiKey = process.env.GEMINI_API_KEY;
             const genAI = new GoogleGenerativeAI(apiKey);
             const model = genAI.getGenerativeModel({ model: "gemini-3.1-pro-preview" });
             
@@ -420,5 +445,16 @@ TEXT: ${text.slice(0, 20000)}`;
         }
         
         return text;
+    }
+
+    async getDocumentGeminiUri(docId: string): Promise<string | undefined> {
+        const doc = await this.store.documents.findOne({ id: docId });
+        if (!doc || !doc.geminiFileUri) return undefined;
+
+        // Verify if it has expired under the 48 hour limit bounds (47 hours logic)
+        const isExpired = !doc.geminiFileUploadedAt || (Date.now() - doc.geminiFileUploadedAt > 169200000);
+        if (isExpired) return undefined;
+        
+        return doc.geminiFileUri;
     }
 }

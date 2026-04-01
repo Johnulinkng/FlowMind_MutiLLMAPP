@@ -28,11 +28,22 @@ export async function runLegalStream(
 
         const prompt = buildUnifiedAgentPrompt(promptContext);
 
+        let finalQuery: any = userQuery;
+        if (promptContext?.fileUris && promptContext.fileUris.length > 0) {
+            finalQuery = [
+                { type: "text", text: userQuery },
+                ...promptContext.fileUris.map(uri => ({
+                    type: "image_url",
+                    image_url: { url: uri }
+                }))
+            ];
+        }
+
         await agent.run(
             { threadId, workspaceId: "default", agentId: "assistant" },
-            userQuery,
+            finalQuery,
             {
-                model: "gemini/gemini-3.1-flash",
+                model: "gemini/gemini-3.1-pro-preview",
                 systemPrompt: prompt,
                 maxIterations: 15
             }
