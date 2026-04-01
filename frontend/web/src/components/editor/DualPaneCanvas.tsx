@@ -152,7 +152,7 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
       <div className={styles.editorContainer}>
         <div className={styles.loaderBox}>
           <Loader2 size={28} className={styles.spin} />
-          <span>Loading document segments...</span>
+          <span>正在加载文档段落...</span>
         </div>
       </div>
     );
@@ -165,30 +165,30 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
       <header className={styles.header}>
         <div className={styles.headerLeft}>
           <Link href="/workbench" className={styles.backBtn}>
-            <ArrowLeft size={16} /> Back to Workbench
+            <ArrowLeft size={16} /> 返回工作台
           </Link>
           <div className={styles.divider} />
           <h1 className={styles.title}>
-            {title}
-            {modifiedCount > 0 && <span className={styles.unsavedBadge}>{modifiedCount} unsaved</span>}
+            {title === "Document Editor" ? "文档编辑器" : title}
+            {modifiedCount > 0 && <span className={styles.unsavedBadge}>{modifiedCount} 未保存</span>}
           </h1>
         </div>
 
         <div className={styles.headerRight}>
           <div className={styles.statusBadge}>
             {saveStatus === "saving" ? (
-              <><Loader2 size={14} className={styles.spin} /> Saving...</>
+              <><Loader2 size={14} className={styles.spin} /> 保存中...</>
             ) : saveStatus === "saved" ? (
-              <><Check size={14} className={styles.successIcon} /> Saved</>
+              <><Check size={14} className={styles.successIcon} /> 已保存</>
             ) : (
-              <span>Ready</span>
+              <span>就绪</span>
             )}
           </div>
           <button className={styles.primaryBtn} onClick={handleSave} disabled={modifiedCount === 0}>
-            <Save size={15} /> Save
+            <Save size={15} /> 保存
           </button>
           <button className={styles.secondaryBtn}>
-            <Download size={15} /> Export
+            <Download size={15} /> 导出
           </button>
         </div>
       </header>
@@ -197,8 +197,8 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
         {/* Left: Source (read-only) */}
         <div className={styles.pane}>
           <div className={styles.paneHeader}>
-            <h3>Source Document (Read-only)</h3>
-            <span className={styles.langBadge}>EN / Source</span>
+            <h3>原文文档 (只读)</h3>
+            <span className={styles.langBadge}>英文 / 源文件</span>
           </div>
           <div
             className={styles.paneScroll}
@@ -225,8 +225,8 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
         {/* Right: Translation (editable) */}
         <div className={styles.pane}>
           <div className={styles.paneHeader}>
-            <h3>Translation / Review</h3>
-            <span className={styles.langBadge}>ZH / Target</span>
+            <h3>翻译 / 审校</h3>
+            <span className={styles.langBadge}>中文 / 目标文件</span>
           </div>
           <div
             className={styles.paneScroll}
@@ -246,7 +246,7 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
                   value={seg.target || ""}
                   onChange={(e) => handleUpdate(seg.id, e.target.value)}
                   rows={2}
-                  placeholder="Enter translation..."
+                  placeholder="请输入翻译内容..."
                 />
               </div>
             ))}

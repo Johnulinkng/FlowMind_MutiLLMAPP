@@ -328,6 +328,10 @@ TEXT: ${text.slice(0, 20000)}`;
             } else {
                 throw new Error("Unsupported document type for direct text analysis.");
             }
+
+            if (!text || text.trim().length === 0) {
+                text = "[System Warning: The document text could not be extracted. This is likely because the document consists entirely of scanned images without a text layer. Please politely inform the user that you currently only support text-searchable PDFs/documents and ask them to provide a text version.]";
+            }
         } catch (err) {
             console.error(`Failed to read document text for ${docId}:`, err);
             throw new Error(`Failed to extract text from document: ${doc.filename}`);
