@@ -1,5 +1,3 @@
-import { LoginScreen } from "@/components/screens/login-screen";
-
 export default function LoginPage() {
-  return <LoginScreen />;
+  return <div className="p-8 text-center">Login Flow.</div>;
 }
