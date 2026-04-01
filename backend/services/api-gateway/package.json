@@ -10,6 +10,7 @@
   "dependencies": {
     "@fastify/cookie": "^11.0.2",
     "@flowmind/contracts": "file:../../../packages/contracts",
+    "@google/generative-ai": "^0.24.1",
     "@nestjs/common": "^11.1.6",
     "@nestjs/core": "^11.1.6",
     "@nestjs/microservices": "^11.1.6",
@@ -23,7 +24,6 @@
     "jose": "^6.2.2",
     "mammoth": "^1.12.0",
     "mongodb": "^6.18.0",
-    "openai": "^6.33.0",
     "pdf-parse": "^2.4.5",
     "pizzip": "^3.2.0",
     "reflect-metadata": "^0.2.2",

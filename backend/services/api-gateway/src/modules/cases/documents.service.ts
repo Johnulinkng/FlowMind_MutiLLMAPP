@@ -114,8 +114,8 @@ export class DocumentsService {
 
             if (!text || text.trim().length < 50) {
                 if (ext === ".pdf" || ext === ".docx") {
-                    console.log(`[DocumentService] Text too short, suspecting scanned image. Triggering Qwen-Long OCR Fallback...`);
-                    text = await this.extractTextViaQwenLong(filePath);
+                    console.log(`[DocumentService] Text too short, suspecting scanned image. Triggering Gemini 3.1 Pro OCR Fallback...`);
+                    text = await this.extractTextViaGemini(docId, filePath, filename);
                 }
             }
             
@@ -294,36 +294,50 @@ TEXT: ${text.slice(0, 20000)}`;
         }
     }
 
-    private async extractTextViaQwenLong(filePath: string): Promise<string> {
+    private async extractTextViaGemini(docId: string, filePath: string, filename: string): Promise<string> {
         try {
-            const DASH_SCOPE_API_KEY = process.env.DASHSCOPE_API_KEY || "sk-949c5af1b60546e99a54d28a12e0a9ec";
-            const OpenAI = require("openai");
-            const fsModule = require("fs");
+            console.log(`[DocumentService] Uplinking ${filename} via Gemini File API...`);
+            const { GoogleGenerativeAI } = require("@google/generative-ai");
+            const { GoogleAIFileManager } = require("@google/generative-ai/server");
+            const apiKey = process.env.GEMINI_API_KEY;
             
-            const client = new OpenAI({
-                apiKey: DASH_SCOPE_API_KEY,
-                baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1"
-            });
+            if (!apiKey) throw new Error("GEMINI_API_KEY goes unconfigured.");
 
-            const file = await client.files.create({
-                file: fsModule.createReadStream(filePath),
-                purpose: "file-extract"
-            });
-            console.log(`[DocumentService] Uploaded to DashScope OCR. File ID: ${file.id}`);
+            const doc = await this.store.documents.findOne({ id: docId });
+            const fileManager = new GoogleAIFileManager(apiKey);
+            let geminiFileUri = doc?.geminiFileUri;
 
-            const completion = await client.chat.completions.create({
-                model: "qwen-long",
-                messages: [
-                    { role: "system", content: "You are an elite document OCR extraction engine. Your ONLY task is to extract ALL the textual content from the provided document accurately, maintaining the original structure, paragraphs, and lists. Do NOT summarize. Do NOT add conversational filler. Output ONLY the raw extracted text." },
-                    { role: "system", content: `fileid://${file.id}` },
-                    { role: "user", content: "Please perform OCR and extract all text from this document." }
-                ],
-                temperature: 0.1
-            });
+            // Enforce 48 hour limit (using 47 hours for safety)
+            const isExpired = !doc?.geminiFileUploadedAt || (Date.now() - doc.geminiFileUploadedAt > 169200000);
 
-            return completion.choices[0].message.content || "";
+            if (!geminiFileUri || isExpired) {
+                const mimeType = filename.endsWith(".pdf") ? "application/pdf" : "text/plain";
+                const uploadResult = await fileManager.uploadFile(filePath, {
+                    mimeType,
+                    displayName: filename,
+                });
+                geminiFileUri = uploadResult.file.uri;
+                console.log(`[DocumentService] Uploaded ${filename} to Gemini. File URI: ${geminiFileUri}`);
+
+                await this.store.documents.updateOne(
+                    { id: docId },
+                    { $set: { geminiFileUri, geminiFileUploadedAt: Date.now() } } as any
+                );
+            } else {
+                 console.log(`[DocumentService] Reusing active Gemini File API object: ${geminiFileUri}`);
+            }
+
+            const genAI = new GoogleGenerativeAI(apiKey);
+            const model = genAI.getGenerativeModel({ model: "gemini-3.1-pro-preview" });
+            
+            const result = await model.generateContent([
+                { fileData: { mimeType: "application/pdf", fileUri: geminiFileUri } },
+                "你是一个精英级文档数据提取器。请精确提取该文档的所有原版文字内容、图表信息、排版结构，不要做总结，仅仅输出其原本的文字与数据即可。"
+            ]);
+
+            return result.response.text();
         } catch (err) {
-            console.error("[DocumentService] qwen-long OCR Fallback failed:", err);
+            console.error("[DocumentService] Gemini OCR Fallback failed:", err);
             return "";
         }
     }
@@ -367,6 +381,10 @@ TEXT: ${text.slice(0, 20000)}`;
         const doc = await this.store.documents.findOne({ id: docId });
         if (!doc) throw new NotFoundException("Document not found");
 
+        if (doc.parseStatus === "processing" || doc.parseStatus === "pending") {
+            return `[System Message to LLM: The document "${doc.filename}" is currently being deeply parsed/OCR processed in the background. DO NOT attempt to answer questions about its content yet. Please politely ask the user to wait about 1-2 minutes until background processing completes.]`;
+        }
+
         const ext = path.extname(doc.filename).toLowerCase();
         let text = "";
         const txtPath = `${doc.storagePath}.txt`;
@@ -374,31 +392,18 @@ TEXT: ${text.slice(0, 20000)}`;
         try {
             text = await fs.readFile(txtPath, "utf-8");
         } catch (e) {
-            // Not cached, parse it
+            // Not cached locally, do a synchronous quick parse to answer query (excluding expensive VLM OCR since we don't want SSE timeout).
             try {
                 if (ext === ".pdf") {
                     const pdf = require("pdf-parse");
                     const dataBuffer = await fs.readFile(doc.storagePath);
-                    try {
-                        const pdfData = await pdf(dataBuffer);
-                        text = pdfData.text;
-                    } catch (pdfErr) {
-                        console.warn(`[DocumentService] pdf-parse fatal throw on ${doc.filename}, forcing scanned document fallback. Error:`, pdfErr);
-                        text = "";
-                    }
+                    const pdfData = await pdf(dataBuffer).catch(() => ({ text: "" }));
+                    text = pdfData.text;
                 } else if (ext === ".docx" || ext === ".doc") {
                     const result = await mammoth.extractRawText({ path: doc.storagePath });
                     text = result.value;
                 } else if (ext === ".txt" || ext === ".md") {
                     text = await fs.readFile(doc.storagePath, "utf-8");
-                } else {
-                    throw new Error("Unsupported document type for direct text analysis.");
-                }
-
-                if (!text || text.trim().length < 50) {
-                    if (ext === ".pdf" || ext === ".docx" || ext === ".doc") {
-                        text = await this.extractTextViaQwenLong(doc.storagePath);
-                    }
                 }
 
                 if (text && text.trim().length > 0) {

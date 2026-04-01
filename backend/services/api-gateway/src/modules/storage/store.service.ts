@@ -85,6 +85,8 @@ export interface StoredDocument {
   storagePath: string; // Local path or OSS key
   sizeBytes: number;
   uploadedAt: string;
+  geminiFileUri?: string;
+  geminiFileUploadedAt?: number;
 }
 
 export interface StoredOAOpinion {
