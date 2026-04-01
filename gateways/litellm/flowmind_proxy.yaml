@@ -1,13 +1,18 @@
 model_list:
+  - model_name: gemini/gemini-3.1-pro-preview
+    litellm_params:
+      model: gemini/gemini-3.1-pro-preview
+      api_key: os.environ/GEMINI_API_KEY
+
   - model_name: gemini/gemini-3.1-flash
     litellm_params:
-      model: openai/gpt-4o-mini
-      api_key: os.environ/OPENAI_API_KEY
+      model: gemini/gemini-3.1-flash
+      api_key: os.environ/GEMINI_API_KEY
 
   - model_name: gemini/gemini-3.1-flash-image-preview
     litellm_params:
-      model: openai/gpt-4o-mini
-      api_key: os.environ/OPENAI_API_KEY
+      model: gemini/gemini-3.1-flash-image-preview
+      api_key: os.environ/GEMINI_API_KEY
 
   - model_name: deepseek/deepseek-chat
     litellm_params:
