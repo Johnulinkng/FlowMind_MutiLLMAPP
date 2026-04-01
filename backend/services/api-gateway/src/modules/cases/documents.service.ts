@@ -85,26 +85,43 @@ export class DocumentsService {
 
         let text = "";
         const ext = path.extname(filename).toLowerCase();
+        const txtPath = `${filePath}.txt`;
 
-        // 1. Parsing
-        if (ext === ".pdf") {
-            const pdf = require("pdf-parse");
-            const dataBuffer = await fs.readFile(filePath);
-            try {
-                const pdfData = await pdf(dataBuffer);
-                text = pdfData.text;
-            } catch (pdfErr) {
-                console.warn(`[DocumentService] pdf-parse failed internally for ${filename}, falling back to empty text:`, pdfErr);
-                text = "";
+        try {
+            text = await fs.readFile(txtPath, "utf-8");
+            console.log(`[DocumentService] Using cached text for ${filename}`);
+        } catch (e) {
+            // Need to parse
+            if (ext === ".pdf") {
+                const pdf = require("pdf-parse");
+                const dataBuffer = await fs.readFile(filePath);
+                try {
+                    const pdfData = await pdf(dataBuffer);
+                    text = pdfData.text;
+                } catch (pdfErr) {
+                    console.warn(`[DocumentService] pdf-parse failed internally for ${filename}, falling back to empty text:`, pdfErr);
+                    text = "";
+                }
+            } else if (ext === ".docx") {
+                const result = await mammoth.extractRawText({ path: filePath });
+                text = result.value;
+            } else if (ext === ".txt") {
+                text = await fs.readFile(filePath, "utf-8");
+            } else {
+                console.log(`[DocumentService] Skipping unsupported file parsing for ${filename}`);
+                return; // unsupported for embedding
             }
-        } else if (ext === ".docx") {
-            const result = await mammoth.extractRawText({ path: filePath });
-            text = result.value;
-        } else if (ext === ".txt") {
-            text = await fs.readFile(filePath, "utf-8");
-        } else {
-            console.log(`[DocumentService] Skipping unsupported file parsing for ${filename}`);
-            return; // unsupported for embedding
+
+            if (!text || text.trim().length < 50) {
+                if (ext === ".pdf" || ext === ".docx") {
+                    console.log(`[DocumentService] Text too short, suspecting scanned image. Triggering Qwen-Long OCR Fallback...`);
+                    text = await this.extractTextViaQwenLong(filePath);
+                }
+            }
+            
+            if (text && text.trim().length > 0) {
+                await fs.writeFile(txtPath, text, "utf-8").catch(err => console.error("Cache write failed:", err));
+            }
         }
 
         if (!text || text.trim().length === 0) return;
@@ -277,6 +294,40 @@ TEXT: ${text.slice(0, 20000)}`;
         }
     }
 
+    private async extractTextViaQwenLong(filePath: string): Promise<string> {
+        try {
+            const DASH_SCOPE_API_KEY = process.env.DASHSCOPE_API_KEY || "sk-949c5af1b60546e99a54d28a12e0a9ec";
+            const OpenAI = require("openai");
+            const fsModule = require("fs");
+            
+            const client = new OpenAI({
+                apiKey: DASH_SCOPE_API_KEY,
+                baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1"
+            });
+
+            const file = await client.files.create({
+                file: fsModule.createReadStream(filePath),
+                purpose: "file-extract"
+            });
+            console.log(`[DocumentService] Uploaded to DashScope OCR. File ID: ${file.id}`);
+
+            const completion = await client.chat.completions.create({
+                model: "qwen-long",
+                messages: [
+                    { role: "system", content: "You are an elite document OCR extraction engine. Your ONLY task is to extract ALL the textual content from the provided document accurately, maintaining the original structure, paragraphs, and lists. Do NOT summarize. Do NOT add conversational filler. Output ONLY the raw extracted text." },
+                    { role: "system", content: `fileid://${file.id}` },
+                    { role: "user", content: "Please perform OCR and extract all text from this document." }
+                ],
+                temperature: 0.1
+            });
+
+            return completion.choices[0].message.content || "";
+        } catch (err) {
+            console.error("[DocumentService] qwen-long OCR Fallback failed:", err);
+            return "";
+        }
+    }
+
     async listDocuments(caseId: string, lawyerId: string) {
         return this.store.documents.find({ caseId, lawyerId }).sort({ uploadedAt: -1 }).toArray();
     }
@@ -318,33 +369,49 @@ TEXT: ${text.slice(0, 20000)}`;
 
         const ext = path.extname(doc.filename).toLowerCase();
         let text = "";
-        
-        try {
-            if (ext === ".pdf") {
-                const pdf = require("pdf-parse");
-                const dataBuffer = await fs.readFile(doc.storagePath);
-                try {
-                    const pdfData = await pdf(dataBuffer);
-                    text = pdfData.text;
-                } catch (pdfErr) {
-                    console.warn(`[DocumentService] pdf-parse fatal throw on ${doc.filename}, forcing scanned document fallback. Error:`, pdfErr);
-                    text = "";
-                }
-            } else if (ext === ".docx" || ext === ".doc") {
-                const result = await mammoth.extractRawText({ path: doc.storagePath });
-                text = result.value;
-            } else if (ext === ".txt" || ext === ".md") {
-                text = await fs.readFile(doc.storagePath, "utf-8");
-            } else {
-                throw new Error("Unsupported document type for direct text analysis.");
-            }
+        const txtPath = `${doc.storagePath}.txt`;
 
-            if (!text || text.trim().length === 0) {
-                text = "[System Warning: The document text could not be extracted. This is likely because the document consists entirely of scanned images without a text layer. Please politely inform the user that you currently only support text-searchable PDFs/documents and ask them to provide a text version.]";
+        try {
+            text = await fs.readFile(txtPath, "utf-8");
+        } catch (e) {
+            // Not cached, parse it
+            try {
+                if (ext === ".pdf") {
+                    const pdf = require("pdf-parse");
+                    const dataBuffer = await fs.readFile(doc.storagePath);
+                    try {
+                        const pdfData = await pdf(dataBuffer);
+                        text = pdfData.text;
+                    } catch (pdfErr) {
+                        console.warn(`[DocumentService] pdf-parse fatal throw on ${doc.filename}, forcing scanned document fallback. Error:`, pdfErr);
+                        text = "";
+                    }
+                } else if (ext === ".docx" || ext === ".doc") {
+                    const result = await mammoth.extractRawText({ path: doc.storagePath });
+                    text = result.value;
+                } else if (ext === ".txt" || ext === ".md") {
+                    text = await fs.readFile(doc.storagePath, "utf-8");
+                } else {
+                    throw new Error("Unsupported document type for direct text analysis.");
+                }
+
+                if (!text || text.trim().length < 50) {
+                    if (ext === ".pdf" || ext === ".docx" || ext === ".doc") {
+                        text = await this.extractTextViaQwenLong(doc.storagePath);
+                    }
+                }
+
+                if (text && text.trim().length > 0) {
+                    await fs.writeFile(txtPath, text, "utf-8").catch(err => console.error("Cache write failed:", err));
+                }
+            } catch (err) {
+                console.error(`Failed to read document text for ${docId}:`, err);
+                throw new Error(`Failed to extract text from document: ${doc.filename}`);
             }
-        } catch (err) {
-            console.error(`Failed to read document text for ${docId}:`, err);
-            throw new Error(`Failed to extract text from document: ${doc.filename}`);
+        }
+
+        if (!text || text.trim().length === 0) {
+            text = "[System Warning: The document text could not be extracted even after OCR attempts. This is likely because the document consists entirely of unreadable scanned images or encrypted layers. Please politely inform the user that you currently only support standard texts and ask them to provide a clearer version.]";
         }
         
         return text;
