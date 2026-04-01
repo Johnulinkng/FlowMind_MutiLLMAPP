@@ -27,7 +27,7 @@ export class DocumentsService {
     ): Promise<StoredDocument> {
 
         // Ensure case exists for persistent cases
-        if (!caseId.startsWith("temp_")) {
+        if (!caseId.startsWith("temp_") && !caseId.startsWith("session_")) {
             const c = await this.store.cases.findOne({ id: caseId, lawyerId });
             if (!c) throw new NotFoundException("Case not found");
         }
