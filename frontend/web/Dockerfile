@@ -4,6 +4,9 @@ FROM node:22-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY frontend/web/package.json frontend/web/package.json
+COPY frontend/pretext/package.json frontend/pretext/package.json
+# Copy pretext source so npm ci can satisfy the file:../pretext workspace reference
+COPY frontend/pretext ./frontend/pretext
 COPY backend/services/api-gateway/package.json backend/services/api-gateway/package.json
 COPY backend/services/agent-orchestrator/package.json backend/services/agent-orchestrator/package.json
 RUN npm ci
@@ -13,6 +16,7 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/package.json  /app/package-lock.json /app/tsconfig.base.json ./
 COPY --from=deps /app/frontend/web/package.json ./frontend/web/package.json
+COPY --from=deps /app/frontend/pretext ./frontend/pretext
 COPY frontend/web ./frontend/web
 # next.config.ts output:"standalone" produces .next/standalone
 RUN npm run build --workspace @flowmind/web
