@@ -3,9 +3,13 @@
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 
+type Mode = "login" | "register";
+
 export default function LoginPage() {
     const router = useRouter();
-    const [email, setEmail] = useState("");
+    const [mode, setMode] = useState<Mode>("login");
+    const [displayName, setDisplayName] = useState("");
+    const [identifier, setIdentifier] = useState("");
     const [password, setPassword] = useState("");
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
@@ -15,17 +19,43 @@ export default function LoginPage() {
         setError("");
         setLoading(true);
         try {
-            const res = await fetch("/api/v1/auth/login", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                credentials: "include",
-                body: JSON.stringify({ email, password }),
-            });
-            if (!res.ok) {
-                const data = await res.json().catch(() => ({}));
-                throw new Error(data.message || "登录失败，请检查邮箱和密码");
+            if (mode === "login") {
+                const res = await fetch("/api/auth/login", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    credentials: "include",
+                    body: JSON.stringify({ identifier, password }),
+                });
+                if (!res.ok) {
+                    const data = await res.json().catch(() => ({}));
+                    throw new Error(data.message || "Login failed. Check your credentials.");
+                }
+                router.push("/workbench");
+            } else {
+                const res = await fetch("/api/auth/register", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    credentials: "include",
+                    body: JSON.stringify({ displayName, identifier, password }),
+                });
+                if (!res.ok) {
+                    const data = await res.json().catch(() => ({}));
+                    throw new Error(data.message || "Registration failed.");
+                }
+                // Auto-login after register
+                const loginRes = await fetch("/api/auth/login", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    credentials: "include",
+                    body: JSON.stringify({ identifier, password }),
+                });
+                if (loginRes.ok) {
+                    router.push("/workbench");
+                } else {
+                    setMode("login");
+                    setError("Account created. Please log in.");
+                }
             }
-            router.push("/workbench");
         } catch (err: any) {
             setError(err.message);
         } finally {
@@ -33,26 +63,51 @@ export default function LoginPage() {
         }
     }
 
+    const cardStyle: React.CSSProperties = {
+        minHeight: "100dvh",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        background: "var(--bg-base)",
+        padding: "24px",
+    };
+
+    const panelStyle: React.CSSProperties = {
+        width: "100%",
+        maxWidth: 420,
+        background: "var(--bg-panel)",
+        border: "1px solid var(--border)",
+        borderRadius: "var(--r-xl)",
+        padding: "40px 36px",
+        boxShadow: "var(--shadow-lg)",
+    };
+
+    const inputStyle: React.CSSProperties = {
+        padding: "10px 14px",
+        borderRadius: "var(--r-sm)",
+        border: "1px solid var(--border)",
+        background: "var(--bg-input)",
+        color: "var(--ink)",
+        fontSize: "0.9rem",
+        outline: "none",
+        transition: "border-color 0.15s",
+        width: "100%",
+        boxSizing: "border-box",
+    };
+
+    const labelStyle: React.CSSProperties = {
+        fontSize: "0.82rem",
+        color: "var(--ink-muted)",
+        fontWeight: 500,
+        marginBottom: 4,
+        display: "block",
+    };
+
     return (
-        <div style={{
-            minHeight: "100dvh",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            background: "var(--bg-base)",
-            padding: "24px",
-        }}>
-            <div style={{
-                width: "100%",
-                maxWidth: 400,
-                background: "var(--bg-panel)",
-                border: "1px solid var(--border)",
-                borderRadius: "var(--r-xl)",
-                padding: "40px 36px",
-                boxShadow: "var(--shadow-lg)",
-            }}>
+        <div style={cardStyle}>
+            <div style={panelStyle}>
                 {/* Logo */}
-                <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 32 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 28 }}>
                     <div style={{
                         width: 36, height: 36, borderRadius: "var(--r-sm)",
                         background: "linear-gradient(135deg, var(--brand) 0%, #a86a42 100%)",
@@ -62,62 +117,101 @@ export default function LoginPage() {
                     <span style={{ fontWeight: 700, fontSize: "1.1rem", color: "var(--ink)" }}>FlowMind Legal AI</span>
                 </div>
 
-                <h1 style={{ fontSize: "1.3rem", fontWeight: 700, color: "var(--ink)", marginBottom: 8 }}>登录</h1>
-                <p style={{ fontSize: "0.85rem", color: "var(--ink-muted)", marginBottom: 28 }}>欢迎回来，请输入您的账号信息</p>
-
-                <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                        <label style={{ fontSize: "0.82rem", color: "var(--ink-muted)", fontWeight: 500 }}>邮箱</label>
-                        <input
-                            type="email"
-                            required
-                            value={email}
-                            onChange={e => setEmail(e.target.value)}
-                            placeholder="your@email.com"
+                {/* Tab switcher */}
+                <div style={{
+                    display: "flex",
+                    background: "var(--bg-elevated)",
+                    borderRadius: "var(--r-sm)",
+                    padding: "3px",
+                    marginBottom: 28,
+                    gap: 2,
+                }}>
+                    {(["login", "register"] as Mode[]).map(m => (
+                        <button
+                            key={m}
+                            id={`tab-${m}`}
+                            onClick={() => { setMode(m); setError(""); }}
                             style={{
-                                padding: "10px 14px",
-                                borderRadius: "var(--r-sm)",
-                                border: "1px solid var(--border)",
-                                background: "var(--bg-input)",
-                                color: "var(--ink)",
-                                fontSize: "0.9rem",
-                                outline: "none",
-                                transition: "border-color 0.15s",
+                                flex: 1,
+                                padding: "8px",
+                                borderRadius: "calc(var(--r-sm) - 2px)",
+                                border: "none",
+                                background: mode === m ? "var(--bg-panel)" : "transparent",
+                                color: mode === m ? "var(--ink)" : "var(--ink-muted)",
+                                fontWeight: mode === m ? 600 : 400,
+                                fontSize: "0.85rem",
+                                cursor: "pointer",
+                                transition: "all 0.15s",
+                                boxShadow: mode === m ? "var(--shadow-sm)" : "none",
+                                textTransform: "capitalize",
                             }}
+                        >
+                            {m === "login" ? "Sign In" : "Register"}
+                        </button>
+                    ))}
+                </div>
+
+                <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                    {mode === "register" && (
+                        <div style={{ display: "flex", flexDirection: "column" }}>
+                            <label style={labelStyle} htmlFor="input-displayName">Display Name</label>
+                            <input
+                                id="input-displayName"
+                                type="text"
+                                required
+                                value={displayName}
+                                onChange={e => setDisplayName(e.target.value)}
+                                placeholder="Your full name"
+                                style={inputStyle}
+                            />
+                        </div>
+                    )}
+
+                    <div style={{ display: "flex", flexDirection: "column" }}>
+                        <label style={labelStyle} htmlFor="input-identifier">Email / Phone</label>
+                        <input
+                            id="input-identifier"
+                            type="text"
+                            required
+                            value={identifier}
+                            onChange={e => setIdentifier(e.target.value)}
+                            placeholder="your@email.com"
+                            style={inputStyle}
                         />
                     </div>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                        <label style={{ fontSize: "0.82rem", color: "var(--ink-muted)", fontWeight: 500 }}>密码</label>
+
+                    <div style={{ display: "flex", flexDirection: "column" }}>
+                        <label style={labelStyle} htmlFor="input-password">Password</label>
                         <input
+                            id="input-password"
                             type="password"
                             required
                             value={password}
                             onChange={e => setPassword(e.target.value)}
                             placeholder="••••••••"
-                            style={{
-                                padding: "10px 14px",
-                                borderRadius: "var(--r-sm)",
-                                border: "1px solid var(--border)",
-                                background: "var(--bg-input)",
-                                color: "var(--ink)",
-                                fontSize: "0.9rem",
-                                outline: "none",
-                                transition: "border-color 0.15s",
-                            }}
+                            style={inputStyle}
                         />
                     </div>
 
                     {error && (
-                        <p style={{ fontSize: "0.82rem", color: "var(--red)", background: "var(--red-soft)", padding: "10px 14px", borderRadius: "var(--r-sm)" }}>
+                        <p style={{
+                            fontSize: "0.82rem",
+                            color: "var(--red)",
+                            background: "var(--red-soft)",
+                            padding: "10px 14px",
+                            borderRadius: "var(--r-sm)",
+                            margin: 0,
+                        }}>
                             {error}
                         </p>
                     )}
 
                     <button
+                        id="btn-submit"
                         type="submit"
                         disabled={loading}
                         style={{
-                            marginTop: 8,
+                            marginTop: 4,
                             padding: "12px",
                             borderRadius: "var(--r-sm)",
                             border: "none",
@@ -129,12 +223,14 @@ export default function LoginPage() {
                             transition: "background 0.15s",
                         }}
                     >
-                        {loading ? "登录中..." : "登录"}
+                        {loading
+                            ? (mode === "login" ? "Signing in..." : "Creating account...")
+                            : (mode === "login" ? "Sign In" : "Create Account")}
                     </button>
                 </form>
 
                 <p style={{ marginTop: 24, fontSize: "0.78rem", color: "var(--ink-faint)", textAlign: "center" }}>
-                    FlowMind Legal AI Platform — 企业版
+                    FlowMind Legal AI Platform — Enterprise
                 </p>
             </div>
         </div>
