@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Delete, Patch, Body, Param, Req, Res, ForbiddenException } from "@nestjs/common";
+import { Controller, Get, Post, Put, Delete, Patch, Body, Param, Req, Res, ForbiddenException } from "@nestjs/common";
 import type { FastifyRequest, FastifyReply } from "fastify";
 import { AuthService } from "../auth/auth.service";
 import { CasesService } from "./cases.service";
@@ -121,6 +121,19 @@ export class CasesController {
             await this.casesService.getCase(caseId, user.orgId, user.id);
         }
         return this.documentsService.listTranslations(caseId, user.id);
+    }
+
+    @Put("cases/:caseId/translations")
+    async saveTranslations(
+        @Req() request: FastifyRequest,
+        @Param("caseId") caseId: string,
+        @Body() body: { sections: { id: string; target: string }[] }
+    ) {
+        const user = await this.authService.requireAuth(request);
+        if (!caseId.startsWith("temp_")) {
+            await this.casesService.getCase(caseId, user.orgId, user.id);
+        }
+        return this.documentsService.saveTranslations(caseId, user.id, body.sections || []);
     }
 
     @Post("cases/:caseId/export/docx")

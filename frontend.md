@@ -7,44 +7,211 @@ Update this file every time a backend endpoint or SSE event is added or modified
 
 ## 1. Architecture Overview
 
+### System Ports
+
+| Service | Port | Protocol | Description |
+|---------|------|----------|-------------|
+| **api-gateway** | 4300 | HTTP | Main public API gateway (NestJS + Fastify) |
+| **agent-orchestrator** | 4501 | TCP | Internal microservice for AI agent orchestration (NestJS) |
+| **litellm-proxy** | 4000 | HTTP | LiteLLM proxy for unified LLM API access |
+| **qdrant** | 6333 | HTTP | Vector database for RAG knowledge base |
+| **mongodb** | 27017 | MongoDB | Primary database for users, cases, sessions, documents |
+| **frontend (Next.js)** | 3000 | HTTP | Development server (configurable) |
+
+### High-Level Architecture
+
 ```
-Browser
-  └── /workbench page
-        ├── ChatPanel         (SSE stream consumer - left)
-        ├── SourcesPanel      (facts.txt live view - middle)
-        └── DraftPanel        (draft.txt typewriter - right)
-
-Next.js BFF (Next.js API Route proxy)
-  └── /api/[...path]/route.ts  ← transparent reverse proxy to api-gateway
-
-api-gateway (NestJS, port 4300)
-  ├── POST /api/auth/...       ← auth
-  ├── POST /api/chat           ← simple single-turn chat (existing)
-  └── GET  /api/v1/legal/stream?q=<query>   ← SSE legal agent stream
-
-agent-orchestrator (NestJS, internal)
-  └── Supervisor -> Researcher -> Drafter loop
+┌─────────────────────────────────────────────────────────────────┐
+│                         Browser (Frontend)                       │
+│  ┌─────────────┐  ┌──────────────┐  ┌──────────────────────┐   │
+│  │ LoginScreen │  │ Workbench    │  │ Knowledge/Terminology│   │
+│  └─────────────┘  └──────────────┘  └──────────────────────┘   │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+                              ▼ HTTP/HTTPS (port 3000 → 4300)
+┌─────────────────────────────────────────────────────────────────┐
+│                    Next.js BFF Proxy Layer                       │
+│              /api/[...path]/route.ts (reverse proxy)             │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+                              ▼ HTTP (port 4300)
+┌─────────────────────────────────────────────────────────────────┐
+│                     api-gateway (NestJS)                         │
+│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────────────┐   │
+│  │ Auth     │ │ Cases    │ │ Knowledge│ │ Terminology      │   │
+│  │ Module   │ │ Module   │ │ Module   │ │ Module           │   │
+│  └──────────┘ └──────────┘ └──────────┘ └──────────────────┘   │
+│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────────────┐   │
+│  │ Chat     │ │ Dashboard│ │ Catalog  │ │ Health           │   │
+│  │ Module   │ │ Module   │ │ Module   │ │ Module           │   │
+│  └──────────┘ └──────────┘ └──────────┘ └──────────────────┘   │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+            ┌─────────────────┼─────────────────┐
+            ▼ TCP (4501)      │                 ▼ HTTP
+┌────────────────────────┐    │    ┌──────────────────────────┐
+│ agent-orchestrator     │    │    │ External Services        │
+│ (NestJS Microservice)  │    │    │ - LiteLLM (port 4000)    │
+│  - Legal Agent Stream  │    │    │ - Qdrant (port 6333)     │
+│  - RAG Search          │    │    │ - Gemini API             │
+│  - Tool Execution      │    │    │ - DashScope Embeddings   │
+└────────────────────────┘    │    └──────────────────────────┘
+                              │
+                              ▼ MongoDB (port 27017)
+                    ┌─────────────────────┐
+                    │ Collections:        │
+                    │ - users             │
+                    │ - cases             │
+                    │ - sessions          │
+                    │ - messages          │
+                    │ - documents         │
+                    │ - oa_opinions       │
+                    │ - translations      │
+                    │ - terms             │
+                    │ - usage_logs        │
+                    └─────────────────────┘
 ```
 
 ---
 
-## 2. Legal Agent SSE Endpoint
+## 2. Authentication API
+
+All authenticated endpoints require a session cookie `flowmind_session` (JWT, HttpOnly).
+The cookie is set automatically on successful login.
+
+### POST /api/auth/register
+
+Create a new user account.
+
+```typescript
+// Request
+POST /api/auth/register
+Content-Type: application/json
+
+{
+  "displayName": "张律师",           // Required: User display name
+  "identifier": "lawyer@example.com", // Required: Email or China phone (1xxxxxxxxxx)
+  "password": "securePassword123",    // Required: Min 8 characters
+  "orgId": "org_abc123"               // Optional: Organization/tenant ID (default: "default")
+}
+
+// Response 200
+{ "ok": true, "message": "Registration completed." }
+
+// Response 400 (validation error)
+{ "statusCode": 400, "message": "Display name is required." }
+
+// Response 403 (registration disabled)
+{ "statusCode": 403, "message": "Registration is disabled." }
+
+// Response 409 (duplicate)
+{ "statusCode": 409, "message": "That email address or phone number already exists." }
+```
+
+### POST /api/auth/login
+
+Authenticate and receive session cookie.
+
+```typescript
+// Request
+POST /api/auth/login
+Content-Type: application/json
+
+{
+  "identifier": "lawyer@example.com", // Email or phone
+  "password": "securePassword123"
+}
+
+// Response 200 (sets flowmind_session cookie)
+{
+  "ok": true,
+  "user": {
+    "id": "user_abc123def456",
+    "displayName": "张律师",
+    "email": "lawyer@example.com",
+    "phone": "",
+    "role": "user",           // "admin" | "lawyer" | "user" | "viewer"
+    "orgId": "default",
+    "createdAt": "2024-01-15T10:30:00.000Z",
+    "lastLoginAt": "2024-03-20T14:22:00.000Z"
+  }
+}
+
+// Response 401
+{ "statusCode": 401, "message": "Invalid account or password." }
+```
+
+### POST /api/auth/logout
+
+Clear session cookie.
+
+```typescript
+// Response 200
+{ "ok": true }
+```
+
+### GET /api/session
+
+Get current session info (check if logged in).
+
+```typescript
+// Response 200 (logged in)
+{
+  "user": { /* UserProfile object */ },
+  "storageMode": "mongodb"
+}
+
+// Response 200 (not logged in)
+{
+  "user": null,
+  "storageMode": "mongodb"
+}
+```
+
+---
+
+## 3. Legal Agent SSE Endpoint (Core AI Chat)
 
 ### Endpoint
 ```
-GET /api/v1/legal/stream?q=<url-encoded-query>
+GET /api/v1/legal/stream?q=<url-encoded-query>&sessionId=<optional>&caseId=<optional>
 ```
+
+### Query Parameters
+
+| Parameter | Required | Description |
+|-----------|----------|-------------|
+| `q` | Yes | URL-encoded user query text |
+| `sessionId` | No | Existing session ID to continue conversation |
+| `caseId` | No | Case ID to associate with (auto-creates if missing) |
 
 ### Headers required
 ```
-Authorization: Bearer <jwt>
+Cookie: flowmind_session=<jwt>
 Accept: text/event-stream
 ```
 
-### Response
-- Content-Type: `text/event-stream`
-- Each event: `data: <JSON>\n\n`
-- Response header `X-Thread-Id: thread_<uuid>` (for future cancellation)
+### Response Headers
+```
+Content-Type: text/event-stream
+Cache-Control: no-cache
+Connection: keep-alive
+X-Thread-Id: thread_<uuid>      // For future cancellation
+X-Session-Id: session_<uuid>    // The session ID (new or existing)
+```
+
+### Special Feature: Document Attachment
+
+Users can reference uploaded documents in their query using the `storage://` URI scheme:
+
+```
+q=请帮我分析这份审查意见 storage://case_abc123/doc_xyz789
+```
+
+The backend will:
+1. Parse `storage://` URIs from the query
+2. Fetch document content via Gemini File API (if available) or fallback text extraction
+3. Inject document context into the AI prompt
 
 ### Lifecycle
 
@@ -52,41 +219,46 @@ Accept: text/event-stream
 Client opens GET /api/v1/legal/stream?q=...
             │
             ▼
-[agent_status] supervisor start   ← "Analyzing: <query>"
-[agent_status] supervisor done    ← "Intent: statute_lookup"
-            │
-            ▼
-[agent_status] researcher start   ← "Searching laws, cases, and patents..."
+[session_created]                 ← Only if sessionId was not provided
+[agent_status] supervisor start   ← "Analyzing intent..."
 [tool_execution] search_laws running
-[vfs_update]  facts.txt updated   ← SourcesPanel refreshes here
 [tool_execution] search_laws success
-[agent_status] researcher done    ← "Wrote facts.txt"
-            │
-            ▼
-[agent_status] drafter start      ← "Drafting formal legal response..."
+[vfs_update]  facts.txt updated   ← SourcesPanel refreshes here
+[tool_execution] write_file running
 [vfs_update]  draft.txt updated   ← DraftPanel refreshes here
-[agent_status] drafter done
-[content_chunk] ...               ← DraftPanel typewriter output
-[content_chunk] ...
-[content_chunk] ...
+[reply_chunk] ...                 ← Streaming text response
+[reply_chunk] ...
+[content_chunk] ...               ← DraftPanel typewriter output (if formal doc)
 [done]                            ← close EventSource / abort fetch
 ```
 
 ---
 
-## 3. SSE Event Payload Spec
+## 4. SSE Event Payload Spec
 
 All events have the shape `{ "type": string, "data": object }`.
 Switch on `type` to route each event to the correct UI component.
 
-### A. `agent_status`
-Drives the left ChatPanel step tracker and the overall `agentStatus` state.
+### A. `session_created`
+Emitted when a new session is auto-created (only if `sessionId` was not provided).
+
+```typescript
+type SessionCreatedEvent = {
+  type: "session_created";
+  data: {
+    sessionId: string;  // e.g., "session_abc123def456"
+  };
+};
+```
+
+### B. `agent_status`
+Drives the ChatPanel step tracker and the overall `agentStatus` state.
 
 ```typescript
 type AgentStatusEvent = {
   type: "agent_status";
   data: {
-    agent: "supervisor" | "researcher" | "drafter" | "error" | "system";
+    agent: "supervisor" | "researcher" | "drafter" | "assistant" | "error" | "system";
     status: "start" | "done" | "error";
     message: string;   // human-readable description
     ts: number;        // Unix ms timestamp
@@ -96,41 +268,49 @@ type AgentStatusEvent = {
 
 | `agent` | `status` | UI action |
 |---|---|---|
-| `supervisor` | `start` | Show step 1 as active (spinner) |
-| `supervisor` | `done` | Mark step 1 complete |
-| `researcher` | `start` | Show step 2 as active |
-| `researcher` | `done` | Mark step 2 complete, SourcesPanel ready |
-| `drafter` | `start` | Show step 3 as active |
-| `drafter` | `done` | Mark step 3 complete |
+| `supervisor` | `start` | Show "Analyzing intent..." spinner |
+| `supervisor` | `done` | Mark analysis complete |
+| `researcher` | `start` | Show "Searching knowledge base..." |
+| `researcher` | `done` | Mark research complete, SourcesPanel ready |
+| `drafter` | `start` | Show "Drafting response..." |
+| `drafter` | `done` | Mark drafting complete |
+| `assistant` | `start` | Unified agent mode active |
+| `system` | `error` | Show error banner with `message` |
 | `error` | `error` | Show error banner with `message` |
 
----
-
-### B. `tool_execution`
+### C. `tool_execution`
 Shows individual tool calls in the collapsible ToolTracker component.
 
 ```typescript
 type ToolExecutionEvent = {
   type: "tool_execution";
   data: {
-    tool_name: "search_laws" | "search_cases" | "search_patents" | "write_file" | "read_file" | "ls" | "write_todos";
+    tool_name: "search_laws" | "search_cases" | "search_patents" |
+               "write_file" | "read_file" | "ls" | "write_todos" |
+               "generate_oa_reply" | "translate_document";
     status: "running" | "success" | "error";
-    query?: string;      // the search query passed to the tool
+    query?: string;      // the search query or file path
     latency_ms?: number; // set on success/error
     ts: number;
   };
 };
 ```
 
-Example sequence:
-```json
-{ "type": "tool_execution", "data": { "tool_name": "search_laws", "status": "running", "query": "违约金上限", "ts": 1711189200000 } }
-{ "type": "tool_execution", "data": { "tool_name": "search_laws", "status": "success", "latency_ms": 340, "ts": 1711189200340 } }
-```
+**Available Tools:**
 
----
+| Tool Name | Description |
+|-----------|-------------|
+| `search_laws` | Search laws_collection for statutes and articles |
+| `search_cases` | Search cases_collection for judicial precedents |
+| `search_patents` | Search patents_collection for prior arts |
+| `write_file` | Write content to VFS (triggers `vfs_update`) |
+| `read_file` | Read from VFS or `storage://` document URIs |
+| `ls` | List files in VFS |
+| `write_todos` | Update task list in todos.txt |
+| `generate_oa_reply` | Generate Office Action reply draft |
+| `translate_document` | Translate document with terminology glossary |
 
-### C. `vfs_update`
+### D. `vfs_update`
 Fires whenever an agent writes a file to the Virtual Filesystem.
 Use this to refresh panel contents in real-time **without polling**.
 
@@ -138,7 +318,7 @@ Use this to refresh panel contents in real-time **without polling**.
 type VfsUpdateEvent = {
   type: "vfs_update";
   data: {
-    path: "facts.txt" | "draft.txt" | "todos.txt";
+    path: "facts.txt" | "draft.txt" | "todos.txt" | string;
     content: string;   // full current file content
     ts: number;
   };
@@ -148,14 +328,26 @@ type VfsUpdateEvent = {
 | `path` | UI target |
 |---|---|
 | `facts.txt` | SourcesPanel - render as structured law/case citations |
-| `draft.txt` | DraftPanel - render as formatted legal text |
-| `todos.txt` | Optional: task progress indicator |
+| `draft.txt` | DraftPanel/ArtifactsPanel - render as formatted legal text |
+| `todos.txt` | Task progress indicator |
+| `oa_reply_draft_*.txt` | OA Reply draft output |
+| `translation_*.txt` | Translation output |
 
----
+### E. `reply_chunk`
+Streaming text chunks for conversational replies (non-document responses).
 
-### D. `content_chunk`
-80-character chunks of the final draft text for typewriter effect.
-Chunks arrive in order. Append each to build the full draft string.
+```typescript
+type ReplyChunkEvent = {
+  type: "reply_chunk";
+  data: {
+    text: string;  // partial text chunk
+    ts: number;
+  };
+};
+```
+
+### F. `content_chunk`
+Chunks of formal document content for typewriter effect in ArtifactsPanel.
 
 ```typescript
 type ContentChunkEvent = {
@@ -167,9 +359,7 @@ type ContentChunkEvent = {
 };
 ```
 
----
-
-### E. `done`
+### G. `done`
 Signals the stream is complete. Close the connection immediately.
 
 ```typescript
@@ -181,7 +371,7 @@ type DoneEvent = {
 
 ---
 
-## 4. Frontend Hook: `useAgentStream`
+## 5. Frontend Hook: `useAgentStream`
 
 Location: `frontend/web/src/hooks/useAgentStream.ts`
 
@@ -195,22 +385,29 @@ const { state, run, abort } = useAgentStream();
 
 ```typescript
 type AgentStreamState = {
-  agentStatus: "idle" | "supervisor" | "researcher" | "drafter" | "done" | "error";
+  agentStatus: "idle" | "supervisor" | "researcher" | "drafter" | "assistant" | "done" | "error";
   statusEvents: AgentStatusEvent[];     // full history of agent_status events
   toolEvents: ToolEvent[];              // full history of tool_execution events
   vfsFiles: Record<string, string>;     // { "facts.txt": "...", "draft.txt": "..." }
   draftChunks: string[];                // individual content_chunk texts
   draft: string;                        // assembled full draft (join of chunks)
+  replyChunks: string[];                // individual reply_chunk texts
+  reply: string;                        // assembled conversational reply
+  sessionId: string | null;             // current session ID
   isStreaming: boolean;                 // true while SSE connection is open
   error: string | null;
 };
 ```
 
-### `run(query: string)`
+### `run(query: string, sessionId?: string)`
 Opens the SSE stream for the given query. Automatically aborts any in-flight stream first.
 
 ```typescript
+// New conversation
 await run("买卖合同违约金有没有上限？");
+
+// Continue existing session
+await run("那如果是劳动合同呢？", "session_abc123");
 ```
 
 ### `abort()`
@@ -218,56 +415,923 @@ Aborts the current SSE connection immediately.
 
 ---
 
-## 6. Error Handling
+## 6. Case Management API
 
-| Scenario | Event emitted | UI behavior |
+### POST /api/v1/cases
+Create a new case.
+
+```typescript
+// Request
+{ "title": "专利侵权案件 - 华为 vs 三星" }
+
+// Response 200
+{
+  "id": "case_abc123def456",
+  "orgId": "default",
+  "lawyerId": "user_xyz789",
+  "title": "专利侵权案件 - 华为 vs 三星",
+  "status": "open",
+  "createdAt": "2024-03-20T10:00:00.000Z",
+  "updatedAt": "2024-03-20T10:00:00.000Z"
+}
+```
+
+### GET /api/v1/cases
+List all cases for current user.
+
+```typescript
+// Response 200
+[
+  {
+    "id": "case_abc123",
+    "orgId": "default",
+    "lawyerId": "user_xyz789",
+    "title": "专利侵权案件",
+    "patentNo": "CN202310123456.7",  // Auto-extracted from uploaded docs
+    "status": "open",
+    "createdAt": "2024-03-20T10:00:00.000Z",
+    "updatedAt": "2024-03-20T14:30:00.000Z"
+  }
+]
+```
+
+### GET /api/v1/cases/:caseId
+Get single case details.
+
+### POST /api/v1/cases/:caseId/sessions
+Create a new chat session within a case.
+
+```typescript
+// Request
+{ "title": "审查意见答复讨论" }
+
+// Response 200
+{
+  "id": "session_abc123",
+  "caseId": "case_xyz789",
+  "lawyerId": "user_123",
+  "threadId": "thread_def456",
+  "title": "审查意见答复讨论",
+  "createdAt": "2024-03-20T10:00:00.000Z",
+  "updatedAt": "2024-03-20T10:00:00.000Z"
+}
+```
+
+### GET /api/v1/cases/:caseId/sessions
+List sessions for a case.
+
+### GET /api/v1/sessions
+List all sessions for current user (across all cases).
+
+### GET /api/v1/sessions/:sessionId/messages
+Get message history for a session.
+
+```typescript
+// Response 200
+[
+  {
+    "id": "msg_abc123",
+    "sessionId": "session_xyz789",
+    "role": "user",           // "user" | "assistant" | "system" | "tool"
+    "content": "请帮我分析这份审查意见",
+    "createdAt": "2024-03-20T10:00:00.000Z"
+  },
+  {
+    "id": "msg_def456",
+    "sessionId": "session_xyz789",
+    "role": "assistant",
+    "content": "好的，我来分析这份审查意见...",
+    "createdAt": "2024-03-20T10:00:05.000Z"
+  }
+]
+```
+
+---
+
+## 7. Document Management API
+
+### POST /api/v1/cases/:caseId/documents
+Upload a document (base64 encoded). Background processing is triggered automatically.
+
+```typescript
+// Request
+POST /api/v1/cases/:caseId/documents
+Content-Type: application/json
+
+{
+  "filename": "审查意见通知书_CN202310123456.pdf",
+  "base64Content": "JVBERi0xLjQK..."  // Base64 encoded file content
+}
+
+// Response 200
+{
+  "id": "doc_abc123def456",
+  "caseId": "case_xyz789",
+  "lawyerId": "user_123",
+  "filename": "审查意见通知书_CN202310123456.pdf",
+  "type": "oa_notice",           // Auto-inferred from filename
+  "parseStatus": "pending",       // Will progress: pending → processing → completed/failed
+  "mimeType": "application/octet-stream",
+  "storagePath": "/uploads/doc_abc123def456.pdf",
+  "sizeBytes": 245760,
+  "uploadedAt": "2024-03-20T10:00:00.000Z"
+}
+```
+
+**Document Type Auto-Inference Rules:**
+
+| Filename contains | Inferred `type` |
+|---|---|
+| `oa`, `审查意见`, `office action` | `oa_notice` |
+| `申`, `app`, `请求` | `patent_app` |
+| *(anything else)* | `translation` |
+
+**Background Processing Pipeline** (async, status tracked via `parseStatus`):
+1. Upload to Gemini File API for cloud persistence (`geminiFileUri`)
+2. Text extraction: PDF (pdf-parse), DOCX (mammoth), TXT (direct read)
+3. OCR fallback via Gemini Vision if text too short (scanned documents)
+4. Intelligent field extraction (patent number, applicant, etc.)
+5. Text chunking → DashScope embedding (text-embedding-v3, 1024 dims)
+6. Chunk storage in Qdrant vector database
+
+**Supported file types:** `.pdf`, `.docx`, `.txt`, `.png`, `.jpg`, `.jpeg`
+
+### GET /api/v1/cases/:caseId/documents
+List all documents for a case.
+
+```typescript
+// Response 200
+[
+  {
+    "id": "doc_abc123",
+    "caseId": "case_xyz789",
+    "lawyerId": "user_123",
+    "filename": "审查意见通知书.pdf",
+    "type": "oa_notice",
+    "parseStatus": "completed",
+    "reviewStatus": "pending",      // "pending" | "approved" | "rejected"
+    "mimeType": "application/octet-stream",
+    "storagePath": "/uploads/doc_abc123.pdf",
+    "sizeBytes": 245760,
+    "uploadedAt": "2024-03-20T10:00:00.000Z",
+    "geminiFileUri": "https://generativelanguage.googleapis.com/...",
+    "parentDocId": null,             // For document chaining (OA → Patent)
+    "chainRole": "root"             // "root" | "node" | "leaf"
+  }
+]
+```
+
+### DELETE /api/v1/cases/:caseId/documents/:docId
+Delete a document.
+
+```typescript
+// Response 200
+{ "ok": true }
+```
+
+### PATCH /api/v1/cases/:caseId/documents/:docId/status
+Update document review status (human review workflow).
+
+```typescript
+// Request
+{ "reviewStatus": "approved" }  // "pending" | "approved" | "rejected"
+
+// Response 200
+{ "ok": true, "reviewStatus": "approved" }
+```
+
+### GET /api/v1/cases/:caseId/translations
+List translations generated for documents in a case.
+
+```typescript
+// Response 200
+[
+  {
+    "id": "trans_abc123",
+    "documentId": "doc_xyz789",
+    "srcLang": "zh",
+    "tgtLang": "en",
+    "sections": [
+      {
+        "id": "sec_001",
+        "source": "本发明涉及一种...",
+        "target": "The present invention relates to...",
+        "status": "draft"
+      }
+    ],
+    "version": 1
+  }
+]
+```
+
+### Document Reference in AI Chat
+
+Documents can be referenced in SSE chat queries using the `storage://` URI scheme:
+
+```
+GET /api/v1/legal/stream?q=请分析这份审查意见 storage://case_abc123/doc_xyz789
+```
+
+The backend resolves the URI, fetches document content, and injects it into the AI context.
+
+---
+
+## 8. Document Export API
+
+### POST /api/v1/cases/:caseId/export/docx
+Export draft content as a Word document (.docx). Uses `docxtemplater` with a server-side template.
+
+```typescript
+// Request
+POST /api/v1/cases/:caseId/export/docx
+Content-Type: application/json
+
+{
+  "draftContent": "# 答复审查意见通知书\n\n## 一、关于新颖性...\n\n..."
+}
+
+// Response
+// Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document
+// Content-Disposition: attachment; filename=flowmind_export_1711189200000.docx
+// Body: Binary DOCX file
+```
+
+**Frontend implementation:**
+```typescript
+const response = await fetch(`/api/v1/cases/${caseId}/export/docx`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  credentials: "include",
+  body: JSON.stringify({ draftContent: state.draft })
+});
+const blob = await response.blob();
+const url = URL.createObjectURL(blob);
+const a = document.createElement("a");
+a.href = url;
+a.download = `flowmind_export_${Date.now()}.docx`;
+a.click();
+URL.revokeObjectURL(url);
+```
+
+---
+
+## 9. Terminology Management API
+
+All endpoints under `/api/v1/terminology`. Tenant-isolated by `orgId`.
+
+### GET /api/v1/terminology
+List all terms for current user's organization.
+
+```typescript
+// Response 200
+{
+  "terms": [
+    {
+      "id": "term_abc123",
+      "orgId": "default",
+      "zh": "权利要求",
+      "en": "Claims",
+      "domain": "patent",
+      "source": "system"    // "system" | "import" | "manual"
+    }
+  ]
+}
+```
+
+### POST /api/v1/terminology
+Add a single term.
+
+```typescript
+// Request
+{
+  "zh": "说明书",           // Required
+  "en": "Description",     // Required
+  "domain": "patent",      // Optional
+  "source": "manual"       // Optional (set to "manual" if omitted)
+}
+
+// Response 200
+{
+  "id": "term_def456",
+  "orgId": "default",
+  "zh": "说明书",
+  "en": "Description",
+  "domain": "patent",
+  "source": "manual"
+}
+```
+
+### POST /api/v1/terminology/import
+Bulk import terms from an Excel file (.xlsx).
+
+```typescript
+// Request
+{
+  "base64Content": "UEsDBBQAAAAI..."  // Base64-encoded .xlsx file
+}
+
+// Response 200
+{
+  "imported": 156,
+  "skipped": 3
+}
+```
+
+**Excel format expected:** Columns: `zh` (Chinese term), `en` (English term), `domain` (optional), with header row.
+
+### DELETE /api/v1/terminology/:id
+Delete a single term.
+
+```typescript
+// Response 200
+{ "ok": true }
+```
+
+---
+
+## 10. Knowledge Base / RAG Search API
+
+### GET /api/v1/knowledge/search
+Search the vector knowledge base (Qdrant).
+
+```typescript
+// Request
+GET /api/v1/knowledge/search?q=专利侵权赔偿标准&collection=laws
+
+// Query Parameters
+// q: string (required) - Search query text
+// collection: "laws" | "cases" | "patents" (default: "laws")
+
+// Response 200
+{
+  "results": [
+    {
+      "id": "chunk_abc123",
+      "score": 0.89,
+      "content": "《专利法》第六十五条 侵犯专利权的赔偿数额...",
+      "metadata": {
+        "source": "专利法",
+        "chapter": "第七章",
+        "article": "第六十五条"
+      }
+    }
+  ],
+  "collection": "laws",
+  "query": "专利侵权赔偿标准"
+}
+```
+
+### GET /api/v1/knowledge/health
+Check vector database health status.
+
+```typescript
+// Response 200
+{
+  "status": "healthy",
+  "collections": {
+    "laws": { "status": "ready", "docCount": 15234 },
+    "cases": { "status": "ready", "docCount": 8921 },
+    "patents": { "status": "ready", "docCount": 42103 }
+  }
+}
+
+// Response 200 (degraded)
+{
+  "status": "degraded",
+  "collections": {
+    "laws": { "status": "unreachable", "docCount": 0 },
+    "cases": { "status": "unreachable", "docCount": 0 },
+    "patents": { "status": "unreachable", "docCount": 0 }
+  },
+  "error": "Connection refused"
+}
+```
+
+
+---
+
+## 11. Simple Chat API (Non-Agent)
+
+Single-turn chat endpoint for direct LLM interaction (no agent orchestration).
+
+### POST /api/chat
+
+```typescript
+// Request
+{
+  "model": "legal-supervisor",       // Model ID from GET /api/models
+  "prompt": "什么是专利权的保护范围？",
+  "useWebSearch": false,             // Optional: enable web search grounding
+  "imageDataUrl": "data:image/png;base64,...",  // Optional: image for vision models
+  "imageDetail": "auto"              // Optional: "auto" | "low" | "high"
+}
+
+// Response 200
+{
+  "ok": true,
+  "model": "legal-supervisor",
+  "provider": "Google",
+  "durationMs": 1523,
+  "usage": {
+    "promptTokens": 245,
+    "completionTokens": 512,
+    "totalTokens": 757
+  },
+  "responseCost": 0.0023,
+  "text": "根据《专利法》第五十九条，发明或者实用新型专利权的保护范围..."
+}
+
+// Response 200 (error)
+{
+  "ok": false,
+  "durationMs": 5023,
+  "responseCost": 0,
+  "error": "Model timeout after 180s"
+}
+```
+
+---
+
+## 12. Dashboard APIs
+
+### GET /api/me/dashboard
+Get current user's usage dashboard. Requires `user` role.
+
+```typescript
+// Query: ?days=14 (optional, default 14)
+
+// Response 200: UserDashboard
+{
+  "user": { /* UserProfile */ },
+  "summary": {
+    "requestCount": 234,
+    "successCount": 228,
+    "failureCount": 6,
+    "successRate": 0.974,
+    "totalTokens": 1245000,
+    "promptTokens": 623000,
+    "completionTokens": 622000,
+    "searchCount": 45,
+    "imageCount": 12,
+    "responseCost": 3.45,
+    "averageDurationMs": 2340,
+    "lastSeen": "2024-03-20T14:00:00.000Z"
+  },
+  "daily": [
+    { "day": "2024-03-20", "label": "3/20", "requestCount": 15, "totalTokens": 45000, "responseCost": 0.23 }
+  ],
+  "modelMix": [
+    { "modelId": "legal-supervisor", "label": "Legal Supervisor", "provider": "Google", "count": 120, "successCount": 118, "totalTokens": 600000, "responseCost": 1.80, "successRate": 0.983 }
+  ],
+  "featureMix": [
+    { "label": "Web Search", "value": 45 },
+    { "label": "Image Upload", "value": 12 }
+  ],
+  "recent": [
+    { "id": "log_abc", "createdAt": "2024-03-20T14:00:00.000Z", "success": true, "promptPreview": "什么是...", "totalTokens": 757, "responseCost": 0.002, "durationMs": 1523, "useWebSearch": false, "hasImage": false, "userId": "user_123", "userName": "张律师", "identifier": "lawyer@example.com", "modelId": "legal-supervisor", "modelLabel": "Legal Supervisor", "provider": "Google", "error": "" }
+  ]
+}
+```
+
+### GET /api/admin/dashboard
+Admin-only system-wide dashboard. Requires `admin` role.
+
+```typescript
+// Query: ?days=30 (optional, default 30)
+
+// Response 200: AdminDashboard
+{
+  "summary": { /* DashboardSummary + userCount + activeUsers */ },
+  "daily": [ /* DailyUsagePoint[] */ ],
+  "modelMix": [ /* ModelMixItem[] */ ],
+  "providerMix": [
+    { "provider": "Google", "count": 500, "totalTokens": 2500000, "responseCost": 7.50 }
+  ],
+  "featureMix": [ /* FeatureMixItem[] */ ],
+  "userLeaderboard": [
+    { "userId": "user_123", "requestCount": 234, "successCount": 228, "totalTokens": 1245000, "responseCost": 3.45, "durationTotal": 548000, "lastSeen": "2024-03-20T14:00:00.000Z", "displayName": "张律师", "role": "user", "identifier": "lawyer@example.com", "successRate": 0.974, "averageDurationMs": 2340 }
+  ],
+  "recent": [ /* RecentUsageItem[] */ ]
+}
+```
+
+### GET /api/admin/users/:id
+Admin-only: inspect a specific user's usage. Requires `admin` role.
+
+```typescript
+// Query: ?days=30 (optional, default 30)
+
+// Response 200: UserInspector
+{
+  "user": { /* UserProfile */ },
+  "summary": { /* DashboardSummary */ },
+  "daily": [ /* DailyUsagePoint[] */ ],
+  "modelMix": [ /* ModelMixItem[] */ ],
+  "providerMix": [ /* ProviderMixItem[] */ ],
+  "recent": [ /* RecentUsageItem[] */ ]
+}
+```
+
+---
+
+## 13. System APIs
+
+### GET /api/health
+System health check. Returns status of all backend services. **No auth required.**
+
+```typescript
+// Response 200: HealthSnapshot
+{
+  "ok": true,
+  "checkedAt": "2024-03-20T14:00:00.000Z",
+  "services": [
+    { "name": "api-gateway", "state": "healthy", "detail": "Public HTTP boundary is reachable." },
+    { "name": "agent-orchestrator", "state": "healthy", "detail": "Private TCP microservice is responding." },
+    { "name": "litellm-gateway", "state": "healthy", "detail": "LiteLLM gateway is responding." }
+  ],
+  "modelStatuses": {
+    "legal-supervisor": { "ok": true, "label": "Legal Supervisor", "error": "" },
+    "legal-research": { "ok": true, "label": "Legal Research", "error": "" },
+    "legal-drafting": { "ok": null, "label": "Legal Drafting", "error": "Not tested" },
+    "legal-review": { "ok": true, "label": "Legal Review", "error": "" },
+    "legal-vision": { "ok": true, "label": "Legal Vision", "error": "" },
+    "legal-embedding": { "ok": true, "label": "Legal Embedding", "error": "" }
+  }
+}
+```
+
+**Service states:** `"healthy"` | `"degraded"` | `"offline"` | `"unknown"`
+
+### GET /api/meta
+Application metadata. **No auth required.**
+
+```typescript
+// Response 200: AppMeta
+{
+  "name": "FlowMind",
+  "stage": "development",
+  "frontendApp": "frontend/web",
+  "backendApp": "backend/services/api-gateway",
+  "deploymentTarget": "Vercel + private Node services",
+  "storageMode": "mongodb",
+  "allowRegistration": true,
+  "proxyBaseUrlConfigured": true
+}
+```
+
+### GET /api/models
+List available AI models. **No auth required.**
+
+```typescript
+// Response 200
+{
+  "models": [
+    {
+      "id": "legal-supervisor",
+      "label": "Legal Supervisor",
+      "provider": "Google",
+      "description": "Strongest reasoning model used for planning, decomposition, and high-level synthesis.",
+      "supportsImage": false,
+      "supportsSearch": true
+    },
+    {
+      "id": "legal-research",
+      "label": "Legal Research",
+      "provider": "DeepSeek",
+      "description": "Fast model with search or tool support for retrieval-guided reasoning.",
+      "supportsImage": false,
+      "supportsSearch": true
+    },
+    {
+      "id": "legal-drafting",
+      "label": "Legal Drafting",
+      "provider": "Local",
+      "description": "Legal fine-tuned model for structured drafting and style alignment.",
+      "supportsImage": false,
+      "supportsSearch": false
+    },
+    {
+      "id": "legal-review",
+      "label": "Legal Review",
+      "provider": "DeepSeek",
+      "description": "Accuracy-focused review model for consistency and citation checking.",
+      "supportsImage": false,
+      "supportsSearch": false
+    },
+    {
+      "id": "legal-vision",
+      "label": "Legal Vision",
+      "provider": "Google",
+      "description": "Multimodal model for images, scans, screenshots, or evidence attachments.",
+      "supportsImage": true,
+      "supportsSearch": false
+    },
+    {
+      "id": "legal-embedding",
+      "label": "Legal Embedding",
+      "provider": "AliCloud",
+      "description": "Embedding model for laws, cases, and patent documents.",
+      "supportsImage": false,
+      "supportsSearch": false
+    }
+  ]
+}
+```
+
+### GET /api/agent/capabilities
+List agent capabilities. **No auth required.**
+
+```typescript
+// Response 200
+{
+  "capabilities": [
+    {
+      "id": "legal-research",
+      "label": "Legal Research",
+      "outcome": "Search and analyze laws, cases, and patents"
+    },
+    {
+      "id": "oa-reply",
+      "label": "OA Reply Generation",
+      "outcome": "Generate Office Action reply drafts"
+    },
+    {
+      "id": "document-translation",
+      "label": "Document Translation",
+      "outcome": "Translate patent documents with terminology glossary"
+    }
+  ]
+}
+```
+
+### POST /api/agent/plan
+Generate an execution plan for a goal. **No auth required.**
+
+```typescript
+// Request
+{ "goal": "Answer the OA notice for patent CN202310123456" }
+
+// Response 200: AgentPlan
+{
+  "goal": "Answer the OA notice for patent CN202310123456",
+  "summary": "Multi-step plan to analyze and respond to the Office Action",
+  "steps": [
+    {
+      "id": "step_1",
+      "title": "Parse OA Notice",
+      "owner": "agent",
+      "detail": "Extract individual objections from the OA document"
+    },
+    {
+      "id": "step_2",
+      "title": "Research Prior Art",
+      "owner": "agent",
+      "detail": "Search patent database for relevant prior art references"
+    },
+    {
+      "id": "step_3",
+      "title": "Draft Response",
+      "owner": "agent",
+      "detail": "Generate point-by-point response to each objection"
+    },
+    {
+      "id": "step_4",
+      "title": "Human Review",
+      "owner": "frontend",
+      "detail": "Present draft for lawyer review and editing"
+    }
+  ]
+}
+```
+
+---
+
+## 14. TypeScript Data Models
+
+All shared types are defined in `@flowmind/contracts` package (`packages/contracts/src/index.ts`).
+
+```typescript
+// --- Auth & User ---
+type UserRole = "admin" | "lawyer" | "user" | "viewer";
+
+interface UserProfile {
+  id: string;
+  displayName: string;
+  email: string;
+  phone: string;
+  role: UserRole;
+  orgId: string;
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+
+interface SessionPayload {
+  user: UserProfile | null;
+  storageMode: "mongodb";
+}
+
+// --- Case Management ---
+interface StoredCase {
+  id: string;
+  orgId: string;
+  lawyerId: string;
+  title: string;
+  patentNo?: string;
+  status: "draft" | "active" | "open" | "closed" | "archived";
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface StoredSession {
+  id: string;
+  caseId: string;
+  lawyerId: string;
+  threadId: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface StoredMessage {
+  id: string;
+  sessionId: string;
+  role: "user" | "assistant" | "system" | "tool";
+  content: string;
+  createdAt: string;
+}
+
+// --- Documents ---
+interface StoredDocument {
+  id: string;
+  caseId: string;
+  lawyerId: string;
+  parentDocId?: string;
+  chainRole?: "root" | "node" | "leaf";
+  type?: "patent_app" | "oa_notice" | "oa_reply" | "translation" | string;
+  parseStatus?: "pending" | "processing" | "completed" | "failed";
+  reviewStatus?: "pending" | "approved" | "rejected";
+  filename: string;
+  mimeType: string;
+  storagePath: string;
+  sizeBytes: number;
+  uploadedAt: string;
+  geminiFileUri?: string;
+}
+
+interface StoredOAOpinion {
+  id: string;
+  documentId: string;
+  opinionType: "novelty" | "inventive_step" | "clarity" | "formal" | string;
+  claimNo: string;
+  coreIssue: string;
+}
+
+interface StoredTranslation {
+  id: string;
+  documentId: string;
+  srcLang: string;
+  tgtLang: string;
+  sections: Array<{ id: string; source: string; target: string; status?: string }>;
+  version: number;
+}
+
+// --- Terminology ---
+interface StoredTerm {
+  id: string;
+  orgId: string;
+  zh: string;
+  en: string;
+  domain: string;
+  source: "system" | "import" | "manual";
+}
+
+// --- Chat ---
+interface ChatRequest {
+  model: string;
+  prompt: string;
+  useWebSearch?: boolean;
+  imageDataUrl?: string;
+  imageDetail?: string;
+}
+
+interface ChatResponse {
+  ok: boolean;
+  model?: string;
+  provider?: string;
+  durationMs: number;
+  usage?: { promptTokens: number; completionTokens: number; totalTokens: number };
+  responseCost: number;
+  text?: string;
+  error?: string;
+}
+
+// --- System ---
+type ServiceState = "healthy" | "degraded" | "offline" | "unknown";
+
+interface AppMeta {
+  name: string;
+  stage: string;
+  frontendApp: string;
+  backendApp: string;
+  deploymentTarget: string;
+  storageMode: "mongodb";
+  allowRegistration: boolean;
+  proxyBaseUrlConfigured: boolean;
+}
+
+interface LlmModel {
+  id: string;
+  label: string;
+  provider: string;
+  description: string;
+  supportsImage: boolean;
+  supportsSearch: boolean;
+}
+
+interface HealthSnapshot {
+  ok: boolean;
+  checkedAt: string;
+  services: Array<{ name: string; state: ServiceState; detail: string }>;
+  modelStatuses: Record<string, { ok: boolean | null; label: string; error: string }>;
+}
+
+// --- Agent ---
+interface AgentCapability {
+  id: string;
+  label: string;
+  outcome: string;
+}
+
+interface AgentPlan {
+  goal: string;
+  summary: string;
+  steps: Array<{
+    id: string;
+    title: string;
+    owner: "frontend" | "gateway" | "agent" | "shared";
+    detail: string;
+  }>;
+}
+```
+
+---
+
+## 15. Error Handling
+
+| Scenario | HTTP/SSE | UI behavior |
 |---|---|---|
-| Qdrant offline / search fails | `agent_status` with `status: "error"` | Red banner: show `message` |
-| LLM timeout (>180s) | `agent_status` with `status: "error"` | Same |
-| User aborts | `abort()` called | `isStreaming = false`, panels keep last state |
-| Auth failure (401) | HTTP 401 before stream opens | Redirect to login |
-| Missing query | HTTP 400 before stream opens | Inline input field error |
+| Not authenticated | HTTP 401 | Redirect to login page |
+| Forbidden (wrong role) | HTTP 403 | Show "Access denied" message |
+| Validation error | HTTP 400 | Show inline field error |
+| Resource not found | HTTP 404 | Show "Not found" page |
+| Qdrant offline / search fails | SSE `agent_status` with `status: "error"` | Red banner: show `message` |
+| LLM timeout (>180s) | SSE `agent_status` with `status: "error"` | Same |
+| User aborts stream | `abort()` called | `isStreaming = false`, panels keep last state |
+| Missing query param `q` | HTTP 400 before stream opens | Inline input field error |
+| Agent orchestrator unreachable | SSE `agent_status` with `agent: "system"` | Show degraded mode banner |
+| Document processing failed | `parseStatus: "failed"` on document | Show retry option in document list |
 
 ---
 
-## 7. Existing Endpoints (unchanged)
+## 16. Rules & Conventions
 
-### Auth
+### Authentication
+- **Cookie-based auth only.** Authentication uses HttpOnly cookie `flowmind_session` (JWT). **NOT** Bearer token.
+- Always include `credentials: "include"` in fetch requests.
+- Check `GET /api/session` on app load to determine auth state.
+- On 401 response, redirect to login page.
 
-```
-POST /api/auth/register   body: { email, password }   -> { token }
-POST /api/auth/login      body: { email, password }   -> { token }
-GET  /api/auth/me                                     -> { id, email, role }
-```
-
-### Simple Chat (non-agent)
-
-```
-POST /api/chat
-body: { model: "gemini/gemini-3.1-flash", prompt: "...", useWebSearch?: boolean }
--> { ok, text, usage, durationMs }
-```
-
-### Health
-
-```
-GET /api/health           -> { status: "ok" }
-GET /api/catalog/models   -> [{ id, label, provider, ... }]
-```
-
----
-
-## 8. Rules
-
+### SSE Streaming
 - **No regex on SSE text.** Route purely by `event.type`.
-- **No polling.** Use `vfs_update` events to update panels.
+- **No polling.** Use `vfs_update` events to update panels in real-time.
 - **One `EventSource` per session.** `useAgentStream` enforces this via `AbortController`.
-- All auth tokens go in the `Authorization: Bearer <jwt>` header. Never in query params.
-- The Next.js proxy at `/api/[...path]/route.ts` transparently forwards SSE streams including the `content-type: text/event-stream` header.
+- Always close the EventSource on `done` event.
+
+### Data Isolation
+- All data is tenant-isolated by `orgId`. The backend enforces this automatically.
+- Users can only see their own cases, sessions, documents, and terms.
+- Admin users can see all users' dashboard data via admin endpoints.
+
+### Next.js BFF Proxy
+- The Next.js proxy at `/api/[...path]/route.ts` transparently forwards all requests to `api-gateway:4300`.
+- SSE streams are forwarded including the `content-type: text/event-stream` header.
+- Cookies are forwarded automatically.
+
+### ID Format Convention
+All entity IDs follow the pattern `{prefix}_{uuid}`:
+- `user_` — User IDs
+- `case_` — Case IDs
+- `session_` — Session IDs
+- `msg_` — Message IDs
+- `doc_` — Document IDs
+- `term_` — Term IDs
+- `thread_` — Agent thread IDs
+- `temp_` — Temporary/anonymous case IDs
+- `log_` — Usage log IDs
 
 ---
 
-## 9. UI Component Architecture (Premium Redesign)
+## 17. UI Component Architecture
 
 ### App Shell (`components/screens/agent-workbench-screen.tsx`)
 
@@ -289,8 +1353,6 @@ const hasDraft = !!state.draft || state.agentStatus === "drafter" || state.agent
 // hasDraft === true => ArtifactsPanel renders with CSS animation panel-slide-in
 ```
 
----
-
 ### ChatColumn (`components/agent/chat-column.tsx`)
 
 Handles all user interaction. Consumes `useAgentStream` state to display inline thinking traces.
@@ -307,11 +1369,11 @@ Handles all user interaction. Consumes `useAgentStream` state to display inline 
 
 **Tool call row format** (from `tool_execution` SSE events):
 ```
-search_laws("违约金上限")   ✓  340ms
-write_file("draft.txt")     ↻  running
+search_laws("违约金上限")        ✓  340ms
+write_file("draft.txt")          ↻  running
+generate_oa_reply("CN2023...")   ✓  2340ms
+translate_document("说明书")     ✓  1820ms
 ```
-
----
 
 ### ArtifactsPanel (`components/agent/artifacts-panel.tsx`)
 
@@ -324,46 +1386,87 @@ Two-tab canvas:
 
 **Skeleton loading** renders while `isGenerating && !draft`.
 
-**Export** downloads draft as `.md` via `Blob` + `URL.createObjectURL`.
-
----
+**Export** options:
+- Download as `.md` via `Blob` + `URL.createObjectURL`
+- Download as `.docx` via `POST /api/v1/cases/:caseId/export/docx`
 
 ### Login Screen (`components/screens/login-screen.tsx`)
 
 Two-column layout: brand panel left, auth form right. Tabs between Sign in / Register. Calls:
-- `POST /api/auth/login`
-- `POST /api/auth/register`
+- `POST /api/auth/login` with `{ identifier, password }`
+- `POST /api/auth/register` with `{ displayName, identifier, password }`
 
 Redirects to `/workbench` on success.
 
 ---
 
-## 10. Terminology Management UI (`app/knowledge/page.tsx`)
+## 18. Terminology Management UI (`app/knowledge/page.tsx`)
 
-**Layout:** Full page Knowledge Base Data Table with a left sidebar navigation. Follows the `globals.css` Glassmorphism variables for a premium, dark-mode styling.
+**Layout:** Full page Knowledge Base Data Table with a left sidebar navigation.
 
 ### API Hooks:
 - `GET /api/v1/terminology`: Fetches array of institution terms.
 - `POST /api/v1/terminology`: Adds a single term via an inline form row.
-- `POST /api/v1/terminology/import`: Uploads base64 encoded Excel via a dedicated drag-and-drop landing component.
+- `POST /api/v1/terminology/import`: Uploads base64 encoded Excel via drag-and-drop.
+- `DELETE /api/v1/terminology/:id`: Deletes a term.
 
 ### Component Structure:
 - `KnowledgeLayout`: Outer wrapper with Sidebar (navigates between Terms, Cases, and Patents).
-- `TerminologyTable`: High-end glassmorphic paginated table showing `zh`, `en`, `domain`, `source`. Row-level micro-hover effects.
-- `TerminologyUploader`: Modal or Header Drag-Drop area, intelligently parses `.xlsx` to base64, tracking progress to the backend.
+- `TerminologyTable`: Paginated table showing `zh`, `en`, `domain`, `source`.
+- `TerminologyUploader`: Drag-Drop area, parses `.xlsx` to base64.
 
 ---
 
-## 11. Dual-Pane Document Editor (`app/workbench/[caseId]/editor/page.tsx`)
+## 19. Dual-Pane Document Editor (`app/workbench/[caseId]/editor/page.tsx`)
 
-**Layout:** Immersive ~50:50 split Full-screen Editor mode. The primary system top navigation and sidebar are hidden to maximize document view canvas.
+**Layout:** Immersive ~50:50 split full-screen editor mode.
 
 ### Data Structure (Draft Tracking)
 - `OriginalPane` (Left): Renders source document segment by segment (Read-only).
 - `TranslationPane` (Right): Renders editable content blocks aligned vertically with the Original source.
 
-### Premium UI Features:
+### Features:
 1. **Synced Scrolling:** Left and right panes track scroll positions equivalently.
-2. **Paragraph-Level Mapping:** Hovering over a paragraph in the original pane illuminates the corresponding translated block, and vice-versa.
-3. **Terminology Glow:** Exact matches from the terminology dictionary (`GET /api/v1/terminology`) gently glow. Hovering over a term reveals its canonical translation.
-4. **Header Overlay:** Minimalist glass top bar provides a "Back to Workbench" button and progress/save indicators taking up minimal vertical height.
+2. **Paragraph-Level Mapping:** Hovering over a paragraph illuminates the corresponding translated block.
+3. **Terminology Glow:** Exact matches from `GET /api/v1/terminology` gently glow. Hovering reveals canonical translation.
+4. **Header Overlay:** Minimalist top bar with "Back to Workbench" button and progress/save indicators.
+
+---
+
+## 20. Complete API Route Summary
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `POST` | `/api/auth/register` | No | Register new user |
+| `POST` | `/api/auth/login` | No | Login (sets cookie) |
+| `POST` | `/api/auth/logout` | Yes | Logout (clears cookie) |
+| `GET` | `/api/session` | No | Get current session |
+| `GET` | `/api/v1/legal/stream` | Yes | SSE legal agent stream |
+| `POST` | `/api/v1/cases` | Yes | Create case |
+| `GET` | `/api/v1/cases` | Yes | List cases |
+| `GET` | `/api/v1/cases/:caseId` | Yes | Get case |
+| `POST` | `/api/v1/cases/:caseId/sessions` | Yes | Create session |
+| `GET` | `/api/v1/cases/:caseId/sessions` | Yes | List sessions for case |
+| `GET` | `/api/v1/sessions` | Yes | List all sessions |
+| `GET` | `/api/v1/sessions/:sessionId/messages` | Yes | Get messages |
+| `POST` | `/api/v1/cases/:caseId/documents` | Yes | Upload document |
+| `GET` | `/api/v1/cases/:caseId/documents` | Yes | List documents |
+| `DELETE` | `/api/v1/cases/:caseId/documents/:docId` | Yes | Delete document |
+| `PATCH` | `/api/v1/cases/:caseId/documents/:docId/status` | Yes | Update review status |
+| `GET` | `/api/v1/cases/:caseId/translations` | Yes | List translations |
+| `POST` | `/api/v1/cases/:caseId/export/docx` | Yes | Export DOCX |
+| `GET` | `/api/v1/terminology` | Yes | List terms |
+| `POST` | `/api/v1/terminology` | Yes | Add term |
+| `POST` | `/api/v1/terminology/import` | Yes | Import Excel terms |
+| `DELETE` | `/api/v1/terminology/:id` | Yes | Delete term |
+| `GET` | `/api/v1/knowledge/search` | Yes | RAG vector search |
+| `GET` | `/api/v1/knowledge/health` | Yes | Vector DB health |
+| `POST` | `/api/chat` | Yes | Simple single-turn chat |
+| `GET` | `/api/me/dashboard` | Yes (user) | User dashboard |
+| `GET` | `/api/admin/dashboard` | Yes (admin) | Admin dashboard |
+| `GET` | `/api/admin/users/:id` | Yes (admin) | User inspector |
+| `GET` | `/api/health` | No | System health |
+| `GET` | `/api/meta` | No | App metadata |
+| `GET` | `/api/models` | No | Model catalog |
+| `GET` | `/api/agent/capabilities` | No | Agent capabilities |
+| `POST` | `/api/agent/plan` | No | Generate agent plan |

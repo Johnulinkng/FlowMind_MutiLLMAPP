@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Delete, Param, Body, Req } from "@nestjs/common";
+import { Controller, Get, Post, Delete, Param, Body, Req, Query } from "@nestjs/common";
 import { TermsService } from "./terms.service";
 import { AuthService } from "../auth/auth.service";
 import type { FastifyRequest } from "fastify";
@@ -49,5 +49,12 @@ export class TermsController {
   async deleteTerm(@Param("id") id: string, @Req() request: FastifyRequest) {
       const user = await this.authService.requireAuth(request);
       return this.termsService.deleteTerm(user.orgId, id);
+  }
+
+  // INTERNAL endpoint for agent-orchestrator to fetch terminology without user auth
+  @Get("internal")
+  async getTermsInternal(@Query("orgId") orgId: string) {
+      if (!orgId) return { terms: [] };
+      return { terms: await this.termsService.listTerms(orgId) };
   }
 }

@@ -396,10 +396,32 @@ TEXT: ${text.slice(0, 20000)}`;
         // Find docs for case
         const docs = await this.listDocuments(caseId, lawyerId);
         const docIds = docs.map(d => d.id);
-        
+
         if (docIds.length === 0) return [];
-        
+
         return this.store.translations.find({ documentId: { $in: docIds } }).toArray();
+    }
+
+    async saveTranslations(caseId: string, lawyerId: string, sections: { id: string; target: string }[]) {
+        // Find the first translation record for this case and update its sections
+        const docs = await this.listDocuments(caseId, lawyerId);
+        const docIds = docs.map(d => d.id);
+        if (docIds.length === 0) throw new NotFoundException("No documents found for this case");
+
+        const existing = await this.store.translations.findOne({ documentId: { $in: docIds } });
+        if (!existing) throw new NotFoundException("No translation record found for this case");
+
+        // Merge updated sections into existing ones
+        const updatedSections = (existing.sections || []).map((sec: any) => {
+            const updated = sections.find(s => s.id === sec.id);
+            return updated ? { ...sec, target: updated.target, status: "reviewed" } : sec;
+        });
+
+        await this.store.translations.updateOne(
+            { id: existing.id },
+            { $set: { sections: updatedSections, version: (existing.version || 1) + 1 } }
+        );
+        return { status: "saved", updatedCount: sections.length };
     }
 
     async getDocumentText(docId: string): Promise<string> {

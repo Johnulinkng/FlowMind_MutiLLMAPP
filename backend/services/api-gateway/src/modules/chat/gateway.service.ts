@@ -171,7 +171,7 @@ function buildGatewayRequest(
       body: {
         model: model.id,
         input: buildResponsesInput(input.prompt, input.imageDataUrl, input.imageDetail),
-        max_output_tokens: model.gateway.maxOutputTokens || 900,
+        max_output_tokens: model.gateway.maxOutputTokens || 4000,
         ...(input.useWebSearch && model.gateway.searchTool ? { tools: [model.gateway.searchTool] } : {})
       }
     };
@@ -183,7 +183,7 @@ function buildGatewayRequest(
       model: model.id,
       messages: buildChatMessages(input.prompt, input.imageDataUrl, input.imageDetail),
       temperature: model.gateway.temperature ?? 0.35,
-      max_tokens: model.gateway.maxTokens || 900,
+      max_tokens: model.gateway.maxTokens || 4000,
       ...(input.useWebSearch && model.gateway.searchTool ? { tools: [model.gateway.searchTool] } : {})
     }
   };

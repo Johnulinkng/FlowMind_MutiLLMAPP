@@ -12,27 +12,29 @@ export const translate_document: Tool = {
         }
 
         try {
-            const API_GATEWAY_URL = process.env.API_GATEWAY_URL || "http://127.0.0.1:3000";
+            const API_GATEWAY_URL = process.env.API_GATEWAY_URL || "http://127.0.0.1:4300";
             const LITELLM_PROXY = process.env.LITELLM_PROXY_BASE_URL || "http://127.0.0.1:4000";
             const MASTER_KEY = process.env.LITELLM_MASTER_KEY || "change-this-litellm-master-key";
 
             let terms: { zh: string; en: string }[] = [];
-            // In a real flow, you fetch terms by orgId and authenticate. Here we mock DB fetch due to architectural boundaries
+            // Fetch real terminology from api-gateway internal endpoint (no auth required)
             try {
-                 // Call terminology API directly 
-                 // Note: we might need an internal service token. For demo we skip auth in this internal fetch if possible
-                 // Mocking terms fetched for `orgId`:
-                 terms = [
-                     { zh: "实施例", en: "Embodiment" },
-                     { zh: "权利要求", en: "Claims" },
-                     { zh: "说明书", en: "Description" }
-                 ];
-            } catch (err) {}
+                const termsRes = await fetch(`${API_GATEWAY_URL}/api/v1/terminology/internal?orgId=${encodeURIComponent(orgId)}`);
+                if (termsRes.ok) {
+                    const termsBody = await termsRes.json();
+                    terms = Array.isArray(termsBody.terms) ? termsBody.terms : [];
+                }
+            } catch (err) {
+                console.warn("[translate_document] Could not fetch terminology, proceeding without glossary:", err);
+            }
 
             const glossary = terms.map(t => `${t.zh} -> ${t.en}`).join("\n");
 
-            // Mock document reading (Normally reads from `documents` collection via API)
-            const simulatedTextToTranslate = "本发明的实施例提供了一种基于多模态大模型的意图识别方法。";
+            // Fetch real document text from api-gateway internal endpoint
+            const textRes = await fetch(`${API_GATEWAY_URL}/api/v1/internal/documents/${encodeURIComponent(documentId)}/text`);
+            if (!textRes.ok) throw new Error(`Failed to fetch document text: ${textRes.status}`);
+            const textBody = await textRes.json();
+            const documentText: string = textBody.text || "";
 
             // LLM Translation per section
             const prompt = `
@@ -41,7 +43,7 @@ Use the following professional Terminology Glossary if applicable:
 ${glossary}
 
 TEXT:
-${simulatedTextToTranslate}
+${documentText}
             `.trim();
 
             const response = await fetch(`${LITELLM_PROXY}/v1/chat/completions`, {
@@ -60,7 +62,7 @@ ${simulatedTextToTranslate}
             const translatedContent = resBody.choices[0].message.content;
 
             const filename = `translation_${documentId}.txt`;
-            const finalOutput = `=== TRANSLATION ===\nGlossary Applied: ${terms.length} terms\n\n[Section 1]\nSource: ${simulatedTextToTranslate}\nTarget: ${translatedContent}\n=== END ===`;
+            const finalOutput = `=== TRANSLATION ===\nGlossary Applied: ${terms.length} terms\n\n[Section 1]\nSource: ${documentText.slice(0, 500)}...\nTarget: ${translatedContent}\n=== END ===`;
             
             globalVFS.write(filename, finalOutput);
 

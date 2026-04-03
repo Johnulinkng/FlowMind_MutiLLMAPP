@@ -13,7 +13,7 @@ export const generate_oa_reply: Tool = {
         }
 
         try {
-            const API_GATEWAY_URL = process.env.API_GATEWAY_URL || "http://localhost:3000";
+            const API_GATEWAY_URL = process.env.API_GATEWAY_URL || "http://127.0.0.1:4300";
             
             // Try fetching the OA opinions from the API gateway
             // (Assumes an internal or authenticated endpoint exists, or we handle this gracefully)
