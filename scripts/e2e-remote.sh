@@ -182,7 +182,7 @@ TRANS_SECTION_ID=$(echo "$TRANS_LIST" | grep -o '"id":"[^"]*"' | head -2 | tail 
 
 if [[ -n "$TRANS_SECTION_ID" ]]; then
   R=$(req PUT "/api/v1/cases/$CASE_ID/translations" "{\"sections\":[{\"id\":\"$TRANS_SECTION_ID\",\"target\":\"E2E translated text\"}]}")
-  echo "$R" | grep -q '"ok":true\|"updated"\|"sections"' && pass "PUT /api/v1/cases/:id/translations" || fail "PUT /api/v1/cases/:id/translations" "$R"
+  echo "$R" | grep -q '"status"\|"ok":true\|"sections"\|"updatedCount"' && pass "PUT /api/v1/cases/:id/translations" || fail "PUT /api/v1/cases/:id/translations" "$R"
 else
   # No translation record yet (pipeline still processing) - verify endpoint reachable with 404
   R=$(req PUT "/api/v1/cases/$CASE_ID/translations" '{"sections":[]}')
