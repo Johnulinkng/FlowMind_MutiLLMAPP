@@ -148,37 +148,36 @@ export class DocumentsService {
 
         console.log(`[DocumentService] Parsed and chunked ${filename} into ${chunks.length} chunks.`);
 
-        // 3. Vectorization with DashScope text-embedding-v3
-        const DASH_SCOPE_API_KEY = process.env.DASHSCOPE_API_KEY || "sk-949c5af1b60546e99a54d28a12e0a9ec";
-        
+        // 3. Vectorization via LiteLLM Proxy (unified model access layer)
+        const LITELLM_PROXY_EMBED = process.env.LITELLM_PROXY_BASE_URL || "http://litellm:4000";
+        const LITELLM_KEY_EMBED = process.env.LITELLM_MASTER_KEY || "change-this-litellm-master-key";
+
         try {
             const embeddingStart = Date.now();
-            // In a real scenario we might batch this better for large documents.
-            // Using compatible-mode/v1/embeddings
-            const response = await fetch("https://dashscope-intl.aliyuncs.com/compatible-mode/v1/embeddings", {
+            // Route through LiteLLM proxy using the configured dashscope/text-embedding-v3 model
+            const response = await fetch(`${LITELLM_PROXY_EMBED}/v1/embeddings`, {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
-                    "Authorization": `Bearer ${DASH_SCOPE_API_KEY}`
+                    "Authorization": `Bearer ${LITELLM_KEY_EMBED}`
                 },
                 body: JSON.stringify({
-                    model: "text-embedding-v3",
-                    input: chunks.slice(0, 10) // Limit to 10 chunks to avoid timeout/rate limits in demo
+                    model: "dashscope/text-embedding-v3",
+                    input: chunks.slice(0, 10) // Limit to 10 chunks to avoid timeout/rate limits
                 })
             });
 
             if (!response.ok) {
                 const err = await response.text();
-                throw new Error(`DashScope Embedding API error: ${err}`);
+                throw new Error(`LiteLLM Embedding API error: ${err}`);
             }
 
             const embs = await response.json();
             const vecCount = embs.data?.length ?? 0;
             console.log(`[DocumentService] Generated ${vecCount} embeddings in ${Date.now() - embeddingStart}ms.`);
 
-            // 4. Write embeddings to DashVector / Qdrant instances
+            // 4. Write embeddings to Qdrant
             const QDRANT_URL = process.env.QDRANT_URL || "http://qdrant:6333";
-            
             if (vecCount > 0 && embs.data) {
                 const points = embs.data.map((embObj: any, idx: number) => ({
                     id: require("crypto").randomUUID(),
@@ -220,7 +219,7 @@ export class DocumentsService {
     }
 
     private async extractDocumentIntelligence(docId: string, caseId: string, text: string, type: string) {
-        const LITELLM_PROXY = process.env.LITELLM_PROXY_BASE_URL || "http://127.0.0.1:4000";
+        const LITELLM_PROXY = process.env.LITELLM_PROXY_BASE_URL || "http://litellm:4000";
         const MASTER_KEY = process.env.LITELLM_MASTER_KEY || "change-this-litellm-master-key";
         
         // Use Gemini 3.1 Flash for rapid structured extraction
