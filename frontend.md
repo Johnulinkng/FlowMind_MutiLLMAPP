@@ -54,7 +54,7 @@ Update this file every time a backend endpoint or SSE event is added or modified
 │ (NestJS Microservice)  │    │    │ - LiteLLM (port 4000)    │
 │  - Legal Agent Stream  │    │    │ - Qdrant (port 6333)     │
 │  - RAG Search          │    │    │ - Gemini API             │
-│  - Tool Execution      │    │    │ - DashScope Embeddings   │
+│  - Tool Execution      │    │    │ - LiteLLM Embeddings     │
 └────────────────────────┘    │    └──────────────────────────┘
                               │
                               ▼ MongoDB (port 27017)
@@ -550,9 +550,9 @@ Content-Type: application/json
 1. Upload to Gemini File API for cloud persistence (`geminiFileUri`)
 2. Text extraction: PDF (pdf-parse), DOCX (mammoth), TXT (direct read)
 3. OCR fallback via Gemini Vision if text too short (scanned documents)
-4. Intelligent field extraction (patent number, applicant, etc.)
-5. Text chunking → DashScope embedding (text-embedding-v3, 1024 dims)
-6. Chunk storage in Qdrant vector database
+4. Intelligent field extraction via LiteLLM (patent number, translation sections, OA opinions)
+5. Text chunking → embedding via LiteLLM proxy (`dashscope/text-embedding-v3` → `text-embedding-3-small`, 768 dims)
+6. Chunk storage in Qdrant vector database (`cases_collection`, 768-dim Cosine)
 
 **Supported file types:** `.pdf`, `.docx`, `.txt`, `.png`, `.jpg`, `.jpeg`
 

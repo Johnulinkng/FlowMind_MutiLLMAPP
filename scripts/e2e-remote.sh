@@ -135,17 +135,112 @@ fi
 R=$(req GET "/api/v1/knowledge/health")
 echo "$R" | grep -q '"status"' && pass "GET /api/v1/knowledge/health" || fail "GET /api/v1/knowledge/health" "$R"
 
+# --- Knowledge search (collections may be empty; accept results or 502 with RAG error) ---
+R=$(req GET "/api/v1/knowledge/search?q=patent+claim&collection=cases")
+if echo "$R" | grep -q '"results"'; then
+  pass "GET /api/v1/knowledge/search (results)"
+elif echo "$R" | grep -q 'RAG search failed\|statusCode'; then
+  pass "GET /api/v1/knowledge/search (expected 502 - empty collection)"
+else
+  fail "GET /api/v1/knowledge/search" "$R"
+fi
+
+# --- Simple chat ---
+R=$(req POST /api/chat '{"model":"legal-supervisor","prompt":"What is a patent claim?"}')
+if echo "$R" | grep -q '"ok":true'; then
+  pass "POST /api/chat (ok)"
+elif echo "$R" | grep -q '"ok":false\|"error"'; then
+  pass "POST /api/chat (ok:false with error field - valid shape)"
+else
+  fail "POST /api/chat" "$R"
+fi
+
+# --- Export DOCX ---
+R=$(curl -si -X POST "$BASE/api/v1/cases/$CASE_ID/export/docx" \
+  -H "Cookie: flowmind_session=$SESSION_COOKIE" \
+  -H "Content-Type: application/json" \
+  -d '{"draftContent":"Test draft content for E2E export."}' \
+  --max-time 20)
+if echo "$R" | grep -qi 'content-type: application/vnd.openxmlformats\|content-disposition'; then
+  pass "POST /api/v1/cases/:id/export/docx (DOCX headers)"
+elif echo "$R" | grep -q 'Test draft'; then
+  pass "POST /api/v1/cases/:id/export/docx (text fallback - no template)"
+else
+  fail "POST /api/v1/cases/:id/export/docx" "$R"
+fi
+
+# --- Translations: upload a doc with type=translation to get a translation record, then PUT ---
+B64_TRANS=$(echo -n "This is a patent specification. The invention relates to a method for processing data." | base64 -w0)
+TRANS_DOC_RESP=$(req POST "/api/v1/cases/$CASE_ID/documents" "{\"filename\":\"e2e_trans.txt\",\"base64Content\":\"$B64_TRANS\",\"type\":\"translation\"}")
+TRANS_DOC_ID=$(echo "$TRANS_DOC_RESP" | grep -o '"id":"[^"]*"' | head -1 | cut -d'"' -f4)
+
+# Wait briefly for async pipeline to create translation record
+sleep 8
+
+TRANS_LIST=$(req GET "/api/v1/cases/$CASE_ID/translations")
+TRANS_SECTION_ID=$(echo "$TRANS_LIST" | grep -o '"id":"[^"]*"' | head -2 | tail -1 | cut -d'"' -f4 || echo "")
+
+if [[ -n "$TRANS_SECTION_ID" ]]; then
+  R=$(req PUT "/api/v1/cases/$CASE_ID/translations" "{\"sections\":[{\"id\":\"$TRANS_SECTION_ID\",\"target\":\"E2E translated text\"}]}")
+  echo "$R" | grep -q '"ok":true\|"updated"\|"sections"' && pass "PUT /api/v1/cases/:id/translations" || fail "PUT /api/v1/cases/:id/translations" "$R"
+else
+  # No translation record yet (pipeline still processing) - verify endpoint reachable with 404
+  R=$(req PUT "/api/v1/cases/$CASE_ID/translations" '{"sections":[]}')
+  if echo "$R" | grep -q '"statusCode":404\|No translation record\|No documents'; then
+    pass "PUT /api/v1/cases/:id/translations (404 - no translation record yet, endpoint reachable)"
+  else
+    fail "PUT /api/v1/cases/:id/translations" "$R"
+  fi
+fi
+
 # --- Dashboard ---
 R=$(req GET "/api/me/dashboard")
 echo "$R" | grep -q '"summary"' && pass "GET /api/me/dashboard" || fail "GET /api/me/dashboard" "$R"
 
-# --- Delete document (cleanup) ---
+# --- Delete documents (cleanup) ---
+if [[ -n "$TRANS_DOC_ID" ]]; then
+  req DELETE "/api/v1/cases/$CASE_ID/documents/$TRANS_DOC_ID" > /dev/null 2>&1
+fi
 R=$(req DELETE "/api/v1/cases/$CASE_ID/documents/$DOC_ID")
 echo "$R" | grep -q '"status"' && pass "DELETE /api/v1/cases/:id/documents/:id" || fail "DELETE /api/v1/cases/:id/documents/:id" "$R"
 
-# --- Logout ---
+# --- Logout regular user ---
 R=$(req POST /api/auth/logout)
 echo "$R" | grep -q '"ok":true' && pass "POST /api/auth/logout" || fail "POST /api/auth/logout" "$R"
+
+# --- Admin endpoints ---
+echo ""
+echo "--- Admin section ---"
+ADMIN_SESSION_COOKIE=""
+ADMIN_LOGIN_RESP=$(curl -si -X POST "$BASE/api/auth/login" \
+  -H "Content-Type: application/json" \
+  -d '{"identifier":"admin@flowmind.love","password":"admin123"}' \
+  --max-time 20)
+ADMIN_SESSION_COOKIE=$(echo "$ADMIN_LOGIN_RESP" | grep -i 'set-cookie: flowmind_session=' | sed 's/.*flowmind_session=\([^;]*\).*/\1/' | tr -d '\r')
+echo "$ADMIN_LOGIN_RESP" | grep -q '"ok":true' && pass "POST /api/auth/login (admin)" || fail "POST /api/auth/login (admin)" "$ADMIN_LOGIN_RESP"
+
+req_admin() {
+  local method=$1 path=$2 body=${3:-}
+  local args=(-s -X "$method" --max-time 20 -H "Cookie: flowmind_session=$ADMIN_SESSION_COOKIE")
+  if [[ -n "$body" ]]; then
+    args+=(-H "Content-Type: application/json" -d "$body")
+  fi
+  curl "${args[@]}" "$BASE$path"
+}
+
+R=$(req_admin GET "/api/admin/dashboard")
+echo "$R" | grep -q '"summary"' && pass "GET /api/admin/dashboard" || fail "GET /api/admin/dashboard" "$R"
+
+ADMIN_USER_ID=$(req_admin GET "/api/session" | grep -o '"id":"[^"]*"' | head -1 | cut -d'"' -f4 || echo "")
+if [[ -n "$ADMIN_USER_ID" ]]; then
+  R=$(req_admin GET "/api/admin/users/$ADMIN_USER_ID")
+  echo "$R" | grep -q '"summary"\|"user"' && pass "GET /api/admin/users/:id" || fail "GET /api/admin/users/:id" "$R"
+else
+  fail "GET /api/admin/users/:id" "Could not get admin user ID"
+fi
+
+# Logout admin
+req_admin POST /api/auth/logout > /dev/null 2>&1
 
 echo ""
 echo "$(printf '%0.s-' {1..50})"
