@@ -586,7 +586,7 @@ Delete a document.
 
 ```typescript
 // Response 200
-{ "ok": true }
+{ "status": "deleted" }
 ```
 
 ### PATCH /api/v1/cases/:caseId/documents/:docId/status
@@ -597,7 +597,7 @@ Update document review status (human review workflow).
 { "reviewStatus": "approved" }  // "pending" | "approved" | "rejected"
 
 // Response 200
-{ "ok": true, "reviewStatus": "approved" }
+{ "status": "updated", "reviewStatus": "approved" }
 ```
 
 ### GET /api/v1/cases/:caseId/translations
@@ -622,6 +622,21 @@ List translations generated for documents in a case.
     "version": 1
   }
 ]
+```
+
+### PUT /api/v1/cases/:caseId/translations
+Save user-edited translation sections back to the server.
+
+```typescript
+// Request
+{
+  "sections": [
+    { "id": "sec_001", "target": "The present invention relates to..." }
+  ]
+}
+
+// Response 200
+{ "status": "saved", "updatedCount": 1 }
 ```
 
 ### Document Reference in AI Chat
@@ -1454,11 +1469,14 @@ Redirects to `/workbench` on success.
 | `DELETE` | `/api/v1/cases/:caseId/documents/:docId` | Yes | Delete document |
 | `PATCH` | `/api/v1/cases/:caseId/documents/:docId/status` | Yes | Update review status |
 | `GET` | `/api/v1/cases/:caseId/translations` | Yes | List translations |
+| `PUT` | `/api/v1/cases/:caseId/translations` | Yes | Save translation edits |
 | `POST` | `/api/v1/cases/:caseId/export/docx` | Yes | Export DOCX |
+| `GET` | `/api/v1/internal/documents/:docId/text` | No | Get document text (agent use) |
 | `GET` | `/api/v1/terminology` | Yes | List terms |
 | `POST` | `/api/v1/terminology` | Yes | Add term |
 | `POST` | `/api/v1/terminology/import` | Yes | Import Excel terms |
 | `DELETE` | `/api/v1/terminology/:id` | Yes | Delete term |
+| `GET` | `/api/v1/terminology/internal` | No | List terms by orgId (agent use) |
 | `GET` | `/api/v1/knowledge/search` | Yes | RAG vector search |
 | `GET` | `/api/v1/knowledge/health` | Yes | Vector DB health |
 | `POST` | `/api/chat` | Yes | Simple single-turn chat |
