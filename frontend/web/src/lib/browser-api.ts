@@ -20,7 +20,7 @@ type ApiOptions = {
 async function request<T>(path: string, options: ApiOptions = {}): Promise<T> {
   const response = await fetch(path, {
     method: options.method || "GET",
-    credentials: "same-origin",
+    credentials: "include",
     headers: options.body !== undefined ? { "Content-Type": "application/json" } : undefined,
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     cache: "no-store"

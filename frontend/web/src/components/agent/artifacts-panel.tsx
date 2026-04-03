@@ -1,16 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import dynamic from "next/dynamic";
+import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
 
-const MonacoEditor = dynamic(() => import('@monaco-editor/react').then(mod => mod.Editor), { 
-    ssr: false, 
-    loading: () => <div style={{padding: '20px', textAlign: 'center', color: 'var(--ink-muted)'}}><span className="spin">↻</span> 装载 Monaco Core...</div> 
+const MonacoEditor = dynamic(() => import('@monaco-editor/react').then(mod => mod.Editor), {
+    ssr: false,
+    loading: () => <div style={{padding: '20px', textAlign: 'center', color: 'var(--ink-muted)'}}><span className="spin">↻</span> Loading Monaco...</div>
 });
 
-const MonacoDiffEditor = dynamic(() => import('@monaco-editor/react').then(mod => mod.DiffEditor), { 
-    ssr: false, 
-    loading: () => <div style={{padding: '20px', textAlign: 'center', color: 'var(--ink-muted)'}}><span className="spin">↻</span> 装载 Monaco Diff Core...</div> 
+const MonacoDiffEditor = dynamic(() => import('@monaco-editor/react').then(mod => mod.DiffEditor), {
+    ssr: false,
+    loading: () => <div style={{padding: '20px', textAlign: 'center', color: 'var(--ink-muted)'}}><span className="spin">↻</span> Loading Monaco Diff...</div>
 });
 
 interface ArtifactsPanelProps {
@@ -18,13 +19,44 @@ interface ArtifactsPanelProps {
     draft: string;
     sources: string;
     isGenerating: boolean;
+    /** Sync height from chat column so canvas matches chat area height */
+    syncHeight?: number;
 }
 
-export function ArtifactsPanel({ caseId, draft, sources, isGenerating }: ArtifactsPanelProps) {
+export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeight }: ArtifactsPanelProps) {
     const [activeTab, setActiveTab] = useState<"document" | "sources">("document");
     const [editorMode, setEditorMode] = useState<"preview" | "monaco" | "diff">("preview");
     const [editedDraft, setEditedDraft] = useState<string>("");
     const [copied, setCopied] = useState(false);
+    const previewRef = useRef<HTMLDivElement>(null);
+
+    // Streaming layout measurement via pretext — no DOM reflow
+    const [panelWidth, setPanelWidth] = useState(420);
+    const { measureBlock, getHeight } = useStreamingLayout({
+        font: "14px Inter, system-ui, sans-serif",
+        lineHeight: 22,
+        maxWidth: panelWidth - 64, // subtract padding
+    });
+
+    // Measure draft text on every streaming token
+    useEffect(() => {
+        if (draft && isGenerating) {
+            measureBlock("draft", draft);
+        }
+    }, [draft, isGenerating, measureBlock]);
+
+    // Track panel width for accurate line measurement
+    useEffect(() => {
+        if (!previewRef.current) return;
+        const ro = new ResizeObserver(entries => {
+            const w = entries[0]?.contentRect.width;
+            if (w) setPanelWidth(w);
+        });
+        ro.observe(previewRef.current);
+        return () => ro.disconnect();
+    }, []);
+
+    const estimatedHeight = draft && isGenerating ? getHeight("draft") : undefined;
 
     const sourceBlocks = sources
         ? sources.split("\n\n").filter(Boolean)
@@ -90,7 +122,7 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating }: Artifac
     }
 
     return (
-        <aside className="artifacts-panel">
+        <aside className="artifacts-panel" style={syncHeight ? { minHeight: syncHeight } : undefined}>
             {/* Header */}
             <div className="artifacts-header">
                 <div className="art-icon">
@@ -99,15 +131,15 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating }: Artifac
                         <polyline points="14 2 14 8 20 8" />
                     </svg>
                 </div>
-                <span className="art-name">起草区 / 最终文档</span>
-                <span className={`art-indicator${isGenerating ? " live" : ""}`} title={isGenerating ? "生成中" : "就绪"} />
+                <span className="art-name">Draft / Final Document</span>
+                <span className={`art-indicator${isGenerating ? " live" : ""}`} title={isGenerating ? "Generating" : "Ready"} />
 
                 <div className="artifacts-tabs">
                     <button className={`art-tab${activeTab === "document" ? " active" : ""}`} onClick={() => setActiveTab("document")}>
-                        正文
+                        Document
                     </button>
                     <button className={`art-tab${activeTab === "sources" ? " active" : ""}`} onClick={() => setActiveTab("sources")}>
-                        溯源依据 {sourceBlocks.length > 0 && `(${sourceBlocks.length})`}
+                        Sources {sourceBlocks.length > 0 && `(${sourceBlocks.length})`}
                     </button>
                 </div>
             </div>
@@ -122,7 +154,7 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating }: Artifac
                                 : <><rect x="9" y="9" width="13" height="13" rx="2" ry="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></>
                             }
                         </svg>
-                        {copied ? "已复制" : "复制"}
+                        {copied ? "Copied" : "Copy"}
                     </button>
 
                     <button className="art-tool-btn" disabled={!draft || isGenerating || !caseId} onClick={async () => {
@@ -130,6 +162,7 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating }: Artifac
                             const res = await fetch(`/api/v1/cases/${caseId}/export/docx`, {
                                 method: 'POST',
                                 headers: { 'Content-Type': 'application/json' },
+                                credentials: 'include',
                                 body: JSON.stringify({ draftContent: editedDraft || draft })
                             });
                             if (!res.ok) throw new Error("Export failed");
@@ -145,7 +178,7 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating }: Artifac
                             URL.revokeObjectURL(url);
                         } catch (err) {
                             console.error(err);
-                            alert("导出失败，请重试");
+                            alert("Export failed, please try again.");
                         }
                     }}>
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -201,13 +234,13 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating }: Artifac
             )}
 
             {/* Body */}
-            <div className="artifacts-body">
+            <div className="artifacts-body" ref={previewRef}>
                 {activeTab === "document" ? (
                     <div className="doc-preview">
                         {isGenerating && (
                             <div className="doc-generating-overlay">
                                 <span className="spin" style={{ fontSize: "0.85rem" }}>↻</span>
-                                智能体起草中...
+                                Drafting...
                             </div>
                         )}
 
@@ -220,7 +253,15 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating }: Artifac
                         )}
 
                         {draft && (
-                            <div className="doc-preview-content" style={{ height: editorMode !== "preview" ? '100%' : 'auto', padding: editorMode !== "preview" ? 0 : '16px', overflow: editorMode !== "preview" ? "hidden" : "auto" }}>
+                            <div
+                                className="doc-preview-content"
+                                style={{
+                                    height: editorMode !== "preview" ? '100%' : 'auto',
+                                    minHeight: estimatedHeight ? `${estimatedHeight}px` : undefined,
+                                    padding: editorMode !== "preview" ? 0 : '16px',
+                                    overflow: editorMode !== "preview" ? "hidden" : "auto"
+                                }}
+                            >
                                 {editorMode === "preview" ? (
                                     <>
                                         {renderDraftContent(editedDraft || draft)}

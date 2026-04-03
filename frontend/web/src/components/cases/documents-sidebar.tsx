@@ -150,7 +150,7 @@ export function DocumentsSidebar({ caseId, open, onClose }: DocumentsSidebarProp
                 .documents-sidebar {
                     width: 300px;
                     border-left: 1px solid var(--border);
-                    background: var(--bg);
+                    background: var(--bg-base);
                     display: flex;
                     flex-direction: column;
                     height: 100%;
@@ -245,7 +245,7 @@ export function DocumentsSidebar({ caseId, open, onClose }: DocumentsSidebarProp
                     font-size: 0.75rem;
                     padding: 4px 10px;
                     border: 1px solid var(--border);
-                    background: var(--bg);
+                    background: var(--bg-base);
                     border-radius: 4px;
                     cursor: pointer;
                     color: var(--ink);

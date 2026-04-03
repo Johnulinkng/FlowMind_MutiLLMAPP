@@ -1,222 +1,465 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useAgentStream } from "@/hooks/useAgentStream";
 import { ChatColumn } from "@/components/agent/chat-column";
 import { ArtifactsPanel } from "@/components/agent/artifacts-panel";
-import { DocumentsSidebar } from "@/components/cases/documents-sidebar";
+import { RunLog } from "@/components/agent/run-log";
+import { KnowledgePanel } from "@/components/knowledge/KnowledgePanel";
+import {
+  MessageSquare, BookOpen, FolderOpen, Plus, ChevronDown, ChevronRight, Activity
+} from "lucide-react";
+
+/* ------------------------------------------------------------------ */
+/*  DashboardInline — mini dashboard panel via GET /api/me/dashboard   */
+/* ------------------------------------------------------------------ */
+interface DashboardSummary {
+  totalSessions: number;
+  totalMessages: number;
+  totalTokens: number;
+  totalCost: number;
+}
+interface UserDashboard {
+  summary: DashboardSummary;
+}
+
+function DashboardInline({ onClose }: { onClose: () => void }) {
+  const [data, setData] = useState<UserDashboard | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await fetch("/api/me/dashboard?days=14", { credentials: "include" });
+        if (res.ok) setData(await res.json());
+      } catch { /* non-blocking */ }
+      finally { setLoading(false); }
+    })();
+  }, []);
+
+  return (
+    <div style={{ padding: "10px 12px", fontSize: "0.78rem", color: "var(--ink)", background: "var(--bg-elevated)", borderRadius: 6, marginTop: 6 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+        <span style={{ fontWeight: 600 }}>My Dashboard (14d)</span>
+        <button onClick={onClose} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--ink-muted)", fontSize: "0.9rem" }}>x</button>
+      </div>
+      {loading ? (
+        <div style={{ color: "var(--ink-muted)" }}>Loading...</div>
+      ) : data ? (
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+          <div><div style={{ color: "var(--ink-muted)" }}>Sessions</div><div style={{ fontWeight: 600 }}>{data.summary.totalSessions}</div></div>
+          <div><div style={{ color: "var(--ink-muted)" }}>Messages</div><div style={{ fontWeight: 600 }}>{data.summary.totalMessages}</div></div>
+          <div><div style={{ color: "var(--ink-muted)" }}>Tokens</div><div style={{ fontWeight: 600 }}>{data.summary.totalTokens?.toLocaleString()}</div></div>
+          <div><div style={{ color: "var(--ink-muted)" }}>Cost</div><div style={{ fontWeight: 600 }}>${data.summary.totalCost?.toFixed(4)}</div></div>
+        </div>
+      ) : (
+        <div style={{ color: "var(--ink-muted)" }}>No data available.</div>
+      )}
+    </div>
+  );
+}
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                               */
 /* ------------------------------------------------------------------ */
-interface ConvEntry {
-    id: string;
-    title: string;
-    updatedAt: string;
+interface Session {
+  id: string;
+  title: string;
+  updatedAt: string;
+}
+
+interface Case {
+  id: string;
+  title: string;
+  status?: string;
+  updatedAt?: string;
 }
 
 type ChatMsg = { id: string; role: "user" | "assistant"; text: string; files?: string[] };
 
-const SUGGESTIONS = [
-    { label: "OA答复策略", body: "分析一下OA审查意见，提取核心问题，并给出答复策略建议。" },
-    { label: "类案检索", body: "根据以下案情描述，帮我查找相似的司法判例，并简要分析胜诉概率。" },
-    { label: "合同风险审查", body: "请逐条审查这份合同，标注潜在的法律风险点和建议修改意见。" },
-    { label: "法律问答", body: "劳动合同违约金的法律上限是多少？能否约定超过这一上限？" },
+// 3 intent cards per spec — no keyword detection, just pre-filled queries
+const INTENT_CARDS = [
+  {
+    label: "Upload OA — Draft Reply",
+    body: "Please analyze the attached Office Action, extract the core rejections, and draft a response strategy.",
+  },
+  {
+    label: "Translate Patent Document",
+    body: "Please translate the attached patent document and produce a bilingual aligned version.",
+  },
+  {
+    label: "New / Continue Case",
+    body: "I would like to start a new patent case or continue working on an existing one.",
+  },
 ];
+
+/* ------------------------------------------------------------------ */
+/*  Date grouping helper                                                */
+/* ------------------------------------------------------------------ */
+function groupSessionsByDate(sessions: Session[]): { label: string; items: Session[] }[] {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const yesterday = today - 86400000;
+  const groups: Record<string, Session[]> = { Today: [], Yesterday: [], Earlier: [] };
+
+  for (const s of sessions) {
+    const t = new Date(s.updatedAt).getTime();
+    if (t >= today) groups["Today"]!.push(s);
+    else if (t >= yesterday) groups["Yesterday"]!.push(s);
+    else groups["Earlier"]!.push(s);
+  }
+
+  return Object.entries(groups)
+    .filter(([, items]) => items.length > 0)
+    .map(([label, items]) => ({ label, items }));
+}
+
+/* ------------------------------------------------------------------ */
+/*  Sidebar section types                                               */
+/* ------------------------------------------------------------------ */
+type SidebarView = "sessions" | "runlog" | "knowledge" | "cases";
 
 /* ------------------------------------------------------------------ */
 /*  WorkbenchPage                                                       */
 /* ------------------------------------------------------------------ */
 export default function WorkbenchPage() {
-    const { state, run, abort, reset } = useAgentStream();
+  const { state, run, abort, reset } = useAgentStream();
 
-    const [conversations, setConversations] = useState<ConvEntry[]>([]);
-    const [activeConvId, setActiveConvId] = useState<string | null>(null);
-    const [messages, setMessages] = useState<ChatMsg[]>([]);
-    const [docsOpen, setDocsOpen] = useState(false);
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [cases, setCases] = useState<Case[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
+  const [activeCaseDetail, setActiveCaseDetail] = useState<Case | null>(null);
+  const [messages, setMessages] = useState<ChatMsg[]>([]);
+  const [sidebarView, setSidebarView] = useState<SidebarView>("sessions");
+  const [casesExpanded, setCasesExpanded] = useState(true);
+  const [userName, setUserName] = useState("User");
+  const [userRole, setUserRole] = useState<string>("user");
+  // Height sync: ref on chat column, passed as minHeight to canvas
+  const chatColumnRef = useRef<HTMLDivElement>(null);
+  const [chatHeight, setChatHeight] = useState<number | undefined>(undefined);
 
-    // Sync sessionId from stream → activeConvId
-    useEffect(() => {
-        if (state.sessionId && state.sessionId !== activeConvId) {
-            setActiveConvId(state.sessionId);
-            // Upsert conversation in history
-            setConversations(prev => {
-                const exists = prev.find(c => c.id === state.sessionId);
-                if (exists) return prev;
-                const first = messages.find(m => m.role === "user");
-                return [
-                    { id: state.sessionId!, title: first?.text?.slice(0, 40) || "新会话", updatedAt: new Date().toISOString() },
-                    ...prev,
-                ];
-            });
+  // Sync sessionId from stream
+  useEffect(() => {
+    if (state.sessionId && state.sessionId !== activeSessionId) {
+      setActiveSessionId(state.sessionId);
+      setSessions(prev => {
+        if (prev.find(s => s.id === state.sessionId)) return prev;
+        const first = messages.find(m => m.role === "user");
+        return [
+          { id: state.sessionId!, title: first?.text?.slice(0, 40) || "New session", updatedAt: new Date().toISOString() },
+          ...prev,
+        ];
+      });
+    }
+  }, [state.sessionId]);
+
+  // Load sessions from API
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await fetch("/api/v1/sessions", { credentials: "include" });
+        if (res.ok) {
+          const data: Session[] = await res.json();
+          setSessions(data.slice(0, 100));
         }
-    }, [state.sessionId]);
+      } catch { /* non-blocking */ }
+    })();
+  }, []);
 
-    // Load history from API
-    useEffect(() => {
-        void (async () => {
-            try {
-                const res = await fetch("/api/v1/sessions", { credentials: "include" });
-                if (res.ok) {
-                    const data: { id: string; title: string; updatedAt: string }[] = await res.json();
-                    setConversations(data.slice(0, 50));
-                }
-            } catch { /* history is non-blocking */ }
-        })();
-    }, []);
+  // Load cases from API
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await fetch("/api/v1/cases", { credentials: "include" });
+        if (res.ok) {
+          const data: Case[] = await res.json();
+          setCases(data);
+        }
+      } catch { /* non-blocking */ }
+    })();
+  }, []);
 
-    const handleSubmit = useCallback((query: string) => {
-        void run(query, activeConvId ?? undefined);
-    }, [run, activeConvId]);
+  // Load user info
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await fetch("/api/session", { credentials: "include" });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.user?.displayName) setUserName(data.user.displayName);
+          if (data?.user?.role) setUserRole(data.user.role);
+        }
+      } catch { /* non-blocking */ }
+    })();
+  }, []);
 
-    const handleNewChat = useCallback(() => {
-        abort();
-        reset();
-        setActiveConvId(null);
-        setMessages([]);
-        setDocsOpen(false);
-    }, [abort, reset]);
+  const handleSubmit = useCallback((query: string) => {
+    void run(query, activeSessionId ?? undefined);
+  }, [run, activeSessionId]);
 
-    const handleSelectConv = useCallback(async (convId: string) => {
-        abort();
-        reset();
-        setActiveConvId(convId);
-        setMessages([]);
-        setDocsOpen(false);
-        // Load historical messages
-        try {
-            const res = await fetch(`/api/v1/sessions/${convId}/messages`, { credentials: "include" });
-            if (res.ok) {
-                const data: { role: string; content: string }[] = await res.json();
-                setMessages(data.map((m, i) => ({
-                    id: `hist_${i}`,
-                    role: m.role as "user" | "assistant",
-                    text: m.content,
-                })));
-            }
-        } catch { /* history load non-blocking */ }
-    }, [abort, reset]);
+  const handleNewChat = useCallback(() => {
+    abort();
+    reset();
+    setActiveSessionId(null);
+    setMessages([]);
+  }, [abort, reset]);
 
-    const hasDraft = !!state.draft;
-    const badgeClass = state.isStreaming ? "streaming" : state.agentStatus === "done" ? "done" : state.agentStatus === "error" ? "error" : "idle";
-    const badgeLabel = state.isStreaming ? "分析中..." : state.agentStatus === "done" ? "完成" : state.agentStatus === "error" ? "错误" : "就绪";
+  const handleSelectSession = useCallback(async (sessionId: string) => {
+    abort();
+    reset();
+    setActiveSessionId(sessionId);
+    setMessages([]);
+    try {
+      const res = await fetch(`/api/v1/sessions/${sessionId}/messages`, { credentials: "include" });
+      if (res.ok) {
+        const data: { role: string; content: string }[] = await res.json();
+        setMessages(data.map((m, i) => ({
+          id: `hist_${i}`,
+          role: m.role as "user" | "assistant",
+          text: m.content,
+        })));
+      }
+    } catch { /* non-blocking */ }
+  }, [abort, reset]);
 
-    return (
-        <div className="app-shell">
-            {/* -------- SIDEBAR -------- */}
-            <aside className="sidebar">
-                <div className="sidebar-logo">
-                    <div className="logo-mark">FM</div>
-                    <span className="logo-text">FlowMind</span>
-                    <span className="logo-badge">Legal AI</span>
-                </div>
+  const handleNewCase = useCallback(async () => {
+    try {
+      const res = await fetch("/api/v1/cases", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "New Case" }),
+      });
+      if (res.ok) {
+        const newCase: Case = await res.json();
+        setCases(prev => [newCase, ...prev]);
+        setActiveCaseId(newCase.id);
+        setActiveCaseDetail(newCase);
+      }
+    } catch { /* non-blocking */ }
+  }, []);
 
-                <button className="sidebar-new-chat" onClick={handleNewChat}>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
-                    </svg>
-                    新建对话
-                </button>
+  // Fetch case detail when activeCaseId changes (GET /api/v1/cases/:caseId)
+  const handleSelectCase = useCallback(async (caseId: string) => {
+    setActiveCaseId(caseId);
+    try {
+      const res = await fetch(`/api/v1/cases/${encodeURIComponent(caseId)}`, { credentials: "include" });
+      if (res.ok) {
+        const detail: Case = await res.json();
+        setActiveCaseDetail(detail);
+      }
+    } catch { /* non-blocking */ }
+  }, []);
 
-                <div className="sidebar-section-label">历史记录</div>
+  // Height sync: observe chat column height and keep canvas in sync
+  useEffect(() => {
+    const el = chatColumnRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(entries => {
+      const entry = entries[0];
+      if (entry) setChatHeight(entry.contentRect.height);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
-                <div className="sidebar-history">
-                    {conversations.length === 0 ? (
-                        <div style={{ padding: "12px 10px", fontSize: "0.78rem", color: "var(--ink-faint)" }}>
-                            暂无历史会话
-                        </div>
-                    ) : (
-                        conversations.map(c => (
-                            <button
-                                key={c.id}
-                                className={`history-item ${c.id === activeConvId ? "active" : ""}`}
-                                onClick={() => handleSelectConv(c.id)}
-                            >
-                                <svg className="hist-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                                </svg>
-                                <span className="hist-label">{c.title}</span>
-                                <span className="hist-date">
-                                    {new Date(c.updatedAt).toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" })}
-                                </span>
-                            </button>
-                        ))
-                    )}
-                </div>
+  const hasDraft = !!state.draft;
+  const showCanvas = hasDraft || state.agentStatus === "drafter";
+  // T9: pass facts.txt from vfsFiles to ArtifactsPanel sources
+  const sourcesContent = state.vfsFiles["facts.txt"] ?? "";
 
-                <div className="sidebar-footer">
-                    <button className="sidebar-user-card" onClick={() => {}}>
-                        <div className="user-avatar">AI</div>
-                        <div className="user-meta">
-                            <div className="user-name">FlowMind</div>
-                            <div className="user-role">法律智能助手</div>
-                        </div>
-                    </button>
-                </div>
-            </aside>
+  const sessionGroups = groupSessionsByDate(sessions);
 
-            {/* -------- MAIN AREA -------- */}
-            <main className="main-area">
-                {/* Top Bar */}
-                <div className="topbar">
-                    <div className="topbar-title">
-                        {activeConvId
-                            ? (conversations.find(c => c.id === activeConvId)?.title ?? "当前会话")
-                            : "新建对话"}
-                    </div>
-
-                    <span className={`topbar-badge ${badgeClass}`}>{badgeLabel}</span>
-
-                    {activeConvId && (
-                        <button className="topbar-btn" onClick={() => setDocsOpen(o => !o)}>
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: 5 }}>
-                                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                                <polyline points="14 2 14 8 20 8" />
-                            </svg>
-                            文件管理
-                        </button>
-                    )}
-
-                    {state.isStreaming && (
-                        <button className="topbar-btn danger" onClick={abort}>停止</button>
-                    )}
-                </div>
-
-                {/* Content Pane */}
-                <div className="content-pane">
-                    <ChatColumn
-                        statusEvents={state.statusEvents}
-                        toolEvents={state.toolEvents}
-                        isStreaming={state.isStreaming}
-                        agentStatus={state.agentStatus}
-                        draft={state.draft}
-                        directReply={state.directReply}
-                        error={state.error}
-                        suggestions={SUGGESTIONS}
-                        hasDraft={hasDraft}
-                        activeConvId={activeConvId}
-                        messages={messages}
-                        setMessages={setMessages}
-                        onSubmit={handleSubmit}
-                    />
-
-                    {hasDraft && (
-                        <ArtifactsPanel
-                            caseId={activeConvId}
-                            draft={state.draft}
-                            sources={""}
-                            isGenerating={state.isStreaming}
-                        />
-                    )}
-                </div>
-            </main>
-
-            {/* -------- DOCS DRAWER -------- */}
-            <DocumentsSidebar
-                caseId={activeConvId}
-                open={docsOpen}
-                onClose={() => setDocsOpen(false)}
-            />
+  return (
+    <div className="app-shell">
+      {/* -------- SIDEBAR -------- */}
+      <aside className="sidebar">
+        {/* Logo */}
+        <div className="sidebar-logo">
+          <div className="logo-mark">FM</div>
+          <span className="logo-text">FlowMind</span>
+          <span className="logo-badge">Legal AI</span>
         </div>
-    );
+
+        {/* New Chat */}
+        <button className="sidebar-new-chat" onClick={handleNewChat}>
+          <Plus size={14} />
+          New Chat
+        </button>
+
+        {/* Nav icons */}
+        <nav className="sidebar-nav">
+          <button
+            className={`sidebar-nav-btn${sidebarView === "runlog" ? " active" : ""}`}
+            onClick={() => setSidebarView(v => v === "runlog" ? "sessions" : "runlog")}
+            title="Run Log"
+          >
+            <Activity size={16} />
+            <span>Run Log</span>
+          </button>
+          <button
+            className={`sidebar-nav-btn${sidebarView === "knowledge" ? " active" : ""}`}
+            onClick={() => setSidebarView(v => v === "knowledge" ? "sessions" : "knowledge")}
+            title="Knowledge Base"
+          >
+            <BookOpen size={16} />
+            <span>Knowledge</span>
+          </button>
+          <button
+            className={`sidebar-nav-btn${sidebarView === "cases" ? " active" : ""}`}
+            onClick={() => setSidebarView(v => v === "cases" ? "sessions" : "cases")}
+            title="Cases"
+          >
+            <FolderOpen size={16} />
+            <span>Cases</span>
+          </button>
+          <button
+            className={`sidebar-nav-btn${sidebarView === "sessions" ? " active" : ""}`}
+            onClick={() => setSidebarView("sessions")}
+            title="Session History"
+          >
+            <MessageSquare size={16} />
+            <span>History</span>
+          </button>
+        </nav>
+
+        <div className="sidebar-divider" />
+
+        {/* Panel content */}
+        <div className="sidebar-panel">
+          {sidebarView === "runlog" && (
+            <RunLog
+              statusEvents={state.statusEvents}
+              toolEvents={state.toolEvents}
+              agentStatus={state.agentStatus}
+              isStreaming={state.isStreaming}
+            />
+          )}
+
+          {sidebarView === "knowledge" && (
+            <KnowledgePanel
+              caseId={activeCaseId}
+              onClose={() => setSidebarView("sessions")}
+            />
+          )}
+
+          {sidebarView === "cases" && (
+            <div className="cases-panel">
+              <div className="cases-panel-header">
+                <button
+                  className="cases-expand-btn"
+                  onClick={() => setCasesExpanded(e => !e)}
+                >
+                  {casesExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                  <span>Cases ({cases.length})</span>
+                </button>
+                <button className="cases-new-btn" onClick={handleNewCase} title="New case">
+                  <Plus size={14} />
+                </button>
+              </div>
+              {casesExpanded && (
+                <div className="cases-list">
+                  {cases.length === 0 ? (
+                    <div className="cases-empty">No cases yet. Create one to get started.</div>
+                  ) : (
+                    cases.map(c => (
+                      <button
+                        key={c.id}
+                        className={`case-item${c.id === activeCaseId ? " active" : ""}`}
+                        onClick={() => handleSelectCase(c.id)}
+                      >
+                        <FolderOpen size={13} />
+                        <span className="case-title">{c.title}</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {sidebarView === "sessions" && (
+            <div className="sidebar-history">
+              {sessionGroups.length === 0 ? (
+                <div className="history-empty">No sessions yet.</div>
+              ) : (
+                sessionGroups.map(group => (
+                  <div key={group.label} className="history-group">
+                    <div className="history-group-label">{group.label}</div>
+                    {group.items.map(s => (
+                      <button
+                        key={s.id}
+                        className={`history-item${s.id === activeSessionId ? " active" : ""}`}
+                        onClick={() => handleSelectSession(s.id)}
+                      >
+                        <MessageSquare size={13} className="hist-icon" />
+                        <span className="hist-label">{s.title}</span>
+                      </button>
+                    ))}
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="sidebar-footer">
+          <div className="sidebar-user-card">
+            <div className="user-avatar">{userName.slice(0, 2).toUpperCase()}</div>
+            <div className="user-meta">
+              <div className="user-name">{userName}</div>
+              <div className="user-role">Patent Lawyer</div>
+            </div>
+            <button
+              className="sidebar-dashboard-btn"
+              title="My Dashboard"
+              onClick={() => setSidebarView("dashboard" as SidebarView)}
+              style={{ marginLeft: "auto", background: "none", border: "none", cursor: "pointer", color: "var(--ink-muted)", padding: "2px 4px", borderRadius: 4 }}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" />
+                <rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" />
+              </svg>
+            </button>
+          </div>
+          {(sidebarView as string) === "dashboard" && (
+            <DashboardInline onClose={() => setSidebarView("sessions")} />
+          )}
+        </div>
+      </aside>
+
+      {/* -------- MAIN AREA -------- */}
+      <main className="main-area" ref={chatColumnRef}>
+        <ChatColumn
+          statusEvents={state.statusEvents}
+          toolEvents={state.toolEvents}
+          isStreaming={state.isStreaming}
+          agentStatus={state.agentStatus}
+          draft={state.draft}
+          directReply={state.directReply}
+          error={state.error}
+          suggestions={INTENT_CARDS}
+          hasDraft={hasDraft}
+          activeConvId={activeSessionId}
+          activeCaseId={activeCaseId}
+          messages={messages}
+          setMessages={setMessages}
+          onSubmit={handleSubmit}
+        />
+      </main>
+
+      {/* -------- CANVAS (slides in from right when draft exists) -------- */}
+      {showCanvas && (
+        <ArtifactsPanel
+          caseId={activeCaseId ?? activeSessionId}
+          draft={state.draft}
+          sources={sourcesContent}
+          isGenerating={state.isStreaming}
+          syncHeight={chatHeight}
+        />
+      )}
+    </div>
+  );
 }
