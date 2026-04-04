@@ -63,12 +63,26 @@ export async function chatCompletion(
         body.tool_choice = "auto";
     }
 
-    const response = await fetch(`${LITELLM_PROXY}/v1/chat/completions`, {
-        method: "POST",
-        headers: {
+    let url = `${LITELLM_PROXY}/v1/chat/completions`;
+    let headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${MASTER_KEY}`,
+    };
+
+    // Google Gemini 3.1 workaround: Litellm's proxy falls back to gemini-2.5-pro inappropriately
+    if (model.startsWith("gemini/")) {
+        const trueModel = model.replace("gemini/", ""); // keep exact string (e.g. gemini-3-flash-preview)
+        body.model = trueModel;
+        url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+        headers = {
             "Content-Type": "application/json",
-            "Authorization": `Bearer ${MASTER_KEY}`,
-        },
+            "Authorization": `Bearer ${process.env.GEMINI_API_KEY}`,
+        };
+    }
+
+    const response = await fetch(url, {
+        method: "POST",
+        headers,
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(120000)
     });

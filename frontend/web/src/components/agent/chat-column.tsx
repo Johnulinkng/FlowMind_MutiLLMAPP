@@ -242,8 +242,8 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                             </div>
                         ))}
 
-                        {/* Thinking trace — visible while streaming, after done, or on error */}
-                        {(isStreaming || agentStatus === "done" || agentStatus === "error") && thought && (
+                        {/* Thinking trace — visible while streaming, after done, or on error. Hide if zero steps and zero tools. */}
+                        {(isStreaming || agentStatus === "done" || agentStatus === "error") && thought && (thought.steps.length > 0 || thought.tools.length > 0) && (
                             <ThinkingTrace
                                 thought={{ ...thought, tools: toolEvents }}
                                 agentStatus={agentStatus}

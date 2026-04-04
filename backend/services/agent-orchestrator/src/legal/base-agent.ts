@@ -93,23 +93,25 @@ export class DeepAgent {
         let iterations = 0;
         let lastMessage: LLMMessage = { role: "assistant", content: null };
 
+        let didEmitStatus = false;
         while (iterations < maxIterations) {
             iterations++;
             
             // Map the generic agent intent to the frontend's 3-panel semantic steps
             let uiAgentState = this.id;
-            // Default to supervisor for initial planning
-            if (iterations === 1) uiAgentState = "supervisor";
-            // If the last message contained search tools, we are researching
             if (lastMessage.tool_calls?.some(t => t.function.name.startsWith("search_"))) {
                 uiAgentState = "researcher";
             }
-            // If the last message contained write_file, we are drafting
             if (lastMessage.tool_calls?.some(t => t.function.name === "write_file")) {
                 uiAgentState = "drafter";
             }
 
-            bus?.emit_status(uiAgentState, "start", `Reasoning step ${iterations}...`);
+            // Only emit reasoning steps if we have passed the initial chat response
+            // OR if we already committed to reasoning.
+            if (iterations > 1) {
+                bus?.emit_status(uiAgentState, "start", `Reasoning step ${iterations}...`);
+                didEmitStatus = true;
+            }
 
             const response = await chatCompletion(opts.model, messages, toolSchemas);
             const choice = response.choices[0];
@@ -121,7 +123,9 @@ export class DeepAgent {
             messages.push(lastMessage);
 
             if (choice.finish_reason === "stop") {
-                bus?.emit_status(this.id, "done", `Response complete`);
+                if (didEmitStatus) {
+                    bus?.emit_status(this.id, "done", `Response complete`);
+                }
                 // Extract text content from any shape: string, null, or multi-part array
                 let replyText = "";
                 if (typeof lastMessage.content === "string") {
@@ -143,6 +147,11 @@ export class DeepAgent {
             }
 
             if (choice.finish_reason === "tool_calls" && lastMessage.tool_calls) {
+                if (iterations === 1) {
+                    // Late emit the first step if we just decided to use tools
+                    bus?.emit_status("supervisor", "start", `Analyzing intent...`);
+                    didEmitStatus = true;
+                }
                 // Execute each tool call in sequence and feed results back
                 for (const tc of lastMessage.tool_calls) {
                     const toolFn = toolMap.get(tc.function.name);
