@@ -101,9 +101,10 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
         }
     }, [agentStatus, draft]);
 
-    // When casual chat finishes, append an assistant message that shows the real inline chat string
+    // When casual chat finishes, append an assistant message that shows the real inline chat string.
+    // Guard: if draft has content, the drafter flow is active — suppress directReply from chat.
     useEffect(() => {
-        if (agentStatus === "done" && directReply) {
+        if (agentStatus === "done" && directReply && !draft) {
             setMessages(prev => {
                 const replyId = currentReplyRef.current || `reply_${Date.now()}`;
                 const already = prev.some(m => m.id === replyId);
@@ -111,7 +112,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                 return [...prev, { id: replyId, role: "assistant", text: directReply }];
             });
         }
-    }, [agentStatus, directReply]);
+    }, [agentStatus, directReply, draft]);
 
     useEffect(() => {
         bottomRef.current?.scrollIntoView({ behavior: "smooth" });

@@ -94,6 +94,7 @@ export class DeepAgent {
         let lastMessage: LLMMessage = { role: "assistant", content: null };
 
         let didEmitStatus = false;
+        let drewDraftFile = false;
         while (iterations < maxIterations) {
             iterations++;
             
@@ -126,21 +127,24 @@ export class DeepAgent {
                 if (didEmitStatus) {
                     bus?.emit_status(this.id, "done", `Response complete`);
                 }
-                // Extract text content from any shape: string, null, or multi-part array
-                let replyText = "";
-                if (typeof lastMessage.content === "string") {
-                    replyText = lastMessage.content;
-                } else if (Array.isArray(lastMessage.content)) {
-                    // Multi-modal response: concatenate all text parts
-                    replyText = lastMessage.content
-                        .filter((p: any) => p.type === "text")
-                        .map((p: any) => p.text ?? "")
-                        .join("");
-                }
-                if (replyText.trim()) {
-                    const chunkSize = 60;
-                    for (let i = 0; i < replyText.length; i += chunkSize) {
-                        bus?.emit_reply_chunk(replyText.slice(i, i + chunkSize));
+                // If the agent wrote a draft to canvas, suppress the final LLM message
+                // from appearing in the chat window (it would duplicate canvas content).
+                // The chat-column handles __DRAFT_READY__ card display instead.
+                if (!drewDraftFile) {
+                    let replyText = "";
+                    if (typeof lastMessage.content === "string") {
+                        replyText = lastMessage.content;
+                    } else if (Array.isArray(lastMessage.content)) {
+                        replyText = lastMessage.content
+                            .filter((p: any) => p.type === "text")
+                            .map((p: any) => p.text ?? "")
+                            .join("");
+                    }
+                    if (replyText.trim()) {
+                        const chunkSize = 60;
+                        for (let i = 0; i < replyText.length; i += chunkSize) {
+                            bus?.emit_reply_chunk(replyText.slice(i, i + chunkSize));
+                        }
                     }
                 }
                 break;
@@ -165,14 +169,18 @@ export class DeepAgent {
                             const args = JSON.parse(tc.function.arguments || "{}");
                             toolResult = await toolFn.execute(args);
                             
-                            // Let the frontend know of vfs updates
+                            // Emit VFS update so frontend can access all written files
                             if (tc.function.name === "write_file") {
                                 bus?.emit_vfs(args.path, args.content);
-                                if (args.path.endsWith(".txt")) {
-                                    // Make typewriter effect work for draft.txt
-                                    const chunkSize = 80;
+                                // Only stream chunk events for draft.txt — this drives
+                                // the canvas typewriter animation. Add 8ms delay between
+                                // chunks so the animation is visible rather than instant.
+                                if (args.path === "draft.txt") {
+                                    drewDraftFile = true;
+                                    const chunkSize = 40;
                                     for (let i = 0; i < args.content.length; i += chunkSize) {
                                         bus?.emit_chunk(args.content.slice(i, i + chunkSize));
+                                        await new Promise<void>(resolve => setTimeout(resolve, 8));
                                     }
                                 }
                             }

@@ -238,7 +238,7 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeigh
             {/* Body */}
             <div className="artifacts-body" ref={previewRef}>
                 {activeTab === "document" ? (
-                    <div className="doc-preview">
+                    <div className="doc-preview" style={editorMode !== "preview" ? { padding: 0, height: "100%", display: "flex", flexDirection: "column" } : undefined}>
                         {isGenerating && (
                             <div className="doc-generating-overlay">
                                 <span className="spin" style={{ fontSize: "0.85rem" }}>↻</span>
@@ -258,9 +258,10 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeigh
                             <div
                                 className="doc-preview-content"
                                 style={{
+                                    flex: editorMode !== "preview" ? 1 : undefined,
                                     height: editorMode !== "preview" ? '100%' : 'auto',
                                     minHeight: estimatedHeight ? `${estimatedHeight}px` : undefined,
-                                    padding: editorMode !== "preview" ? 0 : '16px',
+                                    padding: editorMode === "preview" ? '16px' : 0,
                                     overflow: editorMode !== "preview" ? "hidden" : "auto"
                                 }}
                             >
@@ -270,7 +271,7 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeigh
                                         {isGenerating && <span className="typewriter-caret" />}
                                     </>
                                 ) : editorMode === "diff" ? (
-                                    <div style={{ height: '100%', width: '100%', minHeight: '500px' }}>
+                                    <div style={{ height: 'calc(100vh - 200px)', width: '100%' }}>
                                         <MonacoDiffEditor
                                             height="100%"
                                             language="markdown"
@@ -295,7 +296,7 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeigh
                                         />
                                     </div>
                                 ) : (
-                                    <div style={{ height: '100%', width: '100%', minHeight: '500px' }}>
+                                    <div style={{ height: 'calc(100vh - 200px)', width: '100%' }}>
                                         <MonacoEditor
                                             height="100%"
                                             defaultLanguage="markdown"
@@ -317,26 +318,14 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeigh
                     </div>
                 ) : (
                     <div className="sources-body">
-                        {sourceBlocks.length === 0 ? (
+                        {!sources ? (
                             <div className="sources-empty">
-                                {isGenerating || !sources ? "Waiting for research agent..." : "No sources retrieved."}
+                                {isGenerating ? "研究代理正在检索中..." : "暂无引用来源。"}
                             </div>
                         ) : (
-                            sourceBlocks.map((block, i) => {
-                                const type = detectSourceType(block);
-                                return (
-                                    <div key={i} className="source-card">
-                                        <div className={`source-type ${type}`}>
-                                            {type === "law" ? "Statute" : type === "case" ? "Case Precedent" : "Patent"}
-                                        </div>
-                                        <div className="source-text">{block.length > 300 ? block.slice(0, 300) + "..." : block}</div>
-                                        <div className="source-meta">
-                                            <span>Source {i + 1}</span>
-                                            <span>Research Agent</span>
-                                        </div>
-                                    </div>
-                                );
-                            })
+                            <div className="source-markdown-body">
+                                <ReactMarkdown remarkPlugins={[remarkGfm]}>{sources}</ReactMarkdown>
+                            </div>
                         )}
                     </div>
                 )}

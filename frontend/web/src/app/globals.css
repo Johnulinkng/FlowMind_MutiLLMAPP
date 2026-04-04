@@ -1113,6 +1113,28 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   font-size: 0.85rem;
 }
 
+.source-markdown-body {
+  padding: 16px;
+  font-size: 0.85rem;
+  line-height: 1.8;
+  color: var(--ink);
+}
+
+.source-markdown-body h2 {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--brand);
+  margin: 14px 0 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.source-markdown-body h2:first-child { margin-top: 0; }
+
+.source-markdown-body ul { padding-left: 1.2em; margin: 4px 0 10px; }
+.source-markdown-body li { margin-bottom: 3px; }
+.source-markdown-body p { margin: 0 0 8px; color: var(--ink-muted); }
+
 /* ===================================================================
  * LOADING STATES
  * =================================================================== */
