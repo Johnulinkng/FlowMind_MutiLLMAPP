@@ -1,6 +1,8 @@
 "use client";
 
 import { useState, useRef, useCallback, useEffect } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import type { AgentStatusEvent, AgentStatus, ToolEvent } from "@/hooks/useAgentStream";
 
 interface Suggestion { label: string; body: string; }
@@ -236,7 +238,9 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                                             Draft ready — see the <strong style={{ color: "var(--brand)" }}>Document Canvas</strong> on the right
                                         </div>
                                     ) : (
-                                        <div className="msg-bubble">{msg.text}</div>
+                                        <div className="msg-bubble msg-markdown">
+                                            <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.text}</ReactMarkdown>
+                                        </div>
                                     )}
                                 </div>
                             </div>
@@ -276,8 +280,8 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                         {agentStatus === "assistant" && directReply && (
                             <div className="msg-row assistant">
                                 <div className="msg-inner">
-                                    <div className="msg-bubble">
-                                        {directReply}
+                                    <div className="msg-bubble msg-markdown">
+                                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{directReply}</ReactMarkdown>
                                         <span className="typewriter-caret" />
                                     </div>
                                 </div>

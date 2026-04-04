@@ -923,7 +923,6 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   font-size: 0.88rem;
   line-height: 1.9;
   color: var(--ink);
-  white-space: pre-wrap;
   word-break: break-word;
 }
 
@@ -960,6 +959,109 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 .doc-preview h2 { font-size: 1.05rem; margin: 20px 0 10px; }
 .doc-preview h3 { font-size: 0.95rem; margin: 14px 0 8px; }
 .doc-preview p + p { margin-top: 10px; }
+
+/* ===================================================================
+ * MARKDOWN TYPOGRAPHY — chat bubbles + canvas doc
+ * =================================================================== */
+.msg-markdown,
+.doc-markdown {
+  font-size: inherit;
+  line-height: 1.8;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+/* Block spacing */
+.msg-markdown p,
+.doc-markdown p { margin: 0 0 10px; }
+.msg-markdown p:last-child,
+.doc-markdown p:last-child { margin-bottom: 0; }
+
+/* Headings */
+.msg-markdown h1, .doc-markdown h1 { font-size: 1.25rem; font-weight: 700; margin: 0 0 14px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+.msg-markdown h2, .doc-markdown h2 { font-size: 1.05rem; font-weight: 600; margin: 18px 0 8px; }
+.msg-markdown h3, .doc-markdown h3 { font-size: 0.95rem; font-weight: 600; margin: 14px 0 6px; }
+.msg-markdown h4, .doc-markdown h4 { font-size: 0.9rem;  font-weight: 600; margin: 10px 0 4px; }
+
+/* Lists */
+.msg-markdown ul, .doc-markdown ul,
+.msg-markdown ol, .doc-markdown ol {
+  padding-left: 1.4em;
+  margin: 6px 0 10px;
+}
+.msg-markdown li, .doc-markdown li { margin-bottom: 4px; }
+
+/* Inline code */
+.msg-markdown code, .doc-markdown code {
+  font-family: ui-monospace, "SF Mono", Consolas, monospace;
+  font-size: 0.83em;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  color: var(--brand);
+  border: 1px solid var(--border);
+}
+
+/* Code blocks */
+.msg-markdown pre, .doc-markdown pre {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 12px 16px;
+  overflow-x: auto;
+  margin: 10px 0;
+}
+.msg-markdown pre code, .doc-markdown pre code {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 0.82rem;
+  color: var(--ink);
+}
+
+/* Blockquote */
+.msg-markdown blockquote, .doc-markdown blockquote {
+  border-left: 3px solid var(--brand);
+  margin: 8px 0;
+  padding: 4px 12px;
+  color: var(--ink-muted);
+  font-style: italic;
+  background: var(--brand-soft);
+  border-radius: 0 var(--r-xs) var(--r-xs) 0;
+}
+
+/* Tables */
+.msg-markdown table, .doc-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 12px 0;
+  font-size: 0.85rem;
+}
+.msg-markdown th, .doc-markdown th {
+  background: var(--bg-elevated);
+  font-weight: 600;
+  border: 1px solid var(--border);
+  padding: 8px 12px;
+  text-align: left;
+}
+.msg-markdown td, .doc-markdown td {
+  border: 1px solid var(--border);
+  padding: 7px 12px;
+}
+.msg-markdown tr:nth-child(even), .doc-markdown tr:nth-child(even) {
+  background: var(--bg-panel);
+}
+
+/* Horizontal rule */
+.msg-markdown hr, .doc-markdown hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 16px 0;
+}
+
+/* Strong / em */
+.msg-markdown strong, .doc-markdown strong { font-weight: 700; }
+.msg-markdown em, .doc-markdown em { font-style: italic; color: var(--ink-muted); }
 
 /* Sources Panel (inside artifacts) */
 .sources-body {

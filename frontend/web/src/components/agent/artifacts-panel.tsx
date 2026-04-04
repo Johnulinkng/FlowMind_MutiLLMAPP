@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useRef } from "react";
 import dynamic from "next/dynamic";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
 
 const MonacoEditor = dynamic(() => import('@monaco-editor/react').then(mod => mod.Editor), {
@@ -118,7 +120,7 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeigh
                 // If parsing fails mid-stream or it's just invalid JSON, fall back to string
             }
         }
-        return <div style={{ whiteSpace: "pre-wrap" }}>{text}</div>;
+        return <div className="doc-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown></div>;
     }
 
     return (
