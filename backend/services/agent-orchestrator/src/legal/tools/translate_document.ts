@@ -50,26 +50,26 @@ ${documentText}
                 method: "POST",
                 headers: { "Content-Type": "application/json", "Authorization": `Bearer ${MASTER_KEY}` },
                 body: JSON.stringify({
-                    model: "gemini/gemini-3.1-flash",
+                    model: "openai/gpt-5.4",
                     messages: [{ role: "user", content: prompt }],
                     temperature: 0.1
                 })
             });
 
             if (!response.ok) throw new Error("LiteLLM Translation request failed");
-            
+
             const resBody = await response.json();
             const translatedContent = resBody.choices[0].message.content;
 
             const filename = `translation_${documentId}.txt`;
             const finalOutput = `=== TRANSLATION ===\nGlossary Applied: ${terms.length} terms\n\n[Section 1]\nSource: ${documentText.slice(0, 500)}...\nTarget: ${translatedContent}\n=== END ===`;
-            
+
             globalVFS.write(filename, finalOutput);
 
-            return { 
-                status: "success", 
-                message: "Translation completed and written to VFS.", 
-                path: filename, 
+            return {
+                status: "success",
+                message: "Translation completed and written to VFS.",
+                path: filename,
                 glossaryTermsApplied: terms.length
             };
 

@@ -83,13 +83,13 @@ export class DocumentsService {
     private async processDocument(docId: string, caseId: string, filePath: string, filename: string, docType: string) {
         await this.store.documents.updateOne({ id: docId }, { $set: { parseStatus: "processing" } });
 
-        // 0. Production Standard: ALWAYS upload to Gemini Cloud File API to get the persistent file_id for the frontend Chat loop.
         let geminiFileUri: string | undefined;
-        try {
-            geminiFileUri = await this.ensureGeminiFile(docId, filePath, filename);
-        } catch (uploadErr) {
-            console.error(`[DocumentService] Failed to secure Gemini File API persistence for ${filename}:`, uploadErr);
-        }
+        // DISABLED API UPLOAD since switching to GPT
+        // try {
+        //     geminiFileUri = await this.ensureGeminiFile(docId, filePath, filename);
+        // } catch (uploadErr) {
+        //     console.error(`[DocumentService] Failed to secure Gemini File API persistence for ${filename}:`, uploadErr);
+        // }
 
         let text = "";
         const ext = path.extname(filename).toLowerCase();
@@ -249,7 +249,7 @@ TEXT: ${text.slice(0, 20000)}`;
             method: "POST",
             headers: { "Content-Type": "application/json", "Authorization": `Bearer ${MASTER_KEY}` },
             body: JSON.stringify({
-                model: "gemini/gemini-3.1-flash",
+                model: "openai/gpt-5.4",
                 messages: [{ role: "user", content: prompt }],
                 response_format: { type: "json_object" },
                 temperature: 0.1
