@@ -42,7 +42,7 @@ export async function runLegalStream(
             { threadId, workspaceId: "default", agentId: "assistant" },
             finalQuery,
             {
-                model: "openai/gpt-5.4",
+                model: "openai/gpt-4o",
                 systemPrompt: prompt,
                 maxIterations: 15
             }
