@@ -50,7 +50,7 @@ ${documentText}
                 method: "POST",
                 headers: { "Content-Type": "application/json", "Authorization": `Bearer ${MASTER_KEY}` },
                 body: JSON.stringify({
-                    model: "openai/gpt-4o",
+                    model: "openai/gpt-4o-mini",
                     messages: [{ role: "user", content: prompt }],
                     temperature: 0.1
                 })

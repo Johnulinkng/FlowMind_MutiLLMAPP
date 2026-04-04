@@ -19,7 +19,7 @@ export async function runResearcher(contextId: string, task: string, intent: str
     console.log(`[Researcher] Investigating: ${task}`);
 
     const result = await researchAgent.run(context, { task, intent }, {
-        model: "openai/gpt-4o",
+        model: "openai/gpt-4o-mini",
         systemPrompt: buildResearcherPrompt(promptContext),
         maxIterations: 8,
     });

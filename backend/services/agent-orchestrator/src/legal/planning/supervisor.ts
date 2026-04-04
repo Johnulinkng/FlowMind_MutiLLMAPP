@@ -19,7 +19,7 @@ export async function runSupervisor(contextId: string, instruction: string, prom
     console.log(`[Supervisor] Received task: ${instruction}`);
 
     const result = await supervisorAgent.run(context, { query: instruction }, {
-        model: "openai/gpt-4o",
+        model: "openai/gpt-4o-mini",
         systemPrompt: buildSupervisorPrompt(promptContext),
         maxIterations: 5,
     });
