@@ -4,6 +4,8 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { StoreService, type StoredDocument } from "../storage/store.service";
 import * as mammoth from "mammoth";
+import { extractPdfText } from "./pdf-extract";
+
 
 @Injectable()
 export class DocumentsService {
@@ -101,13 +103,11 @@ export class DocumentsService {
         } catch (e) {
             // Need to parse
             if (ext === ".pdf") {
-                const pdf = require("pdf-parse");
                 const dataBuffer = await fs.readFile(filePath);
                 try {
-                    const pdfData = await pdf(dataBuffer);
-                    text = pdfData.text;
+                    text = await extractPdfText(dataBuffer);
                 } catch (pdfErr) {
-                    console.warn(`[DocumentService] pdf-parse failed internally for ${filename}, falling back to empty text:`, pdfErr);
+                    console.warn(`[DocumentService] pdf extract failed for ${filename}, falling back to empty text:`, pdfErr);
                     text = "";
                 }
             } else if (ext === ".docx") {
@@ -440,10 +440,8 @@ TEXT: ${text.slice(0, 20000)}`;
             // Not cached locally, do a synchronous quick parse to answer query (excluding expensive VLM OCR since we don't want SSE timeout).
             try {
                 if (ext === ".pdf") {
-                    const pdf = require("pdf-parse");
                     const dataBuffer = await fs.readFile(doc.storagePath);
-                    const pdfData = await pdf(dataBuffer).catch(() => ({ text: "" }));
-                    text = pdfData.text;
+                    text = await extractPdfText(dataBuffer);
                 } else if (ext === ".docx" || ext === ".doc") {
                     const result = await mammoth.extractRawText({ path: doc.storagePath });
                     text = result.value;

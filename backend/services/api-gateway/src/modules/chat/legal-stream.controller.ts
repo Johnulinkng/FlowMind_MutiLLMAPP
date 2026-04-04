@@ -70,7 +70,7 @@ export class LegalStreamController {
         // Images → base64 data URIs for GPT-4o vision.
         // ---------------------------------------------------------------
         let expandedQuery = query.trim();
-        const docRegex = /storage:\/\/([^\s/]+)\/(([\w_:-]+))/g;
+        const docRegex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
         let match;
         const imageBase64Uris: string[] = [];
         const textDocBlocks: string[] = [];
