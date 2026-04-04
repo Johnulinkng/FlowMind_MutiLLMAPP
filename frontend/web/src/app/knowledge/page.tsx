@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Database, BookOpen, Scale, FileText, Activity, ArrowLeft } from "lucide-react";
 import TerminologyPanel from "@/components/knowledge/TerminologyPanel";
@@ -20,6 +21,23 @@ const NAV_ITEMS: { id: Section; icon: React.ReactNode; label: string; sublabel: 
 
 export default function KnowledgeBasePage() {
   const [active, setActive] = useState<Section>("terminology");
+  const router = useRouter();
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await fetch("/api/session", { credentials: "include" });
+        if (res.ok) {
+          const data = await res.json();
+          if (!data?.user) {
+            router.push("/login");
+          }
+        } else {
+          router.push("/login");
+        }
+      } catch { /* non-blocking */ }
+    })();
+  }, [router]);
 
   const renderPanel = useCallback(() => {
     switch (active) {

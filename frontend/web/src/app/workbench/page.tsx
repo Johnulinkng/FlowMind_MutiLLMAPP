@@ -1,13 +1,14 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
+import { useRouter } from "next/navigation";
 import { useAgentStream } from "@/hooks/useAgentStream";
 import { ChatColumn } from "@/components/agent/chat-column";
 import { ArtifactsPanel } from "@/components/agent/artifacts-panel";
 import { RunLog } from "@/components/agent/run-log";
 import { KnowledgePanel } from "@/components/knowledge/KnowledgePanel";
 import {
-  MessageSquare, BookOpen, FolderOpen, Plus, ChevronDown, ChevronRight, Activity
+  MessageSquare, BookOpen, FolderOpen, Plus, ChevronDown, ChevronRight, Activity, LogOut
 } from "lucide-react";
 
 /* ------------------------------------------------------------------ */
@@ -135,9 +136,19 @@ export default function WorkbenchPage() {
   const [casesExpanded, setCasesExpanded] = useState(true);
   const [userName, setUserName] = useState("User");
   const [userRole, setUserRole] = useState<string>("user");
+  const [showUserMenu, setShowUserMenu] = useState(false);
+  const router = useRouter();
   // Height sync: ref on chat column, passed as minHeight to canvas
   const chatColumnRef = useRef<HTMLDivElement>(null);
   const [chatHeight, setChatHeight] = useState<number | undefined>(undefined);
+
+  const handleLogout = async () => {
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } catch { /* ignore */ } finally {
+      router.push("/login");
+    }
+  };
 
   // Sync sessionId from stream
   useEffect(() => {
@@ -187,12 +198,20 @@ export default function WorkbenchPage() {
         const res = await fetch("/api/session", { credentials: "include" });
         if (res.ok) {
           const data = await res.json();
+          if (!data?.user) {
+            router.push("/login");
+            return;
+          }
           if (data?.user?.displayName) setUserName(data.user.displayName);
           if (data?.user?.role) setUserRole(data.user.role);
+        } else {
+            router.push("/login");
         }
-      } catch { /* non-blocking */ }
+      } catch {
+         // Network error, maybe don't redirect to avoid loop if gateway is down, but keep UI safe
+      }
     })();
-  }, []);
+  }, [router]);
 
   const handleSubmit = useCallback((query: string) => {
     void run(query, activeSessionId ?? undefined);
@@ -299,8 +318,8 @@ export default function WorkbenchPage() {
             <span>Run Log</span>
           </button>
           <button
-            className={`sidebar-nav-btn${sidebarView === "knowledge" ? " active" : ""}`}
-            onClick={() => setSidebarView(v => v === "knowledge" ? "sessions" : "knowledge")}
+            className="sidebar-nav-btn"
+            onClick={() => router.push("/knowledge")}
             title="Knowledge Base"
           >
             <BookOpen size={16} />
@@ -405,17 +424,46 @@ export default function WorkbenchPage() {
         </div>
 
         {/* Footer */}
-        <div className="sidebar-footer">
-          <div className="sidebar-user-card">
+        <div className="sidebar-footer" style={{ position: "relative" }}>
+          {showUserMenu && (
+            <div style={{
+              position: "absolute",
+              bottom: "calc(100% + 4px)",
+              left: 12,
+              width: "calc(100% - 24px)",
+              background: "var(--bg-elevated)",
+              border: "1px solid var(--border)",
+              borderRadius: 6,
+              padding: 4,
+              boxShadow: "var(--shadow-md)"
+            }}>
+              <button
+                onClick={handleLogout}
+                style={{
+                  display: "flex", alignItems: "center", gap: 8,
+                  width: "100%", padding: "8px 12px",
+                  background: "none", border: "none", borderRadius: 4,
+                  cursor: "pointer", color: "var(--red)", fontSize: "0.85rem",
+                  textAlign: "left", transition: "background 0.1s"
+                }}
+                onMouseEnter={e => e.currentTarget.style.backgroundColor = "var(--red-soft)"}
+                onMouseLeave={e => e.currentTarget.style.backgroundColor = "transparent"}
+              >
+                <LogOut size={14} />
+                Logout
+              </button>
+            </div>
+          )}
+          <div className="sidebar-user-card" onClick={() => setShowUserMenu(prev => !prev)} style={{ cursor: "pointer" }}>
             <div className="user-avatar">{userName.slice(0, 2).toUpperCase()}</div>
             <div className="user-meta">
               <div className="user-name">{userName}</div>
-              <div className="user-role">Patent Lawyer</div>
+              <div className="user-role">{userRole === "user" ? "Patent Lawyer" : userRole}</div>
             </div>
             <button
               className="sidebar-dashboard-btn"
               title="My Dashboard"
-              onClick={() => setSidebarView("dashboard" as SidebarView)}
+              onClick={(e) => { e.stopPropagation(); setSidebarView("dashboard" as SidebarView); }}
               style={{ marginLeft: "auto", background: "none", border: "none", cursor: "pointer", color: "var(--ink-muted)", padding: "2px 4px", borderRadius: 4 }}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
