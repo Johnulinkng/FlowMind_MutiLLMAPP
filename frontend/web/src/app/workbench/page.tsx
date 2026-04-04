@@ -431,35 +431,55 @@ export default function WorkbenchPage() {
       </aside>
 
       {/* -------- MAIN AREA -------- */}
-      <main className="main-area" ref={chatColumnRef}>
-        <ChatColumn
-          statusEvents={state.statusEvents}
-          toolEvents={state.toolEvents}
-          isStreaming={state.isStreaming}
-          agentStatus={state.agentStatus}
-          draft={state.draft}
-          directReply={state.directReply}
-          error={state.error}
-          suggestions={INTENT_CARDS}
-          hasDraft={hasDraft}
-          activeConvId={activeSessionId}
-          activeCaseId={activeCaseId}
-          messages={messages}
-          setMessages={setMessages}
-          onSubmit={handleSubmit}
-        />
-      </main>
+      <main className="main-area">
+        {/* Top bar */}
+        <div className="topbar">
+          <span className="topbar-title">
+            {activeCaseDetail ? activeCaseDetail.title : "FlowMind Legal AI"}
+          </span>
+          <span className={`topbar-badge ${state.isStreaming ? "streaming" : state.agentStatus === "done" ? "done" : state.agentStatus === "error" ? "error" : "idle"}`}>
+            {state.isStreaming ? "Processing" : state.agentStatus === "done" ? "Done" : state.agentStatus === "error" ? "Error" : "Ready"}
+          </span>
+          {state.isStreaming && (
+            <button className="topbar-btn danger" onClick={() => { abort(); }}>Stop</button>
+          )}
+          <button className="topbar-btn" onClick={handleNewChat}>New Chat</button>
+        </div>
 
-      {/* -------- CANVAS (slides in from right when draft exists) -------- */}
-      {showCanvas && (
-        <ArtifactsPanel
-          caseId={activeCaseId ?? activeSessionId}
-          draft={state.draft}
-          sources={sourcesContent}
-          isGenerating={state.isStreaming}
-          syncHeight={chatHeight}
-        />
-      )}
+        {/* Content pane: chat + canvas side by side */}
+        <div className="content-pane">
+          <div ref={chatColumnRef} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+            <ChatColumn
+              statusEvents={state.statusEvents}
+              toolEvents={state.toolEvents}
+              isStreaming={state.isStreaming}
+              agentStatus={state.agentStatus}
+              draft={state.draft}
+              directReply={state.directReply}
+              error={state.error}
+              suggestions={INTENT_CARDS}
+              hasDraft={hasDraft}
+              activeConvId={activeSessionId}
+              activeCaseId={activeCaseId}
+              messages={messages}
+              setMessages={setMessages}
+              onSubmit={handleSubmit}
+              onAbort={abort}
+            />
+          </div>
+
+          {/* Canvas slides in from right when draft exists */}
+          {showCanvas && (
+            <ArtifactsPanel
+              caseId={activeCaseId ?? activeSessionId}
+              draft={state.draft}
+              sources={sourcesContent}
+              isGenerating={state.isStreaming}
+              syncHeight={chatHeight}
+            />
+          )}
+        </div>
+      </main>
     </div>
   );
 }

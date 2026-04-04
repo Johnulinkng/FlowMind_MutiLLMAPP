@@ -1501,21 +1501,24 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 }
 .kb-panel-close:hover { color: var(--ink); background: var(--bg-hover); }
 .kb-panel-tabs {
-  display: flex;
-  gap: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
   border-bottom: 1px solid var(--border);
 }
 .kb-tab {
-  flex: 1;
-  padding: 8px 12px;
+  padding: 7px 4px;
   background: none;
   border: none;
-  font-size: 0.8rem;
+  border-bottom: 2px solid transparent;
+  font-size: 0.75rem;
   color: var(--ink-muted);
   cursor: pointer;
-  border-bottom: 2px solid transparent;
-  transition: color 0.15s, border-color 0.15s;
+  text-align: center;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.kb-tab:hover { color: var(--ink); }
-.kb-tab.active { color: var(--brand); border-bottom-color: var(--brand); }
+.kb-tab:hover { color: var(--ink); background: var(--bg-hover); }
+.kb-tab.active { color: var(--brand); border-bottom-color: var(--brand); background: var(--brand-soft); }
 .kb-panel-body { flex: 1; overflow-y: auto; min-height: 0; }

@@ -20,7 +20,10 @@ interface ChatColumnProps {
     messages: ChatMsg[];
     setMessages: React.Dispatch<React.SetStateAction<ChatMsg[]>>;
     onSubmit: (query: string) => void;
+    onAbort?: () => void;
 }
+
+
 
 type ChatMsg = { id: string; role: "user" | "assistant"; text: string; files?: string[] };
 
@@ -58,7 +61,7 @@ function buildSteps(statusEvents: AgentStatusEvent[]) {
     return Array.from(stepsMap.values());
 }
 
-export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, activeConvId, activeCaseId }: ChatColumnProps) {
+export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId }: ChatColumnProps) {
     const [input, setInput] = useState("");
     const [files, setFiles] = useState<File[]>([]);
     const [isDragging, setIsDragging] = useState(false);
@@ -239,8 +242,8 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                             </div>
                         ))}
 
-                        {/* Live thinking trace while streaming */}
-                        {(isStreaming || agentStatus === "error") && thought && (
+                        {/* Thinking trace — visible while streaming, after done, or on error */}
+                        {(isStreaming || agentStatus === "done" || agentStatus === "error") && thought && (
                             <ThinkingTrace
                                 thought={{ ...thought, tools: toolEvents }}
                                 agentStatus={agentStatus}
@@ -340,7 +343,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                             </button>
 
                             {isStreaming ? (
-                                <button className="input-icon-btn" type="button" onClick={() => { }} style={{ color: "var(--brand)" }}>
+                                <button className="input-icon-btn" type="button" onClick={() => onAbort?.()} style={{ color: "var(--brand)" }}>
                                     <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="10" /></svg>
                                 </button>
                             ) : (

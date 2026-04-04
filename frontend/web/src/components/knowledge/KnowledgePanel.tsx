@@ -37,24 +37,24 @@ export function KnowledgePanel({ caseId, onClose }: KnowledgePanelProps) {
       </div>
 
       <div className="kb-panel-tabs">
-        <button className={`kb-tab${tab === "terminology" ? " active" : ""}`} onClick={() => setTab("terminology")}>
-          Terminology
-        </button>
-        <button className={`kb-tab${tab === "documents" ? " active" : ""}`} onClick={() => setTab("documents")}>
-          Documents
-        </button>
-        <button className={`kb-tab${tab === "cases" ? " active" : ""}`} onClick={() => setTab("cases")}>
-          Cases
-        </button>
-        <button className={`kb-tab${tab === "patents" ? " active" : ""}`} onClick={() => setTab("patents")}>
-          Patents
-        </button>
-        <button className={`kb-tab${tab === "health" ? " active" : ""}`} onClick={() => setTab("health")}>
-          Health
-        </button>
-        <button className={`kb-tab${tab === "ask" ? " active" : ""}`} onClick={() => setTab("ask")}>
-          Quick Ask
-        </button>
+        {(
+          [
+            { key: "terminology", label: "Terms" },
+            { key: "documents",   label: "Docs" },
+            { key: "cases",       label: "Cases" },
+            { key: "patents",     label: "Patents" },
+            { key: "health",      label: "Health" },
+            { key: "ask",         label: "Ask" },
+          ] as { key: KnowledgeTab; label: string }[]
+        ).map(({ key, label }) => (
+          <button
+            key={key}
+            className={`kb-tab${tab === key ? " active" : ""}`}
+            onClick={() => setTab(key)}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       <div className="kb-panel-body">
