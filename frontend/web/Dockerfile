@@ -10,6 +10,7 @@ COPY frontend/pretext ./frontend/pretext
 COPY backend/services/api-gateway/package.json backend/services/api-gateway/package.json
 COPY backend/services/agent-orchestrator/package.json backend/services/agent-orchestrator/package.json
 RUN npm ci
+RUN cd frontend/pretext && npm run build:package
 
 FROM node:22-alpine AS build
 WORKDIR /app
