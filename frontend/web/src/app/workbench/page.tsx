@@ -519,7 +519,7 @@ export default function WorkbenchPage() {
           {/* Canvas slides in from right when draft exists */}
           {showCanvas && (
             <ArtifactsPanel
-              caseId={activeCaseId ?? activeSessionId}
+              caseId={activeCaseId}
               draft={state.draft}
               sources={sourcesContent}
               isGenerating={state.isStreaming}

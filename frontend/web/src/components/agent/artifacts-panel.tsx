@@ -273,6 +273,7 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeigh
                                 ) : editorMode === "diff" ? (
                                     <div style={{ height: 'calc(100vh - 200px)', width: '100%' }}>
                                         <MonacoDiffEditor
+                                            key={`diff-${draft.length}`}
                                             height="100%"
                                             language="markdown"
                                             original={draft}
@@ -298,6 +299,7 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeigh
                                 ) : (
                                     <div style={{ height: 'calc(100vh - 200px)', width: '100%' }}>
                                         <MonacoEditor
+                                            key={`editor-${editorMode}`}
                                             height="100%"
                                             defaultLanguage="markdown"
                                             defaultValue={editedDraft || draft}
