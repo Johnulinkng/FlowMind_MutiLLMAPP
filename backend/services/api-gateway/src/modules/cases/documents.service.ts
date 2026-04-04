@@ -427,9 +427,8 @@ TEXT: ${text.slice(0, 20000)}`;
         const doc = await this.store.documents.findOne({ id: docId });
         if (!doc) throw new NotFoundException("Document not found");
 
-        if (doc.parseStatus === "processing" || doc.parseStatus === "pending") {
-            return `[System Message to LLM: The document "${doc.filename}" is currently being deeply parsed/OCR processed in the background. DO NOT attempt to answer questions about its content yet. Please politely ask the user to wait about 1-2 minutes until background processing completes.]`;
-        }
+        // If still being processed in background, attempt a synchronous parse now
+        // so the agent gets real content immediately instead of a "please wait" message.
 
         const ext = path.extname(doc.filename).toLowerCase();
         let text = "";
@@ -466,6 +465,14 @@ TEXT: ${text.slice(0, 20000)}`;
         }
         
         return text;
+    }
+
+    /** Returns both filename and parsed text — used by the stream controller for inline injection. */
+    async getDocumentInfo(docId: string): Promise<{ filename: string; text: string }> {
+        const doc = await this.store.documents.findOne({ id: docId });
+        if (!doc) throw new NotFoundException("Document not found");
+        const text = await this.getDocumentText(docId);
+        return { filename: doc.filename, text };
     }
 
     async getDocumentGeminiUri(docId: string): Promise<string | undefined> {

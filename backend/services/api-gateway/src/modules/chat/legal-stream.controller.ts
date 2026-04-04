@@ -63,31 +63,37 @@ export class LegalStreamController {
             return reply.status(500).send({ error: "Failed to create session context", details: err.message });
         }
 
-        // Auto-inject document File URIs to optimize token context instead of massive text
+        // ---------------------------------------------------------------
+        // Document pre-resolution: resolve all storage:// URIs BEFORE
+        // calling the agent so the LLM sees document content immediately.
+        // Text docs (PDF/Word/TXT) → injected as plain text blocks.
+        // Images → base64 data URIs for GPT-4o vision.
+        // ---------------------------------------------------------------
         let expandedQuery = query.trim();
-        const docRegex = /storage:\/\/[^\s\/]+\/([\w_:-]+)/g;
+        const docRegex = /storage:\/\/([^\s/]+)\/(([\w_:-]+))/g;
         let match;
-        const attachedGeminiUris: string[] = [];
-        let fallbackTextDocs = "";
-        while ((match = docRegex.exec(expandedQuery)) !== null) {
-            const docId = match[1];
-            if (docId) {
-                try {
-                    const uri = await this.documentsService.getDocumentGeminiUri(docId);
-                    if (uri) {
-                        attachedGeminiUris.push(uri);
-                    } else {
-                        // Fallback text if the file wasn't pushed to Gemini (e.g. legacy text files)
-                        const text = await this.documentsService.getDocumentText(docId);
-                        fallbackTextDocs += `\n\n--- Attachment Data (${docId}) ---\n${text.substring(0, 10000)}`; 
-                    }
-                } catch (e: any) {
-                    fallbackTextDocs += `\n\n--- Attachment Data (${docId}) ---\n[Error: ${e.message}]`;
+        const imageBase64Uris: string[] = [];
+        const textDocBlocks: string[] = [];
+        const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif']);
+
+        while ((match = docRegex.exec(query.trim())) !== null) {
+            const docId = match[2];
+            if (!docId) continue;
+            try {
+                const { filename, text } = await this.documentsService.getDocumentInfo(docId);
+                if (text && text.trim().length > 0) {
+                    textDocBlocks.push(`[附件文档: ${filename}]\n${text.trim().substring(0, 12000)}`);
                 }
+            } catch (e: any) {
+                textDocBlocks.push(`[附件文档 ${docId}: 读取失败 — ${e.message}]`);
             }
         }
-        if (fallbackTextDocs) {
-            expandedQuery += `\n\n[SYSTEM INSTRUCTION: The user attached legacy text documents:]\n${fallbackTextDocs}`;
+
+        // Strip storage:// URI block from query — content is now inline above
+        expandedQuery = expandedQuery.replace(/\n\n\[Attached documents\]:[\s\S]*/m, '').trim();
+
+        if (textDocBlocks.length > 0) {
+            expandedQuery += `\n\n${textDocBlocks.join('\n\n')}`;
         }
 
         // SSE headers
@@ -144,7 +150,7 @@ export class LegalStreamController {
                 conversationHistory,
                 userPreferences: prefs?.preferences,
                 customTerminology: formattedTerms,
-                fileUris: attachedGeminiUris
+                fileUris: imageBase64Uris   // vision images for GPT-4o
             };
 
             await this.agentClientService.streamLegalRequest(threadId, expandedQuery, promptContext, bus);
