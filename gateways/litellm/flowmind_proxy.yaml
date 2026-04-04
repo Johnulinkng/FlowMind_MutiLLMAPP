@@ -1,17 +1,17 @@
 model_list:
   - model_name: gemini/gemini-3.1-pro-preview
     litellm_params:
-      model: gemini/gemini-3.1-pro-preview
+      model: gemini/gemini-1.5-pro-latest
       api_key: os.environ/GEMINI_API_KEY
 
   - model_name: gemini/gemini-3.1-flash
     litellm_params:
-      model: gemini/gemini-3.1-flash
+      model: gemini/gemini-1.5-flash-latest
       api_key: os.environ/GEMINI_API_KEY
 
   - model_name: gemini/gemini-3.1-flash-image-preview
     litellm_params:
-      model: gemini/gemini-3.1-flash-image-preview
+      model: gemini/gemini-1.5-pro-latest
       api_key: os.environ/GEMINI_API_KEY
 
   - model_name: deepseek/deepseek-chat
