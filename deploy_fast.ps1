@@ -39,9 +39,11 @@ rm -f /tmp/$ArchiveName
 [ -f /tmp/_flowmind_env_backup ] && mv /tmp/_flowmind_env_backup deploy/.env
 cd deploy
 docker compose build
-# Remove any stale/conflicting containers before bringing up
-docker compose down --remove-orphans 2>/dev/null || true
-docker compose up -d
+# Only recreate stateless app containers — never touch stateful services (mongodb, qdrant)
+# so that persistent volumes and their credentials are never invalidated.
+docker compose stop api-gateway agent-orchestrator web caddy litellm 2>/dev/null || true
+docker compose rm -f api-gateway agent-orchestrator web caddy litellm 2>/dev/null || true
+docker compose up -d --remove-orphans
 docker image prune -f
 "@
 ssh -i $PemKey -o StrictHostKeyChecking=no "root@$ServerIP" $SshCmd
