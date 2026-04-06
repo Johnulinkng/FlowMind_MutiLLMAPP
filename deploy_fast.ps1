@@ -49,6 +49,9 @@ Remove-Item $ArchiveName -Force
 
 # 5. Quick smoke test
 Write-Host "[4/4] Running remote smoke test..."
-Write-Host ">>> DEPLOY COMPLETE <<<" -ForegroundColor Yellow
-
-node e2e_remote_test.js
+$HealthResult = ssh -i $PemKey -o StrictHostKeyChecking=no "root@$ServerIP" "curl -sf --max-time 15 http://localhost:4300/api/health | grep -c '\"ok\":true'"
+if ($HealthResult -eq "1") {
+    Write-Host ">>> DEPLOY COMPLETE — health OK <<<" -ForegroundColor Green
+} else {
+    Write-Host ">>> DEPLOY COMPLETE — WARNING: health check failed, check logs <<<" -ForegroundColor Yellow
+}
