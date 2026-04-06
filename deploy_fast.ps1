@@ -39,6 +39,8 @@ rm -f /tmp/$ArchiveName
 [ -f /tmp/_flowmind_env_backup ] && mv /tmp/_flowmind_env_backup deploy/.env
 cd deploy
 docker compose build
+# Remove any stale/conflicting containers before bringing up
+docker compose down --remove-orphans 2>/dev/null || true
 docker compose up -d
 docker image prune -f
 "@
