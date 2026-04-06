@@ -50,7 +50,7 @@ function buildRequestParams(model: string, messages: LLMMessage[], tools?: LLMTo
         model,
         messages,
         max_tokens: maxTokens,
-        temperature: 0.1,
+        temperature: 0.3,
     };
 
     if (tools && tools.length > 0) {
