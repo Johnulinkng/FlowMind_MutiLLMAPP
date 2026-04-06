@@ -139,8 +139,6 @@ export default function WorkbenchPage() {
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const router = useRouter();
-  // authReady: true once session check completes (user confirmed or redirected)
-  const [authReady, setAuthReady] = useState(false);
   // Height sync: ref on chat column, passed as minHeight to canvas
   const chatColumnRef = useRef<HTMLDivElement>(null);
   const [chatHeight, setChatHeight] = useState<number | undefined>(undefined);
