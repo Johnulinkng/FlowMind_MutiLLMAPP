@@ -1,6 +1,6 @@
 import type { Middleware, AgentContext } from "./middleware";
 import type { Tool } from "./tools";
-import { chatCompletion, type LLMMessage, type LLMTool } from "./llm/client";
+import { chatCompletionStream, type LLMMessage, type LLMTool } from "./llm/client";
 import { getBus } from "./stream/agent-bus";
 
 export interface AgentRunOptions {
@@ -114,7 +114,16 @@ export class DeepAgent {
                 didEmitStatus = true;
             }
 
-            const response = await chatCompletion(opts.model, messages, toolSchemas);
+            const response = await chatCompletionStream(
+                opts.model, messages, toolSchemas, 8192,
+                (text) => {
+                    // Stream text tokens in real time — only for non-draft turns
+                    // (draft content is streamed via emit_chunk in the write_file handler)
+                    if (!drewDraftFile) {
+                        bus?.emit_reply_chunk(text);
+                    }
+                }
+            );
             const choice = response.choices[0];
             if (!choice) break;
 
@@ -127,26 +136,7 @@ export class DeepAgent {
                 if (didEmitStatus) {
                     bus?.emit_status(this.id, "done", `Response complete`);
                 }
-                // If the agent wrote a draft to canvas, suppress the final LLM message
-                // from appearing in the chat window (it would duplicate canvas content).
-                // The chat-column handles __DRAFT_READY__ card display instead.
-                if (!drewDraftFile) {
-                    let replyText = "";
-                    if (typeof lastMessage.content === "string") {
-                        replyText = lastMessage.content;
-                    } else if (Array.isArray(lastMessage.content)) {
-                        replyText = lastMessage.content
-                            .filter((p: any) => p.type === "text")
-                            .map((p: any) => p.text ?? "")
-                            .join("");
-                    }
-                    if (replyText.trim()) {
-                        const chunkSize = 60;
-                        for (let i = 0; i < replyText.length; i += chunkSize) {
-                            bus?.emit_reply_chunk(replyText.slice(i, i + chunkSize));
-                        }
-                    }
-                }
+                // reply_chunk already emitted token-by-token via onChunk above
                 break;
             }
 
@@ -167,6 +157,8 @@ export class DeepAgent {
                     if (toolFn) {
                         try {
                             const args = JSON.parse(tc.function.arguments || "{}");
+                            // Inject threadId so tools can access the AgentBus for streaming
+                            args.__threadId = context.threadId;
                             toolResult = await toolFn.execute(args);
                             
                             // Emit VFS update so frontend can access all written files

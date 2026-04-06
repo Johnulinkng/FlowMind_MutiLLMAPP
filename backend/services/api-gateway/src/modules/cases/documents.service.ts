@@ -447,7 +447,7 @@ TEXT: ${text.slice(0, 20000)}`;
             if (attempt < 3) await new Promise(r => setTimeout(r, 2000));
         }
 
-        // Synchronous fallback parse (no expensive VLM OCR to avoid SSE timeout)
+        // Synchronous fallback parse
         let text = "";
         try {
             if (ext === ".pdf") {
@@ -465,14 +465,31 @@ TEXT: ${text.slice(0, 20000)}`;
             }
         } catch (err) {
             console.error(`Failed to read document text for ${docId}:`, err);
-            throw new Error(`Failed to extract text from document: ${doc.filename}`);
         }
 
-        if (!text || text.trim().length === 0) {
-            text = "[System Warning: The document text could not be extracted even after OCR attempts. This is likely because the document consists entirely of unreadable scanned images or encrypted layers. Please politely inform the user that you currently only support standard texts and ask them to provide a clearer version.]";
+        // If text is still empty (scanned PDF / image-only), try Gemini OCR
+        if (!text || text.trim().length < 50) {
+            console.log(`[DocumentService] getDocumentText: text empty/short for ${doc.filename}, attempting Gemini OCR...`);
+            try {
+                // Ensure Gemini file URI is available (re-upload if needed)
+                const geminiUri = await this.ensureGeminiFile(docId, doc.storagePath, doc.filename);
+                const mimeMap: Record<string, string> = {
+                    ".pdf": "application/pdf",
+                    ".png": "image/png",
+                    ".jpg": "image/jpeg",
+                    ".jpeg": "image/jpeg",
+                };
+                text = await this.extractTextViaGeminiURI(geminiUri, mimeMap[ext] ?? "application/pdf");
+                if (text && text.trim().length > 0) {
+                    await fs.writeFile(txtPath, text, "utf-8").catch(err => console.error("Cache write failed:", err));
+                    console.log(`[DocumentService] Gemini OCR succeeded for ${doc.filename}, ${text.length} chars`);
+                }
+            } catch (ocrErr) {
+                console.error(`[DocumentService] Gemini OCR fallback failed for ${docId}:`, ocrErr);
+            }
         }
 
-        return text;
+        return text || "";
     }
 
     /** Returns both filename and parsed text — used by the stream controller for inline injection. */
