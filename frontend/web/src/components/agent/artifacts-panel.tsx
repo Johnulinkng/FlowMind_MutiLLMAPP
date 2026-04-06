@@ -49,28 +49,51 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeigh
     // Detect translation intent — auto-parse source/target from draft
     const isTranslation = canvasIntent === "translation" || canvasIntent?.includes("translat");
 
-    // Parse translation draft: extract source and target sections
+    // Parse translation draft: extract all [Section N] source/target pairs
     // Expected format from translate_document tool:
-    //   === TRANSLATION ===
-    //   [Section N]
+    //   [Section 1/N]
     //   Source: ...
     //   Target: ...
-    const { sourceText, targetText } = (() => {
-        if (!isTranslation || !draft) return { sourceText: "", targetText: "" };
-        const sourceMatch = draft.match(/Source:\s*([\s\S]*?)(?=Target:|$)/i);
-        const targetMatch = draft.match(/Target:\s*([\s\S]*?)(?===\s*END|$)/i);
-        return {
-            sourceText: sourceMatch?.[1]?.trim() ?? draft,
-            targetText: targetMatch?.[1]?.trim() ?? "",
-        };
+    //
+    //   [Section 2/N]
+    //   Source: ...
+    //   Target: ...
+    //   === END ===
+    interface TranslationSection { source: string; target: string; }
+    const translationSections: TranslationSection[] = (() => {
+        if (!isTranslation || !draft) return [];
+        // Split by [Section N] markers
+        const sectionBlocks = draft.split(/\[Section\s+\d+[^\]]*\]/i).filter(b => b.trim());
+        if (sectionBlocks.length === 0) {
+            // Fallback: single source/target block
+            const srcM = draft.match(/Source:\s*([\s\S]*?)(?=Target:|$)/i);
+            const tgtM = draft.match(/Target:\s*([\s\S]*?)(?===\s*END|\[Section|$)/i);
+            if (srcM || tgtM) {
+                return [{ source: srcM?.[1]?.trim() ?? "", target: tgtM?.[1]?.trim() ?? "" }];
+            }
+            return [];
+        }
+        return sectionBlocks.map(block => {
+            const srcM = block.match(/Source:\s*([\s\S]*?)(?=Target:|$)/i);
+            const tgtM = block.match(/Target:\s*([\s\S]*?)(?===\s*END|\[Section|$)/i);
+            return {
+                source: srcM?.[1]?.trim() ?? "",
+                target: tgtM?.[1]?.trim() ?? "",
+            };
+        }).filter(s => s.source || s.target);
     })();
 
-    // Sync editable translation pane when draft updates
+    // Combined source/target text for backward compat
+    const sourceText = translationSections.map(s => s.source).join("\n\n");
+    const targetText = translationSections.map(s => s.target).join("\n\n");
+
+    // Sync editable translation pane whenever draft updates (streaming)
     useEffect(() => {
-        if (isTranslation && targetText && !translatedText) {
+        if (isTranslation && targetText) {
             setTranslatedText(targetText);
         }
-    }, [isTranslation, targetText, translatedText]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [draft, isTranslation]);
 
     // Handle text selection in translation area → show floating menu
     function handleTranslationMouseUp(e: React.MouseEvent) {
@@ -199,9 +222,15 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeigh
 
     /** Render translation dual-pane: left=source (read-only), right=target (editable) */
     function renderTranslationView() {
-        const paragraphsSource = sourceText.split(/\n{2,}/).filter(Boolean);
-        const paragraphsTarget = (translatedText || targetText).split(/\n{2,}/).filter(Boolean);
-        const maxLen = Math.max(paragraphsSource.length, paragraphsTarget.length);
+        // Use parsed sections for accurate per-paragraph alignment
+        const sections = translationSections.length > 0
+            ? translationSections
+            : [{ source: sourceText, target: translatedText || targetText }];
+
+        // Build editable targets array from translatedText (which tracks user edits)
+        const editableTargets = translatedText
+            ? translatedText.split(/\n\n(?=\S)/)
+            : sections.map(s => s.target);
 
         return (
             <div className="translation-dual-pane" onMouseUp={handleTranslationMouseUp}>
@@ -210,23 +239,23 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeigh
                     <span>原文 (Source)</span>
                     <span>译文 (Translation)</span>
                 </div>
-                {/* Paragraph rows */}
+                {/* Paragraph rows — one row per section */}
                 <div className="translation-rows">
-                    {Array.from({ length: maxLen }).map((_, i) => (
+                    {sections.map((sec, i) => (
                         <div key={i} className="translation-row">
                             <div className="translation-source">
-                                <ReactMarkdown remarkPlugins={[remarkGfm]}>{paragraphsSource[i] ?? ""}</ReactMarkdown>
+                                <ReactMarkdown remarkPlugins={[remarkGfm]}>{sec.source}</ReactMarkdown>
                             </div>
                             <div className="translation-target">
                                 <textarea
                                     className="translation-target-input"
-                                    value={(translatedText || targetText).split(/\n{2,}/)[i] ?? ""}
+                                    value={editableTargets[i] ?? sec.target}
                                     onChange={e => {
-                                        const parts = (translatedText || targetText).split(/\n{2,}/);
+                                        const parts = [...editableTargets];
                                         parts[i] = e.target.value;
                                         setTranslatedText(parts.join("\n\n"));
                                     }}
-                                    rows={Math.max(3, (paragraphsSource[i] ?? "").split("\n").length)}
+                                    rows={Math.max(3, sec.source.split("\n").length + 1)}
                                 />
                             </div>
                         </div>

@@ -150,7 +150,8 @@ export class LegalStreamController {
                 conversationHistory,
                 userPreferences: prefs?.preferences,
                 customTerminology: formattedTerms,
-                fileUris: imageBase64Uris   // vision images for GPT-4o
+                fileUris: imageBase64Uris,   // vision images for GPT-4o
+                orgId: user.orgId,
             };
 
             await this.agentClientService.streamLegalRequest(threadId, expandedQuery, promptContext, bus);

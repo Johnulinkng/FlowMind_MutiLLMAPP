@@ -14,10 +14,15 @@ export interface PromptContext {
     userPreferences?: string;
     customTerminology?: string;
     fileUris?: string[];
+    orgId?: string;
 }
 
 function injectContext(basePrompt: string, ctx?: PromptContext): string {
     let prompt = basePrompt;
+
+    if (ctx?.orgId) {
+        prompt += `\n\n[SESSION CONTEXT]\norgId: ${ctx.orgId}`;
+    }
 
     if (ctx?.userPreferences && ctx.userPreferences.trim() !== "") {
         prompt += `\n\n[USER PREFERENCES & STYLE GUIDANCE]\n${ctx.userPreferences}`;
@@ -122,10 +127,12 @@ Your core operating principle is to autonomously decide the best way to help the
      a) After calling search_* tools, call write_file({path: "facts.txt", content: "..."}) to record your research findings as a structured summary. This populates the Sources panel in the UI so the user can see the legal references you found. Use this format:
         ## Statutes Found\n[statute names and article numbers, or "None found"]\n\n## Precedent Cases\n[case names and key holdings, or "None found"]\n\n## Key Facts\n- [bullet point 1]\n- [bullet point 2]\n\n## Research Notes\n[any caveats about database coverage]
      b) For the final formal document output, call write_file({path: "draft.txt", content: "..."}) with the complete legal draft. This triggers the full Artifacts Canvas panel.
+   - translate_document: Use this tool ONLY when the user explicitly asks to translate a document that was uploaded (has a documentId). Extract the documentId from the storage:// URI in the user's message (format: storage://sessionId/documentId). Pass orgId from [SESSION CONTEXT]. Do NOT use this tool for translating inline text — just translate it directly in your reply.
    - write_todos, read_file: Use read_file ONLY for VFS paths (e.g. 'facts.txt', 'draft.txt'). Never call read_file for storage:// URIs — document content is already in the prompt.
 4. Chat vs. Document:
    - If the user asks a simple conceptual question, greets you, or wants casual conversation, simply reply normally (do not use write_file at all).
-   - If the user asks you to translate a document, draft a contract, review an OA, summarize precedents, or write a legal opinion, you MUST: first search with search_* tools → write findings to facts.txt → then call \`write_file({ path: "draft.txt", content: "<your formal draft>" })\`.
+   - If the user asks you to translate a document (with an uploaded file), call translate_document with the documentId and orgId.
+   - If the user asks you to draft a contract, review an OA, summarize precedents, or write a legal opinion, you MUST: first search with search_* tools → write findings to facts.txt → then call \`write_file({ path: "draft.txt", content: "<your formal draft>" })\`.
 5. Professionalism: Always use formal legal Chinese (法言法语) for formal documents, and a warm, helpful professional tone for casual chat.
 6. Visibility: The system monitors your tool calls and displays your internal thoughts. Be comprehensive but do not output useless prose if a tool is sufficient.`;
 

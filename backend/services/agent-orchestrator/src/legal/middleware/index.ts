@@ -2,6 +2,7 @@ export interface AgentContext {
     threadId: string;
     workspaceId: string;
     agentId: string;
+    orgId?: string;
 }
 
 export interface Middleware {

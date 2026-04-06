@@ -59,10 +59,22 @@ export class DeepAgent {
                 properties.caseId = { type: "string", description: "The case ID." };
                 properties.strategy = { type: "string", description: "The rebuttal strategy." };
             } else if (t.name === "translate_document") {
-                properties.orgId = { type: "string", description: "The org ID." };
-                properties.documentId = { type: "string", description: "Document ID to translate." };
-                properties.srcLang = { type: "string", description: "Source language (e.g. zh)." };
-                properties.tgtLang = { type: "string", description: "Target language (e.g. en)." };
+                properties.documentId = { type: "string", description: "Document ID to translate. Extract from storage://sessionId/documentId URI." };
+                properties.srcLang = { type: "string", description: "Source language code (e.g. zh, en)." };
+                properties.tgtLang = { type: "string", description: "Target language code (e.g. en, zh)." };
+                // orgId is injected automatically from session context — do not require from LLM
+                return {
+                    type: "function",
+                    function: {
+                        name: t.name,
+                        description: t.description,
+                        parameters: {
+                            type: "object",
+                            properties,
+                            required: ["documentId"],
+                        },
+                    },
+                };
             } else {
                 properties.query = { type: "string", description: "Generic query." };
                 properties.path = { type: "string", description: "Generic path." };
@@ -159,6 +171,12 @@ export class DeepAgent {
                             const args = JSON.parse(tc.function.arguments || "{}");
                             // Inject threadId so tools can access the AgentBus for streaming
                             args.__threadId = context.threadId;
+                            // Inject orgId for tools that need it (e.g. translate_document)
+                            if (context.orgId) args.__orgId = context.orgId;
+                            // If translate_document didn't get orgId from LLM, use injected one
+                            if (tc.function.name === "translate_document" && !args.orgId && context.orgId) {
+                                args.orgId = context.orgId;
+                            }
                             toolResult = await toolFn.execute(args);
                             
                             // Emit VFS update so frontend can access all written files

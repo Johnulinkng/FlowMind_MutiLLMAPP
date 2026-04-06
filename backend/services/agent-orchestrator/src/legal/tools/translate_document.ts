@@ -27,10 +27,12 @@ export const translate_document: Tool = {
     name: "translate_document",
     description: "Reads a document's full content, segments it, fetches terminology from the user's Terminology DB, and translates each segment sequentially — streaming results to the canvas in real time.",
     execute: async (args) => {
-        const { orgId, documentId, srcLang = "zh", tgtLang = "en", __threadId } = args;
+        const { documentId, srcLang = "zh", tgtLang = "en", __threadId } = args;
+        // orgId can come from LLM args or be injected from session context
+        const orgId: string = args.orgId ?? args.__orgId ?? "";
 
-        if (!orgId || !documentId) {
-            return { error: "orgId and documentId are required" };
+        if (!documentId) {
+            return { error: "documentId is required" };
         }
 
         const bus = __threadId ? getBus(__threadId) : undefined;
