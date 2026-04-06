@@ -1,0 +1,165 @@
+/**
+ * Unit Tests — FlowMind DeepAgent Core Modules
+ *
+ * Tests pure logic without LLM calls or network I/O:
+ *   1. VirtualFileSystem read/write/list
+ *   2. translate_document.splitIntoSegments (via white-box test)
+ *   3. VFS tools (write_file, read_file, write_todos)
+ *   4. AgentBus event emission
+ *   5. prompts.ts injectContext / buildUnifiedAgentPrompt
+ */
+
+import test = require("node:test");
+import assert = require("node:assert");
+
+// ─── 1. VirtualFileSystem ────────────────────────────────────────────────────
+test("VirtualFileSystem: read/write/list", async (t) => {
+    const { VirtualFileSystem } = await import("./middleware/filesystem");
+    const vfs = new VirtualFileSystem();
+
+    await t.test("write and read back", () => {
+        vfs.write("test.txt", "hello world");
+        assert.strictEqual(vfs.read("test.txt"), "hello world");
+    });
+
+    await t.test("read non-existent returns null", () => {
+        assert.strictEqual(vfs.read("missing.txt"), null);
+    });
+
+    await t.test("list returns written files", () => {
+        vfs.write("a.txt", "A");
+        vfs.write("b.txt", "B");
+        const files = vfs.list();
+        assert.ok(files.includes("a.txt"), "a.txt should be listed");
+        assert.ok(files.includes("b.txt"), "b.txt should be listed");
+    });
+
+    await t.test("overwrite updates content", () => {
+        vfs.write("over.txt", "v1");
+        vfs.write("over.txt", "v2");
+        assert.strictEqual(vfs.read("over.txt"), "v2");
+    });
+});
+
+// ─── 2. VFS Tools ────────────────────────────────────────────────────────────
+test("VFS Tools: write_file / read_file / write_todos", async (t) => {
+    const { write_file, read_file, write_todos } = await import("./tools");
+
+    await t.test("write_file stores content in VFS", async () => {
+        const result = await write_file.execute({ path: "draft.txt", content: "Legal draft content" });
+        assert.strictEqual(result.status, "written");
+        assert.strictEqual(result.path, "draft.txt");
+        assert.ok(result.bytes > 0);
+    });
+
+    await t.test("read_file retrieves VFS content", async () => {
+        await write_file.execute({ path: "facts.txt", content: "Fact 1\nFact 2" });
+        const result = await read_file.execute({ path: "facts.txt" });
+        assert.ok(result.content.includes("Fact 1"));
+    });
+
+    await t.test("read_file returns error for missing file", async () => {
+        const result = await read_file.execute({ path: "nonexistent.txt" });
+        assert.ok(result.error, "Should return error for missing file");
+    });
+
+    await t.test("write_file requires path", async () => {
+        const result = await write_file.execute({ path: "", content: "x" });
+        assert.ok(result.error, "Should return error when path is empty");
+    });
+
+    await t.test("write_todos formats numbered list", async () => {
+        const result = await write_todos.execute({ todos: ["Task A", "Task B", "Task C"] });
+        assert.strictEqual(result.status, "updated");
+        assert.strictEqual(result.count, 3);
+    });
+});
+
+// ─── 3. translate_document input validation ──────────────────────────────────
+test("translate_document: input validation", async (t) => {
+    const { translate_document } = await import("./tools");
+
+    await t.test("returns error when documentId is missing", async () => {
+        const result = await translate_document.execute({ __threadId: undefined });
+        assert.ok(result.error, "Should return error when documentId is missing");
+        assert.ok(result.error.includes("documentId"), "Error should mention documentId");
+    });
+});
+
+// ─── 4. AgentBus event emission ──────────────────────────────────────────────
+test("AgentBus: event emission", async (t) => {
+    const { createBus, getBus } = await import("./stream/agent-bus");
+
+    const threadId = `test-thread-${Date.now()}`;
+    const bus = createBus(threadId);
+
+    await t.test("getBus returns the created bus", () => {
+        const retrieved = getBus(threadId);
+        assert.strictEqual(retrieved, bus);
+    });
+
+    await t.test("emit_vfs fires event with correct type", (_, done) => {
+        bus.once("event", (evt: any) => {
+            assert.strictEqual(evt.type, "vfs_update");
+            assert.strictEqual(evt.data.path, "test.txt");
+            assert.strictEqual(evt.data.content, "hello");
+            (done as any)();
+        });
+        bus.emit_vfs("test.txt", "hello");
+    });
+
+    await t.test("emit_canvas_intent fires event with correct intent", (_, done) => {
+        bus.once("event", (evt: any) => {
+            assert.strictEqual(evt.type, "canvas_intent");
+            assert.strictEqual(evt.data.intent, "translation");
+            (done as any)();
+        });
+        bus.emit_canvas_intent("translation");
+    });
+
+    await t.test("emit_reply_chunk fires event with text", (_, done) => {
+        bus.once("event", (evt: any) => {
+            assert.strictEqual(evt.type, "reply_chunk");
+            assert.strictEqual(evt.data.text, "chunk text");
+            (done as any)();
+        });
+        bus.emit_reply_chunk("chunk text");
+    });
+});
+
+// ─── 5. prompts.ts: injectContext / buildUnifiedAgentPrompt ──────────────────
+test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
+    const { buildUnifiedAgentPrompt } = await import("./prompts");
+
+    await t.test("returns non-empty string", () => {
+        const prompt = buildUnifiedAgentPrompt();
+        assert.ok(typeof prompt === "string" && prompt.length > 100);
+    });
+
+    await t.test("injects orgId into prompt when provided", () => {
+        const prompt = buildUnifiedAgentPrompt({ orgId: "org_test_123" });
+        assert.ok(prompt.includes("org_test_123"), "orgId should appear in prompt");
+    });
+
+    await t.test("injects userPreferences when provided", () => {
+        const prompt = buildUnifiedAgentPrompt({ userPreferences: "Always use formal Chinese" });
+        assert.ok(prompt.includes("Always use formal Chinese"));
+    });
+
+    await t.test("injects customTerminology when provided", () => {
+        const prompt = buildUnifiedAgentPrompt({ customTerminology: "专利 -> Patent" });
+        assert.ok(prompt.includes("专利 -> Patent"));
+    });
+
+    await t.test("no injection when context fields are blank", () => {
+        const base = buildUnifiedAgentPrompt();
+        const withEmpty = buildUnifiedAgentPrompt({ userPreferences: "  ", customTerminology: "" });
+        // Both should produce the same output — blank fields are not injected
+        assert.strictEqual(base, withEmpty);
+    });
+
+    await t.test("contains translate_document tool description", () => {
+        const prompt = buildUnifiedAgentPrompt();
+        assert.ok(prompt.includes("translate_document"), "Prompt must describe translate_document tool");
+    });
+});
