@@ -8,7 +8,7 @@ model_list:
   # Gemini 3.1 Pro Preview — used for OCR fallback and document understanding
   - model_name: gemini/gemini-3.1-pro-preview
     litellm_params:
-      model: gemini/gemini-2.5-pro-preview-05-06
+      model: gemini/gemini-3.1-pro-preview
       api_key: os.environ/GEMINI_API_KEY
 
   - model_name: gemini/gemini-3.1-flash
