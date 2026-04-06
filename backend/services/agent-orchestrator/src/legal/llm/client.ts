@@ -64,17 +64,6 @@ function buildRequestParams(model: string, messages: LLMMessage[], tools?: LLMTo
         "Authorization": `Bearer ${MASTER_KEY}`,
     };
 
-    // Gemini: bypass LiteLLM proxy and call Google directly with exact model name
-    if (model.startsWith("gemini/")) {
-        const trueModel = model.replace("gemini/", "");
-        body.model = trueModel;
-        url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${process.env.GEMINI_API_KEY}`,
-        };
-    }
-
     return { url, headers, body };
 }
 

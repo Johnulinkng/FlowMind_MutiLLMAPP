@@ -5,13 +5,16 @@ import * as path from "node:path";
 import { StoreService, type StoredDocument } from "../storage/store.service";
 import * as mammoth from "mammoth";
 import { extractPdfText } from "./pdf-extract";
-
+import { AgentClientService } from "../agent/agent.service";
 
 @Injectable()
 export class DocumentsService {
     private readonly uploadDir = path.join(process.cwd(), "uploads");
 
-    constructor(private readonly store: StoreService) { }
+    constructor(
+        private readonly store: StoreService,
+        private readonly agentClientService: AgentClientService
+    ) { }
 
     async onModuleInit() {
         await fs.mkdir(this.uploadDir, { recursive: true });
@@ -225,50 +228,15 @@ export class DocumentsService {
     }
 
     private async extractDocumentIntelligence(docId: string, caseId: string, text: string, type: string) {
-        const LITELLM_PROXY = process.env.LITELLM_PROXY_BASE_URL || "http://litellm:4000";
-        const MASTER_KEY = process.env.LITELLM_MASTER_KEY || "change-this-litellm-master-key";
-        
-        // Use Gemini 3.1 Flash for rapid structured extraction
-        let prompt = "";
-        if (type === "translation") {
-            prompt = `You are an elite bilingual legal/patent translator. Split the source text into logical paragraphs and translate each into professional legal Chinese (or English if source is Chinese).
-Return ONLY JSON data structure: { "sections": [{ "source": "original string", "target": "translated string" }] }.
-TEXT: ${text.slice(0, 15000)}`;
-        } else if (type === "patent_app") {
-            prompt = `你是一个专门用于提炼专利申请书(Patent App)核心信息的智能算法。
-请准确提取文本中的专利信息。返回严格的纯JSON格式：
-{ "patentNo": "申请号", "name": "发明名称标题", "abstract": "核心技术方案摘要" }。如果没有找到，请使用空字符串。
-TEXT: ${text.slice(0, 15000)}`;
-        } else if (type === "oa_notice") {
-            prompt = `你是一个顶级的专利审查意见网络分析算法(OA Extraction AI)。精准阅读中文审查意见通知书（OA），提取审查员驳回的核心逻辑。
-请100%严格遵循JSON输出，提取 'opinions' 数组。针对每条独立意见，结构必须为：
-- 'opinionType' (必须为: 新颖性, 创造性, 清楚性问题, 形式缺陷, 或其他)
-- 'claimNo' (发生该缺陷对应的权利要求编号, 如 "1-3,5")
-- 'coreIssue' (浓缩为不超过50字的审查员核心意见)
-严禁带有 markdown 块。
-TEXT: ${text.slice(0, 20000)}`;
-        } else {
-            return;
+        let data: any = null;
+        try {
+            data = await this.agentClientService.extractDocumentIntelligence(type, text);
+        } catch (err) {
+            console.error(`[DocumentsService] Extraction call failed for ${docId}:`, err);
+            throw err;
         }
 
-        const response = await fetch(`${LITELLM_PROXY}/v1/chat/completions`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "Authorization": `Bearer ${MASTER_KEY}` },
-            body: JSON.stringify({
-                model: "openai/gpt-5.4",
-                messages: [{ role: "user", content: prompt }],
-                response_format: { type: "json_object" },
-                temperature: 0.1
-            })
-        });
-
-        if (!response.ok) throw new Error("LiteLLM request failed");
-        
-        const resBody = await response.json();
-        const content = resBody.choices[0].message.content;
-        // Gemini json output might be wrapped in markdown
-        const rawJson = content.replace(/```json/g, '').replace(/```/g, '').trim();
-        const data = JSON.parse(rawJson);
+        if (!data) return;
 
         if (type === "translation" && Array.isArray(data.sections)) {
             const sections = data.sections.map((s: any, i: number) => ({

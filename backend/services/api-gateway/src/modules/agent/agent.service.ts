@@ -104,6 +104,28 @@ export class AgentClientService implements OnModuleDestroy {
     });
   }
 
+  async extractDocumentIntelligence(type: string, text: string): Promise<any> {
+    try {
+      return await firstValueFrom(
+        this.client.send("agent.document.extract", { type, text }).pipe(timeout(60000))
+      );
+    } catch (err: any) {
+      console.error("[AgentClientService] Document extraction failed:", err);
+      throw err;
+    }
+  }
+
+  async extractUserPreferences(lawyerId: string, conversation: string, existingPrefs: string): Promise<string> {
+    try {
+      return await firstValueFrom(
+        this.client.send("agent.memory.analyze", { lawyerId, conversation, existingPrefs }).pipe(timeout(30000))
+      );
+    } catch (err: any) {
+      console.error("[AgentClientService] Memory analysis failed:", err);
+      return "";
+    }
+  }
+
   async onModuleDestroy() {
     await this.client.close();
   }

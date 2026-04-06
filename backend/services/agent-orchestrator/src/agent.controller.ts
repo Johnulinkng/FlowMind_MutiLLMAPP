@@ -6,6 +6,7 @@ import { AgentRuntimeService } from "./agent.service";
 import { runLegalStream } from "./legal/stream/legal-stream";
 import { createBus, destroyBus } from "./legal/stream/agent-bus";
 import type { PromptContext } from "./legal/prompts";
+import { processDocumentExtraction, processMemoryAnalysis } from "./legal/tasks/information-extraction";
 
 @Controller()
 export class AgentRuntimeController {
@@ -46,5 +47,15 @@ export class AgentRuntimeController {
          destroyBus(threadId);
       };
     });
+  }
+
+  @MessagePattern("agent.document.extract")
+  async extractDocument(@Payload() payload: { type: string; text: string }) {
+    return processDocumentExtraction(payload.type, payload.text);
+  }
+
+  @MessagePattern("agent.memory.analyze")
+  async analyzeMemory(@Payload() payload: { lawyerId: string; conversation: string; existingPrefs: string }) {
+    return processMemoryAnalysis(payload.lawyerId, payload.conversation, payload.existingPrefs);
   }
 }
