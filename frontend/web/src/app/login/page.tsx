@@ -1,12 +1,10 @@
 "use client";
 
 import React, { useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
 
 type Mode = "login" | "register";
 
 export default function LoginPage() {
-    const router = useRouter();
     const [mode, setMode] = useState<Mode>("login");
     const [displayName, setDisplayName] = useState("");
     const [identifier, setIdentifier] = useState("");
@@ -30,7 +28,8 @@ export default function LoginPage() {
                     const data = await res.json().catch(() => ({}));
                     throw new Error(data.message || "Login failed. Check your credentials.");
                 }
-                router.push("/workbench");
+                // Hard navigation so the browser commits the Set-Cookie before the next page loads
+                window.location.href = "/workbench";
             } else {
                 const res = await fetch("/api/auth/register", {
                     method: "POST",
@@ -50,7 +49,8 @@ export default function LoginPage() {
                     body: JSON.stringify({ identifier, password }),
                 });
                 if (loginRes.ok) {
-                    router.push("/workbench");
+                    // Hard navigation so the browser commits the Set-Cookie before the next page loads
+                    window.location.href = "/workbench";
                 } else {
                     setMode("login");
                     setError("Account created. Please log in.");

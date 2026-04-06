@@ -137,7 +137,10 @@ export default function WorkbenchPage() {
   const [userName, setUserName] = useState("User");
   const [userRole, setUserRole] = useState<string>("user");
   const [showUserMenu, setShowUserMenu] = useState(false);
+  const [authReady, setAuthReady] = useState(false);
   const router = useRouter();
+  // authReady: true once session check completes (user confirmed or redirected)
+  const [authReady, setAuthReady] = useState(false);
   // Height sync: ref on chat column, passed as minHeight to canvas
   const chatColumnRef = useRef<HTMLDivElement>(null);
   const [chatHeight, setChatHeight] = useState<number | undefined>(undefined);
@@ -149,6 +152,38 @@ export default function WorkbenchPage() {
       router.push("/login");
     }
   };
+
+  // Step 1: verify session first — prevents 401 race on fresh login
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await fetch("/api/session", { credentials: "include" });
+        if (!res.ok) { router.push("/login"); return; }
+        const data = await res.json();
+        if (!data?.user) { router.push("/login"); return; }
+        if (data.user.displayName) setUserName(data.user.displayName);
+        if (data.user.role) setUserRole(data.user.role);
+        setAuthReady(true);
+      } catch {
+        // network error — don't redirect to avoid loop if gateway is momentarily down
+      }
+    })();
+  }, [router]);
+
+  // Step 2: load sessions + cases only after auth is confirmed
+  useEffect(() => {
+    if (!authReady) return;
+    void (async () => {
+      try {
+        const [sessRes, caseRes] = await Promise.all([
+          fetch("/api/v1/sessions", { credentials: "include" }),
+          fetch("/api/v1/cases", { credentials: "include" }),
+        ]);
+        if (sessRes.ok) setSessions((await sessRes.json() as Session[]).slice(0, 100));
+        if (caseRes.ok) setCases(await caseRes.json() as Case[]);
+      } catch { /* non-blocking */ }
+    })();
+  }, [authReady]);
 
   // Sync sessionId from stream
   useEffect(() => {
@@ -164,54 +199,6 @@ export default function WorkbenchPage() {
       });
     }
   }, [state.sessionId]);
-
-  // Load sessions from API
-  useEffect(() => {
-    void (async () => {
-      try {
-        const res = await fetch("/api/v1/sessions", { credentials: "include" });
-        if (res.ok) {
-          const data: Session[] = await res.json();
-          setSessions(data.slice(0, 100));
-        }
-      } catch { /* non-blocking */ }
-    })();
-  }, []);
-
-  // Load cases from API
-  useEffect(() => {
-    void (async () => {
-      try {
-        const res = await fetch("/api/v1/cases", { credentials: "include" });
-        if (res.ok) {
-          const data: Case[] = await res.json();
-          setCases(data);
-        }
-      } catch { /* non-blocking */ }
-    })();
-  }, []);
-
-  // Load user info
-  useEffect(() => {
-    void (async () => {
-      try {
-        const res = await fetch("/api/session", { credentials: "include" });
-        if (res.ok) {
-          const data = await res.json();
-          if (!data?.user) {
-            router.push("/login");
-            return;
-          }
-          if (data?.user?.displayName) setUserName(data.user.displayName);
-          if (data?.user?.role) setUserRole(data.user.role);
-        } else {
-            router.push("/login");
-        }
-      } catch {
-         // Network error, maybe don't redirect to avoid loop if gateway is down, but keep UI safe
-      }
-    })();
-  }, [router]);
 
   const handleSubmit = useCallback((query: string, caseId?: string) => {
     void run(query, activeSessionId ?? undefined, caseId ?? activeCaseId ?? undefined);

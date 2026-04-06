@@ -92,6 +92,12 @@ export function useAgentStream() {
                 cache: "no-store",
             });
 
+            if (response.status === 401) {
+                // Session expired or cookie not yet propagated — redirect to login
+                if (typeof window !== "undefined") window.location.href = "/login";
+                return;
+            }
+
             if (!response.ok || !response.body) {
                 const text = await response.text().catch(() => "");
                 throw new Error(`Stream failed: ${response.status}${text ? ` — ${text}` : ""}`);
