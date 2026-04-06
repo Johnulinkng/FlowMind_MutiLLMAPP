@@ -21,7 +21,7 @@ interface ChatColumnProps {
     activeCaseId: string | null;
     messages: ChatMsg[];
     setMessages: React.Dispatch<React.SetStateAction<ChatMsg[]>>;
-    onSubmit: (query: string) => void;
+    onSubmit: (query: string, caseId?: string) => void;
     onAbort?: () => void;
 }
 
@@ -67,6 +67,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     const [input, setInput] = useState("");
     const [files, setFiles] = useState<File[]>([]);
     const [isDragging, setIsDragging] = useState(false);
+    const [isUploading, setIsUploading] = useState(false);
     const [thought, setThought] = useState<AgentThought | null>(null);
     const [thoughtOpen, setThoughtOpen] = useState(true);
     
@@ -138,41 +139,48 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
 
         // Upload files first, then append URLs as context to query
         let queryWithContext = query;
+        let usedCaseId: string | undefined;
         if (files.length > 0) {
-            const uploadedUrls: string[] = [];
-            const caseId = activeCaseId ?? (activeConvId && !activeConvId.startsWith("conv_") ? activeConvId : `temp_${Date.now()}`);
-            
-            for (const file of files) {
-                try {
-                    const reader = new FileReader();
-                    const b64Promise = new Promise<string>((resolve, reject) => {
-                        reader.onload = () => resolve((reader.result as string).split(',')[1] || "");
-                        reader.onerror = reject;
-                        reader.readAsDataURL(file);
-                    });
-                    const base64Content = await b64Promise;
-                    
-                    const res = await fetch(`/api/v1/cases/${caseId}/documents`, {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        credentials: "include",
-                        body: JSON.stringify({ filename: file.name, base64Content }),
-                    });
-                    if (res.ok) {
-                        const document = await res.json();
-                        uploadedUrls.push(`storage://${caseId}/${document.id}`);
+            setIsUploading(true);
+            try {
+                const uploadedUrls: string[] = [];
+                const caseId = activeCaseId ?? (activeConvId && !activeConvId.startsWith("conv_") ? activeConvId : `temp_${Date.now()}`);
+                usedCaseId = caseId;
+
+                for (const file of files) {
+                    try {
+                        const reader = new FileReader();
+                        const b64Promise = new Promise<string>((resolve, reject) => {
+                            reader.onload = () => resolve((reader.result as string).split(',')[1] || "");
+                            reader.onerror = reject;
+                            reader.readAsDataURL(file);
+                        });
+                        const base64Content = await b64Promise;
+
+                        const res = await fetch(`/api/v1/cases/${caseId}/documents`, {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            credentials: "include",
+                            body: JSON.stringify({ filename: file.name, base64Content }),
+                        });
+                        if (res.ok) {
+                            const document = await res.json();
+                            uploadedUrls.push(`storage://${caseId}/${document.id}`);
+                        }
+                    } catch {
+                        // File upload failed silently — proceed with text query only
                     }
-                } catch {
-                    // File upload failed silently — proceed with text query only
                 }
-            }
-            if (uploadedUrls.length > 0) {
-                queryWithContext = `${query}\n\n[Attached documents]:\n${uploadedUrls.join("\n")}`;
+                if (uploadedUrls.length > 0) {
+                    queryWithContext = `${query}\n\n[Attached documents]:\n${uploadedUrls.join("\n")}`;
+                }
+            } finally {
+                setIsUploading(false);
             }
         }
         setFiles([]);
 
-        onSubmit(queryWithContext);
+        onSubmit(queryWithContext, usedCaseId);
     }
 
     function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -304,12 +312,17 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                     {files.length > 0 && (
                         <div className="input-attachments">
                             {files.map((f, i) => (
-                                <span key={i} className="attachment-chip">
-                                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16" /><polyline points="14 2 14 8 20 8" /></svg>
+                                <span key={i} className={`attachment-chip${isUploading ? " uploading" : ""}`}>
+                                    {isUploading ? (
+                                        <span className="spin" style={{ fontSize: "11px" }}>↻</span>
+                                    ) : (
+                                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16" /><polyline points="14 2 14 8 20 8" /></svg>
+                                    )}
                                     {f.name}
-                                    <button onClick={() => removeFile(i)} aria-label="Remove file">&times;</button>
+                                    {!isUploading && <button onClick={() => removeFile(i)} aria-label="Remove file">&times;</button>}
                                 </span>
                             ))}
+                            {isUploading && <span style={{ fontSize: "0.75rem", color: "var(--ink-muted)", alignSelf: "center" }}>Uploading...</span>}
                         </div>
                     )}
 
@@ -356,7 +369,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                                     className="input-send-btn"
                                     type="button"
                                     onClick={() => void handleSend()}
-                                    disabled={!input.trim() && files.length === 0}
+                                    disabled={(!input.trim() && files.length === 0) || isUploading}
                                     title="Send (Enter)"
                                 >
                                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">

@@ -213,9 +213,9 @@ export default function WorkbenchPage() {
     })();
   }, [router]);
 
-  const handleSubmit = useCallback((query: string) => {
-    void run(query, activeSessionId ?? undefined);
-  }, [run, activeSessionId]);
+  const handleSubmit = useCallback((query: string, caseId?: string) => {
+    void run(query, activeSessionId ?? undefined, caseId ?? activeCaseId ?? undefined);
+  }, [run, activeSessionId, activeCaseId]);
 
   const handleNewChat = useCallback(() => {
     abort();

@@ -67,7 +67,7 @@ export function useAgentStream() {
     const [state, setState] = useState<AgentStreamState>(INITIAL_STATE);
     const abortRef = useRef<AbortController | null>(null);
 
-    const run = useCallback(async (query: string, sessionId?: string) => {
+    const run = useCallback(async (query: string, sessionId?: string, caseId?: string) => {
         // Abort any existing stream
         abortRef.current?.abort();
         const controller = new AbortController();
@@ -78,6 +78,9 @@ export function useAgentStream() {
         let url = `/api/v1/legal/stream?q=${encodeURIComponent(query)}`;
         if (sessionId) {
             url += `&sessionId=${encodeURIComponent(sessionId)}`;
+        }
+        if (caseId) {
+            url += `&caseId=${encodeURIComponent(caseId)}`;
         }
 
         try {
@@ -179,6 +182,10 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
         case "content_chunk": {
             const newChunks = [...prev.draftChunks, event.data.text];
             return { ...prev, draftChunks: newChunks, draft: newChunks.join("") };
+        }
+        // Snapshot replaces draft entirely (used by translate_document for batch progress)
+        case "draft_snapshot": {
+            return { ...prev, draft: event.data.text, draftChunks: [event.data.text] };
         }
         case "reply_chunk": {
             const newChunks = [...prev.replyChunks, event.data.text];
