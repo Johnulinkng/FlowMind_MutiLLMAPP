@@ -3,9 +3,9 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { StoreService, type StoredDocument } from "../storage/store.service";
-import * as mammoth from "mammoth";
-import { extractPdfText } from "./pdf-extract";
 import { AgentClientService } from "../agent/agent.service";
+import { extractTextWithGemini } from "./gemini-file";
+
 
 @Injectable()
 export class DocumentsService {
@@ -88,13 +88,6 @@ export class DocumentsService {
     private async processDocument(docId: string, caseId: string, filePath: string, filename: string, docType: string) {
         await this.store.documents.updateOne({ id: docId }, { $set: { parseStatus: "processing" } });
 
-        let geminiFileUri: string | undefined;
-        try {
-            geminiFileUri = await this.ensureGeminiFile(docId, filePath, filename);
-        } catch (uploadErr) {
-            console.error(`[DocumentService] Failed to secure Gemini File API persistence for ${filename}:`, uploadErr);
-        }
-
         let text = "";
         const ext = path.extname(filename).toLowerCase();
         const txtPath = `${filePath}.txt`;
@@ -103,41 +96,18 @@ export class DocumentsService {
             text = await fs.readFile(txtPath, "utf-8");
             console.log(`[DocumentService] Using cached text for ${filename}`);
         } catch (e) {
-            // Need to parse
-            if (ext === ".pdf") {
-                const dataBuffer = await fs.readFile(filePath);
-                try {
-                    text = await extractPdfText(dataBuffer);
-                } catch (pdfErr) {
-                    console.warn(`[DocumentService] pdf extract failed for ${filename}, falling back to empty text:`, pdfErr);
-                    text = "";
-                }
-            } else if (ext === ".docx") {
-                const result = await mammoth.extractRawText({ path: filePath });
-                text = result.value;
-            } else if (ext === ".txt") {
+            if (ext === ".txt" || ext === ".md") {
+                // Plain text: local read only, no need for Gemini
                 text = await fs.readFile(filePath, "utf-8");
-            } else if (ext === ".png" || ext === ".jpg" || ext === ".jpeg") {
-                text = ""; // purely visual
+            } else if ([".pdf", ".docx", ".doc", ".png", ".jpg", ".jpeg"].includes(ext)) {
+                // All rich/binary formats: delegate entirely to Gemini File API
+                console.log(`[DocumentService] Sending ${filename} to Gemini File API for extraction...`);
+                text = await extractTextWithGemini(filePath, filename);
             } else {
-                console.log(`[DocumentService] Skipping unsupported file parsing for ${filename}`);
-                return; // unsupported for embedding
+                console.log(`[DocumentService] Unsupported file type, skipping: ${filename}`);
+                return;
             }
 
-            if (!text || text.trim().length < 50) {
-                if ((ext === ".pdf" || ext === ".docx" || ext === ".png" || ext === ".jpg") && geminiFileUri) {
-                    console.log(`[DocumentService] Text too short, suspecting scanned image. Triggering Gemini OCR Fallback...`);
-                    const mimeMap: Record<string, string> = {
-                        ".pdf": "application/pdf",
-                        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                        ".png": "image/png",
-                        ".jpg": "image/jpeg",
-                        ".jpeg": "image/jpeg",
-                    };
-                    text = await this.extractTextViaGeminiURI(geminiFileUri, mimeMap[ext] ?? "application/octet-stream");
-                }
-            }
-            
             if (text && text.trim().length > 0) {
                 await fs.writeFile(txtPath, text, "utf-8").catch(err => console.error("Cache write failed:", err));
             }
@@ -277,69 +247,6 @@ export class DocumentsService {
         }
     }
 
-    async ensureGeminiFile(docId: string, filePath: string, filename: string): Promise<string> {
-        try {
-            const { GoogleAIFileManager } = require("@google/generative-ai/server");
-            const apiKey = process.env.GEMINI_API_KEY;
-            
-            if (!apiKey) throw new Error("GEMINI_API_KEY unconfigured.");
-
-            const doc = await this.store.documents.findOne({ id: docId });
-            const fileManager = new GoogleAIFileManager(apiKey);
-            let geminiFileUri = doc?.geminiFileUri;
-
-            // 48 hour limit bounds checking (47 hrs buffer)
-            const isExpired = !doc?.geminiFileUploadedAt || (Date.now() - doc.geminiFileUploadedAt > 169200000);
-
-            if (!geminiFileUri || isExpired) {
-                const ext = filename.toLowerCase();
-                let mimeType = "application/octet-stream";
-                if (ext.endsWith(".pdf")) mimeType = "application/pdf";
-                else if (ext.endsWith(".png")) mimeType = "image/png";
-                else if (ext.endsWith(".jpg") || ext.endsWith(".jpeg")) mimeType = "image/jpeg";
-                else if (ext.endsWith(".txt")) mimeType = "text/plain";
-                
-                const uploadResult = await fileManager.uploadFile(filePath, {
-                    mimeType,
-                    displayName: filename,
-                });
-                geminiFileUri = uploadResult.file.uri;
-                console.log(`[DocumentService] Production Standard: Uploaded ${filename} to Gemini File API. URI: ${geminiFileUri}`);
-
-                await this.store.documents.updateOne(
-                    { id: docId },
-                    { $set: { geminiFileUri, geminiFileUploadedAt: Date.now() } } as any
-                );
-            } else {
-                 console.log(`[DocumentService] Reusing active Gemini File API URI: ${geminiFileUri}`);
-            }
-            if (!geminiFileUri) throw new Error("Failed to secure Gemini File URI");
-            return geminiFileUri;
-        } catch (err) {
-            console.error("[DocumentService] Gemini Cloud Persistence failed:", err);
-            throw err;
-        }
-    }
-
-    private async extractTextViaGeminiURI(geminiFileUri: string, mimeType = "application/pdf"): Promise<string> {
-        try {
-            const { GoogleGenerativeAI } = require("@google/generative-ai");
-            const apiKey = process.env.GEMINI_API_KEY;
-            const genAI = new GoogleGenerativeAI(apiKey);
-            const model = genAI.getGenerativeModel({ model: "gemini-2.5-pro-preview-05-06" });
-            
-            const result = await model.generateContent([
-                { fileData: { mimeType: "application/pdf", fileUri: geminiFileUri } },
-                "你是一个精英级文档数据提取器。请精确提取该文档的所有原版文字内容、图表信息、排版结构，不要做总结，仅仅输出其原本的文字与数据即可。"
-            ]);
-
-            return result.response.text();
-        } catch (err) {
-            console.error("[DocumentService] Gemini OCR Fallback failed:", err);
-            return "";
-        }
-    }
-
     async listDocuments(caseId: string, lawyerId: string) {
         return this.store.documents.find({ caseId, lawyerId }).sort({ uploadedAt: -1 }).toArray();
     }
@@ -415,46 +322,21 @@ export class DocumentsService {
             if (attempt < 3) await new Promise(r => setTimeout(r, 2000));
         }
 
-        // Synchronous fallback parse
+        // Synchronous fallback parse — mirrors processDocument routing
         let text = "";
         try {
-            if (ext === ".pdf") {
-                const dataBuffer = await fs.readFile(doc.storagePath);
-                text = await extractPdfText(dataBuffer);
-            } else if (ext === ".docx" || ext === ".doc") {
-                const result = await mammoth.extractRawText({ path: doc.storagePath });
-                text = result.value;
-            } else if (ext === ".txt" || ext === ".md") {
+            if (ext === ".txt" || ext === ".md") {
                 text = await fs.readFile(doc.storagePath, "utf-8");
+            } else if ([".pdf", ".docx", ".doc", ".png", ".jpg", ".jpeg"].includes(ext)) {
+                console.log(`[DocumentService] getDocumentText fallback: sending ${doc.filename} to Gemini File API...`);
+                text = await extractTextWithGemini(doc.storagePath, doc.filename);
             }
 
             if (text && text.trim().length > 0) {
                 await fs.writeFile(txtPath, text, "utf-8").catch(err => console.error("Cache write failed:", err));
             }
         } catch (err) {
-            console.error(`Failed to read document text for ${docId}:`, err);
-        }
-
-        // If text is still empty (scanned PDF / image-only), try Gemini OCR
-        if (!text || text.trim().length < 50) {
-            console.log(`[DocumentService] getDocumentText: text empty/short for ${doc.filename}, attempting Gemini OCR...`);
-            try {
-                // Ensure Gemini file URI is available (re-upload if needed)
-                const geminiUri = await this.ensureGeminiFile(docId, doc.storagePath, doc.filename);
-                const mimeMap: Record<string, string> = {
-                    ".pdf": "application/pdf",
-                    ".png": "image/png",
-                    ".jpg": "image/jpeg",
-                    ".jpeg": "image/jpeg",
-                };
-                text = await this.extractTextViaGeminiURI(geminiUri, mimeMap[ext] ?? "application/pdf");
-                if (text && text.trim().length > 0) {
-                    await fs.writeFile(txtPath, text, "utf-8").catch(err => console.error("Cache write failed:", err));
-                    console.log(`[DocumentService] Gemini OCR succeeded for ${doc.filename}, ${text.length} chars`);
-                }
-            } catch (ocrErr) {
-                console.error(`[DocumentService] Gemini OCR fallback failed for ${docId}:`, ocrErr);
-            }
+            console.error(`[DocumentService] getDocumentText fallback failed for ${docId}:`, err);
         }
 
         return text || "";
@@ -468,14 +350,4 @@ export class DocumentsService {
         return { filename: doc.filename, text };
     }
 
-    async getDocumentGeminiUri(docId: string): Promise<string | undefined> {
-        const doc = await this.store.documents.findOne({ id: docId });
-        if (!doc || !doc.geminiFileUri) return undefined;
-
-        // Verify if it has expired under the 48 hour limit bounds (47 hours logic)
-        const isExpired = !doc.geminiFileUploadedAt || (Date.now() - doc.geminiFileUploadedAt > 169200000);
-        if (isExpired) return undefined;
-        
-        return doc.geminiFileUri;
-    }
 }

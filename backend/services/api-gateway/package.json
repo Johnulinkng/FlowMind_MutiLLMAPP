@@ -10,6 +10,7 @@
   "dependencies": {
     "@fastify/cookie": "^11.0.2",
     "@flowmind/contracts": "file:../../../packages/contracts",
+    "@google/genai": "^1.48.0",
     "@google/generative-ai": "^0.24.1",
     "@nestjs/common": "^11.1.6",
     "@nestjs/core": "^11.1.6",

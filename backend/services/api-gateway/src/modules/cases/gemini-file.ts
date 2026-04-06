@@ -1,0 +1,90 @@
+import { GoogleGenAI } from "@google/genai";
+import * as fsSync from "fs";
+import * as path from "path";
+
+const MIME_MAP: Record<string, string> = {
+    ".pdf":  "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".doc":  "application/msword",
+    ".png":  "image/png",
+    ".jpg":  "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".txt":  "text/plain",
+    ".md":   "text/plain",
+};
+
+export function getMimeType(filename: string): string {
+    const ext = path.extname(filename).toLowerCase();
+    return MIME_MAP[ext] ?? "application/octet-stream";
+}
+
+/**
+ * Upload a local file to Gemini File API and wait until ACTIVE.
+ * Returns the active file object (with .uri and .name).
+ */
+async function uploadAndWait(ai: GoogleGenAI, localPath: string, mimeType: string, displayName: string) {
+    const fileBuffer = fsSync.readFileSync(localPath);
+
+    const uploaded = await ai.files.upload({
+        file: new Blob([fileBuffer], { type: mimeType }),
+        config: { displayName, mimeType },
+    });
+
+    console.log(`[GeminiFile] Uploaded: ${displayName} → name=${uploaded.name} uri=${uploaded.uri}`);
+
+    // Poll until ACTIVE (max 60s)
+    const MAX_WAIT_MS = 60_000;
+    const POLL_MS = 2_000;
+    const start = Date.now();
+
+    while (Date.now() - start < MAX_WAIT_MS) {
+        const file = await ai.files.get({ name: uploaded.name! });
+        if (file.state === "ACTIVE") return file;
+        if (file.state === "FAILED") throw new Error(`[GeminiFile] File processing FAILED: ${uploaded.name}`);
+        await new Promise(r => setTimeout(r, POLL_MS));
+    }
+
+    throw new Error(`[GeminiFile] Timeout waiting for ACTIVE: ${uploaded.name}`);
+}
+
+/**
+ * Full pipeline: upload → wait ACTIVE → extract text → delete.
+ * Used for PDF, DOCX, images — anything that needs Gemini to read.
+ */
+export async function extractTextWithGemini(
+    localPath: string,
+    filename: string,
+    prompt = "你是一个精英级文档数据提取器。请精确提取该文档的所有原版文字内容、图表信息、排版结构，不要做总结，仅仅输出其原本的文字与数据即可。"
+): Promise<string> {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) throw new Error("[GeminiFile] GEMINI_API_KEY not configured");
+
+    const ai = new GoogleGenAI({ apiKey });
+    const mimeType = getMimeType(filename);
+
+    const activeFile = await uploadAndWait(ai, localPath, mimeType, filename);
+
+    try {
+        const response = await ai.models.generateContent({
+            model: "gemini-2.5-pro-preview-05-06",
+            contents: [
+                {
+                    role: "user",
+                    parts: [
+                        { fileData: { fileUri: activeFile.uri!, mimeType } },
+                        { text: prompt },
+                    ],
+                },
+            ],
+        });
+
+        const text = response.text ?? "";
+        console.log(`[GeminiFile] Extracted ${text.length} chars from ${filename}`);
+        return text;
+    } finally {
+        // Clean up — fire and forget, don't block the caller
+        ai.files.delete({ name: activeFile.name! }).catch(err =>
+            console.warn(`[GeminiFile] Failed to delete remote file ${activeFile.name}:`, err)
+        );
+    }
+}
