@@ -73,11 +73,10 @@ export const translate_document: Tool = {
             bus?.emit_canvas_intent("translation");
 
             // 5. Translate each segment, streaming results to canvas
-            const translatedSegments: Array<{ source: string; target: string }> = [];
             let accumulatedOutput = `=== TRANSLATION ===\nGlossary Applied: ${terms.length} terms\nTotal Segments: ${segments.length}\n\n`;
 
             for (let i = 0; i < segments.length; i++) {
-                const seg = segments[i];
+                const seg: string = segments[i] as string;
                 const segPrompt = `You are a professional legal/patent translator. Translate the following text from ${srcLang} to ${tgtLang} with full fidelity — translate every word, do not summarize or omit anything.
 
 Terminology Glossary (apply these translations consistently):
@@ -106,8 +105,7 @@ Output ONLY the translated text, nothing else.`.trim();
                 }
 
                 const resBody = await response.json();
-                const translated = resBody.choices[0]?.message?.content?.trim() ?? "";
-                translatedSegments.push({ source: seg, target: translated });
+                const translated: string = (resBody.choices[0]?.message?.content ?? "").trim();
 
                 // Append this segment to accumulated output and stream to canvas
                 accumulatedOutput += `[Section ${i + 1}/${segments.length}]\nSource: ${seg}\nTarget: ${translated}\n\n`;
