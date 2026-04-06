@@ -10,7 +10,11 @@ const BACKEND_BASE = process.env.BACKEND_URL ?? process.env.FLOWMIND_API_BASE_UR
 async function proxy(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   const { path } = await params;
   const pathStr = path.join("/");
-  const search = req.nextUrl.search ?? "";
+  // Use req.url (raw) to preserve encoded characters like %2F in query string values.
+  // req.nextUrl.search normalizes the URL and decodes %2F → / which breaks storage:// references.
+  const rawUrl = req.url;
+  const qIdx = rawUrl.indexOf("?");
+  const search = qIdx >= 0 ? rawUrl.slice(qIdx) : "";
   const targetUrl = `${BACKEND_BASE}/api/${pathStr}${search}`;
 
   // Forward all request headers, including Cookie for session auth
