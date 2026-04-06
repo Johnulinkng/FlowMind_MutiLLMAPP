@@ -5,7 +5,7 @@
 
 import { type NextRequest, NextResponse } from "next/server";
 
-const BACKEND_BASE = process.env.BACKEND_URL ?? "http://localhost:4300";
+const BACKEND_BASE = process.env.BACKEND_URL ?? process.env.FLOWMIND_API_BASE_URL ?? "http://localhost:4300";
 
 async function proxy(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   const { path } = await params;

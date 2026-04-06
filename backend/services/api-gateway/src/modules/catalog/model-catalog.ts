@@ -19,7 +19,7 @@ export const internalModelCatalog: InternalModelCatalogEntry[] = [
     id: "legal-supervisor",
     label: "Legal Supervisor",
     provider: "Google",
-    litellmModel: "gemini/gemini-3.1-flash",
+   litellmModel: "gemini/gemini-3.1-pro-preview",
     description: "Strongest reasoning model used for planning, decomposition, and high-level synthesis.",
     supportsImage: false,
     supportsSearch: true,
@@ -27,15 +27,15 @@ export const internalModelCatalog: InternalModelCatalogEntry[] = [
       endpoint: "/v1/chat/completions",
       requestMode: "chat",
       temperature: 0.2,
-      maxTokens: 2048,
+     maxTokens: 8192,
       searchTool: { googleSearch: {} }
     }
   },
   {
     id: "legal-research",
     label: "Legal Research",
-    provider: "DeepSeek",
-    litellmModel: "deepseek/deepseek-chat",
+   provider: "OpenAI",
+   litellmModel: "openai/gpt-5.4",
     description: "Fast model with search or tool support for retrieval-guided reasoning.",
     supportsImage: false,
     supportsSearch: true,
@@ -43,14 +43,14 @@ export const internalModelCatalog: InternalModelCatalogEntry[] = [
       endpoint: "/v1/chat/completions",
       requestMode: "chat",
       temperature: 0.1,
-      maxTokens: 1024
+     maxTokens: 8192
     }
   },
   {
     id: "legal-drafting",
     label: "Legal Drafting",
-    provider: "Local",
-    litellmModel: "hosted_vllm/internlm-law",
+   provider: "OpenAI",
+   litellmModel: "openai/gpt-5.4",
     description: "Legal fine-tuned model for structured drafting and style alignment.",
     supportsImage: false,
     supportsSearch: false,
@@ -58,14 +58,14 @@ export const internalModelCatalog: InternalModelCatalogEntry[] = [
       endpoint: "/v1/chat/completions",
       requestMode: "chat",
       temperature: 0.3,
-      maxTokens: 4000
+     maxTokens: 16384
     }
   },
   {
     id: "legal-review",
     label: "Legal Review",
-    provider: "DeepSeek",
-    litellmModel: "deepseek/deepseek-chat",
+   provider: "Google",
+   litellmModel: "gemini/gemini-3.1-pro-preview",
     description: "Accuracy-focused review model for consistency and citation checking.",
     supportsImage: false,
     supportsSearch: false,
@@ -73,7 +73,7 @@ export const internalModelCatalog: InternalModelCatalogEntry[] = [
       endpoint: "/v1/chat/completions",
       requestMode: "chat",
       temperature: 0.0,
-      maxTokens: 2048
+     maxTokens: 8192
     }
   },
   {
@@ -88,7 +88,7 @@ export const internalModelCatalog: InternalModelCatalogEntry[] = [
       endpoint: "/v1/chat/completions",
       requestMode: "chat",
       temperature: 0.1,
-      maxTokens: 1024
+      maxTokens: 4096
     }
   },
   {

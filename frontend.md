@@ -1430,6 +1430,24 @@ Redirects to `/workbench` on success.
 - `TerminologyTable`: Paginated table showing `zh`, `en`, `domain`, `source`.
 - `TerminologyUploader`: Drag-Drop area, parses `.xlsx` to base64.
 
+### T1C — Translation Selection Floating Menu (in `ArtifactsPanel`)
+When `canvasIntent === "translation"`, the translation dual-pane view supports text selection:
+- User selects text in either source or target pane → `mouseup` fires `handleTranslationMouseUp`
+- A floating menu appears near the cursor with a "📚 存入知识库" button
+- Clicking saves via `POST /api/v1/terminology` with `{ zh, en, source: "translation" }`
+  - Both `zh` and `en` are set to the selected text (user can edit later in the KB panel)
+- On success: shows "✓ 已存入知识库" for 1.2s then dismisses
+- Menu dismissed on: save success, close button click, or new selection with < 2 chars
+
+```typescript
+// POST /api/v1/terminology — save selected term
+{
+  zh: string;       // selected text
+  en: string;       // same as zh (user edits in KB panel later)
+  source: "translation";
+}
+```
+
 ---
 
 ## 19. Dual-Pane Document Editor (`app/workbench/[caseId]/editor/page.tsx`)

@@ -118,6 +118,7 @@ services:
     environment:
       NODE_ENV: production
       FLOWMIND_API_BASE_URL: http://api-gateway:4300
+      BACKEND_URL: http://api-gateway:4300
 
   caddy:
     image: caddy:2

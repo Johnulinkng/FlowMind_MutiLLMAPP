@@ -19,7 +19,7 @@ export async function runSupervisor(contextId: string, instruction: string, prom
     console.log(`[Supervisor] Received task: ${instruction}`);
 
     const result = await supervisorAgent.run(context, { query: instruction }, {
-        model: "openai/gpt-4o-mini",
+        model: "openai/gpt-5.4",
         systemPrompt: buildSupervisorPrompt(promptContext),
         maxIterations: 5,
     });
@@ -43,6 +43,7 @@ export async function runSupervisor(contextId: string, instruction: string, prom
     return {
         status: parsed.status ?? "processed",
         intent: parsed.intent,
+        needs_canvas: parsed.needs_canvas ?? false,
         todos: parsed.todos,
         nextAgent: parsed.nextAgent ?? "researcher",
         directReply: parsed.directReply ?? null,

@@ -36,6 +36,8 @@ export interface AgentStreamState {
     isStreaming: boolean;
     sessionId: string | null;
     error: string | null;
+    /** Set when backend signals a canvas artifact is being produced */
+    canvasIntent: string | null;
 }
 
 const INITIAL_STATE: AgentStreamState = {
@@ -50,6 +52,7 @@ const INITIAL_STATE: AgentStreamState = {
     isStreaming: false,
     sessionId: null,
     error: null,
+    canvasIntent: null,
 };
 
 /**
@@ -169,6 +172,9 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
                 ...prev,
                 vfsFiles: { ...prev.vfsFiles, [event.data.path]: event.data.content },
             };
+        }
+        case "canvas_intent": {
+            return { ...prev, canvasIntent: event.data.intent };
         }
         case "content_chunk": {
             const newChunks = [...prev.draftChunks, event.data.text];

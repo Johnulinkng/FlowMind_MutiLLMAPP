@@ -86,12 +86,11 @@ export class DocumentsService {
         await this.store.documents.updateOne({ id: docId }, { $set: { parseStatus: "processing" } });
 
         let geminiFileUri: string | undefined;
-        // DISABLED API UPLOAD since switching to GPT
-        // try {
-        //     geminiFileUri = await this.ensureGeminiFile(docId, filePath, filename);
-        // } catch (uploadErr) {
-        //     console.error(`[DocumentService] Failed to secure Gemini File API persistence for ${filename}:`, uploadErr);
-        // }
+        try {
+            geminiFileUri = await this.ensureGeminiFile(docId, filePath, filename);
+        } catch (uploadErr) {
+            console.error(`[DocumentService] Failed to secure Gemini File API persistence for ${filename}:`, uploadErr);
+        }
 
         let text = "";
         const ext = path.extname(filename).toLowerCase();
@@ -124,8 +123,15 @@ export class DocumentsService {
 
             if (!text || text.trim().length < 50) {
                 if ((ext === ".pdf" || ext === ".docx" || ext === ".png" || ext === ".jpg") && geminiFileUri) {
-                    console.log(`[DocumentService] Text too short, suspecting scanned image. Triggering Gemini 3.1 Pro OCR Fallback...`);
-                    text = await this.extractTextViaGeminiURI(geminiFileUri);
+                    console.log(`[DocumentService] Text too short, suspecting scanned image. Triggering Gemini OCR Fallback...`);
+                    const mimeMap: Record<string, string> = {
+                        ".pdf": "application/pdf",
+                        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        ".png": "image/png",
+                        ".jpg": "image/jpeg",
+                        ".jpeg": "image/jpeg",
+                    };
+                    text = await this.extractTextViaGeminiURI(geminiFileUri, mimeMap[ext] ?? "application/octet-stream");
                 }
             }
             
@@ -249,7 +255,7 @@ TEXT: ${text.slice(0, 20000)}`;
             method: "POST",
             headers: { "Content-Type": "application/json", "Authorization": `Bearer ${MASTER_KEY}` },
             body: JSON.stringify({
-                model: "openai/gpt-4o-mini",
+                model: "openai/gpt-5.4",
                 messages: [{ role: "user", content: prompt }],
                 response_format: { type: "json_object" },
                 temperature: 0.1
@@ -347,12 +353,12 @@ TEXT: ${text.slice(0, 20000)}`;
         }
     }
 
-    private async extractTextViaGeminiURI(geminiFileUri: string): Promise<string> {
+    private async extractTextViaGeminiURI(geminiFileUri: string, mimeType = "application/pdf"): Promise<string> {
         try {
             const { GoogleGenerativeAI } = require("@google/generative-ai");
             const apiKey = process.env.GEMINI_API_KEY;
             const genAI = new GoogleGenerativeAI(apiKey);
-            const model = genAI.getGenerativeModel({ model: "gemini-3.1-pro-preview" });
+            const model = genAI.getGenerativeModel({ model: "gemini-2.5-pro-preview-05-06" });
             
             const result = await model.generateContent([
                 { fileData: { mimeType: "application/pdf", fileUri: geminiFileUri } },
@@ -427,41 +433,45 @@ TEXT: ${text.slice(0, 20000)}`;
         const doc = await this.store.documents.findOne({ id: docId });
         if (!doc) throw new NotFoundException("Document not found");
 
-        // If still being processed in background, attempt a synchronous parse now
-        // so the agent gets real content immediately instead of a "please wait" message.
-
         const ext = path.extname(doc.filename).toLowerCase();
-        let text = "";
         const txtPath = `${doc.storagePath}.txt`;
 
-        try {
-            text = await fs.readFile(txtPath, "utf-8");
-        } catch (e) {
-            // Not cached locally, do a synchronous quick parse to answer query (excluding expensive VLM OCR since we don't want SSE timeout).
+        // Poll for cached text up to 8s (background processDocument may still be running)
+        for (let attempt = 0; attempt < 4; attempt++) {
             try {
-                if (ext === ".pdf") {
-                    const dataBuffer = await fs.readFile(doc.storagePath);
-                    text = await extractPdfText(dataBuffer);
-                } else if (ext === ".docx" || ext === ".doc") {
-                    const result = await mammoth.extractRawText({ path: doc.storagePath });
-                    text = result.value;
-                } else if (ext === ".txt" || ext === ".md") {
-                    text = await fs.readFile(doc.storagePath, "utf-8");
-                }
-
-                if (text && text.trim().length > 0) {
-                    await fs.writeFile(txtPath, text, "utf-8").catch(err => console.error("Cache write failed:", err));
-                }
-            } catch (err) {
-                console.error(`Failed to read document text for ${docId}:`, err);
-                throw new Error(`Failed to extract text from document: ${doc.filename}`);
+                const cached = await fs.readFile(txtPath, "utf-8");
+                if (cached && cached.trim().length > 0) return cached;
+            } catch {
+                // not ready yet
             }
+            if (attempt < 3) await new Promise(r => setTimeout(r, 2000));
+        }
+
+        // Synchronous fallback parse (no expensive VLM OCR to avoid SSE timeout)
+        let text = "";
+        try {
+            if (ext === ".pdf") {
+                const dataBuffer = await fs.readFile(doc.storagePath);
+                text = await extractPdfText(dataBuffer);
+            } else if (ext === ".docx" || ext === ".doc") {
+                const result = await mammoth.extractRawText({ path: doc.storagePath });
+                text = result.value;
+            } else if (ext === ".txt" || ext === ".md") {
+                text = await fs.readFile(doc.storagePath, "utf-8");
+            }
+
+            if (text && text.trim().length > 0) {
+                await fs.writeFile(txtPath, text, "utf-8").catch(err => console.error("Cache write failed:", err));
+            }
+        } catch (err) {
+            console.error(`Failed to read document text for ${docId}:`, err);
+            throw new Error(`Failed to extract text from document: ${doc.filename}`);
         }
 
         if (!text || text.trim().length === 0) {
             text = "[System Warning: The document text could not be extracted even after OCR attempts. This is likely because the document consists entirely of unreadable scanned images or encrypted layers. Please politely inform the user that you currently only support standard texts and ask them to provide a clearer version.]";
         }
-        
+
         return text;
     }
 

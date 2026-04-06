@@ -284,7 +284,9 @@ export default function WorkbenchPage() {
   }, []);
 
   const hasDraft = !!state.draft;
-  const showCanvas = hasDraft || state.agentStatus === "drafter";
+  // Canvas only opens when backend explicitly signals a canvas artifact (translation/drafting)
+  // or when draft content is already present. Pure Q&A never triggers canvas.
+  const showCanvas = !!state.canvasIntent || hasDraft || state.agentStatus === "drafter";
   // T9: pass facts.txt from vfsFiles to ArtifactsPanel sources
   const sourcesContent = state.vfsFiles["facts.txt"] ?? "";
 
@@ -516,7 +518,7 @@ export default function WorkbenchPage() {
             />
           </div>
 
-          {/* Canvas slides in from right when draft exists */}
+          {/* Canvas slides in from right when backend signals canvas intent */}
           {showCanvas && (
             <ArtifactsPanel
               caseId={activeCaseId}
@@ -524,6 +526,7 @@ export default function WorkbenchPage() {
               sources={sourcesContent}
               isGenerating={state.isStreaming}
               syncHeight={chatHeight}
+              canvasIntent={state.canvasIntent}
             />
           )}
         </div>

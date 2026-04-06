@@ -23,14 +23,88 @@ interface ArtifactsPanelProps {
     isGenerating: boolean;
     /** Sync height from chat column so canvas matches chat area height */
     syncHeight?: number;
+    /** Intent signal from backend — "translation" triggers dual-pane view */
+    canvasIntent?: string | null;
 }
 
-export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeight }: ArtifactsPanelProps) {
+export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeight, canvasIntent }: ArtifactsPanelProps) {
     const [activeTab, setActiveTab] = useState<"document" | "sources">("document");
     const [editorMode, setEditorMode] = useState<"preview" | "monaco" | "diff">("preview");
     const [editedDraft, setEditedDraft] = useState<string>("");
     const [copied, setCopied] = useState(false);
     const previewRef = useRef<HTMLDivElement>(null);
+
+    // Translation dual-pane state
+    const [translatedText, setTranslatedText] = useState<string>("");
+
+    // Text-selection floating menu state
+    const [selectionMenu, setSelectionMenu] = useState<{
+        text: string;
+        x: number;
+        y: number;
+        saving: boolean;
+        saved: boolean;
+    } | null>(null);
+
+    // Detect translation intent — auto-parse source/target from draft
+    const isTranslation = canvasIntent === "translation" || canvasIntent?.includes("translat");
+
+    // Parse translation draft: extract source and target sections
+    // Expected format from translate_document tool:
+    //   === TRANSLATION ===
+    //   [Section N]
+    //   Source: ...
+    //   Target: ...
+    const { sourceText, targetText } = (() => {
+        if (!isTranslation || !draft) return { sourceText: "", targetText: "" };
+        const sourceMatch = draft.match(/Source:\s*([\s\S]*?)(?=Target:|$)/i);
+        const targetMatch = draft.match(/Target:\s*([\s\S]*?)(?===\s*END|$)/i);
+        return {
+            sourceText: sourceMatch?.[1]?.trim() ?? draft,
+            targetText: targetMatch?.[1]?.trim() ?? "",
+        };
+    })();
+
+    // Sync editable translation pane when draft updates
+    useEffect(() => {
+        if (isTranslation && targetText && !translatedText) {
+            setTranslatedText(targetText);
+        }
+    }, [isTranslation, targetText, translatedText]);
+
+    // Handle text selection in translation area → show floating menu
+    function handleTranslationMouseUp(e: React.MouseEvent) {
+        const selection = window.getSelection();
+        const text = selection?.toString().trim() ?? "";
+        if (text.length < 2) {
+            setSelectionMenu(null);
+            return;
+        }
+        setSelectionMenu({ text, x: e.clientX, y: e.clientY, saving: false, saved: false });
+    }
+
+    // Save selected term to knowledge base
+    async function saveTermToKB() {
+        if (!selectionMenu) return;
+        setSelectionMenu(prev => prev ? { ...prev, saving: true } : null);
+        try {
+            // Detect if selected text is Chinese or English and fill both fields accordingly
+            const isChinese = /[\u4e00-\u9fa5]/.test(selectionMenu.text);
+            const payload = isChinese
+                ? { zh: selectionMenu.text, en: selectionMenu.text, source: "translation" }
+                : { zh: selectionMenu.text, en: selectionMenu.text, source: "translation" };
+            await fetch("/api/v1/terminology", {
+                method: "POST",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload),
+            });
+            setSelectionMenu(prev => prev ? { ...prev, saving: false, saved: true } : null);
+            setTimeout(() => setSelectionMenu(null), 1200);
+        } catch {
+            setSelectionMenu(null);
+        }
+    }
 
     // Streaming layout measurement via pretext — no DOM reflow
     const [panelWidth, setPanelWidth] = useState(420);
@@ -123,6 +197,68 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeigh
         return <div className="doc-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown></div>;
     }
 
+    /** Render translation dual-pane: left=source (read-only), right=target (editable) */
+    function renderTranslationView() {
+        const paragraphsSource = sourceText.split(/\n{2,}/).filter(Boolean);
+        const paragraphsTarget = (translatedText || targetText).split(/\n{2,}/).filter(Boolean);
+        const maxLen = Math.max(paragraphsSource.length, paragraphsTarget.length);
+
+        return (
+            <div className="translation-dual-pane" onMouseUp={handleTranslationMouseUp}>
+                {/* Column headers */}
+                <div className="translation-col-header">
+                    <span>原文 (Source)</span>
+                    <span>译文 (Translation)</span>
+                </div>
+                {/* Paragraph rows */}
+                <div className="translation-rows">
+                    {Array.from({ length: maxLen }).map((_, i) => (
+                        <div key={i} className="translation-row">
+                            <div className="translation-source">
+                                <ReactMarkdown remarkPlugins={[remarkGfm]}>{paragraphsSource[i] ?? ""}</ReactMarkdown>
+                            </div>
+                            <div className="translation-target">
+                                <textarea
+                                    className="translation-target-input"
+                                    value={(translatedText || targetText).split(/\n{2,}/)[i] ?? ""}
+                                    onChange={e => {
+                                        const parts = (translatedText || targetText).split(/\n{2,}/);
+                                        parts[i] = e.target.value;
+                                        setTranslatedText(parts.join("\n\n"));
+                                    }}
+                                    rows={Math.max(3, (paragraphsSource[i] ?? "").split("\n").length)}
+                                />
+                            </div>
+                        </div>
+                    ))}
+                </div>
+                {isGenerating && (
+                    <div className="doc-generating-overlay">
+                        <span className="spin" style={{ fontSize: "0.85rem" }}>↻</span>
+                        Translating...
+                    </div>
+                )}
+                {/* Floating selection menu */}
+                {selectionMenu && (
+                    <div
+                        className="translation-selection-menu"
+                        style={{ position: "fixed", left: selectionMenu.x, top: selectionMenu.y - 44, zIndex: 9999 }}
+                        onMouseDown={e => e.preventDefault()}
+                    >
+                        {selectionMenu.saved ? (
+                            <span className="tsm-saved">✓ 已存入知识库</span>
+                        ) : (
+                            <button className="tsm-btn" onClick={saveTermToKB} disabled={selectionMenu.saving}>
+                                {selectionMenu.saving ? "保存中..." : "📚 存入知识库"}
+                            </button>
+                        )}
+                        <button className="tsm-close" onClick={() => setSelectionMenu(null)}>✕</button>
+                    </div>
+                )}
+            </div>
+        );
+    }
+
     return (
         <aside className="artifacts-panel" style={syncHeight ? { minHeight: syncHeight } : undefined}>
             {/* Header */}
@@ -133,7 +269,7 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeigh
                         <polyline points="14 2 14 8 20 8" />
                     </svg>
                 </div>
-                <span className="art-name">Draft / Final Document</span>
+                <span className="art-name">{isTranslation ? "Translation" : "Draft / Final Document"}</span>
                 <span className={`art-indicator${isGenerating ? " live" : ""}`} title={isGenerating ? "Generating" : "Ready"} />
 
                 <div className="artifacts-tabs">
@@ -238,6 +374,7 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeigh
             {/* Body */}
             <div className="artifacts-body" ref={previewRef}>
                 {activeTab === "document" ? (
+                    isTranslation ? renderTranslationView() : (
                     <div className="doc-preview" style={editorMode !== "preview" ? { padding: 0, height: "100%", display: "flex", flexDirection: "column" } : undefined}>
                         {isGenerating && (
                             <div className="doc-generating-overlay">
@@ -318,6 +455,7 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeigh
                             </div>
                         )}
                     </div>
+                    )
                 ) : (
                     <div className="sources-body">
                         {!sources ? (

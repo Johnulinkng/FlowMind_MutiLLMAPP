@@ -176,6 +176,8 @@ export class DeepAgent {
                                 // the canvas typewriter animation. Add 8ms delay between
                                 // chunks so the animation is visible rather than instant.
                                 if (args.path === "draft.txt") {
+                                    // Signal frontend to open canvas before streaming chunks
+                                    bus?.emit_canvas_intent("document_drafting");
                                     drewDraftFile = true;
                                     const chunkSize = 40;
                                     for (let i = 0; i < args.content.length; i += chunkSize) {

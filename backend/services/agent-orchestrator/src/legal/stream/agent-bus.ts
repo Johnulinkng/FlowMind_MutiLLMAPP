@@ -51,6 +51,14 @@ export class AgentBus extends EventEmitter {
         this.emit("event", { type: "done", data: { ts: Date.now() } });
         this.removeAllListeners();
     }
+
+    /** Signal to the frontend that this response will produce a canvas artifact */
+    emit_canvas_intent(intent: string) {
+        this.emit("event", {
+            type: "canvas_intent",
+            data: { intent, ts: Date.now() },
+        });
+    }
 }
 
 /**
