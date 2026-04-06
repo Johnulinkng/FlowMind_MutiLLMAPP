@@ -1650,6 +1650,513 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 .kb-tab.active { color: var(--brand); border-bottom-color: var(--brand); background: var(--brand-soft); }
 .kb-panel-body { flex: 1; overflow-y: auto; min-height: 0; }
 
+/* ===================================================================
+ * ALMA-STYLE AUTH PAGE
+ * =================================================================== */
+.alma-auth-page {
+  --alma-paper: #fbf7f0;
+  --alma-paper-deep: #f3ebde;
+  --alma-ink: #4b3d33;
+  --alma-ink-soft: rgba(75, 61, 51, 0.72);
+  --alma-ink-faint: rgba(75, 61, 51, 0.5);
+  --alma-line: rgba(92, 72, 57, 0.08);
+  --alma-accent: #8a684f;
+  --alma-accent-deep: #6b4e3c;
+  --alma-glow: rgba(138, 104, 79, 0.14);
+
+  position: relative;
+  min-height: 100dvh;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at top left, rgba(255, 255, 255, 0.95), transparent 32%),
+    radial-gradient(circle at 92% 15%, rgba(255, 255, 255, 0.7), transparent 24%),
+    linear-gradient(135deg, #fdfaf4 0%, #f8f3ea 46%, #f2eadf 100%);
+  color: var(--alma-ink);
+  font-family: var(--font-auth-sans), "Segoe UI", sans-serif;
+}
+
+.alma-auth-backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.alma-auth-orb {
+  position: absolute;
+  border-radius: 999px;
+  filter: blur(12px);
+  opacity: 0.75;
+}
+
+.alma-auth-orb-one {
+  top: -7rem;
+  left: -2rem;
+  width: 18rem;
+  height: 18rem;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0) 72%);
+}
+
+.alma-auth-orb-two {
+  right: -4rem;
+  bottom: -6rem;
+  width: 20rem;
+  height: 20rem;
+  background: radial-gradient(circle, rgba(177, 145, 118, 0.16) 0%, rgba(177, 145, 118, 0) 70%);
+}
+
+.alma-auth-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(74, 57, 45, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(74, 57, 45, 0.03) 1px, transparent 1px);
+  background-size: 72px 72px;
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.16), transparent 88%);
+}
+
+.alma-auth-shell {
+  position: relative;
+  z-index: 1;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(420px, 0.85fr);
+}
+
+.alma-auth-toolbar {
+  position: absolute;
+  top: 18px;
+  left: 24px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.alma-auth-locale {
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid rgba(92, 72, 57, 0.06);
+  border-radius: 999px;
+  background: rgba(255, 252, 247, 0.7);
+  color: rgba(95, 76, 63, 0.68);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 8px 22px rgba(123, 92, 71, 0.05);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.82rem;
+  font-weight: 500;
+  transition: transform var(--t-fast), background var(--t-fast), color var(--t-fast), border-color var(--t-fast), box-shadow var(--t-fast);
+}
+
+.alma-auth-locale-select {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1;
+  outline: none;
+  cursor: pointer;
+}
+
+.alma-auth-locale:hover {
+  transform: translateY(-1px);
+  background: rgba(255, 255, 255, 0.84);
+  color: #5d493c;
+  border-color: rgba(123, 92, 71, 0.12);
+  box-shadow: 0 12px 26px rgba(123, 92, 71, 0.08);
+}
+
+.alma-auth-locale.active {
+  color: #5b473a;
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(123, 92, 71, 0.14);
+}
+
+.alma-auth-story {
+  display: inline-flex;
+  align-items: center;
+  padding: 0px 52px 52px 52px;
+}
+
+.alma-auth-story-inner {
+  max-width: 620px;
+}
+
+.alma-auth-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 52px;
+}
+
+.alma-auth-brand-mark {
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(145deg, var(--alma-accent) 0%, var(--alma-accent-deep) 100%);
+  color: #fffaf3;
+  font-size: 0.92rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  box-shadow: 0 16px 30px rgba(93, 65, 49, 0.16);
+  transition: transform var(--t-fast), box-shadow var(--t-fast), filter var(--t-fast);
+}
+
+.alma-auth-brand:hover .alma-auth-brand-mark {
+  transform: translateY(-1px);
+  box-shadow: 0 20px 36px rgba(93, 65, 49, 0.2);
+  filter: saturate(1.02);
+}
+
+.alma-auth-brand-name,
+.alma-auth-brand-tag {
+  margin: 0;
+}
+
+.alma-auth-brand-name {
+  font-family: var(--font-auth-serif), Georgia, serif;
+  font-size: 1.2rem;
+  font-weight: 500;
+  line-height: 1;
+  color: #5a483c;
+}
+
+.alma-auth-brand-tag {
+  margin-top: 3px;
+  color: var(--alma-ink-faint);
+  font-size: 0.74rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.alma-auth-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border: 2px solid var(--alma-line);
+  border-radius: 999px;
+  background: rgba(255, 252, 246, 0.65);
+  color: var(--alma-ink-faint);
+  font-size: 0.75rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  margin-left: 12px;
+}
+
+.alma-auth-hero {
+  margin: 18px 0 14px;
+  font-family: var(--font-auth-serif), Georgia, serif;
+  font-size: 36px;
+  font-weight: 550;
+  line-height: 1.6;
+  letter-spacing: -0.04em;
+  color: #4b3b30;
+  text-wrap: balance;
+}
+
+.alma-auth-copy {
+  max-width: 34rem;
+  font-size: 0.93rem;
+  line-height: 1.74;
+  color: var(--alma-ink-faint);
+  font-weight: 450;
+}
+
+.alma-auth-notes {
+  display: grid;
+  gap: 18px;
+  margin-top: 42px;
+}
+
+.alma-auth-note {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  gap: 16px;
+  align-items: start;
+  padding: 16px 14px 0 0;
+  border-top: 1px solid var(--alma-line);
+  border-radius: 18px;
+  transition: background var(--t-fast), transform var(--t-fast), border-color var(--t-fast);
+}
+
+.alma-auth-note-index {
+  font-family: var(--font-auth-serif), Georgia, serif;
+  font-size: 1.1rem;
+  color: rgba(116, 91, 72, 0.52);
+  display: flex;
+  margin-top: -4px;
+}
+
+.alma-auth-note p {
+  margin: 0;
+  color: var(--alma-ink-faint);
+  line-height: 1.72;
+  font-size: 0.88rem;
+}
+
+.alma-auth-note:hover {
+  background: rgba(255, 255, 255, 0.34);
+  transform: translateX(3px);
+  border-color: rgba(92, 72, 57, 0.16);
+}
+
+.alma-auth-panel-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+}
+
+.alma-auth-panel {
+  width: min(100%, 480px);
+  padding: 30px;
+  border: 1px solid rgba(90, 68, 55, 0.12);
+  border-radius: 32px;
+  background: rgba(255, 251, 246, 0.84);
+  backdrop-filter: blur(16px);
+  box-shadow:
+    0 26px 68px rgba(100, 79, 64, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  transition: transform var(--t-fast), box-shadow var(--t-fast), border-color var(--t-fast);
+}
+
+.alma-auth-panel:hover {
+  transform: translateY(-2px);
+  border-color: rgba(90, 68, 55, 0.16);
+  box-shadow:
+    0 34px 76px rgba(100, 79, 64, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.78);
+}
+
+.alma-auth-panel-head {
+  margin-bottom: 22px;
+}
+
+.alma-auth-kicker {
+  margin: 0 0 8px;
+  color: rgba(107, 78, 60, 0.54);
+  font-size: 0.72rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.alma-auth-panel-head h2 {
+  margin: 0;
+  font-family: var(--font-auth-serif), Georgia, serif;
+  font-size: 2.15rem;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.038em;
+  color: #4d3d32;
+}
+
+.alma-auth-subcopy {
+  margin: 12px 0 0;
+  color: var(--alma-ink-faint);
+  line-height: 1.72;
+  font-size: 0.88rem;
+}
+
+.alma-auth-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.alma-auth-tab {
+  min-height: 44px;
+  border: 1px solid rgba(124, 92, 71, 0.06);
+  border-radius: 999px;
+  background: rgba(124, 92, 71, 0.04);
+  color: rgba(87, 68, 56, 0.68);
+  font-size: 0.86rem;
+  font-weight: 500;
+  transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast), transform var(--t-fast), box-shadow var(--t-fast);
+}
+
+.alma-auth-tab:hover {
+  transform: translateY(-1px);
+  color: #5a483c;
+  border-color: rgba(124, 92, 71, 0.14);
+  background: rgba(255, 255, 255, 0.6);
+  box-shadow: 0 10px 22px rgba(124, 92, 71, 0.06);
+}
+
+.alma-auth-tab.active {
+  border-color: rgba(124, 92, 71, 0.14);
+  background: rgba(255, 255, 255, 0.92);
+  color: #5b483c;
+  box-shadow: 0 12px 26px rgba(124, 92, 71, 0.07);
+}
+
+.alma-auth-form {
+  display: grid;
+  gap: 14px;
+}
+
+.alma-auth-field {
+  display: grid;
+  gap: 8px;
+}
+
+.alma-auth-field span {
+  color: rgba(98, 77, 63, 0.62);
+  font-size: 0.76rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.alma-auth-input {
+  width: 100%;
+  min-height: 50px;
+  border: 1px solid rgba(90, 68, 55, 0.12);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.88);
+  color: #685548;
+  padding: 0 16px;
+  font-size: 0.9rem;
+  font-weight: 400;
+  outline: none;
+  transition: border-color var(--t-fast), box-shadow var(--t-fast), background var(--t-fast), transform var(--t-fast);
+}
+
+.alma-auth-input::placeholder {
+  color: rgba(109, 86, 71, 0.44);
+}
+
+.alma-auth-input:hover {
+  border-color: rgba(124, 92, 71, 0.18);
+  background: rgba(255, 255, 255, 0.96);
+}
+
+.alma-auth-input:focus {
+  border-color: rgba(124, 92, 71, 0.28);
+  background: #fffdf9;
+  box-shadow: 0 0 0 4px rgba(123, 92, 71, 0.08);
+  transform: translateY(-1px);
+}
+
+.alma-auth-error {
+  margin: 0;
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: rgba(179, 74, 54, 0.08);
+  border: 1px solid rgba(179, 74, 54, 0.14);
+  color: #8f3a29;
+  font-size: 0.8rem;
+}
+
+.alma-auth-submit {
+  min-height: 52px;
+  margin-top: 4px;
+  border: none;
+  border-radius: 999px;
+  background: linear-gradient(135deg, var(--alma-accent-deep) 0%, var(--alma-accent) 100%);
+  color: #fffaf3;
+  font-size: 0.88rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  box-shadow: 0 14px 26px var(--alma-glow);
+  transition: transform var(--t-fast), box-shadow var(--t-fast), opacity var(--t-fast);
+}
+
+.alma-auth-submit:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 22px 34px rgba(123, 92, 71, 0.2);
+}
+
+.alma-auth-submit:disabled {
+  opacity: 0.62;
+  cursor: not-allowed;
+}
+
+.alma-auth-footer {
+  margin: 18px 0 0;
+  color: rgba(95, 76, 63, 0.48);
+  text-align: center;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+@media (max-width: 1080px) {
+  .alma-auth-toolbar {
+    top: 16px;
+    left: 18px;
+  }
+
+  .alma-auth-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .alma-auth-story {
+    padding: 52px 24px 0;
+  }
+
+  .alma-auth-story-inner {
+    max-width: none;
+  }
+
+  .alma-auth-brand {
+    margin-bottom: 28px;
+  }
+
+  .alma-auth-hero {
+    font-size: clamp(2.15rem, 10vw, 3.5rem);
+  }
+
+  .alma-auth-notes {
+    margin-top: 28px;
+  }
+
+  .alma-auth-panel-wrap {
+    padding: 24px;
+  }
+}
+
+@media (max-width: 640px) {
+  .alma-auth-toolbar {
+    top: 12px;
+    left: 12px;
+    gap: 6px;
+  }
+
+  .alma-auth-locale {
+    min-height: 32px;
+    padding: 0 6px;
+    font-size: 0.82rem;
+  }
+
+  .alma-auth-story {
+    padding: 58px 18px 0;
+  }
+
+  .alma-auth-panel-wrap {
+    padding: 18px;
+  }
+
+  .alma-auth-panel {
+    padding: 24px 18px;
+    border-radius: 26px;
+  }
+
+  .alma-auth-panel-head h2 {
+    font-size: 1.84rem;
+  }
+
+  .alma-auth-copy,
+  .alma-auth-note p {
+    font-size: 0.86rem;
+  }
+}
+
 
 /* ===================================================================
  * TRANSLATION DUAL-PANE VIEW
