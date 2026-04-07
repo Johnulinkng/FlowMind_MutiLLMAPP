@@ -1,28 +1,25 @@
-"use client";
-
-/**
- * RunLog — compact sidebar run log panel.
- * Shows agent status events and tool calls as a timeline.
- * Replaces the verbose ThinkingTrace in the chat column.
- */
+﻿"use client";
 
 import type { AgentStatusEvent, AgentStatus, ToolEvent } from "@/hooks/useAgentStream";
+
+type RunLogText = {
+  intentAnalysis: string;
+  legalResearch: string;
+  drafting: string;
+  generatingReply: string;
+  complete: string;
+  error: string;
+  empty: string;
+  processing: string;
+};
 
 interface RunLogProps {
   statusEvents: AgentStatusEvent[];
   toolEvents: ToolEvent[];
   agentStatus: AgentStatus;
   isStreaming: boolean;
+  text: RunLogText;
 }
-
-const AGENT_LABELS: Record<string, string> = {
-  supervisor: "Intent Analysis",
-  researcher: "Legal Research",
-  drafter: "Drafting",
-  assistant: "Generating Reply",
-  done: "Complete",
-  error: "Error",
-};
 
 function formatLatency(ms?: number): string {
   if (!ms) return "";
@@ -30,32 +27,33 @@ function formatLatency(ms?: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
-export function RunLog({ statusEvents, toolEvents, agentStatus, isStreaming }: RunLogProps) {
+export function RunLog({ statusEvents, toolEvents, agentStatus, isStreaming, text }: RunLogProps) {
   const isEmpty = statusEvents.length === 0 && toolEvents.length === 0;
 
+  const agentLabels: Record<string, string> = {
+    supervisor: text.intentAnalysis,
+    researcher: text.legalResearch,
+    drafter: text.drafting,
+    assistant: text.generatingReply,
+    done: text.complete,
+    error: text.error,
+  };
+
   if (isEmpty && !isStreaming) {
-    return (
-      <div className="runlog-empty">
-        Run log will appear here during agent execution.
-      </div>
-    );
+    return <div className="runlog-empty">{text.empty}</div>;
   }
 
   return (
     <div className="runlog-list">
-      {/* Agent status steps */}
       {statusEvents.map((ev, i) => (
         <div key={i} className={`runlog-item status ${ev.status}`}>
           <span className="runlog-dot" />
-          <span className="runlog-label">
-            {AGENT_LABELS[ev.agent] ?? ev.agent}
-          </span>
+          <span className="runlog-label">{agentLabels[ev.agent] ?? ev.agent}</span>
           {ev.status === "done" && <span className="runlog-check">&#10003;</span>}
           {ev.status === "error" && <span className="runlog-err">&#10007;</span>}
         </div>
       ))}
 
-      {/* Tool calls */}
       {toolEvents.length > 0 && (
         <div className="runlog-tools">
           {toolEvents.map((t, i) => (
@@ -63,7 +61,7 @@ export function RunLog({ statusEvents, toolEvents, agentStatus, isStreaming }: R
               <span className="runlog-tool-name">{t.tool_name}</span>
               <span className={`runlog-tool-status ${t.status}`}>
                 {t.status === "running" ? (
-                  <span className="spin" style={{ fontSize: "0.7rem" }}>↻</span>
+                  <span className="spin" style={{ fontSize: "0.7rem" }}>→</span>
                 ) : t.status === "success" ? (
                   <span>&#10003;</span>
                 ) : (
@@ -78,13 +76,10 @@ export function RunLog({ statusEvents, toolEvents, agentStatus, isStreaming }: R
         </div>
       )}
 
-      {/* Live indicator */}
       {isStreaming && (
         <div className="runlog-item live">
           <span className="runlog-dot pulse" />
-          <span className="runlog-label">
-            {AGENT_LABELS[agentStatus] ?? "Processing..."}
-          </span>
+          <span className="runlog-label">{agentLabels[agentStatus] ?? text.processing}</span>
         </div>
       )}
     </div>

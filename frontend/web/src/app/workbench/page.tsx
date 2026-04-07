@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
@@ -7,13 +7,11 @@ import { ChatColumn } from "@/components/agent/chat-column";
 import { ArtifactsPanel } from "@/components/agent/artifacts-panel";
 import { RunLog } from "@/components/agent/run-log";
 import { KnowledgePanel } from "@/components/knowledge/KnowledgePanel";
+import { useI18n } from "@/components/providers/i18n-provider";
 import {
-  MessageSquare, BookOpen, FolderOpen, Plus, ChevronDown, ChevronRight, Activity, LogOut
+  MessageSquare, BookOpen, FolderOpen, Plus, ChevronDown, ChevronRight, Activity, LogOut,
 } from "lucide-react";
 
-/* ------------------------------------------------------------------ */
-/*  DashboardInline — mini dashboard panel via GET /api/me/dashboard   */
-/* ------------------------------------------------------------------ */
 interface DashboardSummary {
   totalSessions: number;
   totalMessages: number;
@@ -24,45 +22,6 @@ interface UserDashboard {
   summary: DashboardSummary;
 }
 
-function DashboardInline({ onClose }: { onClose: () => void }) {
-  const [data, setData] = useState<UserDashboard | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    void (async () => {
-      try {
-        const res = await fetch("/api/me/dashboard?days=14", { credentials: "include" });
-        if (res.ok) setData(await res.json());
-      } catch { /* non-blocking */ }
-      finally { setLoading(false); }
-    })();
-  }, []);
-
-  return (
-    <div style={{ padding: "10px 12px", fontSize: "0.78rem", color: "var(--ink)", background: "var(--bg-elevated)", borderRadius: 6, marginTop: 6 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-        <span style={{ fontWeight: 600 }}>My Dashboard (14d)</span>
-        <button onClick={onClose} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--ink-muted)", fontSize: "0.9rem" }}>x</button>
-      </div>
-      {loading ? (
-        <div style={{ color: "var(--ink-muted)" }}>Loading...</div>
-      ) : data ? (
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-          <div><div style={{ color: "var(--ink-muted)" }}>Sessions</div><div style={{ fontWeight: 600 }}>{data.summary.totalSessions}</div></div>
-          <div><div style={{ color: "var(--ink-muted)" }}>Messages</div><div style={{ fontWeight: 600 }}>{data.summary.totalMessages}</div></div>
-          <div><div style={{ color: "var(--ink-muted)" }}>Tokens</div><div style={{ fontWeight: 600 }}>{data.summary.totalTokens?.toLocaleString()}</div></div>
-          <div><div style={{ color: "var(--ink-muted)" }}>Cost</div><div style={{ fontWeight: 600 }}>${data.summary.totalCost?.toFixed(4)}</div></div>
-        </div>
-      ) : (
-        <div style={{ color: "var(--ink-muted)" }}>No data available.</div>
-      )}
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/*  Types                                                               */
-/* ------------------------------------------------------------------ */
 interface Session {
   id: string;
   title: string;
@@ -77,37 +36,73 @@ interface Case {
 }
 
 type ChatMsg = { id: string; role: "user" | "assistant"; text: string; files?: string[] };
+type SidebarView = "sessions" | "runlog" | "knowledge" | "cases" | "dashboard";
 
-// 3 intent cards per spec — no keyword detection, just pre-filled queries
-const INTENT_CARDS = [
-  {
-    label: "Upload OA — Draft Reply",
-    body: "Please analyze the attached Office Action, extract the core rejections, and draft a response strategy.",
-  },
-  {
-    label: "Translate Patent Document",
-    body: "Please translate the attached patent document and produce a bilingual aligned version.",
-  },
-  {
-    label: "New / Continue Case",
-    body: "I would like to start a new patent case or continue working on an existing one.",
-  },
-];
+function DashboardInline({ onClose, text }: {
+  onClose: () => void;
+  text: {
+    dashboardTitle: string;
+    loading: string;
+    sessions: string;
+    messages: string;
+    tokens: string;
+    cost: string;
+    noData: string;
+  };
+}) {
+  const [data, setData] = useState<UserDashboard | null>(null);
+  const [loading, setLoading] = useState(true);
 
-/* ------------------------------------------------------------------ */
-/*  Date grouping helper                                                */
-/* ------------------------------------------------------------------ */
-function groupSessionsByDate(sessions: Session[]): { label: string; items: Session[] }[] {
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await fetch("/api/me/dashboard?days=14", { credentials: "include" });
+        if (res.ok) setData(await res.json());
+      } catch {
+        // non-blocking
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, []);
+
+  return (
+    <div style={{ padding: "10px 12px", fontSize: "0.78rem", color: "var(--ink)", background: "var(--bg-elevated)", borderRadius: 6, marginTop: 6 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+        <span style={{ fontWeight: 600 }}>{text.dashboardTitle}</span>
+        <button onClick={onClose} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--ink-muted)", fontSize: "0.9rem" }}>x</button>
+      </div>
+      {loading ? (
+        <div style={{ color: "var(--ink-muted)" }}>{text.loading}</div>
+      ) : data ? (
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+          <div><div style={{ color: "var(--ink-muted)" }}>{text.sessions}</div><div style={{ fontWeight: 600 }}>{data.summary.totalSessions}</div></div>
+          <div><div style={{ color: "var(--ink-muted)" }}>{text.messages}</div><div style={{ fontWeight: 600 }}>{data.summary.totalMessages}</div></div>
+          <div><div style={{ color: "var(--ink-muted)" }}>{text.tokens}</div><div style={{ fontWeight: 600 }}>{data.summary.totalTokens?.toLocaleString()}</div></div>
+          <div><div style={{ color: "var(--ink-muted)" }}>{text.cost}</div><div style={{ fontWeight: 600 }}>${data.summary.totalCost?.toFixed(4)}</div></div>
+        </div>
+      ) : (
+        <div style={{ color: "var(--ink-muted)" }}>{text.noData}</div>
+      )}
+    </div>
+  );
+}
+
+function groupSessionsByDate(sessions: Session[], labels: { today: string; yesterday: string; earlier: string }): { label: string; items: Session[] }[] {
   const now = new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const yesterday = today - 86400000;
-  const groups: Record<string, Session[]> = { Today: [], Yesterday: [], Earlier: [] };
+  const groups: Record<string, Session[]> = {
+    [labels.today]: [],
+    [labels.yesterday]: [],
+    [labels.earlier]: [],
+  };
 
   for (const s of sessions) {
     const t = new Date(s.updatedAt).getTime();
-    if (t >= today) groups["Today"]!.push(s);
-    else if (t >= yesterday) groups["Yesterday"]!.push(s);
-    else groups["Earlier"]!.push(s);
+    if (t >= today) groups[labels.today]!.push(s);
+    else if (t >= yesterday) groups[labels.yesterday]!.push(s);
+    else groups[labels.earlier]!.push(s);
   }
 
   return Object.entries(groups)
@@ -115,23 +110,17 @@ function groupSessionsByDate(sessions: Session[]): { label: string; items: Sessi
     .map(([label, items]) => ({ label, items }));
 }
 
-/* ------------------------------------------------------------------ */
-/*  Sidebar section types                                               */
-/* ------------------------------------------------------------------ */
-type SidebarView = "sessions" | "runlog" | "knowledge" | "cases";
-
-/* ------------------------------------------------------------------ */
-/*  WorkbenchPage                                                       */
-/* ------------------------------------------------------------------ */
 export default function WorkbenchPage() {
   const { state, run, abort, reset } = useAgentStream();
+  const { messages } = useI18n();
+  const text = messages.workbench;
 
   const [sessions, setSessions] = useState<Session[]>([]);
   const [cases, setCases] = useState<Case[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
   const [activeCaseDetail, setActiveCaseDetail] = useState<Case | null>(null);
-  const [messages, setMessages] = useState<ChatMsg[]>([]);
+  const [chatMessages, setChatMessages] = useState<ChatMsg[]>([]);
   const [sidebarView, setSidebarView] = useState<SidebarView>("sessions");
   const [casesExpanded, setCasesExpanded] = useState(true);
   const [userName, setUserName] = useState("User");
@@ -139,14 +128,22 @@ export default function WorkbenchPage() {
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const router = useRouter();
-  // Height sync: ref on chat column, passed as minHeight to canvas
+
   const chatColumnRef = useRef<HTMLDivElement>(null);
   const [chatHeight, setChatHeight] = useState<number | undefined>(undefined);
+
+  const intentCards = [
+    { label: text.intent1Label, body: text.intent1Body },
+    { label: text.intent2Label, body: text.intent2Body },
+    { label: text.intent3Label, body: text.intent3Body },
+  ];
 
   const handleLogout = async () => {
     try {
       await fetch("/api/auth/logout", { method: "POST" });
-    } catch { /* ignore */ } finally {
+    } catch {
+      // ignore
+    } finally {
       router.push("/login");
     }
   };
@@ -179,24 +176,22 @@ export default function WorkbenchPage() {
         ]);
         if (sessRes.ok) setSessions((await sessRes.json() as Session[]).slice(0, 100));
         if (caseRes.ok) setCases(await caseRes.json() as Case[]);
-      } catch { /* non-blocking */ }
+      } catch {
+        // non-blocking
+      }
     })();
   }, [authReady]);
 
-  // Sync sessionId from stream
   useEffect(() => {
     if (state.sessionId && state.sessionId !== activeSessionId) {
       setActiveSessionId(state.sessionId);
-      setSessions(prev => {
-        if (prev.find(s => s.id === state.sessionId)) return prev;
-        const first = messages.find(m => m.role === "user");
-        return [
-          { id: state.sessionId!, title: first?.text?.slice(0, 40) || "New session", updatedAt: new Date().toISOString() },
-          ...prev,
-        ];
+      setSessions((prev) => {
+        if (prev.find((s) => s.id === state.sessionId)) return prev;
+        const first = chatMessages.find((m) => m.role === "user");
+        return [{ id: state.sessionId!, title: first?.text?.slice(0, 40) || text.newSession, updatedAt: new Date().toISOString() }, ...prev];
       });
     }
-  }, [state.sessionId]);
+  }, [state.sessionId, activeSessionId, chatMessages, text.newSession]);
 
   const handleSubmit = useCallback((query: string, caseId?: string) => {
     void run(query, activeSessionId ?? undefined, caseId ?? activeCaseId ?? undefined);
@@ -206,25 +201,23 @@ export default function WorkbenchPage() {
     abort();
     reset();
     setActiveSessionId(null);
-    setMessages([]);
+    setChatMessages([]);
   }, [abort, reset]);
 
   const handleSelectSession = useCallback(async (sessionId: string) => {
     abort();
     reset();
     setActiveSessionId(sessionId);
-    setMessages([]);
+    setChatMessages([]);
     try {
       const res = await fetch(`/api/v1/sessions/${sessionId}/messages`, { credentials: "include" });
       if (res.ok) {
         const data: { role: string; content: string }[] = await res.json();
-        setMessages(data.map((m, i) => ({
-          id: `hist_${i}`,
-          role: m.role as "user" | "assistant",
-          text: m.content,
-        })));
+        setChatMessages(data.map((m, i) => ({ id: `hist_${i}`, role: m.role as "user" | "assistant", text: m.content })));
       }
-    } catch { /* non-blocking */ }
+    } catch {
+      // non-blocking
+    }
   }, [abort, reset]);
 
   const handleNewCase = useCallback(async () => {
@@ -233,18 +226,19 @@ export default function WorkbenchPage() {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: "New Case" }),
+        body: JSON.stringify({ title: text.newCase }),
       });
       if (res.ok) {
         const newCase: Case = await res.json();
-        setCases(prev => [newCase, ...prev]);
+        setCases((prev) => [newCase, ...prev]);
         setActiveCaseId(newCase.id);
         setActiveCaseDetail(newCase);
       }
-    } catch { /* non-blocking */ }
-  }, []);
+    } catch {
+      // non-blocking
+    }
+  }, [text.newCase]);
 
-  // Fetch case detail when activeCaseId changes (GET /api/v1/cases/:caseId)
   const handleSelectCase = useCallback(async (caseId: string) => {
     setActiveCaseId(caseId);
     try {
@@ -253,14 +247,15 @@ export default function WorkbenchPage() {
         const detail: Case = await res.json();
         setActiveCaseDetail(detail);
       }
-    } catch { /* non-blocking */ }
+    } catch {
+      // non-blocking
+    }
   }, []);
 
-  // Height sync: observe chat column height and keep canvas in sync
   useEffect(() => {
     const el = chatColumnRef.current;
     if (!el) return;
-    const observer = new ResizeObserver(entries => {
+    const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (entry) setChatHeight(entry.contentRect.height);
     });
@@ -269,112 +264,77 @@ export default function WorkbenchPage() {
   }, []);
 
   const hasDraft = !!state.draft;
-  // Canvas only opens when backend explicitly signals a canvas artifact (translation/drafting)
-  // or when draft content is already present. Pure Q&A never triggers canvas.
   const showCanvas = !!state.canvasIntent || hasDraft || state.agentStatus === "drafter";
-  // T9: pass facts.txt from vfsFiles to ArtifactsPanel sources
   const sourcesContent = state.vfsFiles["facts.txt"] ?? "";
 
-  const sessionGroups = groupSessionsByDate(sessions);
+  const sessionGroups = groupSessionsByDate(sessions, {
+    today: text.today,
+    yesterday: text.yesterday,
+    earlier: text.earlier,
+  });
 
   return (
     <div className="app-shell">
-      {/* -------- SIDEBAR -------- */}
       <aside className="sidebar">
-        {/* Logo */}
         <div className="sidebar-logo">
           <div className="logo-mark">FM</div>
           <span className="logo-text">FlowMind</span>
-          <span className="logo-badge">Legal AI</span>
+          <span className="logo-badge">{text.logoBadge}</span>
         </div>
 
-        {/* New Chat */}
         <button className="sidebar-new-chat" onClick={handleNewChat}>
           <Plus size={14} />
-          New Chat
+          {text.newChat}
         </button>
 
-        {/* Nav icons */}
         <nav className="sidebar-nav">
-          <button
-            className={`sidebar-nav-btn${sidebarView === "runlog" ? " active" : ""}`}
-            onClick={() => setSidebarView(v => v === "runlog" ? "sessions" : "runlog")}
-            title="Run Log"
-          >
+          <button className={`sidebar-nav-btn${sidebarView === "runlog" ? " active" : ""}`} onClick={() => setSidebarView((v) => (v === "runlog" ? "sessions" : "runlog"))} title={text.runLog}>
             <Activity size={16} />
-            <span>Run Log</span>
+            <span>{text.runLog}</span>
           </button>
-          <button
-            className="sidebar-nav-btn"
-            onClick={() => router.push("/knowledge")}
-            title="Knowledge Base"
-          >
+          <button className="sidebar-nav-btn" onClick={() => router.push("/knowledge")} title={text.knowledgeBase}>
             <BookOpen size={16} />
-            <span>Knowledge</span>
+            <span>{text.knowledge}</span>
           </button>
-          <button
-            className={`sidebar-nav-btn${sidebarView === "cases" ? " active" : ""}`}
-            onClick={() => setSidebarView(v => v === "cases" ? "sessions" : "cases")}
-            title="Cases"
-          >
+          <button className={`sidebar-nav-btn${sidebarView === "cases" ? " active" : ""}`} onClick={() => setSidebarView((v) => (v === "cases" ? "sessions" : "cases"))} title={text.cases}>
             <FolderOpen size={16} />
-            <span>Cases</span>
+            <span>{text.cases}</span>
           </button>
-          <button
-            className={`sidebar-nav-btn${sidebarView === "sessions" ? " active" : ""}`}
-            onClick={() => setSidebarView("sessions")}
-            title="Session History"
-          >
+          <button className={`sidebar-nav-btn${sidebarView === "sessions" ? " active" : ""}`} onClick={() => setSidebarView("sessions")} title={text.sessionHistory}>
             <MessageSquare size={16} />
-            <span>History</span>
+            <span>{text.history}</span>
           </button>
         </nav>
 
         <div className="sidebar-divider" />
 
-        {/* Panel content */}
         <div className="sidebar-panel">
           {sidebarView === "runlog" && (
-            <RunLog
-              statusEvents={state.statusEvents}
-              toolEvents={state.toolEvents}
-              agentStatus={state.agentStatus}
-              isStreaming={state.isStreaming}
-            />
+            <RunLog statusEvents={state.statusEvents} toolEvents={state.toolEvents} agentStatus={state.agentStatus} isStreaming={state.isStreaming} text={messages.runLog} />
           )}
 
           {sidebarView === "knowledge" && (
-            <KnowledgePanel
-              caseId={activeCaseId}
-              onClose={() => setSidebarView("sessions")}
-            />
+            <KnowledgePanel caseId={activeCaseId} onClose={() => setSidebarView("sessions")} />
           )}
 
           {sidebarView === "cases" && (
             <div className="cases-panel">
               <div className="cases-panel-header">
-                <button
-                  className="cases-expand-btn"
-                  onClick={() => setCasesExpanded(e => !e)}
-                >
+                <button className="cases-expand-btn" onClick={() => setCasesExpanded((e) => !e)}>
                   {casesExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                  <span>Cases ({cases.length})</span>
+                  <span>{text.cases} ({cases.length})</span>
                 </button>
-                <button className="cases-new-btn" onClick={handleNewCase} title="New case">
+                <button className="cases-new-btn" onClick={handleNewCase} title={text.newCase}>
                   <Plus size={14} />
                 </button>
               </div>
               {casesExpanded && (
                 <div className="cases-list">
                   {cases.length === 0 ? (
-                    <div className="cases-empty">No cases yet. Create one to get started.</div>
+                    <div className="cases-empty">{text.noCases}</div>
                   ) : (
-                    cases.map(c => (
-                      <button
-                        key={c.id}
-                        className={`case-item${c.id === activeCaseId ? " active" : ""}`}
-                        onClick={() => handleSelectCase(c.id)}
-                      >
+                    cases.map((c) => (
+                      <button key={c.id} className={`case-item${c.id === activeCaseId ? " active" : ""}`} onClick={() => handleSelectCase(c.id)}>
                         <FolderOpen size={13} />
                         <span className="case-title">{c.title}</span>
                       </button>
@@ -388,17 +348,13 @@ export default function WorkbenchPage() {
           {sidebarView === "sessions" && (
             <div className="sidebar-history">
               {sessionGroups.length === 0 ? (
-                <div className="history-empty">No sessions yet.</div>
+                <div className="history-empty">{text.noSessions}</div>
               ) : (
-                sessionGroups.map(group => (
+                sessionGroups.map((group) => (
                   <div key={group.label} className="history-group">
                     <div className="history-group-label">{group.label}</div>
-                    {group.items.map(s => (
-                      <button
-                        key={s.id}
-                        className={`history-item${s.id === activeSessionId ? " active" : ""}`}
-                        onClick={() => handleSelectSession(s.id)}
-                      >
+                    {group.items.map((s) => (
+                      <button key={s.id} className={`history-item${s.id === activeSessionId ? " active" : ""}`} onClick={() => handleSelectSession(s.id)}>
                         <MessageSquare size={13} className="hist-icon" />
                         <span className="hist-label">{s.title}</span>
                       </button>
@@ -410,78 +366,60 @@ export default function WorkbenchPage() {
           )}
         </div>
 
-        {/* Footer */}
         <div className="sidebar-footer" style={{ position: "relative" }}>
           {showUserMenu && (
-            <div style={{
-              position: "absolute",
-              bottom: "calc(100% + 4px)",
-              left: 12,
-              width: "calc(100% - 24px)",
-              background: "var(--bg-elevated)",
-              border: "1px solid var(--border)",
-              borderRadius: 6,
-              padding: 4,
-              boxShadow: "var(--shadow-md)"
-            }}>
+            <div style={{ position: "absolute", bottom: "calc(100% + 4px)", left: 12, width: "calc(100% - 24px)", background: "var(--bg-elevated)", border: "1px solid var(--border)", borderRadius: 6, padding: 4, boxShadow: "var(--shadow-md)" }}>
               <button
                 onClick={handleLogout}
-                style={{
-                  display: "flex", alignItems: "center", gap: 8,
-                  width: "100%", padding: "8px 12px",
-                  background: "none", border: "none", borderRadius: 4,
-                  cursor: "pointer", color: "var(--red)", fontSize: "0.85rem",
-                  textAlign: "left", transition: "background 0.1s"
-                }}
-                onMouseEnter={e => e.currentTarget.style.backgroundColor = "var(--red-soft)"}
-                onMouseLeave={e => e.currentTarget.style.backgroundColor = "transparent"}
+                style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", padding: "8px 12px", background: "none", border: "none", borderRadius: 4, cursor: "pointer", color: "var(--red)", fontSize: "0.85rem", textAlign: "left", transition: "background 0.1s" }}
+                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "var(--red-soft)"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "transparent"; }}
               >
                 <LogOut size={14} />
-                Logout
+                {text.logout}
               </button>
             </div>
           )}
-          <div className="sidebar-user-card" onClick={() => setShowUserMenu(prev => !prev)} style={{ cursor: "pointer" }}>
+          <div className="sidebar-user-card" onClick={() => setShowUserMenu((prev) => !prev)} style={{ cursor: "pointer" }}>
             <div className="user-avatar">{userName.slice(0, 2).toUpperCase()}</div>
             <div className="user-meta">
               <div className="user-name">{userName}</div>
-              <div className="user-role">{userRole === "user" ? "Patent Lawyer" : userRole}</div>
+              <div className="user-role">{userRole === "user" ? text.patentLawyer : userRole}</div>
             </div>
-            <button
-              className="sidebar-dashboard-btn"
-              title="My Dashboard"
-              onClick={(e) => { e.stopPropagation(); setSidebarView("dashboard" as SidebarView); }}
-              style={{ marginLeft: "auto", background: "none", border: "none", cursor: "pointer", color: "var(--ink-muted)", padding: "2px 4px", borderRadius: 4 }}
-            >
+            <button className="sidebar-dashboard-btn" title={text.dashboardBtn} onClick={(e) => { e.stopPropagation(); setSidebarView("dashboard"); }} style={{ marginLeft: "auto", background: "none", border: "none", cursor: "pointer", color: "var(--ink-muted)", padding: "2px 4px", borderRadius: 4 }}>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" />
                 <rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" />
               </svg>
             </button>
           </div>
-          {(sidebarView as string) === "dashboard" && (
-            <DashboardInline onClose={() => setSidebarView("sessions")} />
+          {sidebarView === "dashboard" && (
+            <DashboardInline
+              onClose={() => setSidebarView("sessions")}
+              text={{
+                dashboardTitle: text.dashboardTitle,
+                loading: text.loading,
+                sessions: text.sessions,
+                messages: text.messages,
+                tokens: text.tokens,
+                cost: text.cost,
+                noData: text.noData,
+              }}
+            />
           )}
         </div>
       </aside>
 
-      {/* -------- MAIN AREA -------- */}
       <main className="main-area">
-        {/* Top bar */}
         <div className="topbar">
-          <span className="topbar-title">
-            {activeCaseDetail ? activeCaseDetail.title : "FlowMind Legal AI"}
-          </span>
+          <span className="topbar-title">{activeCaseDetail ? activeCaseDetail.title : text.defaultTitle}</span>
           <span className={`topbar-badge ${state.isStreaming ? "streaming" : state.agentStatus === "done" ? "done" : state.agentStatus === "error" ? "error" : "idle"}`}>
-            {state.isStreaming ? "Processing" : state.agentStatus === "done" ? "Done" : state.agentStatus === "error" ? "Error" : "Ready"}
+            {state.isStreaming ? text.processing : state.agentStatus === "done" ? text.done : state.agentStatus === "error" ? text.error : text.ready}
           </span>
-          {state.isStreaming && (
-            <button className="topbar-btn danger" onClick={() => { abort(); }}>Stop</button>
-          )}
-          <button className="topbar-btn" onClick={handleNewChat}>New Chat</button>
+          {state.isStreaming && <button className="topbar-btn danger" onClick={() => { abort(); }}>{text.stop}</button>}
+          <button className="topbar-btn" onClick={handleNewChat}>{text.newChat}</button>
         </div>
 
-        {/* Content pane: chat + canvas side by side */}
         <div className="content-pane">
           <div ref={chatColumnRef} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
             <ChatColumn
@@ -492,18 +430,18 @@ export default function WorkbenchPage() {
               draft={state.draft}
               directReply={state.directReply}
               error={state.error}
-              suggestions={INTENT_CARDS}
+              suggestions={intentCards}
               hasDraft={hasDraft}
               activeConvId={activeSessionId}
               activeCaseId={activeCaseId}
-              messages={messages}
-              setMessages={setMessages}
+              messages={chatMessages}
+              setMessages={setChatMessages}
               onSubmit={handleSubmit}
               onAbort={abort}
+              text={messages.chatColumn}
             />
           </div>
 
-          {/* Canvas slides in from right when backend signals canvas intent */}
           {showCanvas && (
             <ArtifactsPanel
               caseId={activeCaseId}
