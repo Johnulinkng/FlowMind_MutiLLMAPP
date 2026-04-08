@@ -4,20 +4,21 @@
   gap: 0;
   width: 100%;
   max-width: 1100px;
-  background: var(--bg-sidebar);
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
+  background: var(--paper-surface);
+  border: 1px solid var(--paper-line);
+  border-radius: 24px;
   overflow: hidden;
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--paper-shadow-xl);
+  backdrop-filter: blur(14px);
 }
 
 .actionBar {
-  padding: 14px 18px;
+  padding: 18px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-panel);
+  border-bottom: 1px solid var(--paper-line-soft);
+  background: var(--paper-surface-muted);
   gap: 12px;
   flex-wrap: wrap;
 }
@@ -33,11 +34,11 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 13px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--ink-muted);
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--paper-line);
+  background: rgba(255, 255, 255, 0.66);
+  color: var(--paper-ink-soft);
   font-size: 0.78rem;
   cursor: pointer;
   transition: all var(--t-fast);
@@ -45,30 +46,32 @@
 }
 
 .btnIcon:hover {
-  background: var(--bg-hover);
-  color: var(--ink);
-  border-color: var(--border-strong);
+  background: rgba(255, 255, 255, 0.96);
+  color: var(--paper-ink);
+  border-color: var(--paper-accent-border);
+  transform: translateY(-1px);
 }
 
 .btnPrimary {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 14px;
-  border-radius: var(--r-sm);
-  border: 1px solid rgba(200,147,108,0.4);
-  background: var(--brand-soft);
-  color: var(--brand);
+  padding: 9px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--paper-accent-border);
+  background: linear-gradient(180deg, rgba(252, 192, 122, 0.22) 0%, rgba(249, 181, 103, 0.14) 100%);
+  color: var(--paper-accent);
   font-size: 0.78rem;
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
   transition: all var(--t-fast);
   white-space: nowrap;
 }
 
 .btnPrimary:hover {
-  background: rgba(200,147,108,0.22);
-  border-color: var(--brand);
+  background: linear-gradient(180deg, rgba(252, 192, 122, 0.3) 0%, rgba(249, 181, 103, 0.2) 100%);
+  border-color: var(--paper-accent-border-strong);
+  transform: translateY(-1px);
 }
 
 .uploading {
@@ -91,7 +94,7 @@
 }
 
 .deleteBtn:hover:not(:disabled) {
-  background: var(--red-soft);
+  background: rgba(184, 92, 82, 0.12);
   color: var(--red);
 }
 
@@ -153,9 +156,9 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-elevated);
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--paper-line-soft);
+  background: var(--paper-panel-soft);
   animation: expand-in 0.18s ease both;
 }
 
@@ -166,95 +169,105 @@
 
 .addInput {
   flex: 1;
-  padding: 8px 12px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--border);
-  background: var(--bg-input);
-  color: var(--ink);
+  padding: 11px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--paper-line);
+  background: rgba(255, 255, 255, 0.86);
+  color: var(--paper-ink);
   font-size: 0.84rem;
   outline: none;
-  transition: border-color var(--t-fast);
+  transition: border-color var(--t-fast), box-shadow var(--t-fast), background var(--t-fast);
 }
 
-.addInput:focus { border-color: var(--border-focus); }
-.addInput::placeholder { color: var(--ink-faint); }
+.addInput:focus {
+  border-color: var(--paper-accent-border-strong);
+  box-shadow: 0 0 0 4px var(--paper-accent-ring);
+  background: rgba(255, 255, 255, 0.98);
+}
+
+.addInput::placeholder { color: var(--paper-ink-faint); }
 
 .addSubmit {
-  padding: 8px 16px;
-  border-radius: var(--r-sm);
+  padding: 10px 18px;
+  border-radius: 14px;
   border: none;
-  background: var(--brand);
-  color: white;
+  background: var(--paper-accent-gradient);
+  color: var(--paper-accent-ink);
   font-size: 0.82rem;
   font-weight: 600;
-  transition: background var(--t-fast);
+  transition: background var(--t-fast), transform var(--t-fast);
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
-.addSubmit:hover:not(:disabled) { background: #d9a67e; }
+.addSubmit:hover:not(:disabled) {
+  background: var(--paper-accent-gradient-hover);
+  transform: translateY(-1px);
+}
+
 .addSubmit:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .addCancel {
-  padding: 8px 14px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--ink-muted);
+  padding: 10px 15px;
+  border-radius: 14px;
+  border: 1px solid var(--paper-line);
+  background: rgba(255, 255, 255, 0.68);
+  color: var(--paper-ink-soft);
   font-size: 0.82rem;
-  transition: background var(--t-fast);
+  transition: background var(--t-fast), color var(--t-fast);
 }
 
-.addCancel:hover { background: var(--bg-hover); color: var(--ink); }
+.addCancel:hover { background: rgba(255, 255, 255, 0.94); color: var(--paper-ink); }
 
 
 .searchBox {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 14px;
+  padding: 10px 15px;
   border-radius: var(--r-full);
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  width: 320px;
+  background: rgba(255, 255, 255, 0.8);
+  border: 1px solid var(--paper-line);
+  width: 340px;
   transition: all var(--t-fast);
 }
 
 .searchBox:focus-within {
-  border-color: var(--border-focus);
-  box-shadow: 0 0 0 3px rgba(212,187,156,0.1);
+  border-color: var(--paper-accent-border-strong);
+  box-shadow: 0 0 0 4px var(--paper-accent-ring);
 }
 
 .searchIcon {
-  color: var(--ink-faint);
+  color: var(--paper-ink-faint);
 }
 
 .searchInput {
   border: none;
   background: transparent;
-  color: var(--ink);
+  color: var(--paper-ink);
   font-size: 0.85rem;
   width: 100%;
   outline: none;
 }
 
 .searchInput::placeholder {
-  color: var(--ink-faint);
+  color: var(--paper-ink-faint);
 }
 
 .countBadge {
   font-size: 0.75rem;
-  padding: 4px 12px;
+  padding: 5px 12px;
   border-radius: var(--r-full);
-  background: var(--bg-elevated);
-  color: var(--ink-muted);
-  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--paper-ink-soft);
+  border: 1px solid var(--paper-line);
 }
 
 .tableWrapper {
   overflow-y: auto;
   max-height: 500px;
+  background: rgba(255, 253, 249, 0.72);
 }
 
 .table {
@@ -265,37 +278,37 @@
 .table th {
   position: sticky;
   top: 0;
-  background: rgba(22, 22, 22, 0.95);
-  backdrop-filter: blur(8px);
-  padding: 12px 20px;
+  background: rgba(255, 248, 240, 0.95);
+  backdrop-filter: blur(14px);
+  padding: 14px 20px;
   text-align: left;
   font-size: 0.75rem;
   font-weight: 600;
-  color: var(--ink-faint);
+  color: var(--paper-ink-faint);
   letter-spacing: 0.05em;
   text-transform: uppercase;
-  border-bottom: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--paper-line);
   z-index: 10;
 }
 
 .table td {
-  padding: 14px 20px;
+  padding: 16px 20px;
   font-size: 0.85rem;
-  border-bottom: 1px solid var(--border);
-  transition: background var(--t-fast);
+  border-bottom: 1px solid var(--paper-line-faint);
+  transition: background var(--t-fast), transform var(--t-fast);
 }
 
 .table tbody tr:hover td {
-  background: var(--bg-hover);
+  background: var(--paper-surface-hover);
 }
 
 .termZh {
   font-weight: 500;
-  color: var(--ink);
+  color: var(--paper-ink-strong);
 }
 
 .termEn {
-  color: var(--brand);
+  color: var(--paper-accent);
   font-family: var(--font-display), sans-serif;
   letter-spacing: -0.01em;
 }
@@ -303,14 +316,14 @@
 .domainBadge {
   display: inline-block;
   font-size: 0.7rem;
-  padding: 2px 8px;
-  border-radius: var(--r-sm);
-  background: var(--teal-soft);
-  color: var(--teal);
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(112, 171, 154, 0.12);
+  color: #4f8b7f;
 }
 
 .sourceCol {
-  color: var(--ink-muted);
+  color: var(--paper-ink-soft);
   font-size: 0.75rem;
 }
 
@@ -326,7 +339,7 @@
   justify-content: center;
   gap: 12px;
   padding: 60px;
-  color: var(--ink-muted);
+  color: var(--paper-ink-soft);
   font-size: 0.9rem;
 }
 

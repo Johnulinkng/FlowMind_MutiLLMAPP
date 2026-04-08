@@ -341,6 +341,14 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
               </div>
             )}
 
+            <input ref={fileInputRef} type="file" multiple accept=".pdf,.docx,.doc,image/*" onChange={handleFileInput} style={{ display: "none" }} />
+
+            <button className="input-icon-btn input-attach-btn" type="button" onClick={() => fileInputRef.current?.click()} disabled={isStreaming} title={text.attachFile}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+              </svg>
+            </button>
+
             <textarea
               ref={textareaRef}
               className="input-textarea"
@@ -354,13 +362,6 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
             />
 
             <div className="input-actions">
-              <input ref={fileInputRef} type="file" multiple accept=".pdf,.docx,.doc,image/*" onChange={handleFileInput} style={{ display: "none" }} />
-              <button className="input-icon-btn" type="button" onClick={() => fileInputRef.current?.click()} disabled={isStreaming} title={text.attachFile}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
-                </svg>
-              </button>
-
               {isStreaming ? (
                 <button className="input-icon-btn" type="button" onClick={() => onAbort?.()} style={{ color: "var(--brand)" }}>
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="10" /></svg>
