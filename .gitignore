@@ -21,3 +21,32 @@ npm-debug.log*
 runtime/logs/
 runtime/data/
 runtime/bin/
+
+# ─── 敏感配置 & 临时文件 ───────────────────────────────────────
+current_env.txt
+old_env.txt
+cookie.txt
+architecture.txt
+
+# ─── 打包产物 ──────────────────────────────────────────────────
+*.tar.gz
+*.zip
+
+# ─── 编译错误日志 ──────────────────────────────────────────────
+tsc_error.log
+
+# ─── 测试产物 ──────────────────────────────────────────────────
+tests/e2e/results/
+tests/e2e/screenshots/
+playwright-report/
+
+# ─── 运行时文件 ────────────────────────────────────────────────
+runtime/llm-smoke/
+
+# ─── IDE & 系统文件 ────────────────────────────────────────────
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
