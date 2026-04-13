@@ -19,6 +19,8 @@ COPY --from=deps /app/package.json  /app/package-lock.json /app/tsconfig.base.js
 COPY --from=deps /app/frontend/web/package.json ./frontend/web/package.json
 COPY --from=deps /app/frontend/pretext ./frontend/pretext
 COPY frontend/web ./frontend/web
+# Remove any stale Next.js build cache so every Docker build starts fresh
+RUN rm -rf frontend/web/.next
 # next.config.ts output:"standalone" produces .next/standalone
 RUN npm run build --workspace @flowmind/web
 
