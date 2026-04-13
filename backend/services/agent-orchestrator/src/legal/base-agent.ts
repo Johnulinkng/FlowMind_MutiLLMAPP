@@ -150,6 +150,16 @@ export class DeepAgent {
             }
 
             if (choice.finish_reason === "tool_calls" && lastMessage.tool_calls) {
+                // OpenAI limits tool_call_id to 64 chars. Gemini often generates >100 chars.
+                // We truncate them here in the assistant message so that subsequent tool messages
+                // and future fallback requests to OpenAI do not crash with length errors.
+                for (const tc of lastMessage.tool_calls) {
+                    if (tc.id && tc.id.length > 60) {
+                        // Keep prefix 'call_' and take a slice of the hash to ensure uniqueness
+                        tc.id = "call_" + tc.id.replace(/[^a-zA-Z0-9]/g, "").slice(-40);
+                    }
+                }
+
                 // Mark this as a tool-call turn so next iteration's onChunk knows
                 inToolCallTurn = true;
                 if (iterations === 1) {
