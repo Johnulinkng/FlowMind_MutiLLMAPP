@@ -196,7 +196,7 @@ export class DeepAgent {
                             const attachmentMatch = rawText.match(/\[附件文档:[^\]]*\]\n([\s\S]+)/);
                             
                             if (attachmentMatch) {
-                                const txt = attachmentMatch[1].trim();
+                                const txt = attachmentMatch[1]?.trim();
                                 if (txt && txt.length > 50) {
                                     bus?.emit_vfs("source.txt", txt);
                                     console.log(`[BaseAgent] Emitted source.txt early from inline attachment block (${txt.length} chars)`);
