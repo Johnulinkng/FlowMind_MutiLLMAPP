@@ -117,11 +117,9 @@ export class DocumentsService {
                 const result = await mammoth.extractRawText({ buffer: buf });
                 text = result.value;
             } else if (ext === ".pdf") {
-                // pdf-parse: PDF → plain text (no Gemini quota consumed)
-                console.log(`[DocumentService] Extracting ${filename} with pdf-parse...`);
-                const buf = await fs.readFile(filePath);
-                const result = await parsePdfBuffer(buf);
-                text = result.text;
+                // PDF → Gemini for advanced Markdown extraction and OCR for scanned documents
+                console.log(`[DocumentService] Sending PDF ${filename} to Gemini API for Markdown/OCR extraction...`);
+                text = await extractTextWithGemini(filePath, filename);
             } else if (ext === ".doc") {
                 // Old .doc format: try mammoth (limited support), fallback to Gemini
                 console.log(`[DocumentService] Extracting ${filename} (.doc) with mammoth fallback...`);
@@ -367,9 +365,7 @@ export class DocumentsService {
                 const result = await mammoth.extractRawText({ buffer: buf });
                 text = result.value;
             } else if (ext === ".pdf") {
-                const buf = await fs.readFile(doc.storagePath);
-                const result = await parsePdfBuffer(buf);
-                text = result.text;
+                text = await extractTextWithGemini(doc.storagePath, doc.filename);
             } else if (ext === ".doc") {
                 try {
                     const buf = await fs.readFile(doc.storagePath);

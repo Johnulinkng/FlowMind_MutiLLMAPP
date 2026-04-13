@@ -57,7 +57,7 @@ async function uploadAndWait(ai: GoogleGenAI, localPath: string, mimeType: strin
 export async function extractTextWithGemini(
     localPath: string,
     filename: string,
-    prompt = "你是一个精英级文档数据提取器。请精确提取该文档的所有原版文字内容、图表信息、排版结构，不要做总结，仅仅输出其原本的文字与数据即可。"
+    prompt = "你是一个精英级文档数据提取器。请精确提取该文档的所有原版文字内容、图表信息、排版结构。请务必使用 Markdown 格式（例如标题层级、列表、加粗等）完美还原文档的版式。不要做任何总结、省略或改变原意，仅仅输出格式化后的原始正文与数据即可。"
 ): Promise<string> {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) throw new Error("[GeminiFile] GEMINI_API_KEY not configured");
