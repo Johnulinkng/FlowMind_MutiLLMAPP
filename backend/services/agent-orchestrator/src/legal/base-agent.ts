@@ -178,47 +178,45 @@ export class DeepAgent {
                     // comparison pane populates before streaming begins.
                     if (toolFnName === "translate_document") {
                         isTranslationMode = true;
-                        // Eagerly fetch source document text from the last user message
-                        const lastUser = [...messages].reverse().find(m => m.role === "user");
-                        if (lastUser) {
-                            const rawContent = lastUser.content;
-                            let rawText = "";
-                            if (Array.isArray(rawContent)) {
-                                rawText = rawContent.filter((p: any) => p.type === "text").map((p: any) => p.text || "").join("\n");
-                            } else if (typeof rawContent === "string") {
-                                try {
-                                    const parsed = JSON.parse(rawContent);
-                                    rawText = Object.values(parsed).filter((p: any) => p?.type === "text").map((p: any) => p.text || "").join("\n");
-                                } catch { rawText = rawContent; }
-                            }
-                            // The API Gateway strips storage:// URIs and embeds the text natively
-                            // under the [附件文档: filename.pdf] blocks. We can extract it directly.
-                            const attachmentMatch = rawText.match(/\[附件文档:[^\]]*\]\n([\s\S]+)/);
+                        
+                        // Scan both the current message and the conversation history for the document text or URI
+                        let foundText = "";
+                        let foundDocId = "";
+                        
+                        // 1. Scan current finalQuery messages directly
+                        for (const m of messages) {
+                            const contentStr = typeof m.content === "string" ? m.content : JSON.stringify(m.content);
+                            const attachmentMatch = contentStr.match(/\[附件文档:[^\]]*\]\n([\s\S]+?)(?=\n\n\[|$)/);
+                            if (attachmentMatch) foundText = attachmentMatch[1]?.trim() || "";
                             
-                            if (attachmentMatch) {
-                                const txt = attachmentMatch[1]?.trim();
-                                if (txt && txt.length > 50) {
-                                    bus?.emit_vfs("source.txt", txt);
-                                    console.log(`[BaseAgent] Emitted source.txt early from inline attachment block (${txt.length} chars)`);
-                                }
-                            } else {
-                                // Fallback: if it was sent as a raw storage:// URL somehow
-                                const storageMatch = rawText.match(/storage:\/\/[^\s\n]+?\/([a-z]+_[a-f0-9]+)/);
-                                const docId = storageMatch ? storageMatch[1] : null;
-                                if (docId) {
-                                    const API_GATEWAY_URL = process.env.API_GATEWAY_URL || "http://api-gateway:4300";
-                                    fetch(`${API_GATEWAY_URL}/api/v1/internal/documents/${docId}/text`)
-                                        .then(r => r.ok ? r.json() as Promise<any> : Promise.reject(r.status))
-                                        .then((data: any) => {
-                                            const txt = data?.text?.trim();
-                                            if (txt && txt.length > 50) {
-                                                bus?.emit_vfs("source.txt", txt);
-                                                console.log(`[BaseAgent] Emitted source.txt early for docId=${docId} (${txt.length} chars)`);
-                                            }
-                                        })
-                                        .catch((e: any) => console.error(`[BaseAgent] Early source fetch failed for ${docId}:`, e));
-                                }
+                            if (!foundDocId) {
+                                const storageMatch = contentStr.match(/storage:\/\/[^\s\n]+?\/([a-z0-9_-]+)/i);
+                                if (storageMatch) foundDocId = storageMatch[1] || "";
                             }
+                        }
+
+                        // 2. Scan conversationHistory if available
+                        if (!foundText && !foundDocId && promptContext?.conversationHistory) {
+                            const histMatch = promptContext.conversationHistory.match(/storage:\/\/[^\s\n]+?\/([a-z0-9_-]+)/i);
+                            if (histMatch) foundDocId = histMatch[1] || "";
+                        }
+                        
+                        if (foundText && foundText.length > 50) {
+                            bus?.emit_vfs("source.txt", foundText);
+                            console.log(`[BaseAgent] Emitted source.txt early from inline block (${foundText.length} chars)`);
+                        } else if (foundDocId) {
+                            console.log(`[BaseAgent] Extracting text for translation from docId: ${foundDocId}`);
+                            const API_GATEWAY_URL = process.env.API_GATEWAY_URL || "http://api-gateway:4300";
+                            fetch(`${API_GATEWAY_URL}/api/v1/internal/documents/${foundDocId}/text`)
+                                .then(res => res.json())
+                                .then(data => {
+                                    if (data?.text) {
+                                        bus?.emit_vfs("source.txt", data.text.trim());
+                                        console.log(`[BaseAgent] Emitted source.txt from REST API (${data.text.length} chars)`);
+                                    }
+                                }).catch(err => console.error(`[BaseAgent] Failed to fetch source:`, err.message));
+                        } else {
+                            console.log(`[BaseAgent] No document found in history to populate source.txt`);
                         }
                     }
 
