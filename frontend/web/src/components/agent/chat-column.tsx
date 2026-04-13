@@ -535,30 +535,36 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
         <div
           style={{
             position: "absolute", inset: 0, zIndex: 200,
-            background: "rgba(0,0,0,0.55)", display: "flex", alignItems: "center", justifyContent: "center",
-            backdropFilter: "blur(2px)",
+            background: "rgba(10,10,15,0.65)", display: "flex", alignItems: "center", justifyContent: "center",
+            backdropFilter: "blur(4px)",
           }}
           onClick={() => setFilePreview(null)}
         >
           <div
             style={{
-              background: "var(--bg)", borderRadius: 10, boxShadow: "0 8px 40px rgba(0,0,0,0.28)",
-              width: "min(620px, 90%)", maxHeight: "76%", display: "flex", flexDirection: "column",
+              background: "var(--bg-elevated)", borderRadius: 12,
+              boxShadow: "0 16px 60px rgba(0,0,0,0.38), 0 2px 8px rgba(0,0,0,0.2)",
+              width: "min(680px, 92%)", maxHeight: "80%", display: "flex", flexDirection: "column",
               border: "1px solid var(--border)",
+              overflow: "hidden",
             }}
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
-            <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 16px", borderBottom: "1px solid var(--border)", flexShrink: 0 }}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--brand)" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
-              <span style={{ flex: 1, fontWeight: 600, fontSize: "0.85rem", color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{filePreview.filename}</span>
-              <button onClick={() => setFilePreview(null)} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--ink-muted)", fontSize: "1rem", lineHeight: 1, padding: "2px 4px" }}>✕</button>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 18px", borderBottom: "1px solid var(--border)", flexShrink: 0, background: "var(--bg-base)" }}>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--brand)" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
+              <span style={{ flex: 1, fontWeight: 600, fontSize: "0.88rem", color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{filePreview.filename}</span>
+              <button onClick={() => setFilePreview(null)} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--ink-faint)", fontSize: "1.1rem", lineHeight: 1, padding: "2px 6px", borderRadius: 4, transition: "color 0.15s" }}>✕</button>
             </div>
-            {/* Content */}
-            <div style={{ overflowY: "auto", padding: "16px 20px", flex: 1, fontSize: "0.82rem", lineHeight: 1.8, color: "var(--ink)", whiteSpace: "pre-wrap", fontFamily: "var(--font-mono, monospace)" }}>
+            {/* Content — rendered as markdown for rich documents */}
+            <div style={{ overflowY: "auto", padding: "20px 24px", flex: 1, fontSize: "0.85rem", lineHeight: 1.9, color: "var(--ink)" }}>
               {filePreviewLoading ? (
-                <div style={{ color: "var(--ink-muted)", textAlign: "center", paddingTop: 24 }}><span className="spin">↻</span> 加载中...</div>
-              ) : filePreview.text}
+                <div style={{ color: "var(--ink-muted)", textAlign: "center", paddingTop: 32, fontSize: "0.82rem" }}><span className="spin">↻</span> 加载中...</div>
+              ) : (
+                <div className="doc-markdown" style={{ fontSize: "0.85rem", lineHeight: 1.9 }}>
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{filePreview.text}</ReactMarkdown>
+                </div>
+              )}
             </div>
           </div>
         </div>

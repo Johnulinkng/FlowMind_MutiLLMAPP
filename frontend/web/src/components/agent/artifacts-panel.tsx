@@ -41,6 +41,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
     // Translation dual-pane state — tracks edited translation text for single-pane editor
     const [translatedText, setTranslatedText] = useState<string>("");
+    const [activeLineIdx, setActiveLineIdx] = useState<number | null>(null);
 
     // Text-selection floating menu state
     const [selectionMenu, setSelectionMenu] = useState<{
@@ -193,11 +194,44 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     }
 
     function renderTranslationView() {
+        const sourceLines = (sourceDocText || "").split("\n");
+
         return (
-            <div style={{ display: "flex", flexDirection: "column", flex: 1, overflow: "hidden", minHeight: 0 }}>
-                <div style={{ overflowY: "auto", padding: "20px", flex: 1, position: "relative" }}>
+            <div style={{ display: "flex", flexDirection: "row", flex: 1, overflow: "hidden", minHeight: 0 }}>
+                {isExpanded && (
+                    <div className="source-pane" style={{ flex: 1, borderRight: "1px solid var(--border)", overflowY: "auto", padding: "20px", display: "flex", flexDirection: "column" }}>
+                        <div style={{ fontSize: "0.85rem", fontWeight: 600, color: "var(--ink-muted)", marginBottom: "16px", textTransform: "uppercase", letterSpacing: "1px", flexShrink: 0 }}>
+                            原文 (Source)
+                        </div>
+                        <div style={{ flex: 1 }}>
+                            {sourceLines.map((line, i) => (
+                                <div key={i} style={{
+                                    padding: "4px 10px",
+                                    marginBottom: "6px",
+                                    borderRadius: "4px",
+                                    background: activeLineIdx === i ? "var(--brand-soft)" : "transparent",
+                                    borderLeft: activeLineIdx === i ? "3px solid var(--brand)" : "3px solid transparent",
+                                    color: activeLineIdx === i ? "var(--ink)" : "var(--ink-muted)",
+                                    transition: "all 0.15s",
+                                    fontSize: "0.88rem",
+                                    lineHeight: 1.85,
+                                    wordBreak: "break-word"
+                                }}>
+                                    {line || <br />}
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                )}
+                
+                <div style={{ display: "flex", flexDirection: "column", flex: 1, overflowY: "auto", padding: "20px", position: "relative" }}>
+                    {isExpanded && (
+                        <div style={{ fontSize: "0.85rem", fontWeight: 600, color: "var(--brand)", marginBottom: "16px", textTransform: "uppercase", letterSpacing: "1px", flexShrink: 0 }}>
+                            译文 (Translation)
+                        </div>
+                    )}
                     {editorMode === "monaco" ? (
-                        <div style={{ height: "calc(100% - 0px)", minHeight: 400 }}>
+                        <div style={{ flex: 1, minHeight: 400 }}>
                             <MonacoEditor
                                 key="trans-editor"
                                 height="100%"
@@ -212,6 +246,11 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                     lineHeight: 24,
                                     padding: { top: 8 },
                                     scrollBeyondLastLine: false,
+                                }}
+                                onMount={(editor) => {
+                                    editor.onDidChangeCursorPosition((e: any) => {
+                                        setActiveLineIdx(e.position.lineNumber - 1);
+                                    });
                                 }}
                             />
                         </div>
@@ -274,7 +313,20 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     }
 
     return (
-        <aside className={`artifacts-panel${isExpanded ? " expanded" : ""}`} style={!isExpanded && syncHeight ? { minHeight: syncHeight } : undefined}>
+        <aside 
+            className="artifacts-panel" 
+            style={isExpanded ? {
+                position: "absolute",
+                inset: 0,
+                zIndex: 100,
+                width: "100%",
+                height: "100%",
+                background: "var(--bg-panel)",
+                borderLeft: "none",
+                display: "flex",
+                flexDirection: "column"
+            } : (!isExpanded && syncHeight ? { minHeight: syncHeight } : undefined)}
+        >
             {/* Header */}
             <div className="artifacts-header">
                 <div className="art-icon">

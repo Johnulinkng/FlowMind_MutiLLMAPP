@@ -367,7 +367,13 @@ export default function WorkbenchPage() {
   }, [activeCanvasMsgId, chatMessages]);
 
   const hasDraft = !!state.draft;
-  const showCanvas = !canvasDismissed && (!!state.canvasIntent || hasDraft || state.agentStatus === "drafter" || activeCanvasMsgId !== null);
+  // Canvas is shown when: actively generating with canvas intent/draft, OR user pinned a historical canvas message.
+  // Deliberately exclude bare `hasDraft` so that leftover draft from a previous turn doesn't re-open canvas on a fresh Q&A.
+  const showCanvas = !canvasDismissed && (
+    (state.isStreaming && (!!state.canvasIntent || !!state.draft || state.agentStatus === "drafter")) ||
+    (!state.isStreaming && state.agentStatus === "done" && !!state.canvasIntent) ||
+    activeCanvasMsgId !== null
+  );
   const sourcesContent = state.vfsFiles["facts.txt"] ?? "";
   // Source document text for translation left pane (emitted by backend when doing translation)
   const sourceDocText = state.vfsFiles["source.txt"] ?? "";
