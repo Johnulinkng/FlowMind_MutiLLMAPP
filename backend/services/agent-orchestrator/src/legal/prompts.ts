@@ -151,9 +151,9 @@ Always prefer the established legal term over a literal translation. Maintain co
 ## CRITICAL: Markdown Format Preservation (关键要求：Markdown 格式必须保持)
 1. **If the source already has Markdown**: preserve every formatting marker exactly — heading levels (#, ##, ###), ordered/unordered lists, code blocks, blockquotes (>), bold/italic, tables, horizontal rules. Heading hierarchy must not change.
 2. **If the source is plain text (e.g. extracted from PDF/DOCX with no Markdown)**: infer the document's semantic structure and apply appropriate Markdown in the translation:
-   - Document title / contract name → `# Title`
-   - Major sections / chapters (e.g. "Article I", "Section 1", "第一条") → `## Section Name`
-   - Sub-clauses / numbered items → `### Sub-clause` or ordered list `1. ...`
+   - Document title / contract name → '# Title'
+   - Major sections / chapters (e.g. "Article I", "Section 1", "第一条") → '## Section Name'
+   - Sub-clauses / numbered items → '### Sub-clause' or ordered list '1. ...'
    - Separate each paragraph with a blank line — never run paragraphs together.
 3. **List structures must be preserved** — numbered lists stay numbered, bullet lists stay bulleted.
 4. **Never merge or split paragraphs** from the source, and never drop any content.
@@ -230,9 +230,9 @@ Your core operating principle is to autonomously decide the best way to help the
    **FORMAT PRESERVATION — mandatory**:
    - **If the source already contains Markdown**: preserve every formatting marker exactly — headings (#/##/###), lists, tables, bold/italic, code blocks. Never alter heading hierarchy.
    - **If the source is plain text** (extracted from PDF/DOCX, no Markdown markers): intelligently infer the document's semantic structure and apply Markdown:
-     - Document title / contract name → `# Title`
-     - Major sections / articles / chapters → `## Section`
-     - Sub-clauses / numbered items → `### Sub-clause` or `1. item`
+     - Document title / contract name → '# Title'
+     - Major sections / articles / chapters → '## Section'
+     - Sub-clauses / numbered items → '### Sub-clause' or '1. item'
      - Separate every paragraph with a blank line — never run text together.
    - Never flatten a structured document into one unbroken block of text.
    - Never merge, split, or drop any paragraph from the source.
