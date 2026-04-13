@@ -4,6 +4,8 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import { ArrowLeft, Check, Save, Download, Loader2 } from "lucide-react";
 import styles from "./editor.module.css";
 import Link from "next/link";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 
 interface Segment {
   id: string;
@@ -147,6 +149,40 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
     });
   }
 
+  const enhanceChildren = (node: React.ReactNode): React.ReactNode => {
+    if (typeof node === "string") return renderWithTermHighlight(node);
+    if (Array.isArray(node)) return node.map((child, i) => <React.Fragment key={i}>{enhanceChildren(child)}</React.Fragment>);
+    if (React.isValidElement(node)) {
+        return React.cloneElement(node as React.ReactElement<any>, {}, enhanceChildren((node.props as any).children));
+    }
+    return node;
+  };
+
+  const renderMarkdownWithHighlight = (content: string) => {
+    return (
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          p: ({ children }) => <p style={{ margin: "0 0 10px 0" }}>{enhanceChildren(children)}</p>,
+          span: ({ children }) => <span>{enhanceChildren(children)}</span>,
+          li: ({ children }) => <li>{enhanceChildren(children)}</li>,
+          h1: ({ children }) => <h1>{enhanceChildren(children)}</h1>,
+          h2: ({ children }) => <h2>{enhanceChildren(children)}</h2>,
+          h3: ({ children }) => <h3>{enhanceChildren(children)}</h3>,
+          h4: ({ children }) => <h4>{enhanceChildren(children)}</h4>,
+          h5: ({ children }) => <h5>{enhanceChildren(children)}</h5>,
+          h6: ({ children }) => <h6>{enhanceChildren(children)}</h6>,
+          strong: ({ children }) => <strong>{enhanceChildren(children)}</strong>,
+          em: ({ children }) => <em>{enhanceChildren(children)}</em>,
+          td: ({ children }) => <td>{enhanceChildren(children)}</td>,
+          th: ({ children }) => <th>{enhanceChildren(children)}</th>,
+        }}
+      >
+        {content}
+      </ReactMarkdown>
+    );
+  };
+
   if (loading) {
     return (
       <div className={styles.editorContainer}>
@@ -214,7 +250,7 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
               >
                 <div className={styles.blockId}>{seg.id}</div>
                 <div className={styles.blockContentReadonly}>
-                  {renderWithTermHighlight(seg.source)}
+                  {renderMarkdownWithHighlight(seg.source)}
                 </div>
               </div>
             ))}

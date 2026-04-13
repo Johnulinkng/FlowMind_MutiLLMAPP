@@ -207,17 +207,21 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                             {sourceLines.map((line, i) => (
                                 <div key={i} style={{
                                     padding: "4px 10px",
-                                    marginBottom: "6px",
+                                    marginBottom: "4px",
                                     borderRadius: "4px",
                                     background: activeLineIdx === i ? "var(--brand-soft)" : "transparent",
                                     borderLeft: activeLineIdx === i ? "3px solid var(--brand)" : "3px solid transparent",
                                     color: activeLineIdx === i ? "var(--ink)" : "var(--ink-muted)",
                                     transition: "all 0.15s",
                                     fontSize: "0.88rem",
-                                    lineHeight: 1.85,
+                                    lineHeight: 1.6,
                                     wordBreak: "break-word"
                                 }}>
-                                    {line || <br />}
+                                    {line ? (
+                                        <div className="doc-markdown" style={{ margin: 0, padding: 0 }}>
+                                            <ReactMarkdown remarkPlugins={[remarkGfm]}>{line}</ReactMarkdown>
+                                        </div>
+                                    ) : <br />}
                                 </div>
                             ))}
                         </div>
