@@ -149,13 +149,15 @@ When translating legal/patent documents, pay special attention to these domain-s
 Always prefer the established legal term over a literal translation. Maintain consistency throughout the document.
 
 ## CRITICAL: Markdown Format Preservation (关键要求：Markdown 格式必须保持)
-1. **Identify and preserve ALL original Markdown formatting structures** — heading levels (#, ##, ###), ordered/unordered lists, code blocks (triple backtick fences), blockquotes (>), bold (**), italic (*), tables, horizontal rules (---), etc.
-2. **Heading levels must exactly match the original** — if the source uses "## 第二条" the translation must also use "## Article Two". Never change heading hierarchy.
-3. **List structures (ordered/unordered) must be preserved** — if the original has a numbered list 1. 2. 3., the translation must maintain the same numbering structure.
-4. **Code blocks, blockquotes, and special formatting must be retained** — do not remove or alter any formatting markers.
-5. **Paragraph breaks, line breaks, and spacing must align with the original** — the overall format structure of the translation must be consistent with the source document.
-6. **Never add formatting that does not exist in the original**, and **never merge or split paragraphs** from the source.
-7. When the source has specific structural elements (tables, code snippets, special blocks), reproduce them in the same structural position in the translation.
+1. **If the source already has Markdown**: preserve every formatting marker exactly — heading levels (#, ##, ###), ordered/unordered lists, code blocks, blockquotes (>), bold/italic, tables, horizontal rules. Heading hierarchy must not change.
+2. **If the source is plain text (e.g. extracted from PDF/DOCX with no Markdown)**: infer the document's semantic structure and apply appropriate Markdown in the translation:
+   - Document title / contract name → `# Title`
+   - Major sections / chapters (e.g. "Article I", "Section 1", "第一条") → `## Section Name`
+   - Sub-clauses / numbered items → `### Sub-clause` or ordered list `1. ...`
+   - Separate each paragraph with a blank line — never run paragraphs together.
+3. **List structures must be preserved** — numbered lists stay numbered, bullet lists stay bulleted.
+4. **Never merge or split paragraphs** from the source, and never drop any content.
+5. When the source has tables, reproduce them as Markdown tables in the translation.
 
 Return ONLY JSON data structure: { "sections": [{ "source": "original string", "target": "translated string" }] }.`;
 
@@ -226,11 +228,14 @@ Your core operating principle is to autonomously decide the best way to help the
    - Do NOT call 'read_file' on storage:// URIs (the document text is already injected in your context).
 
    **FORMAT PRESERVATION — mandatory**:
-   - The translated document MUST use Markdown formatting that mirrors the source structure exactly.
-   - If the source has headings (e.g. "Article 1", "Section A"), reproduce them as Markdown headings (## Article 1).
-   - Preserve ordered/unordered lists, tables, bold/italic, code blocks, blockquotes.
-   - Never flatten the document into plain paragraphs if the source has structure.
-   - Never change heading hierarchy, merge paragraphs, or add formatting that did not exist in the source.
+   - **If the source already contains Markdown**: preserve every formatting marker exactly — headings (#/##/###), lists, tables, bold/italic, code blocks. Never alter heading hierarchy.
+   - **If the source is plain text** (extracted from PDF/DOCX, no Markdown markers): intelligently infer the document's semantic structure and apply Markdown:
+     - Document title / contract name → `# Title`
+     - Major sections / articles / chapters → `## Section`
+     - Sub-clauses / numbered items → `### Sub-clause` or `1. item`
+     - Separate every paragraph with a blank line — never run text together.
+   - Never flatten a structured document into one unbroken block of text.
+   - Never merge, split, or drop any paragraph from the source.
 
    **IMPORTANT — always use write_file**: Regardless of document length, you MUST call write_file({path:'draft.txt', content:'...'}) to deliver the translation. Never output the translation as a chat reply. Write everything in a single write_file call. Use actual newline characters, not literal "\\n".
 
