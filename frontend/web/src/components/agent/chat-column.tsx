@@ -158,8 +158,9 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     });
   }, [agentStatus, toolEvents, statusEvents, text]);
 
+
   useEffect(() => {
-    if (agentStatus === "done" && draft) {
+    if (agentStatus === "done" && !isStreaming && draft) {
       setMessages((prev) => {
         const draftId = currentReplyRef.current ? `${currentReplyRef.current}_draft` : `draft_${Date.now()}`;
         const already = prev.some((m) => m.id === draftId);
@@ -167,19 +168,22 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
         return [...prev, { id: draftId, role: "assistant", text: "__DRAFT_READY__" }];
       });
     }
-  }, [agentStatus, draft, setMessages]);
+  }, [agentStatus, isStreaming, draft, setMessages]);
+
 
   useEffect(() => {
-    if (agentStatus === "done" && directReply) {
+    // Only commit directReply to persistent messages AFTER streaming is fully done.
+    // While isStreaming=true the reply_chunk bubble (below) handles the live display,
+    // preventing a duplicate from appearing in the messages list simultaneously.
+    if (agentStatus === "done" && !isStreaming && directReply) {
       setMessages((prev) => {
-        // Use a distinct ID so it doesn't collide with the draft message
         const replyId = currentReplyRef.current ? `${currentReplyRef.current}_reply` : `reply_${Date.now()}`;
         const already = prev.some((m) => m.id === replyId);
         if (already) return prev.map((m) => (m.id === replyId ? { ...m, text: directReply } : m));
         return [...prev, { id: replyId, role: "assistant", text: directReply }];
       });
     }
-  }, [agentStatus, directReply, draft, setMessages]);
+  }, [agentStatus, isStreaming, directReply, setMessages]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });

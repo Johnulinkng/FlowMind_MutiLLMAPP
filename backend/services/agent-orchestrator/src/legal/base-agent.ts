@@ -378,9 +378,26 @@ export class DeepAgent {
                     });
                 }
                 
-                // No more agentic loops needed if file drafted
+                // Canvas file drafted — run one final LLM turn to stream a brief summary reply
                 if (drewDraftFile) {
                     bus?.emit_status(this.id, "done", "Drafting complete");
+                    // Inject a lightweight instruction so the LLM wraps up with a natural
+                    // conversational summary rather than going silent after the canvas.
+                    messages.push({
+                        role: "user",
+                        content: "The canvas document is ready. In 1-3 sentences, tell the user what you just created and any key points they should know — speak naturally in the same language they used, keep it concise."
+                    });
+                    try {
+                        await chatCompletionStream(
+                            opts.model,
+                            messages,
+                            [], // no tools for summary turn
+                            512,
+                            (text) => { bus?.emit_reply_chunk(text); }
+                        );
+                    } catch {
+                        // Summary is best-effort — don't let it break the main flow
+                    }
                     break;
                 }
             } else {

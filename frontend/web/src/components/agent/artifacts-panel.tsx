@@ -194,8 +194,6 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     }
 
     function renderTranslationView() {
-        const sourceLines = (sourceDocText || "").split("\n");
-
         return (
             <div style={{ display: "flex", flexDirection: "row", flex: 1, overflow: "hidden", minHeight: 0 }}>
                 {isExpanded && (
@@ -203,27 +201,20 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         <div style={{ fontSize: "0.85rem", fontWeight: 600, color: "var(--ink-muted)", marginBottom: "16px", textTransform: "uppercase", letterSpacing: "1px", flexShrink: 0 }}>
                             原文 (Source)
                         </div>
-                        <div style={{ flex: 1 }}>
-                            {sourceLines.map((line, i) => (
-                                <div key={i} style={{
-                                    padding: "4px 10px",
-                                    marginBottom: "4px",
-                                    borderRadius: "4px",
-                                    background: activeLineIdx === i ? "var(--brand-soft)" : "transparent",
-                                    borderLeft: activeLineIdx === i ? "3px solid var(--brand)" : "3px solid transparent",
-                                    color: activeLineIdx === i ? "var(--ink)" : "var(--ink-muted)",
-                                    transition: "all 0.15s",
-                                    fontSize: "0.88rem",
-                                    lineHeight: 1.6,
-                                    wordBreak: "break-word"
-                                }}>
-                                    {line ? (
-                                        <div className="doc-markdown" style={{ margin: 0, padding: 0 }}>
-                                            <ReactMarkdown remarkPlugins={[remarkGfm]}>{line}</ReactMarkdown>
-                                        </div>
-                                    ) : <br />}
-                                </div>
-                            ))}
+                        {/* Render the full source document as a single Markdown block so heading/list/table
+                            structures are preserved — per-line splitting broke MD context across lines */}
+                        <div className="doc-markdown" style={{
+                            flex: 1,
+                            fontSize: "0.88rem",
+                            lineHeight: 1.75,
+                            color: "var(--ink-muted)",
+                            wordBreak: "break-word",
+                            overflowX: "hidden",
+                        }}>
+                            {sourceDocText
+                                ? <ReactMarkdown remarkPlugins={[remarkGfm]}>{sourceDocText}</ReactMarkdown>
+                                : <span style={{ color: "var(--ink-faint)", fontStyle: "italic", fontSize: "0.82rem" }}>（暂无原文）</span>
+                            }
                         </div>
                     </div>
                 )}
