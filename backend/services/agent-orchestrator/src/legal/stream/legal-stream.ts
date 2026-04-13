@@ -27,22 +27,36 @@ export async function runLegalStream(
 
         const prompt = buildUnifiedAgentPrompt(promptContext);
 
+        // Build multimodal content if file references exist
         let finalQuery: any = userQuery;
+        const contentParts: any[] = [{ type: "text", text: userQuery }];
+
+        // Vision images (base64 data URIs)
         if (promptContext?.fileUris && promptContext.fileUris.length > 0) {
-            finalQuery = [
-                { type: "text", text: userQuery },
-                ...promptContext.fileUris.map(uri => ({
-                    type: "image_url",
-                    image_url: { url: uri }
-                }))
-            ];
+            contentParts.push(...promptContext.fileUris.map(uri => ({
+                type: "image_url",
+                image_url: { url: uri }
+            })));
+        }
+
+        // Gemini File API references (PDF/DOCX uploaded to Gemini)
+        // LiteLLM translates image_url with Gemini file URI → Gemini fileData part
+        if (promptContext?.geminiFileRefs && promptContext.geminiFileRefs.length > 0) {
+            contentParts.push(...promptContext.geminiFileRefs.map(ref => ({
+                type: "image_url",
+                image_url: { url: ref.uri }
+            })));
+        }
+
+        if (contentParts.length > 1) {
+            finalQuery = contentParts;
         }
 
         await agent.run(
             { threadId, workspaceId: "default", agentId: "assistant", orgId: promptContext?.orgId },
             finalQuery,
             {
-               model: "gemini/gemini-3.1-pro-preview",
+               model: "gemini/gemini-3.1-flash-lite-preview",
                 systemPrompt: prompt,
                 maxIterations: 15
             }

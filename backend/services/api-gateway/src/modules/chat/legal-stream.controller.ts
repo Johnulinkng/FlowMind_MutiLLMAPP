@@ -9,6 +9,7 @@ import { TermsService } from "../terminology/terms.service";
 import { createBus, destroyBus } from "../../stream/agent-bus";
 import { AgentClientService } from "../agent/agent.service";
 import { DocumentsService } from "../cases/documents.service";
+import { uploadToGemini, deleteGeminiFile } from "../cases/gemini-file";
 
 /**
  * Legal Agent SSE Controller
@@ -64,28 +65,41 @@ export class LegalStreamController {
         }
 
         // ---------------------------------------------------------------
-        // Document pre-resolution: resolve all storage:// URIs BEFORE
-        // calling the agent so the LLM sees document content immediately.
-        // Text docs (PDF/Word/TXT) → injected as plain text blocks.
-        // Images → base64 data URIs for GPT-4o vision.
+        // Dual-track document resolution:
+        //   Real-time track: Upload file to Gemini File API → model reads
+        //     the file natively via fileData reference (no text extraction).
+        //   Plain text (.txt/.md): inject inline as before.
+        //   Images: base64 data URIs for vision.
         // ---------------------------------------------------------------
         let expandedQuery = query.trim();
         const docRegex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
         let match;
         const imageBase64Uris: string[] = [];
+        const geminiFileRefs: { uri: string; name: string; mimeType: string; displayName: string }[] = [];
         const textDocBlocks: string[] = [];
         const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif']);
+        const PLAIN_TEXT_EXTS = new Set(['.txt', '.md']);
+        // Track the first resolved docId for canvas metadata persistence
+        let resolvedDocId: string | null = null;
 
         while ((match = docRegex.exec(query.trim())) !== null) {
             const docId = match[2];
             if (!docId) continue;
             try {
-                const { filename, text } = await this.documentsService.getDocumentInfo(docId);
+                const doc = await this.documentsService.getDocumentRecord(docId);
+                if (!resolvedDocId) resolvedDocId = docId;
+                // Uniformly retrieve the text content that was asynchronously extracted by the OCR/Mammoth pipeline 
+                // in documents.service.ts and inject it inline. 
+                // This circumvents the LiteLLM proxy bug where File API references (passed as image_url)
+                // for non-image documents like DOCX are discarded, which caused the LLM to hallucinate templates
+                // because it couldn't see the document content at all.
+                const { text } = await this.documentsService.getDocumentInfo(docId);
                 if (text && text.trim().length > 0) {
-                    textDocBlocks.push(`[附件文档: ${filename}]\n${text.trim().substring(0, 12000)}`);
+                   textDocBlocks.push(`[附件文档: ${doc.filename}]\n${text.trim().substring(0, 400000)}`);
                 }
             } catch (e: any) {
-                textDocBlocks.push(`[附件文档 ${docId}: 读取失败 — ${e.message}]`);
+                console.error(`[LegalStream] Failed to process doc ${docId}:`, e.message);
+                textDocBlocks.push(`[附件文档 ${docId}: 处理失败 — ${e.message}]`);
             }
         }
 
@@ -95,6 +109,7 @@ export class LegalStreamController {
         if (textDocBlocks.length > 0) {
             expandedQuery += `\n\n${textDocBlocks.join('\n\n')}`;
         }
+
 
         // SSE headers
         reply.raw.setHeader("Content-Type", "text/event-stream");
@@ -108,13 +123,19 @@ export class LegalStreamController {
 
         let conversationHistory = "";
         let finalReplyBuffer = "";
+        let finalDraftBuffer = "";
         let generatedDraft = false;
 
         const write = (event: { type: string; data: any }) => {
             try {
                 if (event.type === "reply_chunk" && event.data?.text) {
                     finalReplyBuffer += event.data.text;
-                } else if (event.type === "vfs_update" || event.type === "content_chunk") {
+                } else if (event.type === "vfs_update") {
+                    generatedDraft = true;
+                    if (event.data.path === "draft.txt" && event.data.content) {
+                        finalDraftBuffer = event.data.content;
+                    }
+                } else if (event.type === "content_chunk") {
                     generatedDraft = true;
                 }
                 reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
@@ -146,13 +167,18 @@ export class LegalStreamController {
                 ? terms.map(t => `- ${t.zh} -> ${t.en}`).join("\n") 
                 : "";
 
-            const promptContext = {
+            const promptContext: Record<string, any> = {
                 conversationHistory,
                 userPreferences: prefs?.preferences,
                 customTerminology: formattedTerms,
-                fileUris: imageBase64Uris,   // vision images for GPT-4o
+                fileUris: imageBase64Uris,   // vision images
                 orgId: user.orgId,
             };
+
+            // Pass Gemini File API references for real-time inference
+            if (geminiFileRefs.length > 0) {
+                promptContext.geminiFileRefs = geminiFileRefs;
+            }
 
             await this.agentClientService.streamLegalRequest(threadId, expandedQuery, promptContext, bus);
 
@@ -160,7 +186,20 @@ export class LegalStreamController {
             if (finalReplyBuffer.trim()) {
                 await this.casesService.saveMessage(currentSessionId, "assistant", finalReplyBuffer.trim());
             } else if (generatedDraft) {
-                await this.casesService.saveMessage(currentSessionId, "assistant", "__DRAFT_READY__");
+                // Save the draft tag along with the literal drafted content so historical canvases can read it back
+                // Infer canvas intent from the original user query
+                const queryLower = query.trim().toLowerCase();
+                const canvasIntent = (queryLower.includes("翻译") || queryLower.includes("translate") || queryLower.includes("双语"))
+                    ? "translation"
+                    : "document_drafting";
+                // Embed metadata markers so historical canvas restoration is deterministic
+                const metaLines = resolvedDocId
+                    ? `__DOC_ID__:${resolvedDocId}\n__INTENT__:${canvasIntent}\n`
+                    : `__INTENT__:${canvasIntent}\n`;
+                const storedMsg = finalDraftBuffer.trim()
+                    ? `__DRAFT_READY__\n${metaLines}\n${finalDraftBuffer.trim()}`
+                    : `__DRAFT_READY__\n${metaLines}`;
+                await this.casesService.saveMessage(currentSessionId, "assistant", storedMsg);
             }
 
             // After successful generation, background extract long-term preferences
@@ -173,6 +212,11 @@ export class LegalStreamController {
             bus.removeAllListeners();
             destroyBus(threadId);
             reply.raw.end();
+
+            // Cleanup Gemini File API uploads in background (fire-and-forget)
+            for (const ref of geminiFileRefs) {
+                deleteGeminiFile(ref.name).catch(() => { });
+            }
         }
     }
 }

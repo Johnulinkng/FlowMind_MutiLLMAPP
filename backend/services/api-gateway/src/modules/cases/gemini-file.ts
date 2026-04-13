@@ -2,6 +2,9 @@ import { GoogleGenAI } from "@google/genai";
 import * as fsSync from "fs";
 import * as path from "path";
 
+/** Model used for all Gemini File API operations */
+const GEMINI_FILE_MODEL = "gemini-3.1-flash-lite-preview";
+
 const MIME_MAP: Record<string, string> = {
     ".pdf":  "application/pdf",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -66,7 +69,7 @@ export async function extractTextWithGemini(
 
     try {
         const response = await ai.models.generateContent({
-            model: "gemini-2.5-pro",
+            model: GEMINI_FILE_MODEL,
             contents: [
                 {
                     role: "user",
@@ -86,5 +89,41 @@ export async function extractTextWithGemini(
         ai.files.delete({ name: activeFile.name! }).catch(err =>
             console.warn(`[GeminiFile] Failed to delete remote file ${activeFile.name}:`, err)
         );
+    }
+}
+
+/**
+ * Upload file to Gemini File API for real-time model inference.
+ * Returns the active file reference — does NOT extract text or delete.
+ * Caller is responsible for cleanup via deleteGeminiFile().
+ */
+export async function uploadToGemini(
+    localPath: string,
+    filename: string
+): Promise<{ uri: string; name: string; mimeType: string }> {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) throw new Error("[GeminiFile] GEMINI_API_KEY not configured");
+
+    const ai = new GoogleGenAI({ apiKey });
+    const mimeType = getMimeType(filename);
+
+    const activeFile = await uploadAndWait(ai, localPath, mimeType, filename);
+    console.log(`[GeminiFile] uploadToGemini ready: ${filename} → uri=${activeFile.uri}`);
+
+    return { uri: activeFile.uri!, name: activeFile.name!, mimeType };
+}
+
+/**
+ * Delete a previously uploaded Gemini file. Fire-and-forget safe.
+ */
+export async function deleteGeminiFile(fileName: string): Promise<void> {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) return;
+    const ai = new GoogleGenAI({ apiKey });
+    try {
+        await ai.files.delete({ name: fileName });
+        console.log(`[GeminiFile] Deleted remote file: ${fileName}`);
+    } catch (err) {
+        console.warn(`[GeminiFile] Failed to delete ${fileName}:`, err);
     }
 }

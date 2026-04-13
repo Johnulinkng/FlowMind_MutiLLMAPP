@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useState, useRef, useCallback, useEffect } from "react";
 import ReactMarkdown from "react-markdown";
@@ -31,6 +31,9 @@ type ChatColumnText = {
   emptyDesc: string;
   thinkingProcessing: string;
   toolCalls: string;
+  dropZoneLabel: string;
+  dropZoneHint: string;
+  dropZoneActive: string;
 };
 
 interface ChatColumnProps {
@@ -49,10 +52,22 @@ interface ChatColumnProps {
   setMessages: React.Dispatch<React.SetStateAction<ChatMsg[]>>;
   onSubmit: (query: string, caseId?: string) => void;
   onAbort?: () => void;
+  onToggleCanvas?: () => void;
+  /** View canvas for a specific historical message */
+  onViewCanvas?: (msgId: string) => void;
+  canvasDismissed?: boolean;
   text: ChatColumnText;
 }
 
-type ChatMsg = { id: string; role: "user" | "assistant"; text: string; files?: string[] };
+type ChatMsg = {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  files?: string[];
+  storageUris?: string[];
+  /** Canvas content bound to this message (for assistant messages with artifacts) */
+  canvasContent?: { intent: string; draft: string; sourceDocText?: string };
+};
 
 type AgentThought = {
   id: string;
@@ -78,13 +93,46 @@ function buildSteps(statusEvents: AgentStatusEvent[], stepLabels: Record<string,
   return Array.from(stepsMap.values());
 }
 
-export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId, text }: ChatColumnProps) {
+export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, text }: ChatColumnProps) {
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [thought, setThought] = useState<AgentThought | null>(null);
-  const [thoughtOpen, setThoughtOpen] = useState(true);
+  const [thoughtOpen, setThoughtOpen] = useState(false);
+
+  // File preview floating window state
+  const [filePreview, setFilePreview] = useState<{ filename: string; text: string } | null>(null);
+  const [filePreviewLoading, setFilePreviewLoading] = useState(false);
+
+  async function openFilePreview(filename: string, msgText: string, storageUris?: string[], fileIndex?: number) {
+    let docId: string | null = null;
+    if (storageUris && storageUris.length > 0) {
+      const uri = storageUris[fileIndex ?? 0] ?? storageUris[0];
+      const m = uri?.match(/storage:\/\/[^/]+\/([^\s\n]+)/);
+      docId = m?.[1] ?? null;
+    }
+    if (!docId) {
+      const m = msgText.match(/storage:\/\/[^/\s]+\/([^\s\n]+)/);
+      docId = m?.[1] ?? null;
+    }
+    if (!docId) return;
+    setFilePreviewLoading(true);
+    setFilePreview({ filename, text: "" });
+    try {
+      const res = await fetch(`/api/v1/internal/documents/${encodeURIComponent(docId)}/text`, { credentials: "include" });
+      if (res.ok) {
+        const payload = await res.json() as { text?: string };
+        setFilePreview({ filename, text: payload.text ?? "（无法读取文档内容）" });
+      } else {
+        setFilePreview({ filename, text: "（文档内容暂不可用）" });
+      }
+    } catch {
+      setFilePreview({ filename, text: "（加载失败）" });
+    } finally {
+      setFilePreviewLoading(false);
+    }
+  }
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -122,9 +170,10 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
   }, [agentStatus, draft, setMessages]);
 
   useEffect(() => {
-    if (agentStatus === "done" && directReply && !draft) {
+    if (agentStatus === "done" && directReply) {
       setMessages((prev) => {
-        const replyId = currentReplyRef.current || `reply_${Date.now()}`;
+        // Use a distinct ID so it doesn't collide with the draft message
+        const replyId = currentReplyRef.current ? `${currentReplyRef.current}_reply` : `reply_${Date.now()}`;
         const already = prev.some((m) => m.id === replyId);
         if (already) return prev.map((m) => (m.id === replyId ? { ...m, text: directReply } : m));
         return [...prev, { id: replyId, role: "assistant", text: directReply }];
@@ -188,6 +237,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
 
         if (uploadedUrls.length > 0) {
           queryWithContext = `${query}\n\n${text.attachedDocuments}\n${uploadedUrls.join("\n")}`;
+          setMessages(prev => prev.map(m => m.id === userMsg.id ? { ...m, storageUris: uploadedUrls } : m));
         }
       } finally {
         setIsUploading(false);
@@ -233,13 +283,71 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     setFiles((prev) => prev.filter((_, i) => i !== idx));
   }
 
+  /** Auto-upload files and fire a translation request — no manual send needed */
+  async function handleTranslationDrop(droppedFiles: File[]) {
+    if (droppedFiles.length === 0 || isStreaming) return;
+
+    const translationPrompt = "请翻译这份文档。如果用户没有明确语言要求，按照文档是英文就翻译成中文，是中文就翻译成英文，确保跟文档内格式一致";
+
+    // Show user message immediately
+    const userMsg: ChatMsg = {
+      id: `user_${Date.now()}`,
+      role: "user",
+      text: translationPrompt,
+      files: droppedFiles.map((f) => f.name),
+    };
+    setMessages((prev) => [...prev, userMsg]);
+    setThought(null);
+    currentReplyRef.current = `reply_${Date.now()}`;
+
+    // Upload files
+    setIsUploading(true);
+    let queryWithContext = translationPrompt;
+    let usedCaseId: string | undefined;
+    try {
+      const uploadedUrls: string[] = [];
+      const caseId = activeCaseId ?? (activeConvId && !activeConvId.startsWith("conv_") ? activeConvId : `temp_${Date.now()}`);
+      usedCaseId = caseId;
+
+      for (const file of droppedFiles) {
+        try {
+          const reader = new FileReader();
+          const b64 = await new Promise<string>((resolve, reject) => {
+            reader.onload = () => resolve((reader.result as string).split(",")[1] || "");
+            reader.onerror = reject;
+            reader.readAsDataURL(file);
+          });
+          const res = await fetch(`/api/v1/cases/${caseId}/documents`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "include",
+            body: JSON.stringify({ filename: file.name, base64Content: b64 }),
+          });
+          if (res.ok) {
+            const doc = await res.json();
+            uploadedUrls.push(`storage://${caseId}/${doc.id}`);
+          }
+        } catch { /* continue */ }
+      }
+
+      if (uploadedUrls.length > 0) {
+        queryWithContext = `${translationPrompt}\n\n${text.attachedDocuments}\n${uploadedUrls.join("\n")}`;
+        setMessages(prev => prev.map(m => m.id === userMsg.id ? { ...m, storageUris: uploadedUrls } : m));
+      }
+    } finally {
+      setIsUploading(false);
+    }
+
+    onSubmit(queryWithContext, usedCaseId);
+  }
+
   const isEmpty = messages.length === 0 && !isStreaming && !hasDraft;
 
   return (
-    <div className="chat-col">
+    <div className="chat-col" style={{ position: "relative" }}>
       <div className="chat-messages">
         {isEmpty ? (
-          <EmptyState suggestions={suggestions} onSuggest={(q) => { setInput(q); textareaRef.current?.focus(); }} text={text} />
+          <EmptyState suggestions={suggestions} onSuggest={(q) => { setInput(q); textareaRef.current?.focus(); }} text={text} onFileDrop={(droppedFiles) => { setFiles(prev => [...prev, ...droppedFiles]); }} onTranslationDrop={handleTranslationDrop} />
         ) : (
           <>
             {messages.map((msg) => (
@@ -247,22 +355,49 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                 <div className="msg-inner">
                   {msg.files && (
                     <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginBottom: "6px", justifyContent: msg.role === "user" ? "flex-end" : "flex-start" }}>
-                      {msg.files.map((f) => (
-                        <span key={f} className="msg-file-badge">
+                      {msg.files.map((f, idx) => (
+                        <button
+                          key={f}
+                          className="msg-file-badge"
+                          style={{ cursor: "pointer" }}
+                          onClick={() => void openFilePreview(f, msg.text, msg.storageUris, idx)}
+                          title="点击预览文档内容"
+                        >
                           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
                           {f}
-                        </span>
+                        </button>
                       ))}
                     </div>
                   )}
                   {msg.text === "__DRAFT_READY__" ? (
-                    <div className="msg-bubble" style={{ background: "var(--bg-elevated)", border: "1px solid var(--border)", display: "flex", alignItems: "center", gap: "8px", fontSize: "0.85rem", color: "var(--ink-muted)" }}>
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--brand)" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
-                      {text.draftReady}
+                    <div className="msg-bubble draft-ready-bubble" style={{ background: "var(--brand-soft)", border: "1px solid rgba(200,147,108,0.35)", display: "flex", alignItems: "center", gap: "10px", fontSize: "0.85rem", color: "var(--ink)", padding: "10px 14px" }}>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--brand)" strokeWidth="2" style={{ flexShrink: 0 }}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
+                      <span style={{ flex: 1, color: "var(--ink)" }}>{text.draftReady}</span>
+                      {onViewCanvas && (
+                        <button
+                          onClick={() => onViewCanvas(msg.id)}
+                          style={{ padding: "4px 10px", borderRadius: "var(--r-sm)", border: "1px solid rgba(200,147,108,0.5)", background: "var(--brand)", color: "white", fontSize: "0.78rem", cursor: "pointer", flexShrink: 0, transition: "all 0.15s" }}
+                        >
+                          查看画板
+                        </button>
+                      )}
                     </div>
                   ) : (
-                    <div className="msg-bubble msg-markdown">
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.text}</ReactMarkdown>
+                    <div style={{ position: "relative" }}>
+                      <div className="msg-bubble msg-markdown">
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.text}</ReactMarkdown>
+                      </div>
+                      {msg.canvasContent && onViewCanvas && (
+                        <div style={{ display: "flex", justifyContent: msg.role === "assistant" ? "flex-start" : "flex-end", marginTop: 4 }}>
+                          <button
+                            onClick={() => onViewCanvas(msg.id)}
+                            style={{ padding: "2px 8px", borderRadius: "var(--r-sm)", border: "1px solid rgba(200,147,108,0.4)", background: "var(--bg-elevated)", color: "var(--ink-muted)", fontSize: "0.72rem", cursor: "pointer", transition: "all 0.15s", display: "flex", alignItems: "center", gap: 4 }}
+                          >
+                            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
+                            查看画板
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -288,6 +423,21 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
               </div>
             )}
 
+            {/* AI Thinking Bubble — shows during streaming before any reply/draft content arrives */}
+            {isStreaming && !directReply && !draft && agentStatus !== "done" && agentStatus !== "error" && (
+              <div className="msg-row assistant">
+                <div className="msg-inner">
+                  <div className="msg-bubble thinking-bubble">
+                    <div className="thinking-dots">
+                      <span className="dot" />
+                      <span className="dot" />
+                      <span className="dot" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {agentStatus === "drafter" && draft && (
               <div className="msg-row assistant">
                 <div className="msg-inner">
@@ -299,7 +449,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
               </div>
             )}
 
-            {agentStatus === "assistant" && directReply && (
+            {isStreaming && directReply && (
               <div className="msg-row assistant">
                 <div className="msg-inner">
                   <div className="msg-bubble msg-markdown">
@@ -379,11 +529,58 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
           <p className="input-hint">{text.inputHint}</p>
         </div>
       </div>
+
+      {/* File preview — covers only the chat column, not the canvas */}
+      {filePreview && (
+        <div
+          style={{
+            position: "absolute", inset: 0, zIndex: 200,
+            background: "rgba(0,0,0,0.55)", display: "flex", alignItems: "center", justifyContent: "center",
+            backdropFilter: "blur(2px)",
+          }}
+          onClick={() => setFilePreview(null)}
+        >
+          <div
+            style={{
+              background: "var(--bg)", borderRadius: 10, boxShadow: "0 8px 40px rgba(0,0,0,0.28)",
+              width: "min(620px, 90%)", maxHeight: "76%", display: "flex", flexDirection: "column",
+              border: "1px solid var(--border)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 16px", borderBottom: "1px solid var(--border)", flexShrink: 0 }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--brand)" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
+              <span style={{ flex: 1, fontWeight: 600, fontSize: "0.85rem", color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{filePreview.filename}</span>
+              <button onClick={() => setFilePreview(null)} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--ink-muted)", fontSize: "1rem", lineHeight: 1, padding: "2px 4px" }}>✕</button>
+            </div>
+            {/* Content */}
+            <div style={{ overflowY: "auto", padding: "16px 20px", flex: 1, fontSize: "0.82rem", lineHeight: 1.8, color: "var(--ink)", whiteSpace: "pre-wrap", fontFamily: "var(--font-mono, monospace)" }}>
+              {filePreviewLoading ? (
+                <div style={{ color: "var(--ink-muted)", textAlign: "center", paddingTop: 24 }}><span className="spin">↻</span> 加载中...</div>
+              ) : filePreview.text}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-function EmptyState({ suggestions, onSuggest, text }: { suggestions: Suggestion[]; onSuggest: (q: string) => void; text: ChatColumnText }) {
+function EmptyState({ suggestions, onSuggest, text, onFileDrop, onTranslationDrop }: { suggestions: Suggestion[]; onSuggest: (q: string) => void; text: ChatColumnText; onFileDrop?: (files: File[]) => void; onTranslationDrop?: (files: File[]) => void }) {
+  const [dropActive, setDropActive] = useState(false);
+
+  function handleDragOver(e: React.DragEvent) { e.preventDefault(); setDropActive(true); }
+  function handleDragLeave(e: React.DragEvent) { e.preventDefault(); setDropActive(false); }
+  function handleTranslationDropEvent(e: React.DragEvent) {
+    e.preventDefault();
+    setDropActive(false);
+    const dropped = Array.from(e.dataTransfer.files).filter((f) =>
+      f.name.endsWith(".pdf") || f.name.endsWith(".docx") || f.name.endsWith(".doc") || f.type.startsWith("image/"),
+    );
+    if (dropped.length > 0 && onTranslationDrop) onTranslationDrop(dropped);
+  }
+
   return (
     <div className="chat-empty">
       <div className="chat-empty-logo">FM</div>
@@ -396,6 +593,23 @@ function EmptyState({ suggestions, onSuggest, text }: { suggestions: Suggestion[
             {s.body.length > 68 ? `${s.body.slice(0, 68)}...` : s.body}
           </button>
         ))}
+        {/* Drag-drop translation card — auto-sends on drop */}
+        <div
+          className={`suggestion-card drop-zone-card${dropActive ? " drop-active" : ""}`}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleTranslationDropEvent}
+        >
+          <div className="drop-zone-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" y1="3" x2="12" y2="15" />
+            </svg>
+          </div>
+          <strong>{text.dropZoneLabel}</strong>
+          <span className="drop-zone-hint">{dropActive ? text.dropZoneActive : text.dropZoneHint}</span>
+        </div>
       </div>
     </div>
   );
@@ -412,6 +626,25 @@ function ThinkingTrace({ thought, agentStatus, open, onToggle, stepLabels, text 
   const isDone = agentStatus === "done";
   const isError = agentStatus === "error";
 
+  // Deduplicate tools: group by name, show latest status, aggregate count
+  const toolSummary = (() => {
+    const map = new Map<string, { count: number; status: "running" | "success" | "error"; totalMs: number }>();
+    for (const t of thought.tools) {
+      const existing = map.get(t.tool_name);
+      if (existing) {
+        existing.count++;
+        existing.status = t.status;
+        if (t.latency_ms) existing.totalMs += t.latency_ms;
+      } else {
+        map.set(t.tool_name, { count: 1, status: t.status, totalMs: t.latency_ms ?? 0 });
+      }
+    }
+    return Array.from(map.entries());
+  })();
+
+  const uniqueSuccess = toolSummary.filter(([, info]) => info.status === "success" || info.status === "running").length;
+  const uniqueToolCount = toolSummary.length;
+
   return (
     <div className="thinking-trace">
       <button
@@ -420,9 +653,9 @@ function ThinkingTrace({ thought, agentStatus, open, onToggle, stepLabels, text 
       >
         <span className="thinking-dot" />
         <span>{isDone ? stepLabels.done : isError ? stepLabels.error : stepLabels[agentStatus] ?? text.thinkingProcessing}</span>
-        {thought.tools.length > 0 && (
+        {uniqueToolCount > 0 && (
           <span className="pill-mini subtle" style={{ marginLeft: "4px" }}>
-            {thought.tools.filter((t) => t.status === "success").length}/{thought.tools.length} {text.toolCalls}
+            {uniqueSuccess}/{uniqueToolCount} {text.toolCalls}
           </span>
         )}
         <span className="thinking-chevron">&#9660;</span>
@@ -431,28 +664,31 @@ function ThinkingTrace({ thought, agentStatus, open, onToggle, stepLabels, text 
       {open && (
         <div className="thinking-body">
           <div className="step-track">
-            {thought.steps.map((s, i) => (
-              <div key={i} className={`step-item ${s.state}`}>
-                <span className="step-icon">
-                  {s.state === "done" ? "✓" : s.state === "active" ? <span className="spin">→</span> : s.state === "error" ? "✕" : "○"}
-                </span>
-                {s.label}
-              </div>
-            ))}
+            {thought.steps.map((s, i) => {
+              const effectiveState = isDone && s.state === "active" ? "done" : s.state;
+              return (
+                <div key={i} className={`step-item ${effectiveState}`}>
+                  <span className="step-icon">
+                    {effectiveState === "done" ? "✓" : effectiveState === "active" ? <span className="spin">→</span> : effectiveState === "error" ? "✕" : "○"}
+                  </span>
+                  {s.label}
+                </div>
+              );
+            })}
           </div>
 
-          {thought.tools.length > 0 && (
+          {toolSummary.length > 0 && (
             <>
               <div style={{ height: 1, background: "var(--border)", margin: "4px 0" }} />
               <div className="tool-calls">
-                {thought.tools.map((t, i) => (
+                {toolSummary.map(([name, info], i) => (
                   <div key={i} className="tool-call-row">
-                    <span className="tool-call-name">{t.tool_name}</span>
-                    {t.query && <span className="tool-call-args">("{t.query}")</span>}
-                    <span className={`tool-call-status ${t.status}`}>
-                      {t.status === "running" ? <span className="spin">→</span> : t.status === "success" ? "✓" : "✕"}
+                    <span className="tool-call-name">{name}</span>
+                    {info.count > 1 && <span className="tool-call-args">×{info.count}</span>}
+                    <span className={`tool-call-status ${info.status}`}>
+                      {info.status === "running" ? <span className="spin">→</span> : info.status === "success" ? "✓" : "✕"}
                     </span>
-                    {t.latency_ms && <span className="tool-call-latency">{t.latency_ms}ms</span>}
+                    {info.totalMs > 0 && <span className="tool-call-latency">{info.totalMs}ms</span>}
                   </div>
                 ))}
               </div>

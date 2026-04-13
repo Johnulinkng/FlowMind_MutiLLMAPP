@@ -1,6 +1,6 @@
-﻿"use client";
+"use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { useAgentStream } from "@/hooks/useAgentStream";
 import { ChatColumn } from "@/components/agent/chat-column";
@@ -24,6 +24,7 @@ interface UserDashboard {
 
 interface Session {
   id: string;
+  caseId?: string;
   title: string;
   updatedAt: string;
 }
@@ -35,8 +36,27 @@ interface Case {
   updatedAt?: string;
 }
 
-type ChatMsg = { id: string; role: "user" | "assistant"; text: string; files?: string[] };
+type ChatMsg = {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  files?: string[];
+  /** Canvas content bound to this message (for assistant messages with artifacts) */
+  canvasContent?: { intent: string; draft: string; sourceDocText?: string };
+};
 type SidebarView = "sessions" | "runlog" | "knowledge" | "cases" | "dashboard";
+
+function extractStorageDocId(text: string): string | null {
+  const match = text.match(/storage:\/\/[^/\s]+\/([^\s\n]+)/);
+  return match?.[1] ?? null;
+}
+
+function inferCanvasIntent(text: string): string {
+  const normalized = text.toLowerCase();
+  return normalized.includes("翻译") || normalized.includes("translate") || normalized.includes("双语")
+    ? "translation"
+    : "document_drafting";
+}
 
 function DashboardInline({ onClose, text }: {
   onClose: () => void;
@@ -127,6 +147,7 @@ export default function WorkbenchPage() {
   const [userRole, setUserRole] = useState<string>("user");
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [authReady, setAuthReady] = useState(false);
+  const [canvasDismissed, setCanvasDismissed] = useState(false);
   const router = useRouter();
 
   const chatColumnRef = useRef<HTMLDivElement>(null);
@@ -186,14 +207,31 @@ export default function WorkbenchPage() {
     if (state.sessionId && state.sessionId !== activeSessionId) {
       setActiveSessionId(state.sessionId);
       setSessions((prev) => {
-        if (prev.find((s) => s.id === state.sessionId)) return prev;
+        const existing = prev.find((s) => s.id === state.sessionId);
+        if (existing) {
+          if (!existing.caseId && activeCaseId) {
+            return prev.map((session) =>
+              session.id === state.sessionId ? { ...session, caseId: activeCaseId } : session,
+            );
+          }
+          return prev;
+        }
         const first = chatMessages.find((m) => m.role === "user");
-        return [{ id: state.sessionId!, title: first?.text?.slice(0, 40) || text.newSession, updatedAt: new Date().toISOString() }, ...prev];
+        return [{
+          id: state.sessionId!,
+          caseId: activeCaseId ?? undefined,
+          title: first?.text?.slice(0, 40) || text.newSession,
+          updatedAt: new Date().toISOString(),
+        }, ...prev];
       });
     }
-  }, [state.sessionId, activeSessionId, chatMessages, text.newSession]);
+  }, [state.sessionId, activeSessionId, activeCaseId, chatMessages, text.newSession]);
 
   const handleSubmit = useCallback((query: string, caseId?: string) => {
+    setCanvasDismissed(false);
+    // Clear the pinned canvas so the new stream's content is shown, not the previous message's
+    setActiveCanvasMsgId(null);
+    if (caseId) setActiveCaseId(caseId);
     void run(query, activeSessionId ?? undefined, caseId ?? activeCaseId ?? undefined);
   }, [run, activeSessionId, activeCaseId]);
 
@@ -209,16 +247,74 @@ export default function WorkbenchPage() {
     reset();
     setActiveSessionId(sessionId);
     setChatMessages([]);
+
+    const selectedSession = sessions.find((session) => session.id === sessionId);
+    if (selectedSession?.caseId) {
+      setActiveCaseId(selectedSession.caseId);
+    }
+
     try {
       const res = await fetch(`/api/v1/sessions/${sessionId}/messages`, { credentials: "include" });
       if (res.ok) {
         const data: { role: string; content: string }[] = await res.json();
-        setChatMessages(data.map((m, i) => ({ id: `hist_${i}`, role: m.role as "user" | "assistant", text: m.content })));
+        const documentTextCache = new Map<string, Promise<string>>();
+        const getDocumentText = (docId: string) => {
+          if (!documentTextCache.has(docId)) {
+            documentTextCache.set(
+              docId,
+              fetch(`/api/v1/internal/documents/${encodeURIComponent(docId)}/text`, { credentials: "include" })
+                .then(async (response) => {
+                  if (!response.ok) return "";
+                  const payload = await response.json() as { text?: string };
+                  return payload.text ?? "";
+                })
+                .catch(() => ""),
+            );
+          }
+          return documentTextCache.get(docId)!;
+        };
+
+        const hydratedMessages = await Promise.all(data.map(async (m, i) => {
+          let text = m.content;
+          let canvasContent;
+          if (m.role === "assistant" && text.startsWith("__DRAFT_READY__")) {
+            // New format: __DRAFT_READY__\n__DOC_ID__:<id>\n__INTENT__:<intent>\n\n<draft>
+            // Legacy format: __DRAFT_READY__\n\n<draft>
+            const lines = text.split("\n");
+            let embeddedDocId: string | null = null;
+            let embeddedIntent: string | null = null;
+            let draftStartIdx = 1; // default: content starts after first line
+            for (let li = 1; li < lines.length; li++) {
+              const line = lines[li] ?? "";
+              if (line.startsWith("__DOC_ID__:")) { embeddedDocId = line.slice("__DOC_ID__:".length).trim(); draftStartIdx = li + 1; }
+              else if (line.startsWith("__INTENT__:")) { embeddedIntent = line.slice("__INTENT__:".length).trim(); draftStartIdx = li + 1; }
+              else if (line === "") { draftStartIdx = li + 1; break; } // blank line = draft starts
+              else break;
+            }
+            const draft = lines.slice(draftStartIdx).join("\n").trim();
+
+            // Resolve docId: prefer embedded, fall back to scanning previous user message
+            const previousUserText = embeddedDocId ? "" : ([...data.slice(0, i)]
+              .reverse()
+              .find((entry) => entry.role === "user")?.content ?? "");
+            const docId = embeddedDocId ?? extractStorageDocId(previousUserText);
+            const sourceDocText = docId ? await getDocumentText(docId) : "";
+            text = "__DRAFT_READY__";
+            canvasContent = {
+              intent: embeddedIntent ?? inferCanvasIntent(previousUserText),
+              draft,
+              sourceDocText,
+            };
+          }
+          return { id: `hist_${i}`, role: m.role as "user" | "assistant", text, canvasContent };
+        }));
+
+        setChatMessages(hydratedMessages);
       }
     } catch {
       // non-blocking
     }
-  }, [abort, reset]);
+  }, [abort, reset, sessions]);
 
   const handleNewCase = useCallback(async () => {
     try {
@@ -263,9 +359,62 @@ export default function WorkbenchPage() {
     return () => observer.disconnect();
   }, []);
 
+  /** Currently selected canvas message ID — when set, ArtifactsPanel shows that message's canvasContent */
+  const [activeCanvasMsgId, setActiveCanvasMsgId] = useState<string | null>(null);
+  const activeCanvasContent = useMemo(() => {
+    if (!activeCanvasMsgId) return null;
+    return chatMessages.find(m => m.id === activeCanvasMsgId)?.canvasContent ?? null;
+  }, [activeCanvasMsgId, chatMessages]);
+
   const hasDraft = !!state.draft;
-  const showCanvas = !!state.canvasIntent || hasDraft || state.agentStatus === "drafter";
+  const showCanvas = !canvasDismissed && (!!state.canvasIntent || hasDraft || state.agentStatus === "drafter" || activeCanvasMsgId !== null);
   const sourcesContent = state.vfsFiles["facts.txt"] ?? "";
+  // Source document text for translation left pane (emitted by backend when doing translation)
+  const sourceDocText = state.vfsFiles["source.txt"] ?? "";
+
+  const handleCloseCanvas = useCallback(() => {
+    setCanvasDismissed(true);
+    setActiveCanvasMsgId(null);
+  }, []);
+
+  /** When streaming completes, bind the canvas to the latest assistant message.
+   *
+   * Key design decisions:
+   *  1. Uses functional setChatMessages so chatMessages is NOT in the dep array
+   *     — avoids the infinite re-run loop that caused every historical canvas
+   *     to be overwritten with the latest draft on every state change.
+   *  2. Finds the LAST unbound __DRAFT_READY__ message (reverse search) so
+   *     multiple canvases in the same session each get their own content.
+   *  3. Prefers vfsFiles["draft.txt"] (one-shot full content from vfs_update
+   *     event) over state.draft (chunk-assembled) to avoid truncation bugs.
+   */
+  useEffect(() => {
+    if (state.agentStatus === "done" && !state.isStreaming && (state.draft || state.vfsFiles["draft.txt"])) {
+      // Use VFS full content as authoritative source; fall back to chunks
+      const fullDraft = state.vfsFiles["draft.txt"] || state.draft;
+      const intent = state.canvasIntent ?? "";
+      const srcDocText = state.vfsFiles["source.txt"] ?? "";
+
+      setChatMessages(prev => {
+        // Find the last __DRAFT_READY__ message that has not yet been bound
+        let targetIdx = -1;
+        for (let i = prev.length - 1; i >= 0; i--) {
+          const m = prev[i]!;
+          if (m.role === "assistant" && m.text === "__DRAFT_READY__" && !m.canvasContent) {
+            targetIdx = i;
+            break;
+          }
+        }
+        if (targetIdx === -1) return prev; // nothing to bind
+        return prev.map((m, i) =>
+          i === targetIdx
+            ? { ...m, canvasContent: { intent, draft: fullDraft, sourceDocText: srcDocText } }
+            : m,
+        );
+      });
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.agentStatus, state.isStreaming, state.draft, state.canvasIntent, state.vfsFiles]);
 
   const sessionGroups = groupSessionsByDate(sessions, {
     today: text.today,
@@ -417,6 +566,19 @@ export default function WorkbenchPage() {
             {state.isStreaming ? text.processing : state.agentStatus === "done" ? text.done : state.agentStatus === "error" ? text.error : text.ready}
           </span>
           {state.isStreaming && <button className="topbar-btn danger" onClick={() => { abort(); }}>{text.stop}</button>}
+          {/* Canvas toggle — always visible when draft/translation result exists */}
+          {hasDraft && (
+            <button
+              className="topbar-btn"
+              onClick={() => setCanvasDismissed(v => !v)}
+              style={!canvasDismissed ? { background: "var(--brand-soft)", color: "var(--brand)", borderColor: "rgba(200,147,108,0.4)" } : undefined}
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: 4, verticalAlign: "middle" }}>
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" />
+              </svg>
+              {canvasDismissed ? "打开画板" : "关闭画板"}
+            </button>
+          )}
           <button className="topbar-btn" onClick={handleNewChat}>{text.newChat}</button>
         </div>
 
@@ -438,6 +600,12 @@ export default function WorkbenchPage() {
               setMessages={setChatMessages}
               onSubmit={handleSubmit}
               onAbort={abort}
+              onToggleCanvas={() => setCanvasDismissed(v => !v)}
+              onViewCanvas={(msgId) => {
+                setActiveCanvasMsgId(msgId);
+                setCanvasDismissed(false);
+              }}
+              canvasDismissed={canvasDismissed}
               text={messages.chatColumn}
             />
           </div>
@@ -445,11 +613,13 @@ export default function WorkbenchPage() {
           {showCanvas && (
             <ArtifactsPanel
               caseId={activeCaseId}
-              draft={state.draft}
+              draft={activeCanvasContent?.draft ?? (state.vfsFiles["draft.txt"] || state.draft)}
               sources={sourcesContent}
+              sourceDocText={activeCanvasContent?.sourceDocText ?? sourceDocText}
               isGenerating={state.isStreaming}
               syncHeight={chatHeight}
-              canvasIntent={state.canvasIntent}
+              canvasIntent={activeCanvasContent?.intent ?? state.canvasIntent}
+              onClose={handleCloseCanvas}
             />
           )}
         </div>

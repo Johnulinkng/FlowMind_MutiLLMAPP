@@ -40,6 +40,14 @@ export class AgentBus extends EventEmitter {
         });
     }
 
+    /** Replace the entire draft content at once (used by translate_document for batch progress) */
+    emit_draft_snapshot(text: string) {
+        this.emit("event", {
+            type: "draft_snapshot",
+            data: { text, ts: Date.now() },
+        });
+    }
+
     emit_reply_chunk(text: string) {
         this.emit("event", {
             type: "reply_chunk",

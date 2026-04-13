@@ -1377,17 +1377,19 @@ Handles all user interaction. Consumes `useAgentStream` state to display inline 
 | Drag & drop file upload | `onDragEnter` / `onDrop` on `.input-bar` div |
 | Auto-resize textarea | `scrollHeight` recalc on every `onChange` |
 | Message bubbles | `.msg-row.user` / `.msg-row.assistant` with animation |
-| Inline thinking trace | `<ThinkingTrace>` collapsible — shows step tracker + tool call rows |
-| Empty state | `<EmptyState>` with 4 suggestion cards |
+| AI Thinking Bubble | `.thinking-bubble` with animated bouncing dots — shows during `isStreaming` before any `directReply` or `draft` content arrives (GPT-style UX) |
+| Inline thinking trace | `<ThinkingTrace>` collapsible (default collapsed) — shows step tracker + deduplicated tool call summary |
+| Streaming reply | Shows `directReply` with typewriter caret during `isStreaming` (not limited to `agentStatus === "assistant"` — works after draft too) |
+| Empty state | `<EmptyState>` with 4 suggestion cards + 1 translation drop zone card |
+| Translation drop zone (auto-send) | Drop files onto "法务翻译" card → auto-upload + auto-send translation request via `onTranslationDrop`. No manual send needed. Prompt: "请翻译附件中的文档，并输出中英双语对照版本。" |
 
-**ThinkingTrace collapses** into a single pill showing tool count once the agent is done.
+**ThinkingTrace** defaults to collapsed. Tool calls are deduplicated by name — shows `search_laws ×3 ✓` instead of 3 separate rows. Expands on click to show step tracker + tool summary.
 
-**Tool call row format** (from `tool_execution` SSE events):
+**Tool call row format** (deduplicated from `tool_execution` SSE events):
 ```
-search_laws("违约金上限")        ✓  340ms
-write_file("draft.txt")          ↻  running
-generate_oa_reply("CN2023...")   ✓  2340ms
-translate_document("说明书")     ✓  1820ms
+search_laws        ×2  ✓  680ms
+write_file              ✓  running
+translate_document      ✓  1820ms
 ```
 
 ### ArtifactsPanel (`components/agent/artifacts-panel.tsx`)

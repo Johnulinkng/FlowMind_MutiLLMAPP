@@ -20,21 +20,26 @@ interface ArtifactsPanelProps {
     caseId?: string | null;
     draft: string;
     sources: string;
+    /** Source document text — populated for translation so left pane shows original */
+    sourceDocText?: string;
     isGenerating: boolean;
     /** Sync height from chat column so canvas matches chat area height */
     syncHeight?: number;
     /** Intent signal from backend — "translation" triggers dual-pane view */
     canvasIntent?: string | null;
+    /** Close handler — allows user to dismiss the canvas */
+    onClose?: () => void;
 }
 
-export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeight, canvasIntent }: ArtifactsPanelProps) {
+export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, onClose }: ArtifactsPanelProps) {
     const [activeTab, setActiveTab] = useState<"document" | "sources">("document");
     const [editorMode, setEditorMode] = useState<"preview" | "monaco" | "diff">("preview");
     const [editedDraft, setEditedDraft] = useState<string>("");
     const [copied, setCopied] = useState(false);
+    const [isExpanded, setIsExpanded] = useState(false);
     const previewRef = useRef<HTMLDivElement>(null);
 
-    // Translation dual-pane state
+    // Translation dual-pane state — tracks edited translation text for single-pane editor
     const [translatedText, setTranslatedText] = useState<string>("");
 
     // Text-selection floating menu state
@@ -46,51 +51,18 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeigh
         saved: boolean;
     } | null>(null);
 
-    // Detect translation intent — auto-parse source/target from draft
+    // Detect translation intent
     const isTranslation = canvasIntent === "translation" || canvasIntent?.includes("translat");
 
-    // Parse translation draft: extract all [Section N] source/target pairs
-    // Expected format from translate_document tool:
-    //   [Section 1/N]
-    //   Source: ...
-    //   Target: ...
-    //
-    //   [Section 2/N]
-    //   Source: ...
-    //   Target: ...
-    //   === END ===
-    interface TranslationSection { source: string; target: string; }
-    const translationSections: TranslationSection[] = (() => {
-        if (!isTranslation || !draft) return [];
-        // Split by [Section N] markers
-        const sectionBlocks = draft.split(/\[Section\s+\d+[^\]]*\]/i).filter(b => b.trim());
-        if (sectionBlocks.length === 0) {
-            // Fallback: single source/target block
-            const srcM = draft.match(/Source:\s*([\s\S]*?)(?=Target:|$)/i);
-            const tgtM = draft.match(/Target:\s*([\s\S]*?)(?===\s*END|\[Section|$)/i);
-            if (srcM || tgtM) {
-                return [{ source: srcM?.[1]?.trim() ?? "", target: tgtM?.[1]?.trim() ?? "" }];
-            }
-            return [];
-        }
-        return sectionBlocks.map(block => {
-            const srcM = block.match(/Source:\s*([\s\S]*?)(?=Target:|$)/i);
-            const tgtM = block.match(/Target:\s*([\s\S]*?)(?===\s*END|\[Section|$)/i);
-            return {
-                source: srcM?.[1]?.trim() ?? "",
-                target: tgtM?.[1]?.trim() ?? "",
-            };
-        }).filter(s => s.source || s.target);
-    })();
+    // Translation pane data:
+    //   LEFT  pane = sourceDocText  (original document text, fetched from API gateway → VFS source.txt)
+    //   RIGHT pane = draft          (translation output written by LLM to draft.txt — should be pure target language)
+    // No fallback parsing — each column has a single source of truth.
 
-    // Combined source/target text for backward compat
-    const sourceText = translationSections.map(s => s.source).join("\n\n");
-    const targetText = translationSections.map(s => s.target).join("\n\n");
-
-    // Sync editable translation pane whenever draft updates (streaming)
+    // Sync editable translation text whenever draft updates during streaming
     useEffect(() => {
-        if (isTranslation && targetText) {
-            setTranslatedText(targetText);
+        if (isTranslation && draft) {
+            setTranslatedText(draft);
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [draft, isTranslation]);
@@ -220,47 +192,60 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeigh
         return <div className="doc-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown></div>;
     }
 
-    /** Render translation dual-pane: left=source (read-only), right=target (editable) */
     function renderTranslationView() {
-        // Use parsed sections for accurate per-paragraph alignment
-        const sections = translationSections.length > 0
-            ? translationSections
-            : [{ source: sourceText, target: translatedText || targetText }];
-
-        // Build editable targets array from translatedText (which tracks user edits)
-        const editableTargets = translatedText
-            ? translatedText.split(/\n\n(?=\S)/)
-            : sections.map(s => s.target);
-
         return (
-            <div className="translation-dual-pane" onMouseUp={handleTranslationMouseUp}>
-                {/* Column headers */}
-                <div className="translation-col-header">
-                    <span>原文 (Source)</span>
-                    <span>译文 (Translation)</span>
-                </div>
-                {/* Paragraph rows — one row per section */}
-                <div className="translation-rows">
-                    {sections.map((sec, i) => (
-                        <div key={i} className="translation-row">
-                            <div className="translation-source">
-                                <ReactMarkdown remarkPlugins={[remarkGfm]}>{sec.source}</ReactMarkdown>
-                            </div>
-                            <div className="translation-target">
-                                <textarea
-                                    className="translation-target-input"
-                                    value={editableTargets[i] ?? sec.target}
-                                    onChange={e => {
-                                        const parts = [...editableTargets];
-                                        parts[i] = e.target.value;
-                                        setTranslatedText(parts.join("\n\n"));
-                                    }}
-                                    rows={Math.max(3, sec.source.split("\n").length + 1)}
-                                />
-                            </div>
+            <div style={{ display: "flex", flexDirection: "column", flex: 1, overflow: "hidden", minHeight: 0 }}>
+                <div style={{ overflowY: "auto", padding: "20px", flex: 1, position: "relative" }}>
+                    {editorMode === "monaco" ? (
+                        <div style={{ height: "calc(100% - 0px)", minHeight: 400 }}>
+                            <MonacoEditor
+                                key="trans-editor"
+                                height="100%"
+                                defaultLanguage="markdown"
+                                value={translatedText || draft}
+                                theme="vs-light"
+                                onChange={(val) => setTranslatedText(val || "")}
+                                options={{
+                                    wordWrap: "on",
+                                    minimap: { enabled: false },
+                                    fontSize: 14,
+                                    lineHeight: 24,
+                                    padding: { top: 8 },
+                                    scrollBeyondLastLine: false,
+                                }}
+                            />
                         </div>
-                    ))}
+                    ) : (
+                        <>
+                            {draft ? (
+                                <div className="doc-markdown" style={{ fontSize: "0.88rem", lineHeight: 1.85, color: "var(--ink)" }}>
+                                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{translatedText || draft}</ReactMarkdown>
+                                </div>
+                            ) : (
+                                <div style={{ padding: "24px 0", color: "var(--ink-faint)", fontSize: "0.82rem", fontStyle: "italic" }}>
+                                    {isGenerating ? (
+                                        <span><span className="spin">↻</span> 翻译中...</span>
+                                    ) : "（尚无译文）"}
+                                </div>
+                            )}
+                            {isGenerating && draft && (
+                                <span className="typewriter-caret" />
+                            )}
+                        </>
+                    )}
                 </div>
+            </div>
+        );
+    }
+
+    /** Render standard document view for both drafting and translation */
+    function renderContent() {
+        if (canvasIntent === "translation" || isTranslation) {
+            return renderTranslationView();
+        }
+        return (
+            <div className="doc-content" style={{ display: "flex", flexDirection: "column", height: "100%", position: "relative" }}>
+                {renderDraftContent(draft || translatedText)}
                 {isGenerating && (
                     <div className="doc-generating-overlay">
                         <span className="spin" style={{ fontSize: "0.85rem" }}>↻</span>
@@ -289,7 +274,7 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeigh
     }
 
     return (
-        <aside className="artifacts-panel" style={syncHeight ? { minHeight: syncHeight } : undefined}>
+        <aside className={`artifacts-panel${isExpanded ? " expanded" : ""}`} style={!isExpanded && syncHeight ? { minHeight: syncHeight } : undefined}>
             {/* Header */}
             <div className="artifacts-header">
                 <div className="art-icon">
@@ -309,6 +294,41 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeigh
                         Sources {sourceBlocks.length > 0 && `(${sourceBlocks.length})`}
                     </button>
                 </div>
+
+                {/* Expand / Collapse button */}
+                <button
+                    className="art-expand-btn"
+                    onClick={() => setIsExpanded(v => !v)}
+                    title={isExpanded ? "Restore panel" : "Expand to full screen"}
+                    aria-label={isExpanded ? "Restore panel" : "Expand to full screen"}
+                >
+                    {isExpanded ? (
+                        /* Collapse icon — two arrows pointing inward */
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <polyline points="4 14 10 14 10 20" />
+                            <polyline points="20 10 14 10 14 4" />
+                            <line x1="10" y1="14" x2="3" y2="21" />
+                            <line x1="21" y1="3" x2="14" y2="10" />
+                        </svg>
+                    ) : (
+                        /* Expand icon — two arrows pointing outward */
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <polyline points="15 3 21 3 21 9" />
+                            <polyline points="9 21 3 21 3 15" />
+                            <line x1="21" y1="3" x2="14" y2="10" />
+                            <line x1="3" y1="21" x2="10" y2="14" />
+                        </svg>
+                    )}
+                </button>
+
+                {onClose && (
+                    <button className="art-close-btn" onClick={onClose} title="Close canvas" aria-label="Close canvas">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <line x1="18" y1="6" x2="6" y2="18" />
+                            <line x1="6" y1="6" x2="18" y2="18" />
+                        </svg>
+                    </button>
+                )}
             </div>
 
             {/* Toolbar */}
@@ -324,9 +344,10 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeigh
                         {copied ? "Copied" : "Copy"}
                     </button>
 
-                    <button className="art-tool-btn" disabled={!draft || isGenerating || !caseId} onClick={async () => {
+                    <button className="art-tool-btn" disabled={!draft || isGenerating} onClick={async () => {
                         try {
-                            const res = await fetch(`/api/v1/cases/${caseId}/export/docx`, {
+                            const cId = caseId || "temp_export";
+                            const res = await fetch(`/api/v1/cases/${cId}/export/docx`, {
                                 method: 'POST',
                                 headers: { 'Content-Type': 'application/json' },
                                 credentials: 'include',
@@ -371,21 +392,6 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeigh
                         单栏修改
                     </button>
 
-                    <button className={`art-tool-btn ${editorMode === 'diff' ? 'active' : ''}`} disabled={!draft || isGenerating} onClick={() => {
-                        if (editorMode !== "diff") {
-                            setEditedDraft(editedDraft || draft);
-                            setEditorMode("diff");
-                        } else {
-                            setEditorMode("preview");
-                        }
-                    }}>
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-                            <line x1="12" y1="3" x2="12" y2="21" />
-                        </svg>
-                        双栏对比 (Diff)
-                    </button>
-
                     <div style={{ flex: 1 }} />
                     
                     {(editorMode === "monaco" || editorMode === "diff") && (
@@ -403,7 +409,9 @@ export function ArtifactsPanel({ caseId, draft, sources, isGenerating, syncHeigh
             {/* Body */}
             <div className="artifacts-body" ref={previewRef}>
                 {activeTab === "document" ? (
-                    isTranslation ? renderTranslationView() : (
+                    isTranslation ? (
+                        renderContent()
+                    ) : (
                     <div className="doc-preview" style={editorMode !== "preview" ? { padding: 0, height: "100%", display: "flex", flexDirection: "column" } : undefined}>
                         {isGenerating && (
                             <div className="doc-generating-overlay">

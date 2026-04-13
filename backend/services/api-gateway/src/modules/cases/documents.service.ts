@@ -5,6 +5,18 @@ import * as path from "node:path";
 import { StoreService, type StoredDocument } from "../storage/store.service";
 import { AgentClientService } from "../agent/agent.service";
 import { extractTextWithGemini } from "./gemini-file";
+import * as mammoth from "mammoth";
+// pdf-parse v2: class-based API wrapping pdfjs-dist
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { PDFParse } = require("pdf-parse");
+
+/** Wrapper: PDFParse v2 class API → simple async { text, numpages } */
+async function parsePdfBuffer(buf: Buffer): Promise<{ text: string; numpages: number }> {
+    const parser = new PDFParse({ data: buf, verbosity: 0 });
+    await parser.load();
+    const result = await parser.getText();
+    return { text: result.text ?? "", numpages: result.total ?? result.pages?.length ?? 0 };
+}
 
 
 @Injectable()
@@ -97,11 +109,33 @@ export class DocumentsService {
             console.log(`[DocumentService] Using cached text for ${filename}`);
         } catch (e) {
             if (ext === ".txt" || ext === ".md") {
-                // Plain text: local read only, no need for Gemini
                 text = await fs.readFile(filePath, "utf-8");
-            } else if ([".pdf", ".docx", ".doc", ".png", ".jpg", ".jpeg"].includes(ext)) {
-                // All rich/binary formats: delegate entirely to Gemini File API
-                console.log(`[DocumentService] Sending ${filename} to Gemini File API for extraction...`);
+            } else if (ext === ".docx") {
+                // mammoth: DOCX → plain text (no Gemini quota consumed)
+                console.log(`[DocumentService] Extracting ${filename} with mammoth...`);
+                const buf = await fs.readFile(filePath);
+                const result = await mammoth.extractRawText({ buffer: buf });
+                text = result.value;
+            } else if (ext === ".pdf") {
+                // pdf-parse: PDF → plain text (no Gemini quota consumed)
+                console.log(`[DocumentService] Extracting ${filename} with pdf-parse...`);
+                const buf = await fs.readFile(filePath);
+                const result = await parsePdfBuffer(buf);
+                text = result.text;
+            } else if (ext === ".doc") {
+                // Old .doc format: try mammoth (limited support), fallback to Gemini
+                console.log(`[DocumentService] Extracting ${filename} (.doc) with mammoth fallback...`);
+                try {
+                    const buf = await fs.readFile(filePath);
+                    const result = await mammoth.extractRawText({ buffer: buf });
+                    text = result.value;
+                } catch {
+                    console.log(`[DocumentService] mammoth failed for .doc, falling back to Gemini...`);
+                    text = await extractTextWithGemini(filePath, filename);
+                }
+            } else if ([".png", ".jpg", ".jpeg"].includes(ext)) {
+                // Images: still use Gemini for OCR
+                console.log(`[DocumentService] Sending image ${filename} to Gemini File API for OCR...`);
                 text = await extractTextWithGemini(filePath, filename);
             } else {
                 console.log(`[DocumentService] Unsupported file type, skipping: ${filename}`);
@@ -142,7 +176,8 @@ export class DocumentsService {
                 },
                 body: JSON.stringify({
                     model: "dashscope/text-embedding-v3",
-                    input: chunks.slice(0, 10) // Limit to 10 chunks to avoid timeout/rate limits
+                    input: chunks.slice(0, 10), // Limit to 10 chunks to avoid timeout/rate limits
+                    drop_params: true
                 })
             });
 
@@ -322,13 +357,28 @@ export class DocumentsService {
             if (attempt < 3) await new Promise(r => setTimeout(r, 2000));
         }
 
-        // Synchronous fallback parse — mirrors processDocument routing
+        // Synchronous fallback parse — mirrors processDocument routing (mammoth/pdf-parse first, Gemini for images)
         let text = "";
         try {
             if (ext === ".txt" || ext === ".md") {
                 text = await fs.readFile(doc.storagePath, "utf-8");
-            } else if ([".pdf", ".docx", ".doc", ".png", ".jpg", ".jpeg"].includes(ext)) {
-                console.log(`[DocumentService] getDocumentText fallback: sending ${doc.filename} to Gemini File API...`);
+            } else if (ext === ".docx") {
+                const buf = await fs.readFile(doc.storagePath);
+                const result = await mammoth.extractRawText({ buffer: buf });
+                text = result.value;
+            } else if (ext === ".pdf") {
+                const buf = await fs.readFile(doc.storagePath);
+                const result = await parsePdfBuffer(buf);
+                text = result.text;
+            } else if (ext === ".doc") {
+                try {
+                    const buf = await fs.readFile(doc.storagePath);
+                    const result = await mammoth.extractRawText({ buffer: buf });
+                    text = result.value;
+                } catch {
+                    text = await extractTextWithGemini(doc.storagePath, doc.filename);
+                }
+            } else if ([".png", ".jpg", ".jpeg"].includes(ext)) {
                 text = await extractTextWithGemini(doc.storagePath, doc.filename);
             }
 
@@ -348,6 +398,13 @@ export class DocumentsService {
         if (!doc) throw new NotFoundException("Document not found");
         const text = await this.getDocumentText(docId);
         return { filename: doc.filename, text };
+    }
+
+    /** Returns the document record with storagePath for direct file access (e.g. Gemini File API upload). */
+    async getDocumentRecord(docId: string): Promise<StoredDocument> {
+        const doc = await this.store.documents.findOne({ id: docId });
+        if (!doc) throw new NotFoundException("Document not found");
+        return doc;
     }
 
 }
