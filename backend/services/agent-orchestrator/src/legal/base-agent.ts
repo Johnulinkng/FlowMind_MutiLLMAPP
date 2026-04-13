@@ -164,8 +164,40 @@ export class DeepAgent {
                     let toolResult: any;
 
                     // Mark translation mode when translate_document tool is invoked
+                    // and eagerly fetch + emit source document text so the left
+                    // comparison pane populates before streaming begins.
                     if (toolFnName === "translate_document") {
                         isTranslationMode = true;
+                        // Eagerly fetch source document text from the last user message
+                        const lastUser = [...messages].reverse().find(m => m.role === "user");
+                        if (lastUser) {
+                            const rawContent = lastUser.content;
+                            let rawText = "";
+                            if (Array.isArray(rawContent)) {
+                                rawText = rawContent.filter((p: any) => p.type === "text").map((p: any) => p.text || "").join("\n");
+                            } else if (typeof rawContent === "string") {
+                                try {
+                                    const parsed = JSON.parse(rawContent);
+                                    rawText = Object.values(parsed).filter((p: any) => p?.type === "text").map((p: any) => p.text || "").join("\n");
+                                } catch { rawText = rawContent; }
+                            }
+                            // Match storage:// with any number of path segments
+                            const storageMatch = rawText.match(/storage:\/\/[^\s\n]+?\/([a-z]+_[a-f0-9]+)/);
+                            const docId = storageMatch ? storageMatch[1] : null;
+                            if (docId) {
+                                const API_GATEWAY_URL = process.env.API_GATEWAY_URL || "http://api-gateway:4300";
+                                fetch(`${API_GATEWAY_URL}/api/v1/internal/documents/${docId}/text`)
+                                    .then(r => r.ok ? r.json() as Promise<any> : Promise.reject(r.status))
+                                    .then((data: any) => {
+                                        const txt = data?.text?.trim();
+                                        if (txt && txt.length > 50) {
+                                            bus?.emit_vfs("source.txt", txt);
+                                            console.log(`[BaseAgent] Emitted source.txt early for docId=${docId} (${txt.length} chars)`);
+                                        }
+                                    })
+                                    .catch((e: any) => console.error(`[BaseAgent] Early source fetch failed for ${docId}:`, e));
+                            }
+                        }
                     }
 
                     bus?.emit_tool(toolFnName, "running", tc.function.arguments);
