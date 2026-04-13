@@ -2,11 +2,13 @@ import type { Middleware, AgentContext } from "./middleware";
 import type { Tool } from "./tools";
 import { chatCompletionStream, type LLMMessage, type LLMTool } from "./llm/client";
 import { getBus } from "./stream/agent-bus";
+import type { PromptContext } from "./prompts";
 
 export interface AgentRunOptions {
     model: string;
     systemPrompt: string;
     maxIterations?: number;
+    promptContext?: PromptContext;
 }
 
 /**
@@ -196,8 +198,8 @@ export class DeepAgent {
                         }
 
                         // 2. Scan conversationHistory if available
-                        if (!foundText && !foundDocId && promptContext?.conversationHistory) {
-                            const histMatch = promptContext.conversationHistory.match(/storage:\/\/[^\s\n]+?\/([a-z0-9_-]+)/i);
+                        if (!foundText && !foundDocId && opts.promptContext?.conversationHistory) {
+                            const histMatch = opts.promptContext.conversationHistory.match(/storage:\/\/[^\s\n]+?\/([a-z0-9_-]+)/i);
                             if (histMatch) foundDocId = histMatch[1] || "";
                         }
                         
