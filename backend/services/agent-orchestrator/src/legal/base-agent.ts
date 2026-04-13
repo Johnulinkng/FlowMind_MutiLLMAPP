@@ -191,21 +191,33 @@ export class DeepAgent {
                                     rawText = Object.values(parsed).filter((p: any) => p?.type === "text").map((p: any) => p.text || "").join("\n");
                                 } catch { rawText = rawContent; }
                             }
-                            // Match storage:// with any number of path segments
-                            const storageMatch = rawText.match(/storage:\/\/[^\s\n]+?\/([a-z]+_[a-f0-9]+)/);
-                            const docId = storageMatch ? storageMatch[1] : null;
-                            if (docId) {
-                                const API_GATEWAY_URL = process.env.API_GATEWAY_URL || "http://api-gateway:4300";
-                                fetch(`${API_GATEWAY_URL}/api/v1/internal/documents/${docId}/text`)
-                                    .then(r => r.ok ? r.json() as Promise<any> : Promise.reject(r.status))
-                                    .then((data: any) => {
-                                        const txt = data?.text?.trim();
-                                        if (txt && txt.length > 50) {
-                                            bus?.emit_vfs("source.txt", txt);
-                                            console.log(`[BaseAgent] Emitted source.txt early for docId=${docId} (${txt.length} chars)`);
-                                        }
-                                    })
-                                    .catch((e: any) => console.error(`[BaseAgent] Early source fetch failed for ${docId}:`, e));
+                            // The API Gateway strips storage:// URIs and embeds the text natively
+                            // under the [附件文档: filename.pdf] blocks. We can extract it directly.
+                            const attachmentMatch = rawText.match(/\[附件文档:[^\]]*\]\n([\s\S]+)/);
+                            
+                            if (attachmentMatch) {
+                                const txt = attachmentMatch[1].trim();
+                                if (txt && txt.length > 50) {
+                                    bus?.emit_vfs("source.txt", txt);
+                                    console.log(`[BaseAgent] Emitted source.txt early from inline attachment block (${txt.length} chars)`);
+                                }
+                            } else {
+                                // Fallback: if it was sent as a raw storage:// URL somehow
+                                const storageMatch = rawText.match(/storage:\/\/[^\s\n]+?\/([a-z]+_[a-f0-9]+)/);
+                                const docId = storageMatch ? storageMatch[1] : null;
+                                if (docId) {
+                                    const API_GATEWAY_URL = process.env.API_GATEWAY_URL || "http://api-gateway:4300";
+                                    fetch(`${API_GATEWAY_URL}/api/v1/internal/documents/${docId}/text`)
+                                        .then(r => r.ok ? r.json() as Promise<any> : Promise.reject(r.status))
+                                        .then((data: any) => {
+                                            const txt = data?.text?.trim();
+                                            if (txt && txt.length > 50) {
+                                                bus?.emit_vfs("source.txt", txt);
+                                                console.log(`[BaseAgent] Emitted source.txt early for docId=${docId} (${txt.length} chars)`);
+                                            }
+                                        })
+                                        .catch((e: any) => console.error(`[BaseAgent] Early source fetch failed for ${docId}:`, e));
+                                }
                             }
                         }
                     }
