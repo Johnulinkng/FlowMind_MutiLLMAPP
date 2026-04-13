@@ -128,7 +128,7 @@ export class AuthService implements OnApplicationBootstrap {
   }
 
   logout(reply: FastifyReply) {
-    reply.clearCookie("flowmind_session", this.getCookieOptions());
+    reply.clearCookie("fm_session", this.getCookieOptions());
 
     return {
       ok: true
@@ -145,7 +145,7 @@ export class AuthService implements OnApplicationBootstrap {
   }
 
   async getCurrentUser(request: FastifyRequest) {
-    const token = request.cookies?.flowmind_session;
+    const token = request.cookies?.fm_session;
     if (!token) {
       return null;
     }
@@ -274,7 +274,7 @@ export class AuthService implements OnApplicationBootstrap {
   }
 
   private setSessionCookie(reply: FastifyReply, token: string) {
-    reply.setCookie("flowmind_session", token, {
+    reply.setCookie("fm_session", token, {
       ...this.getCookieOptions(),
       maxAge: Math.floor(SESSION_TTL_MS / 1000)
     });
