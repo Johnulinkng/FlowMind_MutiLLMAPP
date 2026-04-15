@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import dynamic from "next/dynamic";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -38,10 +38,14 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     const [copied, setCopied] = useState(false);
     const [isExpanded, setIsExpanded] = useState(false);
     const previewRef = useRef<HTMLDivElement>(null);
+    // Ref to the source-text pane so we can scroll+highlight into it
+    const sourcePaneRef = useRef<HTMLDivElement>(null);
 
     // Translation dual-pane state — tracks edited translation text for single-pane editor
     const [translatedText, setTranslatedText] = useState<string>("");
+    // Monaco cursor line (1-based) → mapped to source paragraph index
     const [activeLineIdx, setActiveLineIdx] = useState<number | null>(null);
+    const [activeParaIdx, setActiveParaIdx] = useState<number | null>(null);
 
     // Text-selection floating menu state
     const [selectionMenu, setSelectionMenu] = useState<{
@@ -67,6 +71,52 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [draft, isTranslation]);
+
+    // Split source doc into paragraphs (by blank line or heading boundary)
+    const sourceParas = useCallback((): string[] => {
+        if (!sourceDocText) return [];
+        // Split on double newlines; keep headings as separate blocks
+        return sourceDocText
+            .split(/\n{2,}/)
+            .map(p => p.trim())
+            .filter(Boolean);
+    }, [sourceDocText]);
+
+    // Map Monaco line number → closest source paragraph, then scroll + highlight it
+    useEffect(() => {
+        if (activeLineIdx === null || !sourcePaneRef.current) return;
+        const paras = sourceParas();
+        if (paras.length === 0) return;
+
+        // Build a cumulative line-count map for the *translation* text
+        // so we know which para a given Monaco line belongs to.
+        const transParas = (translatedText || draft)
+            .split(/\n{2,}/)
+            .map(p => p.trim())
+            .filter(Boolean);
+
+        let cumLines = 0;
+        let paraIdx = 0;
+        for (let i = 0; i < transParas.length; i++) {
+            const linesInPara = (transParas[i].match(/\n/g) || []).length + 1;
+            if (cumLines + linesInPara >= activeLineIdx) {
+                paraIdx = i;
+                break;
+            }
+            cumLines += linesInPara;
+            paraIdx = i;
+        }
+        // Clamp to valid source paragraph range
+        const clampedIdx = Math.min(paraIdx, paras.length - 1);
+        setActiveParaIdx(clampedIdx);
+
+        // Scroll the source pane to bring the highlighted paragraph into view
+        const pane = sourcePaneRef.current;
+        const target = pane.querySelector<HTMLElement>(`[data-para-idx="${clampedIdx}"]`);
+        if (target) {
+            target.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+    }, [activeLineIdx, sourceDocText, translatedText, draft, sourceParas]);
 
     // Handle text selection in translation area → show floating menu
     function handleTranslationMouseUp(e: React.MouseEvent) {
@@ -197,25 +247,44 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         return (
             <div style={{ display: "flex", flexDirection: "row", flex: 1, overflow: "hidden", minHeight: 0 }}>
                 {isExpanded && (
-                    <div className="source-pane" style={{ flex: 1, borderRight: "1px solid var(--border)", overflowY: "auto", padding: "20px", display: "flex", flexDirection: "column" }}>
+                    <div
+                        className="source-pane"
+                        ref={sourcePaneRef}
+                        style={{ flex: 1, borderRight: "1px solid var(--border)", overflowY: "auto", padding: "20px", display: "flex", flexDirection: "column" }}
+                    >
                         <div style={{ fontSize: "0.85rem", fontWeight: 600, color: "var(--ink-muted)", marginBottom: "16px", textTransform: "uppercase", letterSpacing: "1px", flexShrink: 0 }}>
                             原文 (Source)
                         </div>
-                        {/* Render the full source document as a single Markdown block so heading/list/table
-                            structures are preserved — per-line splitting broke MD context across lines */}
-                        <div className="doc-markdown" style={{
-                            flex: 1,
-                            fontSize: "0.88rem",
-                            lineHeight: 1.75,
-                            color: "var(--ink-muted)",
-                            wordBreak: "break-word",
-                            overflowX: "hidden",
-                        }}>
-                            {sourceDocText
-                                ? <ReactMarkdown remarkPlugins={[remarkGfm]}>{sourceDocText}</ReactMarkdown>
-                                : <span style={{ color: "var(--ink-faint)", fontStyle: "italic", fontSize: "0.82rem" }}>（暂无原文）</span>
-                            }
-                        </div>
+                        {sourceDocText ? (
+                            <div style={{ flex: 1, overflowX: "hidden" }}>
+                                {sourceParas().map((para, idx) => (
+                                    <div
+                                        key={idx}
+                                        data-para-idx={idx}
+                                        style={{
+                                            fontSize: "0.88rem",
+                                            lineHeight: 1.75,
+                                            wordBreak: "break-word",
+                                            marginBottom: "14px",
+                                            padding: "4px 8px",
+                                            borderRadius: "6px",
+                                            transition: "background 0.25s, border-left 0.25s",
+                                            borderLeft: activeParaIdx === idx && editorMode === "monaco"
+                                                ? "3px solid var(--brand)"
+                                                : "3px solid transparent",
+                                            background: activeParaIdx === idx && editorMode === "monaco"
+                                                ? "var(--brand-faint, rgba(99,102,241,0.08))"
+                                                : "transparent",
+                                            color: "var(--ink-muted)",
+                                        }}
+                                    >
+                                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{para}</ReactMarkdown>
+                                    </div>
+                                ))}
+                            </div>
+                        ) : (
+                            <span style={{ color: "var(--ink-faint)", fontStyle: "italic", fontSize: "0.82rem" }}>（暂无原文）</span>
+                        )}
                     </div>
                 )}
                 
