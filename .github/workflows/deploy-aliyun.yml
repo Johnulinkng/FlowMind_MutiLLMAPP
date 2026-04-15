@@ -18,7 +18,7 @@ jobs:
           key: ${{ secrets.ALIYUN_SSH_KEY }}
           script: |
             # 1. Initialize directory if missing
-            mkdir -p /root/FlowMind
+            mkdir -p /app/FlowMind_Live
 
             # 2. Setup GitHub Deploy Key
             if [ ! -d "/root/.ssh" ]; then
@@ -30,7 +30,7 @@ jobs:
             ssh-keyscan github.com >> /root/.ssh/known_hosts 2>/dev/null
 
             # 3. Pull latest code (Zero-Downtime Pipeline)
-            cd /root/FlowMind
+            cd /app/FlowMind_Live
             if [ -d ".git" ]; then
               echo "Pulling latest changes..."
               git reset --hard HEAD
@@ -71,11 +71,11 @@ jobs:
             # 5. Bring up Docker Containers
             cd deploy
             if command -v docker-compose &> /dev/null; then
-              docker-compose down -v || true
+              docker-compose down -v
               docker-compose build
               docker-compose up -d
             else
-              docker compose down -v || true
+              docker compose down -v
               docker compose build
               docker compose up -d
             fi
