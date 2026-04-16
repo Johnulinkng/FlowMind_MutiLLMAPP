@@ -2,6 +2,7 @@
 
 FROM node:22-alpine AS deps
 WORKDIR /app
+ENV NODE_OPTIONS="--max-old-space-size=1024"
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY frontend/web/package.json frontend/web/package.json
 COPY frontend/pretext/package.json frontend/pretext/package.json
@@ -14,6 +15,7 @@ RUN cd frontend/pretext && npm run build:package
 
 FROM node:22-alpine AS build
 WORKDIR /app
+ENV NODE_OPTIONS="--max-old-space-size=1536"
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/package.json  /app/package-lock.json /app/tsconfig.base.json ./
 COPY --from=deps /app/frontend/web/package.json ./frontend/web/package.json
