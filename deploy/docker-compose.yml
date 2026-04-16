@@ -6,7 +6,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 1024M
+          memory: 512M
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGODB_ROOT_USERNAME}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGODB_ROOT_PASSWORD}
@@ -41,7 +41,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 256M
+          memory: 512M
     command: [ "--config", "/app/config.yaml", "--port", "4000" ]
     environment:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
@@ -137,7 +137,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 256M
+          memory: 512M
     depends_on:
       api-gateway:
         condition: service_started
