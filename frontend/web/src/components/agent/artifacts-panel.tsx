@@ -98,7 +98,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         let cumLines = 0;
         let paraIdx = 0;
         for (let i = 0; i < transParas.length; i++) {
-            const linesInPara = (transParas[i].match(/\n/g) || []).length + 1;
+            const linesInPara = (transParas[i]?.match(/\n/g) || []).length + 1;
             if (cumLines + linesInPara >= activeLineIdx) {
                 paraIdx = i;
                 break;
