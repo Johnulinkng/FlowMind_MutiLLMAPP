@@ -45,8 +45,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     // Translation dual-pane state — chunked by paragraphs
     const [translatedParas, setTranslatedParas] = useState<string[]>([]);
     
-    // Shared active paragraph index for bidirectional highlight
-    const [activeParagraph, setActiveParagraph] = useState<number | null>(null);
+    // Separate active states for bidirectional proportional highlight
+    const [activeSourceIndex, setActiveSourceIndex] = useState<number | null>(null);
+    const [activeTransIndex, setActiveTransIndex] = useState<number | null>(null);
     // Which paragraph is currently being edited in textarea
     const [editingParagraph, setEditingParagraph] = useState<number | null>(null);
 
@@ -88,17 +89,21 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             .filter(Boolean);
     }, [sourceDocText]);
 
-    // Bidirectional scroll: when activeParagraph changes, scroll BOTH panes
+    // Bidirectional scroll: Handle target scrolling dependently
     useEffect(() => {
-        if (activeParagraph === null) return;
-        const srcEl = sourcePaneRef.current?.querySelector<HTMLElement>(`[data-para-idx="${activeParagraph}"]`);
-        srcEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+        if (activeSourceIndex !== null) {
+            const srcEl = sourcePaneRef.current?.querySelector<HTMLElement>(`[data-para-idx="${activeSourceIndex}"]`);
+            srcEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+    }, [activeSourceIndex]);
 
-        // If target paragraph doesn't exist, clamp to nearest available translation index
-        const safeTransIdx = Math.min(activeParagraph, Math.max(0, translatedParas.length - 1));
-        const transEl = transPaneRef.current?.querySelector<HTMLElement>(`[data-trans-idx="${safeTransIdx}"]`);
-        transEl?.scrollIntoView({ behavior: "smooth", block: "center" });
-    }, [activeParagraph, translatedParas.length]);
+    useEffect(() => {
+        if (activeTransIndex !== null) {
+            const safeTransIdx = Math.min(activeTransIndex, Math.max(0, translatedParas.length - 1));
+            const transEl = transPaneRef.current?.querySelector<HTMLElement>(`[data-trans-idx="${safeTransIdx}"]`);
+            transEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+    }, [activeTransIndex, translatedParas.length]);
 
     // Handle text selection in translation area → show floating menu
     function handleTranslationMouseUp(e: React.MouseEvent) {
@@ -244,9 +249,15 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         key={idx}
                                         data-para-idx={idx}
                                         onClick={() => {
-                                            // Source is read-only: activate highlights + scroll only,
-                                            // do NOT enter edit mode — user edits in the right pane.
-                                            setActiveParagraph(idx);
+                                            setActiveSourceIndex(idx);
+                                            const sLen = sourceParas().length;
+                                            const tLen = translatedParas.length;
+                                            if (tLen > 0 && sLen > 0) {
+                                                const mappedIdx = idx === sLen - 1 
+                                                    ? tLen - 1 
+                                                    : Math.floor((idx / sLen) * tLen);
+                                                setActiveTransIndex(mappedIdx);
+                                            }
                                         }}
                                         style={{
                                             fontSize: "0.88rem",
@@ -257,10 +268,10 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             borderRadius: "6px",
                                             cursor: "pointer",
                                             transition: "background 0.25s, border-left 0.25s",
-                                            borderLeft: activeParagraph === idx
+                                            borderLeft: activeSourceIndex === idx
                                                 ? "4px solid var(--brand)"
                                                 : "4px solid transparent",
-                                            background: activeParagraph === idx
+                                            background: activeSourceIndex === idx
                                                 ? "rgba(99,102,241,0.2)"
                                                 : "transparent",
                                             color: "var(--ink)",
@@ -294,10 +305,10 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         padding: "4px 8px",
                                         borderRadius: "6px",
                                         transition: "background 0.25s, border-left 0.25s",
-                                        borderLeft: activeParagraph === idx
+                                        borderLeft: activeTransIndex === idx
                                             ? "4px solid var(--brand)"
                                             : "4px solid transparent",
-                                        background: activeParagraph === idx
+                                        background: activeTransIndex === idx
                                             ? "var(--bg-elevated)"
                                             : "transparent",
                                     }}
@@ -326,14 +337,32 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                 newParas[idx] = e.target.value;
                                                 setTranslatedParas(newParas);
                                             }}
-                                            onFocus={() => setActiveParagraph(idx)}
+                                            onFocus={() => {
+                                                setActiveTransIndex(idx);
+                                                const sLen = sourceParas().length;
+                                                const tLen = translatedParas.length;
+                                                if (sLen > 0 && tLen > 0) {
+                                                    const mappedSource = idx === tLen - 1 
+                                                        ? sLen - 1 
+                                                        : Math.floor((idx / tLen) * sLen);
+                                                    setActiveSourceIndex(mappedSource);
+                                                }
+                                            }}
                                             onBlur={() => setEditingParagraph(null)}
                                         />
                                     ) : (
                                         <div 
                                             onClick={() => {
-                                                setActiveParagraph(idx);
+                                                setActiveTransIndex(idx);
                                                 setEditingParagraph(idx);
+                                                const sLen = sourceParas().length;
+                                                const tLen = translatedParas.length;
+                                                if (sLen > 0 && tLen > 0) {
+                                                    const mappedSource = idx === tLen - 1 
+                                                        ? sLen - 1 
+                                                        : Math.floor((idx / tLen) * sLen);
+                                                    setActiveSourceIndex(mappedSource);
+                                                }
                                             }}
                                             style={{ cursor: "text" }}
                                         >
