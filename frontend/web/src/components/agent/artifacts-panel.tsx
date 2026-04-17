@@ -253,9 +253,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             const sLen = sourceParas().length;
                                             const tLen = translatedParas.length;
                                             if (tLen > 0 && sLen > 0) {
-                                                const mappedIdx = idx === sLen - 1 
-                                                    ? tLen - 1 
-                                                    : Math.floor((idx / sLen) * tLen);
+                                                const mappedIdx = Math.round((idx / Math.max(1, sLen - 1)) * (tLen - 1));
                                                 setActiveTransIndex(mappedIdx);
                                             }
                                         }}
@@ -342,9 +340,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                 const sLen = sourceParas().length;
                                                 const tLen = translatedParas.length;
                                                 if (sLen > 0 && tLen > 0) {
-                                                    const mappedSource = idx === tLen - 1 
-                                                        ? sLen - 1 
-                                                        : Math.floor((idx / tLen) * sLen);
+                                                    const mappedSource = Math.round((idx / Math.max(1, tLen - 1)) * (sLen - 1));
                                                     setActiveSourceIndex(mappedSource);
                                                 }
                                             }}
@@ -358,9 +354,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                 const sLen = sourceParas().length;
                                                 const tLen = translatedParas.length;
                                                 if (sLen > 0 && tLen > 0) {
-                                                    const mappedSource = idx === tLen - 1 
-                                                        ? sLen - 1 
-                                                        : Math.floor((idx / tLen) * sLen);
+                                                    const mappedSource = Math.round((idx / Math.max(1, tLen - 1)) * (sLen - 1));
                                                     setActiveSourceIndex(mappedSource);
                                                 }
                                             }}
