@@ -68,11 +68,25 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     //   RIGHT pane = draft          (translation output written by LLM to draft.txt — should be pure target language)
     // No fallback parsing — each column has a single source of truth.
 
+    // Helper to normalize lists so they don't break paragraph chunking parity
+    const normalizeSpacing = (text: string) => {
+        if (!text) return "";
+        let t = text.replace(/\r\n/g, "\n");
+        // Remove empty lines between Markdown bullet lists (*, -, +)
+        t = t.replace(/^([ \t]*[-*+]\s+[^\n]+)\n+(?=[ \t]*[-*+]\s+)/gm, "$1\n");
+        // Remove empty lines between numbered lists (1. )
+        t = t.replace(/^([ \t]*\d+\.\s+[^\n]+)\n+(?=[ \t]*\d+\.\s+)/gm, "$1\n");
+        // Remove empty lines between Chinese numbered lists (一、, （一）)
+        t = t.replace(/^([ \t]*[一二三四五六七八九十]+\s*[、）\.]\s+[^\n]+)\n+(?=[ \t]*[一二三四五六七八九十]+\s*[、）\.]\s+)/gm, "$1\n");
+        return t;
+    };
+
     // Sync editable translation text whenever draft updates during streaming
     useEffect(() => {
         if (isTranslation && draft && editingParagraph === null) {
             // Strip any hallucinated line numbers from AI (e.g. "  5    " or "12: ") to keep UI clean
-            const cleanedDraft = draft.replace(/^(?:\s*\d+[\s:\|]+)(.*)/gm, "$1").replace(/^(?:\s*\d+\s+)(.*)/gm, "$1");
+            let cleanedDraft = draft.replace(/^(?:\s*\d+[\s:\|]+)(.*)/gm, "$1").replace(/^(?:\s*\d+\s+)(.*)/gm, "$1");
+            cleanedDraft = normalizeSpacing(cleanedDraft);
             const draftParas = cleanedDraft.split(/\n{2,}/).map(p => p.trim()).filter(Boolean);
             setTranslatedParas(draftParas);
         }
@@ -82,8 +96,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     // Split source doc into paragraphs (by blank line or heading boundary)
     const sourceParas = useCallback((): string[] => {
         if (!sourceDocText) return [];
-        // Split on double newlines; keep headings as separate blocks
-        return sourceDocText
+        // Extract plain text and normalize list spacing to align with LLM clustering
+        const normalized = normalizeSpacing(sourceDocText);
+        return normalized
             .split(/\n{2,}/)
             .map(p => p.trim())
             .filter(Boolean);
