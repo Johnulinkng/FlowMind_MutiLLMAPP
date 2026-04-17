@@ -70,8 +70,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     // Sync editable translation text whenever draft updates during streaming
     useEffect(() => {
         if (isTranslation && draft && editingParagraph === null) {
-            // Only auto-split draft if we are not actively editing to avoid text jumping
-            const draftParas = draft.split(/\n{2,}/).map(p => p.trim()).filter(Boolean);
+            // Strip any hallucinated line numbers from AI (e.g. "  5    " or "12: ") to keep UI clean
+            const cleanedDraft = draft.replace(/^(?:\s*\d+[\s:\|]+)(.*)/gm, "$1").replace(/^(?:\s*\d+\s+)(.*)/gm, "$1");
+            const draftParas = cleanedDraft.split(/\n{2,}/).map(p => p.trim()).filter(Boolean);
             setTranslatedParas(draftParas);
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -87,17 +88,17 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             .filter(Boolean);
     }, [sourceDocText]);
 
-    // Bidirectional scroll: when activeParagraph changes, scroll BOTH panes to bring the
-    // matching source paragraph (left) and translation segment (right) into view.
+    // Bidirectional scroll: when activeParagraph changes, scroll BOTH panes
     useEffect(() => {
         if (activeParagraph === null) return;
-        // Scroll source pane (left)
         const srcEl = sourcePaneRef.current?.querySelector<HTMLElement>(`[data-para-idx="${activeParagraph}"]`);
-        srcEl?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-        // Scroll translation pane (right)
-        const transEl = transPaneRef.current?.querySelector<HTMLElement>(`[data-trans-idx="${activeParagraph}"]`);
-        transEl?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    }, [activeParagraph]);
+        srcEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+
+        // If target paragraph doesn't exist, clamp to nearest available translation index
+        const safeTransIdx = Math.min(activeParagraph, Math.max(0, translatedParas.length - 1));
+        const transEl = transPaneRef.current?.querySelector<HTMLElement>(`[data-trans-idx="${safeTransIdx}"]`);
+        transEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, [activeParagraph, translatedParas.length]);
 
     // Handle text selection in translation area → show floating menu
     function handleTranslationMouseUp(e: React.MouseEvent) {
@@ -257,12 +258,12 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             cursor: "pointer",
                                             transition: "background 0.25s, border-left 0.25s",
                                             borderLeft: activeParagraph === idx
-                                                ? "3px solid var(--brand)"
-                                                : "3px solid transparent",
+                                                ? "4px solid var(--brand)"
+                                                : "4px solid transparent",
                                             background: activeParagraph === idx
-                                                ? "var(--brand-faint, rgba(99,102,241,0.08))"
+                                                ? "rgba(99,102,241,0.2)"
                                                 : "transparent",
-                                            color: "var(--ink-muted)",
+                                            color: "var(--ink)",
                                         }}
                                     >
                                         <ReactMarkdown remarkPlugins={[remarkGfm]}>{para}</ReactMarkdown>
@@ -294,8 +295,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         borderRadius: "6px",
                                         transition: "background 0.25s, border-left 0.25s",
                                         borderLeft: activeParagraph === idx
-                                            ? "3px solid var(--brand)"
-                                            : "3px solid transparent",
+                                            ? "4px solid var(--brand)"
+                                            : "4px solid transparent",
                                         background: activeParagraph === idx
                                             ? "var(--bg-elevated)"
                                             : "transparent",
@@ -312,12 +313,13 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                 fontFamily: "inherit",
                                                 fontSize: "0.88rem",
                                                 lineHeight: 1.85,
-                                                border: "1px solid var(--brand)",
+                                                border: "1px dashed var(--brand)",
                                                 borderRadius: "4px",
                                                 resize: "vertical",
                                                 outline: "none",
-                                                background: "var(--bg-base)",
-                                                color: "var(--ink)"
+                                                background: "var(--bg-elevated)",
+                                                color: "var(--ink)",
+                                                boxShadow: "0 0 0 2px rgba(99,102,241,0.15)"
                                             }}
                                             onChange={(e) => {
                                                 const newParas = [...translatedParas];
