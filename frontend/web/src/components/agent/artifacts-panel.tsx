@@ -249,14 +249,11 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         data-para-idx={idx}
                                         onClick={() => {
                                             setActiveSourceIndex(idx);
-                                            setActiveTransIndex(null); // Clear opponent highlight
                                             const sLen = sourceParas().length;
                                             const tLen = translatedParas.length;
                                             if (tLen > 0 && sLen > 0) {
                                                 const mappedIdx = Math.round((idx / Math.max(1, sLen - 1)) * (tLen - 1));
-                                                const safeTransIdx = Math.min(mappedIdx, Math.max(0, tLen - 1));
-                                                const transEl = transPaneRef.current?.querySelector<HTMLElement>(`[data-trans-idx="${safeTransIdx}"]`);
-                                                transEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+                                                setActiveTransIndex(mappedIdx);
                                             }
                                         }}
                                         style={{
@@ -339,13 +336,11 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             }}
                                             onFocus={() => {
                                                 setActiveTransIndex(idx);
-                                                setActiveSourceIndex(null); // Clear opponent highlight
                                                 const sLen = sourceParas().length;
                                                 const tLen = translatedParas.length;
                                                 if (sLen > 0 && tLen > 0) {
                                                     const mappedSource = Math.round((idx / Math.max(1, tLen - 1)) * (sLen - 1));
-                                                    const srcEl = sourcePaneRef.current?.querySelector<HTMLElement>(`[data-para-idx="${mappedSource}"]`);
-                                                    srcEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+                                                    setActiveSourceIndex(mappedSource);
                                                 }
                                             }}
                                             onBlur={() => setEditingParagraph(null)}
@@ -354,14 +349,12 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         <div 
                                             onClick={() => {
                                                 setActiveTransIndex(idx);
-                                                setActiveSourceIndex(null); // Clear opponent highlight
                                                 setEditingParagraph(idx);
                                                 const sLen = sourceParas().length;
                                                 const tLen = translatedParas.length;
                                                 if (sLen > 0 && tLen > 0) {
                                                     const mappedSource = Math.round((idx / Math.max(1, tLen - 1)) * (sLen - 1));
-                                                    const srcEl = sourcePaneRef.current?.querySelector<HTMLElement>(`[data-para-idx="${mappedSource}"]`);
-                                                    srcEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+                                                    setActiveSourceIndex(mappedSource);
                                                 }
                                             }}
                                             style={{ cursor: "text" }}
