@@ -49,14 +49,28 @@ export class DocumentsService {
             if (!c) throw new NotFoundException("Case not found");
         }
 
-        const id = this.createId("doc");
+        const buffer = Buffer.from(base64Content, 'base64');
+        const rawHash = crypto.createHash("sha256").update(buffer).digest("hex");
+
+        let id: string;
+        let isDuplicate = false;
+
+        const existingRegistry = await this.store.fileRegistry.findOne({ raw_hash: rawHash });
+        if (existingRegistry) {
+            id = existingRegistry.doc_id;
+            isDuplicate = true;
+            console.log(`[DocumentService] Deduplication match for ${filename}, reusing doc ${id}`);
+        } else {
+            id = this.createId("doc");
+        }
+
         const ext = path.extname(filename);
         const diskFilename = `${id}${ext}`;
         const storagePath = path.join(this.uploadDir, diskFilename);
 
-        // Decode base64
-        const buffer = Buffer.from(base64Content, 'base64');
-        await fs.writeFile(storagePath, buffer);
+        if (!isDuplicate) {
+            await fs.writeFile(storagePath, buffer);
+        }
 
         const docType = this.inferTypeFromFilename(filename);
 
@@ -66,22 +80,34 @@ export class DocumentsService {
             lawyerId,
             filename,
             type: docType,
-            parseStatus: "pending",
+            parseStatus: isDuplicate ? "completed" : "pending",
             mimeType: "application/octet-stream", // simplify MIME
             storagePath: storagePath,
             sizeBytes: buffer.length,
             uploadedAt: new Date().toISOString()
         };
 
-        await this.store.documents.insertOne(doc);
+        const existingDoc = await this.store.documents.findOne({ id, caseId });
+        if (!existingDoc) {
+             await this.store.documents.insertOne(doc);
+        }
 
-        // Async Background Processing: Document Parsing, Chunking, and Embedding (M4 decoupled flow)
-        setImmediate(() => {
-            this.processDocument(doc.id, caseId, storagePath, filename, docType).catch(err => {
-                console.error(`Failed to process document ${doc.id}`, err);
-                this.store.documents.updateOne({ id: doc.id }, { $set: { parseStatus: "failed" } });
+        if (!isDuplicate) {
+             await this.store.fileRegistry.insertOne({
+                 raw_hash: rawHash,
+                 doc_id: id,
+                 rag_status: "not_indexed",
+                 rag_namespace: caseId
+             });
+
+            // Async Background Processing: Document Parsing, Chunking, and Embedding (M4 decoupled flow)
+            setImmediate(() => {
+                this.processDocument(doc.id, caseId, storagePath, filename, docType).catch(err => {
+                    console.error(`Failed to process document ${doc.id}`, err);
+                    this.store.documents.updateOne({ id: doc.id }, { $set: { parseStatus: "failed" } });
+                });
             });
-        });
+        }
 
         return doc;
     }

@@ -5,6 +5,8 @@
 
 const LITELLM_PROXY = process.env.LITELLM_PROXY_BASE_URL || "http://127.0.0.1:4000";
 const MASTER_KEY = process.env.LITELLM_MASTER_KEY || "change-this-litellm-master-key";
+const FALLBACK_MODELS = process.env.LLM_FALLBACK_MODELS ? process.env.LLM_FALLBACK_MODELS.split(",") : ["gpt-5.4"];
+
 
 export interface LLMMessage {
     role: "system" | "user" | "assistant" | "tool";
@@ -64,6 +66,11 @@ function buildRequestParams(model: string, messages: LLMMessage[], tools?: LLMTo
         "Authorization": `Bearer ${MASTER_KEY}`,
     };
 
+    if (model === "deepseek-chat" || model === "deepseek-reasoner") {
+        url = `https://api.deepseek.com/chat/completions`;
+        headers["Authorization"] = `Bearer ${process.env.DEEPSEEK_API_KEY || ""}`;
+    }
+
     return { url, headers, body };
 }
 
@@ -71,19 +78,46 @@ export async function chatCompletion(
     model: string,
     messages: LLMMessage[],
     tools?: LLMTool[],
-    maxTokens = 8192
+    maxTokens = 8192,
+    fallbackAttempts = 0
 ): Promise<LLMResponse> {
     const { url, headers, body } = buildRequestParams(model, messages, tools, maxTokens);
 
-    const response = await fetch(url, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(120000)
-    });
+    let response;
+    try {
+        response = await fetch(url, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(120000)
+        });
+    } catch (e: any) {
+        if (model !== "deepseek-chat") {
+            console.warn(`[LLM Client] Proxy network error (${e.message}). Bypassing proxy to use DeepSeek direct API...`);
+            return chatCompletion("deepseek-chat", messages, tools, maxTokens, fallbackAttempts);
+        }
+        throw e;
+    }
 
     if (!response.ok) {
         const errText = await response.text();
+        const errLower = errText.toLowerCase();
+        const isBalanceError = response.status === 402 || 
+                               errLower.includes("insufficient") || 
+                               errLower.includes("balance") || 
+                               errLower.includes("quota");
+
+        if (isBalanceError && fallbackAttempts < FALLBACK_MODELS.length) {
+            const nextModel = FALLBACK_MODELS[fallbackAttempts] as string;
+            console.warn(`[LLM Client] Model ${model} failed with balance/quota error. Falling back to ${nextModel}...`);
+            return chatCompletion(nextModel, messages, tools, maxTokens, fallbackAttempts + 1);
+        }
+
+        if (model !== "deepseek-chat") {
+            console.warn(`[LLM Client] API Error ${response.status}. Bypassing proxy to use DeepSeek direct API...`);
+            return chatCompletion("deepseek-chat", messages, tools, maxTokens, fallbackAttempts);
+        }
+
         throw new Error(`LiteLLM [${model}] error ${response.status}: ${errText}`);
     }
 
@@ -91,7 +125,7 @@ export async function chatCompletion(
 }
 
 /**
- * Streaming chat completion â€” yields text chunks and the final assembled message.
+ * Streaming chat completion â€?yields text chunks and the final assembled message.
  * onChunk is called for each text delta so callers can emit reply_chunk events in real time.
  * Returns the fully assembled LLMResponse (with tool_calls if any).
  */
@@ -100,20 +134,47 @@ export async function chatCompletionStream(
     messages: LLMMessage[],
     tools?: LLMTool[],
     maxTokens = 8192,
-    onChunk?: (text: string) => void
+    onChunk?: (text: string) => void,
+    fallbackAttempts = 0
 ): Promise<LLMResponse> {
     const { url, headers, body } = buildRequestParams(model, messages, tools, maxTokens);
     body.stream = true;
 
-    const response = await fetch(url, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(120000)
-    });
+    let response;
+    try {
+        response = await fetch(url, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(120000)
+        });
+    } catch (e: any) {
+        if (model !== "deepseek-chat") {
+            console.warn(`[LLM Client] Proxy network error stream (${e.message}). Bypassing proxy to use DeepSeek direct API...`);
+            return chatCompletionStream("deepseek-chat", messages, tools, maxTokens, onChunk, fallbackAttempts);
+        }
+        throw e;
+    }
 
     if (!response.ok) {
         const errText = await response.text();
+        const errLower = errText.toLowerCase();
+        const isBalanceError = response.status === 402 || 
+                               errLower.includes("insufficient") || 
+                               errLower.includes("balance") || 
+                               errLower.includes("quota");
+
+        if (isBalanceError && fallbackAttempts < FALLBACK_MODELS.length) {
+            const nextModel = FALLBACK_MODELS[fallbackAttempts] as string;
+            console.warn(`[LLM Client] Model ${model} failed with balance/quota error. Falling back to ${nextModel}...`);
+            return chatCompletionStream(nextModel, messages, tools, maxTokens, onChunk, fallbackAttempts + 1);
+        }
+
+        if (model !== "deepseek-chat") {
+            console.warn(`[LLM Client] API Error ${response.status} in stream. Bypassing proxy to use DeepSeek direct API...`);
+            return chatCompletionStream("deepseek-chat", messages, tools, maxTokens, onChunk, fallbackAttempts);
+        }
+
         throw new Error(`LiteLLM stream [${model}] error ${response.status}: ${errText}`);
     }
 
@@ -156,7 +217,7 @@ export async function chatCompletionStream(
                     onChunk?.(delta.content);
                 }
 
-                // Tool call deltas â€” accumulate fragments
+                // Tool call deltas â€?accumulate fragments
                 if (delta.tool_calls) {
                     for (const tc of delta.tool_calls) {
                         const idx = tc.index ?? 0;
@@ -173,7 +234,7 @@ export async function chatCompletionStream(
                     }
                 }
             } catch {
-                // Malformed chunk â€” skip
+                // Malformed chunk â€?skip
             }
         }
     }
