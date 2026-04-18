@@ -6,6 +6,10 @@ import { StoreService, type StoredDocument } from "../storage/store.service";
 import { AgentClientService } from "../agent/agent.service";
 import { extractTextWithGemini } from "./gemini-file";
 import * as mammoth from "mammoth";
+import { forwardRef, Inject } from "@nestjs/common";
+import { XMLParser } from "fast-xml-parser";
+import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
+import { DocumentProcessor } from "./document.processor";
 // pdf-parse v2: class-based API wrapping pdfjs-dist
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { PDFParse } = require("pdf-parse");
@@ -25,7 +29,8 @@ export class DocumentsService {
 
     constructor(
         private readonly store: StoreService,
-        private readonly agentClientService: AgentClientService
+        private readonly agentClientService: AgentClientService,
+        @Inject(forwardRef(() => DocumentProcessor)) private readonly documentProcessor: DocumentProcessor
     ) { }
 
     async onModuleInit() {
@@ -40,7 +45,8 @@ export class DocumentsService {
         caseId: string,
         lawyerId: string,
         filename: string,
-        base64Content: string
+        base64Content: string,
+        intent: "vectorize" | "agent_read" = "vectorize"
     ): Promise<StoredDocument> {
 
         // Ensure case exists for persistent cases
@@ -100,13 +106,16 @@ export class DocumentsService {
                  rag_namespace: caseId
              });
 
-            // Async Background Processing: Document Parsing, Chunking, and Embedding (M4 decoupled flow)
-            setImmediate(() => {
-                this.processDocument(doc.id, caseId, storagePath, filename, docType).catch(err => {
+            if (intent === "vectorize") {
+                this.documentProcessor.addEmbeddingJob({
+                    docId: doc.id, caseId, storagePath, filename, docType
+                }).catch((err: any) => {
                     console.error(`Failed to process document ${doc.id}`, err);
                     this.store.documents.updateOne({ id: doc.id }, { $set: { parseStatus: "failed" } });
                 });
-            });
+            } else {
+                 await this.store.documents.updateOne({ id: doc.id }, { $set: { parseStatus: "completed" } });
+            }
         }
 
         return doc;
@@ -123,7 +132,7 @@ export class DocumentsService {
         return "translation";
     }
 
-    private async processDocument(docId: string, caseId: string, filePath: string, filename: string, docType: string) {
+    async processDocumentInternal(docId: string, caseId: string, filePath: string, filename: string, docType: string) {
         await this.store.documents.updateOne({ id: docId }, { $set: { parseStatus: "processing" } });
 
         let text = "";
@@ -158,9 +167,28 @@ export class DocumentsService {
                     text = await extractTextWithGemini(filePath, filename);
                 }
             } else if ([".png", ".jpg", ".jpeg"].includes(ext)) {
-                // Images: still use Gemini for OCR
                 console.log(`[DocumentService] Sending image ${filename} to Gemini File API for OCR...`);
                 text = await extractTextWithGemini(filePath, filename);
+            } else if (ext === ".xml") {
+                 console.log(`[DocumentService] Parsing XML ${filename} natively...`);
+                 const buf = await fs.readFile(filePath, "utf-8");
+                 const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "@_" });
+                 try {
+                      const parsed = parser.parse(buf);
+                      text = JSON.stringify(parsed); // Serialize flat for general text split if no schema
+                      // Try to extract claims and desc safely
+                      let claims = "";
+                      let desc = "";
+                      if (parsed["patent-data"]) {
+                          claims = JSON.stringify(parsed["patent-data"].claims || "") + JSON.stringify(parsed["patent-data"]["ep-patent-document"]?.claims || "");
+                          desc = JSON.stringify(parsed["patent-data"].description || "") + JSON.stringify(parsed["patent-data"]["ep-patent-document"]?.description || "");
+                      }
+                      if (claims.length > 50 || desc.length > 50) {
+                           text = "CLAIMS:\n" + claims + "\n\nDESCRIPTION:\n" + desc;
+                      }
+                 } catch(err) {
+                      text = buf;
+                 }
             } else {
                 console.log(`[DocumentService] Unsupported file type, skipping: ${filename}`);
                 return;

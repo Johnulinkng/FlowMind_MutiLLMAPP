@@ -7,10 +7,10 @@ export const translate_document: Tool = {
     execute: async (args) => {
         const { __threadId } = args;
         const bus = __threadId ? getBus(__threadId) : undefined;
-        
+
         // 1. Signal the frontend to open the translation canvas
         bus?.emit_canvas_intent("translation");
-        
+
         // 2. Return guidance to the Orchestrator
         return {
             status: "canvas_ready",

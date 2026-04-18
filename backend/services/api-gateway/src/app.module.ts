@@ -15,6 +15,7 @@ import { CasesController } from "./modules/cases/cases.controller";
 import { CasesService } from "./modules/cases/cases.service";
 import { MemoryService } from "./modules/cases/memory.service";
 import { DocumentsService } from "./modules/cases/documents.service";
+import { DocumentProcessor } from "./modules/cases/document.processor";
 import { ExportService } from "./modules/cases/export.service";
 import { TermsController } from "./modules/terminology/terms.controller";
 import { TermsService } from "./modules/terminology/terms.service";
@@ -41,6 +42,7 @@ import { KnowledgeController } from "./modules/knowledge/knowledge.controller";
     CasesService,
     MemoryService,
     DocumentsService,
+    DocumentProcessor,
     ExportService,
     TermsService
   ]
