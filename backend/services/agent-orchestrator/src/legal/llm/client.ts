@@ -7,22 +7,16 @@ const LITELLM_PROXY = process.env.LITELLM_PROXY_BASE_URL || "http://127.0.0.1:40
 const MASTER_KEY = process.env.LITELLM_MASTER_KEY || "change-this-litellm-master-key";
 const FALLBACK_MODELS = process.env.LLM_FALLBACK_MODELS ? process.env.LLM_FALLBACK_MODELS.split(",") : ["gpt-5.4"];
 
-
 export interface LLMMessage {
     role: "system" | "user" | "assistant" | "tool";
-    content: string | null | any[];
+    content: string | any[] | null;
+    tool_calls?: {
+        id: string;
+        type: "function";
+        function: { name: string; arguments: string };
+    }[];
     tool_call_id?: string;
-    tool_calls?: LLMToolCall[];
     name?: string;
-}
-
-export interface LLMToolCall {
-    id: string;
-    type: "function";
-    function: {
-        name: string;
-        arguments: string; // JSON string
-    };
 }
 
 export interface LLMTool {
@@ -30,21 +24,16 @@ export interface LLMTool {
     function: {
         name: string;
         description: string;
-        parameters?: Record<string, any>;
+        parameters: { type: "object"; properties: Record<string, any>; required: string[] };
     };
 }
 
 export interface LLMResponse {
     id: string;
-    choices: Array<{
+    choices: {
         message: LLMMessage;
-        finish_reason: "stop" | "tool_calls" | "length";
-    }>;
-    usage?: {
-        prompt_tokens: number;
-        completion_tokens: number;
-        total_tokens: number;
-    };
+        finish_reason: "stop" | "tool_calls" | "length" | "content_filter";
+    }[];
 }
 
 function buildRequestParams(model: string, messages: LLMMessage[], tools?: LLMTool[], maxTokens = 8192) {
@@ -79,7 +68,8 @@ export async function chatCompletion(
     messages: LLMMessage[],
     tools?: LLMTool[],
     maxTokens = 8192,
-    fallbackAttempts = 0
+    fallbackAttempts = 0,
+    options?: { geminiFileRefs?: any[] }
 ): Promise<LLMResponse> {
     const { url, headers, body } = buildRequestParams(model, messages, tools, maxTokens);
 
@@ -93,7 +83,6 @@ export async function chatCompletion(
         });
     } catch (e: any) {
         if (model !== "deepseek-chat") {
-            console.warn(`[LLM Client] Proxy network error (${e.message}). Bypassing proxy to use DeepSeek direct API...`);
             return chatCompletion("deepseek-chat", messages, tools, maxTokens, fallbackAttempts);
         }
         throw e;
@@ -109,12 +98,10 @@ export async function chatCompletion(
 
         if (isBalanceError && fallbackAttempts < FALLBACK_MODELS.length) {
             const nextModel = FALLBACK_MODELS[fallbackAttempts] as string;
-            console.warn(`[LLM Client] Model ${model} failed with balance/quota error. Falling back to ${nextModel}...`);
             return chatCompletion(nextModel, messages, tools, maxTokens, fallbackAttempts + 1);
         }
 
         if (model !== "deepseek-chat") {
-            console.warn(`[LLM Client] API Error ${response.status}. Bypassing proxy to use DeepSeek direct API...`);
             return chatCompletion("deepseek-chat", messages, tools, maxTokens, fallbackAttempts);
         }
 
@@ -124,19 +111,19 @@ export async function chatCompletion(
     return response.json() as Promise<LLMResponse>;
 }
 
-/**
- * Streaming chat completion â€?yields text chunks and the final assembled message.
- * onChunk is called for each text delta so callers can emit reply_chunk events in real time.
- * Returns the fully assembled LLMResponse (with tool_calls if any).
- */
 export async function chatCompletionStream(
     model: string,
     messages: LLMMessage[],
     tools?: LLMTool[],
     maxTokens = 8192,
     onChunk?: (text: string) => void,
-    fallbackAttempts = 0
+    fallbackAttempts = 0,
+    options?: { geminiFileRefs?: any[] }
 ): Promise<LLMResponse> {
+    if (model.startsWith("gemini/") && options?.geminiFileRefs && options.geminiFileRefs.length > 0) {
+        return handleGeminiNativeStream(model, messages, tools, options.geminiFileRefs, onChunk);
+    }
+
     const { url, headers, body } = buildRequestParams(model, messages, tools, maxTokens);
     body.stream = true;
 
@@ -150,7 +137,6 @@ export async function chatCompletionStream(
         });
     } catch (e: any) {
         if (model !== "deepseek-chat") {
-            console.warn(`[LLM Client] Proxy network error stream (${e.message}). Bypassing proxy to use DeepSeek direct API...`);
             return chatCompletionStream("deepseek-chat", messages, tools, maxTokens, onChunk, fallbackAttempts);
         }
         throw e;
@@ -166,28 +152,23 @@ export async function chatCompletionStream(
 
         if (isBalanceError && fallbackAttempts < FALLBACK_MODELS.length) {
             const nextModel = FALLBACK_MODELS[fallbackAttempts] as string;
-            console.warn(`[LLM Client] Model ${model} failed with balance/quota error. Falling back to ${nextModel}...`);
             return chatCompletionStream(nextModel, messages, tools, maxTokens, onChunk, fallbackAttempts + 1);
         }
 
         if (model !== "deepseek-chat") {
-            console.warn(`[LLM Client] API Error ${response.status} in stream. Bypassing proxy to use DeepSeek direct API...`);
             return chatCompletionStream("deepseek-chat", messages, tools, maxTokens, onChunk, fallbackAttempts);
         }
 
         throw new Error(`LiteLLM stream [${model}] error ${response.status}: ${errText}`);
     }
 
-    // Parse SSE stream
     const reader = response.body!.getReader();
     const decoder = new TextDecoder();
-
     let fullContent = "";
     let finishReason: string = "stop";
-    // Accumulate tool call fragments across chunks
     const toolCallAccum: Record<number, { id: string; name: string; arguments: string }> = {};
-
     let buffer = "";
+
     while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -211,13 +192,11 @@ export async function chatCompletionStream(
                 const delta = choice.delta;
                 if (!delta) continue;
 
-                // Text content delta
                 if (delta.content) {
                     fullContent += delta.content;
                     onChunk?.(delta.content);
                 }
 
-                // Tool call deltas â€?accumulate fragments
                 if (delta.tool_calls) {
                     for (const tc of delta.tool_calls) {
                         const idx = tc.index ?? 0;
@@ -225,21 +204,14 @@ export async function chatCompletionStream(
                             toolCallAccum[idx] = { id: tc.id ?? "", name: tc.function?.name ?? "", arguments: "" };
                         }
                         if (tc.id) toolCallAccum[idx].id = tc.id;
-                        if (tc.function?.name) {
-                            if (!toolCallAccum[idx].name.includes(tc.function.name)) {
-                                toolCallAccum[idx].name += tc.function.name;
-                            }
-                        }
+                        if (tc.function?.name) toolCallAccum[idx].name += tc.function.name;
                         if (tc.function?.arguments) toolCallAccum[idx].arguments += tc.function.arguments;
                     }
                 }
-            } catch {
-                // Malformed chunk â€?skip
-            }
+            } catch { } // skip malformed
         }
     }
 
-    // Assemble final response
     const toolCalls = Object.values(toolCallAccum);
     const assembledMessage: LLMMessage = {
         role: "assistant",
@@ -258,6 +230,160 @@ export async function chatCompletionStream(
         choices: [{
             message: assembledMessage,
             finish_reason: (finishReason as any) || "stop"
+        }]
+    };
+}
+
+// ------------------------------------------------------------------------------------------------
+// Native Google GenAI bypass to prevent LiteLLM Pydantic validation errors for multimodal doc files
+// ------------------------------------------------------------------------------------------------
+async function handleGeminiNativeStream(
+    model: string,
+    messages: LLMMessage[],
+    tools: LLMTool[] | undefined,
+    geminiFileRefs: any[],
+    onChunk?: (text: string) => void
+): Promise<LLMResponse> {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) throw new Error("GEMINI_API_KEY required for native file stream");
+
+    const realModelName = model.replace("gemini/", "");
+    const contents: any[] = [];
+    let systemInstruction: any = undefined;
+
+    for (const msg of messages) {
+        if (msg.role === "system") {
+            systemInstruction = { parts: [{ text: msg.content }] };
+            continue;
+        }
+        
+        const role = msg.role === "assistant" ? "model" : "user";
+        const parts: any[] = [];
+        
+        if (msg.content) {
+            parts.push({ text: typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content) });
+        }
+
+        // Attach files to the latest user message
+        if (msg.role === "user" && msg === messages[messages.length - 1] && geminiFileRefs.length > 0) {
+            for (const ref of geminiFileRefs) {
+                parts.push({ fileData: { fileUri: ref.uri, mimeType: ref.mimeType } });
+            }
+        }
+
+        if (msg.tool_calls) {
+            for (const call of msg.tool_calls) {
+                parts.push({
+                    functionCall: { 
+                        name: call.function.name, 
+                        args: JSON.parse(call.function.arguments || "{}") 
+                    }
+                });
+            }
+        }
+
+        if (msg.role === "tool") {
+            parts.push({
+                functionResponse: {
+                    name: msg.name,
+                    response: { result: Object.keys(msg.content || {}).length > 0 ? Object(msg.content) : { status: "empty" } }
+                }
+            });
+        }
+
+        contents.push({ role, parts });
+    }
+
+    const payload: any = { contents, generationConfig: { temperature: 0.3 } };
+    if (systemInstruction) {
+        payload.systemInstruction = systemInstruction;
+    }
+
+    if (tools && tools.length > 0) {
+        const functionDeclarations = tools.map((t: any) => ({
+             name: t.function.name,
+             description: t.function.description,
+             // Note: Gemini schema requires parameters without standard meta-tags if any, but direct passthrough of LiteLLM Object schema usually works
+             parameters: t.function.parameters
+        }));
+        payload.tools = [{ functionDeclarations }];
+    }
+
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${realModelName}:streamGenerateContent?alt=sse&key=${apiKey}`;
+
+    const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+    });
+
+    if (!res.ok) {
+        throw new Error(`Gemini Native Error ${res.status}: ${await res.text()}`);
+    }
+
+    return parseGeminiSSEChunk(res, onChunk);
+}
+
+async function parseGeminiSSEChunk(res: Response, onChunk?: (text: string) => void): Promise<LLMResponse> {
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let fullContent = "";
+    const toolCallAccum: any[] = [];
+    
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        // Gemini SSE looks like:
+        // data: {"candidates":[{"content":{"parts":[{"text":"hello"}],"role":"model"},"finishReason":"STOP","index":0,"safetyRatings":[]}],"modelVersion":"gemini-1.5-pro"}
+        for (const line of lines) {
+            if (!line.startsWith("data: ")) continue;
+            const dataStr = line.slice(6).trim();
+            if (!dataStr) continue;
+
+            try {
+                const chunk = JSON.parse(dataStr);
+                const candidates = chunk.candidates?.[0];
+                if (!candidates) continue;
+
+                for (const part of candidates.content?.parts || []) {
+                    if (part.text) {
+                        fullContent += part.text;
+                        onChunk?.(part.text);
+                    }
+                    if (part.functionCall) {
+                        toolCallAccum.push({
+                            id: "call_" + require("crypto").randomBytes(8).toString("hex"),
+                            type: "function",
+                            function: {
+                                name: part.functionCall.name,
+                                arguments: JSON.stringify(part.functionCall.args)
+                            }
+                        });
+                    }
+                }
+            } catch {
+                // skip malformed
+            }
+        }
+    }
+
+    const assembledMessage: LLMMessage = {
+        role: "assistant",
+        content: fullContent || null,
+        ...(toolCallAccum.length > 0 ? { tool_calls: toolCallAccum } : {})
+    };
+
+    return {
+        id: "stream",
+        choices: [{
+            message: assembledMessage,
+            finish_reason: toolCallAccum.length > 0 ? "tool_calls" : "stop"
         }]
     };
 }

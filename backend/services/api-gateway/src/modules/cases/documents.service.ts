@@ -4,7 +4,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { StoreService, type StoredDocument } from "../storage/store.service";
 import { AgentClientService } from "../agent/agent.service";
-import { extractTextWithGemini } from "./gemini-file";
+import { extractTextWithGemini, uploadToGemini, getMimeType } from "./gemini-file";
 import * as mammoth from "mammoth";
 import { forwardRef, Inject } from "@nestjs/common";
 import { XMLParser } from "fast-xml-parser";
@@ -130,6 +130,47 @@ export class DocumentsService {
             return "patent_app";
         }
         return "translation";
+    }
+
+    async getFreshFileUri(docId: string): Promise<{ uri: string; mimeType: string }> {
+        const doc = await this.store.documents.findOne({ id: docId });
+        if (!doc) throw new NotFoundException("Document not found");
+
+        const registry = await this.store.fileRegistry.findOne({ doc_id: docId });
+        if (!registry) throw new NotFoundException("File registry not found");
+
+        let isExpired = true;
+        if (registry.gemini_uri && registry.gemini_uri_expires_at) {
+            // Buffer of 5 minutes before actual expiration
+            const expiryTime = new Date(registry.gemini_uri_expires_at).getTime();
+            isExpired = Date.now() > (expiryTime - 5 * 60 * 1000);
+        }
+
+        if (isExpired) {
+            console.log(`[DocumentService] File URI missing or expired for ${doc.filename}, uploading to Gemini...`);
+            const { uri } = await uploadToGemini(doc.storagePath, doc.filename);
+            const mimeType = getMimeType(doc.filename);
+            
+            // Set expiration to 48 hours from now
+            const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
+            
+            await this.store.fileRegistry.updateOne(
+                { doc_id: docId },
+                { 
+                    $set: { 
+                        gemini_uri: uri, 
+                        gemini_uri_expires_at: expiresAt 
+                    } 
+                }
+            );
+            return { uri, mimeType };
+        }
+
+        // We know it's not expired and uri exists
+        return { 
+            uri: registry.gemini_uri!, 
+            mimeType: getMimeType(doc.filename) 
+        };
     }
 
     async processDocumentInternal(docId: string, caseId: string, filePath: string, filename: string, docType: string) {

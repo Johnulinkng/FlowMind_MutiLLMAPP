@@ -46,7 +46,8 @@ docker compose rm -f api-gateway agent-orchestrator web caddy litellm 2>/dev/nul
 docker compose up -d --remove-orphans
 docker image prune -f
 "@
-ssh -i $PemKey -o StrictHostKeyChecking=no "root@$ServerIP" $SshCmd
+$CleanSshCmd = $SshCmd -replace "`r`n", "`n"
+ssh -i $PemKey -o StrictHostKeyChecking=no "root@$ServerIP" $CleanSshCmd
 
 # 4. Cleanup local artifact
 Remove-Item $ArchiveName -Force

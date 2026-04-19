@@ -133,7 +133,9 @@ export class DeepAgent {
                     if (!inToolCallTurn) {
                         bus?.emit_reply_chunk(text);
                     }
-                }
+                },
+                0,
+                { geminiFileRefs: opts.promptContext?.geminiFileRefs }
             );
             const choice = response.choices[0];
             if (!choice) break;
@@ -393,7 +395,9 @@ export class DeepAgent {
                             messages,
                             [], // no tools for summary turn
                             512,
-                            (text) => { bus?.emit_reply_chunk(text); }
+                            (text) => { bus?.emit_reply_chunk(text); },
+                            0,
+                            { geminiFileRefs: opts.promptContext?.geminiFileRefs }
                         );
                     } catch {
                         // Summary is best-effort — don't let it break the main flow
