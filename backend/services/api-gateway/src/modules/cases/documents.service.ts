@@ -4,7 +4,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { StoreService, type StoredDocument } from "../storage/store.service";
 import { AgentClientService } from "../agent/agent.service";
-import { extractTextWithGemini, uploadToGemini, getMimeType } from "./gemini-file";
+import { extractTextWithGemini } from "./gemini-file";
 import * as mammoth from "mammoth";
 import { forwardRef, Inject } from "@nestjs/common";
 import { XMLParser } from "fast-xml-parser";
@@ -58,28 +58,21 @@ export class DocumentsService {
         const buffer = Buffer.from(base64Content, 'base64');
         const rawHash = crypto.createHash("sha256").update(buffer).digest("hex");
 
-        // Always generate a fresh unique document ID for this specific case context
-        let id: string = this.createId("doc");
+        let id: string;
         let isDuplicate = false;
-        let storagePath = "";
-        let existingRegistryId = "";
 
         const existingRegistry = await this.store.fileRegistry.findOne({ raw_hash: rawHash });
-        
-        const ext = path.extname(filename);
-
         if (existingRegistry) {
-            existingRegistryId = existingRegistry.doc_id;
+            id = existingRegistry.doc_id;
             isDuplicate = true;
-            // Lookup original storage path exactly how it was saved, avoiding extension-case mismatch bugs
-            const originalDoc = await this.store.documents.findOne({ id: existingRegistryId });
-            storagePath = existingRegistry.storage_path || (originalDoc ? originalDoc.storagePath : path.join(this.uploadDir, `${existingRegistryId}${ext}`));
-            
-            console.log(`[DocumentService] Physical Deduplication match for ${filename}, reusing parsed file from doc ${existingRegistryId}`);
+            console.log(`[DocumentService] Deduplication match for ${filename}, reusing doc ${id}`);
         } else {
-            storagePath = path.join(this.uploadDir, `${id}${ext}`);
+            id = this.createId("doc");
         }
 
+        const ext = path.extname(filename);
+        const diskFilename = `${id}${ext}`;
+        const storagePath = path.join(this.uploadDir, diskFilename);
 
         if (!isDuplicate) {
             await fs.writeFile(storagePath, buffer);
@@ -96,7 +89,6 @@ export class DocumentsService {
             parseStatus: isDuplicate ? "completed" : "pending",
             mimeType: "application/octet-stream", // simplify MIME
             storagePath: storagePath,
-            registryId: isDuplicate ? existingRegistryId : id,
             sizeBytes: buffer.length,
             uploadedAt: new Date().toISOString()
         };
@@ -111,25 +103,19 @@ export class DocumentsService {
                  raw_hash: rawHash,
                  doc_id: id,
                  rag_status: "not_indexed",
-                 rag_namespace: caseId,
-                 storage_path: storagePath,
-                 original_filename: filename
+                 rag_namespace: caseId
              });
-        }
 
-        // Always push to the worker queue if 'vectorize' intent, EVEN IF it's a duplicate!
-        // The worker will simply read the cached `.txt` from the physical file, skip the wildly slow 
-        // Gemini OCR/parsing process, and immediately blast the fast OpenAI Embeddings into Qdrant 
-        // scoped tightly under this *new* caseId for perfect retrieval isolation.
-        if (intent === "vectorize") {
-            this.documentProcessor.addEmbeddingJob({
-                docId: doc.id, caseId, storagePath, filename, docType
-            }).catch((err: any) => {
-                console.error(`Failed to process document ${doc.id}`, err);
-                this.store.documents.updateOne({ id: doc.id }, { $set: { parseStatus: "failed" } });
-            });
-        } else {
-             await this.store.documents.updateOne({ id: doc.id }, { $set: { parseStatus: "completed" } });
+            if (intent === "vectorize") {
+                this.documentProcessor.addEmbeddingJob({
+                    docId: doc.id, caseId, storagePath, filename, docType
+                }).catch((err: any) => {
+                    console.error(`Failed to process document ${doc.id}`, err);
+                    this.store.documents.updateOne({ id: doc.id }, { $set: { parseStatus: "failed" } });
+                });
+            } else {
+                 await this.store.documents.updateOne({ id: doc.id }, { $set: { parseStatus: "completed" } });
+            }
         }
 
         return doc;
@@ -144,52 +130,6 @@ export class DocumentsService {
             return "patent_app";
         }
         return "translation";
-    }
-
-    async getFreshFileUri(docId: string): Promise<{ uri: string; mimeType: string }> {
-        const doc = await this.store.documents.findOne({ id: docId });
-        if (!doc) throw new NotFoundException("Document not found");
-
-        // For deduped docs, look up the canonical registry entry
-        const targetRegistryId = doc.registryId || doc.id;
-        const registry = await this.store.fileRegistry.findOne({ doc_id: targetRegistryId });
-        if (!registry) throw new NotFoundException(`File registry not found for doc ${docId} (registryId: ${targetRegistryId})`);
-
-        let isExpired = true;
-        if (registry.gemini_uri && registry.gemini_uri_expires_at) {
-            // Buffer of 5 minutes before actual expiration
-            const expiryTime = new Date(registry.gemini_uri_expires_at).getTime();
-            isExpired = Date.now() > (expiryTime - 5 * 60 * 1000);
-        }
-
-        if (isExpired) {
-            // Resolve the actual physical file path
-            const storagePath = registry.storage_path || doc.storagePath;
-            console.log(`[DocumentService] Uploading ${doc.filename} to Gemini (storagePath: ${storagePath})...`);
-            const { uri } = await uploadToGemini(storagePath, doc.filename);
-            const mimeType = getMimeType(doc.filename);
-
-            // Set expiration to 48 hours from now
-            const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
-
-            // Always update the canonical registry entry (by targetRegistryId)
-            await this.store.fileRegistry.updateOne(
-                { doc_id: targetRegistryId },
-                {
-                    $set: {
-                        gemini_uri: uri,
-                        gemini_uri_expires_at: expiresAt
-                    }
-                }
-            );
-            return { uri, mimeType };
-        }
-
-        // Cache hit - return existing URI
-        return {
-            uri: registry.gemini_uri!,
-            mimeType: getMimeType(doc.filename)
-        };
     }
 
     async processDocumentInternal(docId: string, caseId: string, filePath: string, filename: string, docType: string) {
@@ -518,4 +458,3 @@ export class DocumentsService {
     }
 
 }
-

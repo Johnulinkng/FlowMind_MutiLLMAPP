@@ -9,7 +9,7 @@ import { TermsService } from "../terminology/terms.service";
 import { createBus, destroyBus } from "../../stream/agent-bus";
 import { AgentClientService } from "../agent/agent.service";
 import { DocumentsService } from "../cases/documents.service";
-
+import { uploadToGemini, deleteGeminiFile } from "../cases/gemini-file";
 
 /**
  * Legal Agent SSE Controller
@@ -88,20 +88,14 @@ export class LegalStreamController {
             try {
                 const doc = await this.documentsService.getDocumentRecord(docId);
                 if (!resolvedDocId) resolvedDocId = docId;
-                
-                const extMatch = doc.filename.match(/\.([a-z0-9]+)$/i);
-                const ext = (extMatch && extMatch[1]) ? extMatch[1].toLowerCase() : "";
-
-                if (IMAGE_EXTS.has(ext) || ext === 'pdf') {
-                    console.log(`[LegalStream] Processing ${doc.filename} natively via Gemini File API caching...`);
-                    const { uri, mimeType } = await this.documentsService.getFreshFileUri(docId);
-                    geminiFileRefs.push({ uri, name: docId, mimeType, displayName: doc.filename });
-                } else {
-                    console.log(`[LegalStream] Processing ${doc.filename} via text fallback...`);
-                    const { text } = await this.documentsService.getDocumentInfo(docId);
-                    if (text && text.trim().length > 0) {
-                        textDocBlocks.push(`[附件文档: ${doc.filename}]\n${text.trim().substring(0, 400000)}`);
-                    }
+                // Uniformly retrieve the text content that was asynchronously extracted by the OCR/Mammoth pipeline 
+                // in documents.service.ts and inject it inline. 
+                // This circumvents the LiteLLM proxy bug where File API references (passed as image_url)
+                // for non-image documents like DOCX are discarded, which caused the LLM to hallucinate templates
+                // because it couldn't see the document content at all.
+                const { text } = await this.documentsService.getDocumentInfo(docId);
+                if (text && text.trim().length > 0) {
+                   textDocBlocks.push(`[附件文档: ${doc.filename}]\n${text.trim().substring(0, 400000)}`);
                 }
             } catch (e: any) {
                 console.error(`[LegalStream] Failed to process doc ${docId}:`, e.message);
@@ -219,8 +213,10 @@ export class LegalStreamController {
             destroyBus(threadId);
             reply.raw.end();
 
-            // Do NOT delete geminiFileRefs here — they are 48h cached files.
-            // Cleanup only happens when getFreshFileUri triggers a re-upload.
+            // Cleanup Gemini File API uploads in background (fire-and-forget)
+            for (const ref of geminiFileRefs) {
+                deleteGeminiFile(ref.name).catch(() => { });
+            }
         }
     }
 }

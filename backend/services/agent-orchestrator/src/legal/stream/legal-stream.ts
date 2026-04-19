@@ -40,8 +40,13 @@ export async function runLegalStream(
         }
 
         // Gemini File API references (PDF/DOCX uploaded to Gemini)
-        // Now fully bypassed from LiteLLM via PromptContext side-channel to prevent OpenAI schema violation.
-        // It resides purely in opts.promptContext.geminiFileRefs for client.ts to intercept.
+        // LiteLLM translates image_url with Gemini file URI → Gemini fileData part
+        if (promptContext?.geminiFileRefs && promptContext.geminiFileRefs.length > 0) {
+            contentParts.push(...promptContext.geminiFileRefs.map(ref => ({
+                type: "image_url",
+                image_url: { url: ref.uri }
+            })));
+        }
 
         if (contentParts.length > 1) {
             finalQuery = contentParts;
@@ -51,7 +56,7 @@ export async function runLegalStream(
             { threadId, workspaceId: "default", agentId: "assistant", orgId: promptContext?.orgId },
             finalQuery,
             {
-                model: "gemini/gemini-3.1-pro-preview",
+                model: "gemini/gemini-3.1-pro",
                 systemPrompt: prompt,
                 promptContext,
                 maxIterations: 15

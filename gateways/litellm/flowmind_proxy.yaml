@@ -1,42 +1,40 @@
 model_list:
-  # ── Primary: Gemini 2.5 Flash ──────────────────────────────────────
-  - model_name: gemini/gemini-1.5-pro
-    litellm_params:
-      model: gemini/gemini-1.5-pro
-      api_key: os.environ/GEMINI_API_KEY
-
-  # Backwards-compat aliases �?same Gemini model
+  # ── Primary: Gemini 3.1 Flash Lite ──────────────────────────────────
   - model_name: gemini/gemini-3.1-flash-lite-preview
     litellm_params:
-      model: gemini/gemini-1.5-pro
+      model: gemini/gemini-3.1-flash-lite-preview
       api_key: os.environ/GEMINI_API_KEY
 
+  # Backwards-compat aliases → same Gemini model
   - model_name: gemini/gemini-3.1-pro-preview
     litellm_params:
-      model: gemini/gemini-1.5-pro
+      model: gemini/gemini-3.1-flash-lite-preview
       api_key: os.environ/GEMINI_API_KEY
 
   - model_name: gemini/gemini-3.1-flash
     litellm_params:
-      model: gemini/gemini-1.5-pro
+      model: gemini/gemini-3.1-flash-lite-preview
       api_key: os.environ/GEMINI_API_KEY
 
   - model_name: legal-drafting
     litellm_params:
-      model: gemini/gemini-1.5-pro
+      model: gemini/gemini-3.1-flash-lite-preview
       api_key: os.environ/GEMINI_API_KEY
 
   - model_name: legal-supervisor
     litellm_params:
-      model: gemini/gemini-1.5-pro
+      model: gemini/gemini-3.1-flash-lite-preview
       api_key: os.environ/GEMINI_API_KEY
 
-  # ── Fallback: OpenAI GPT-4.1 ───────────────────────────────────────
+  # ── Fallback: OpenAI GPT 5.4 ───────────────────────────────────────
+  # Real OpenAI endpoint — activated automatically when Gemini returns
+  # 429 / 503 / timeout via router_settings.fallbacks below.
   - model_name: openai-fallback
     litellm_params:
       model: gpt-4.1
       api_key: os.environ/OPENAI_API_KEY
 
+  # Direct alias so callers using "openai/gpt-5.4" hit real OpenAI
   - model_name: openai/gpt-5.4
     litellm_params:
       model: gpt-4.1
@@ -61,8 +59,8 @@ litellm_settings:
   request_timeout: 180
 
 router_settings:
+  # Gemini 503 / 429 / timeout → auto fallback to OpenAI GPT 5.4
   fallbacks:
-    - "gemini/gemini-1.5-pro": ["openai-fallback"]
     - "gemini/gemini-3.1-flash-lite-preview": ["openai-fallback"]
     - "gemini/gemini-3.1-pro-preview": ["openai-fallback"]
     - "gemini/gemini-3.1-flash": ["openai-fallback"]
@@ -73,3 +71,4 @@ router_settings:
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
   store_model_in_db: false
+
