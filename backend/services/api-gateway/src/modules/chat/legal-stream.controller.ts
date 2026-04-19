@@ -92,7 +92,7 @@ export class LegalStreamController {
                 const extMatch = doc.filename.match(/\.([a-z0-9]+)$/i);
                 const ext = (extMatch && extMatch[1]) ? extMatch[1].toLowerCase() : "";
 
-                if (IMAGE_EXTS.has(ext) || ext === 'pdf' || ext === 'docx') {
+                if (IMAGE_EXTS.has(ext) || ext === 'pdf') {
                     console.log(`[LegalStream] Processing ${doc.filename} natively via Gemini File API caching...`);
                     const { uri, mimeType } = await this.documentsService.getFreshFileUri(docId);
                     geminiFileRefs.push({ uri, name: docId, mimeType, displayName: doc.filename });
