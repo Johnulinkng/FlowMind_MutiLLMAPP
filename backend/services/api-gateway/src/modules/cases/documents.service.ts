@@ -58,21 +58,25 @@ export class DocumentsService {
         const buffer = Buffer.from(base64Content, 'base64');
         const rawHash = crypto.createHash("sha256").update(buffer).digest("hex");
 
-        let id: string;
+        // Always generate a fresh unique document ID for this specific case context
+        let id: string = this.createId("doc");
         let isDuplicate = false;
+        let storagePath = "";
+        let existingRegistryId = "";
 
-        const existingRegistry = await this.store.fileRegistry.findOne({ raw_hash: rawHash, rag_namespace: caseId });
+        const existingRegistry = await this.store.fileRegistry.findOne({ raw_hash: rawHash });
+        
+        const ext = path.extname(filename);
+
         if (existingRegistry) {
-            id = existingRegistry.doc_id;
+            existingRegistryId = existingRegistry.doc_id;
             isDuplicate = true;
-            console.log(`[DocumentService] Deduplication match for ${filename}, reusing doc ${id}`);
+            storagePath = path.join(this.uploadDir, `${existingRegistryId}${ext}`);
+            console.log(`[DocumentService] Physical Deduplication match for ${filename}, reusing parsed file from doc ${existingRegistryId}`);
         } else {
-            id = this.createId("doc");
+            storagePath = path.join(this.uploadDir, `${id}${ext}`);
         }
 
-        const ext = path.extname(filename);
-        const diskFilename = `${id}${ext}`;
-        const storagePath = path.join(this.uploadDir, diskFilename);
 
         if (!isDuplicate) {
             await fs.writeFile(storagePath, buffer);
@@ -105,17 +109,21 @@ export class DocumentsService {
                  rag_status: "not_indexed",
                  rag_namespace: caseId
              });
+        }
 
-            if (intent === "vectorize") {
-                this.documentProcessor.addEmbeddingJob({
-                    docId: doc.id, caseId, storagePath, filename, docType
-                }).catch((err: any) => {
-                    console.error(`Failed to process document ${doc.id}`, err);
-                    this.store.documents.updateOne({ id: doc.id }, { $set: { parseStatus: "failed" } });
-                });
-            } else {
-                 await this.store.documents.updateOne({ id: doc.id }, { $set: { parseStatus: "completed" } });
-            }
+        // Always push to the worker queue if 'vectorize' intent, EVEN IF it's a duplicate!
+        // The worker will simply read the cached `.txt` from the physical file, skip the wildly slow 
+        // Gemini OCR/parsing process, and immediately blast the fast OpenAI Embeddings into Qdrant 
+        // scoped tightly under this *new* caseId for perfect retrieval isolation.
+        if (intent === "vectorize") {
+            this.documentProcessor.addEmbeddingJob({
+                docId: doc.id, caseId, storagePath, filename, docType
+            }).catch((err: any) => {
+                console.error(`Failed to process document ${doc.id}`, err);
+                this.store.documents.updateOne({ id: doc.id }, { $set: { parseStatus: "failed" } });
+            });
+        } else {
+             await this.store.documents.updateOne({ id: doc.id }, { $set: { parseStatus: "completed" } });
         }
 
         return doc;
