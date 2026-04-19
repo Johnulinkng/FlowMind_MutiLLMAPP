@@ -61,7 +61,7 @@ export class DocumentsService {
         let id: string;
         let isDuplicate = false;
 
-        const existingRegistry = await this.store.fileRegistry.findOne({ raw_hash: rawHash });
+        const existingRegistry = await this.store.fileRegistry.findOne({ raw_hash: rawHash, rag_namespace: caseId });
         if (existingRegistry) {
             id = existingRegistry.doc_id;
             isDuplicate = true;
@@ -499,3 +499,4 @@ export class DocumentsService {
     }
 
 }
+
