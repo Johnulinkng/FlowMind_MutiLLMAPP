@@ -281,6 +281,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
   function handleFileInput(e: React.ChangeEvent<HTMLInputElement>) {
     const selectedFiles = e.currentTarget.files;
     if (selectedFiles) setFiles((prev) => [...prev, ...Array.from(selectedFiles)]);
+    e.target.value = ""; // Reset input so the same file can be selected again
   }
 
   function removeFile(idx: number) {
