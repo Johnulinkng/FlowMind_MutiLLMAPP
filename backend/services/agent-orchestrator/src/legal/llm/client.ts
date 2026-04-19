@@ -283,10 +283,20 @@ async function handleGeminiNativeStream(
         }
 
         if (msg.role === "tool") {
+            let parsedRef: any = { status: "empty" };
+            if (typeof msg.content === 'string') {
+                try {
+                    parsedRef = JSON.parse(msg.content);
+                } catch {
+                    parsedRef = { raw: msg.content };
+                }
+            } else if (msg.content) {
+                parsedRef = msg.content;
+            }
             parts.push({
                 functionResponse: {
                     name: msg.name,
-                    response: { result: Object.keys(msg.content || {}).length > 0 ? Object(msg.content) : { status: "empty" } }
+                    response: { result: parsedRef }
                 }
             });
         }
