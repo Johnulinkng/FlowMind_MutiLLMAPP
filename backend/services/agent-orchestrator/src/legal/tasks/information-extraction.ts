@@ -107,7 +107,7 @@ export async function processDocumentExtraction(type: string, text: string) {
     ];
 
     try {
-        const response = await chatCompletion("gemini/gemini-3.1-pro", messages, undefined, 8192);
+        const response = await chatCompletion("gemini/gemini-3.1-pro-preview", messages, undefined, 8192);
         let content = response.choices[0]?.message?.content || "";
         if (typeof content === "string") {
             content = content.replace(/```json/g, "").replace(/```/g, "").trim();
