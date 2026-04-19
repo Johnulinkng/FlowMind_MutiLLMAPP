@@ -150,9 +150,10 @@ export class DocumentsService {
         const doc = await this.store.documents.findOne({ id: docId });
         if (!doc) throw new NotFoundException("Document not found");
 
+        // For deduped docs, look up the canonical registry entry
         const targetRegistryId = doc.registryId || doc.id;
         const registry = await this.store.fileRegistry.findOne({ doc_id: targetRegistryId });
-        if (!registry) throw new NotFoundException("File registry not found");
+        if (!registry) throw new NotFoundException(`File registry not found for doc ${docId} (registryId: ${targetRegistryId})`);
 
         let isExpired = true;
         if (registry.gemini_uri && registry.gemini_uri_expires_at) {
@@ -162,29 +163,32 @@ export class DocumentsService {
         }
 
         if (isExpired) {
-            console.log(`[DocumentService] File URI missing or expired for ${doc.filename}, uploading to Gemini...`);
-            const { uri } = await uploadToGemini(doc.storagePath, doc.filename);
+            // Resolve the actual physical file path
+            const storagePath = registry.storage_path || doc.storagePath;
+            console.log(`[DocumentService] Uploading ${doc.filename} to Gemini (storagePath: ${storagePath})...`);
+            const { uri } = await uploadToGemini(storagePath, doc.filename);
             const mimeType = getMimeType(doc.filename);
-            
+
             // Set expiration to 48 hours from now
             const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
-            
+
+            // Always update the canonical registry entry (by targetRegistryId)
             await this.store.fileRegistry.updateOne(
-                { doc_id: docId },
-                { 
-                    $set: { 
-                        gemini_uri: uri, 
-                        gemini_uri_expires_at: expiresAt 
-                    } 
+                { doc_id: targetRegistryId },
+                {
+                    $set: {
+                        gemini_uri: uri,
+                        gemini_uri_expires_at: expiresAt
+                    }
                 }
             );
             return { uri, mimeType };
         }
 
-        // We know it's not expired and uri exists
-        return { 
-            uri: registry.gemini_uri!, 
-            mimeType: getMimeType(doc.filename) 
+        // Cache hit - return existing URI
+        return {
+            uri: registry.gemini_uri!,
+            mimeType: getMimeType(doc.filename)
         };
     }
 

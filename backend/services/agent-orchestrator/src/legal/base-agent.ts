@@ -182,34 +182,43 @@ export class DeepAgent {
                     // comparison pane populates before streaming begins.
                     if (toolFnName === "translate_document") {
                         isTranslationMode = true;
-                        
-                        // Scan both the current message and the conversation history for the document text or URI
+
                         let foundText = "";
                         let foundDocId = "";
-                        
-                        // 1. Scan current finalQuery messages directly
-                        for (const m of messages) {
-                            const contentStr = typeof m.content === "string" ? m.content : JSON.stringify(m.content);
-                            const attachmentMatch = contentStr.match(/\[附件文档:[^\]]*\]\n([\s\S]+?)(?=\n\n\[|$)/);
-                            if (attachmentMatch) foundText = attachmentMatch[1]?.trim() || "";
-                            
-                            if (!foundDocId) {
-                                const storageMatch = contentStr.match(/storage:\/\/[^\s\n]+?\/([a-z0-9_-]+)/i);
-                                if (storageMatch) foundDocId = storageMatch[1] || "";
+
+                        // Track 1: Check geminiFileRefs side-channel first (native Gemini path - no inline text)
+                        const fileRefs = opts.promptContext?.geminiFileRefs;
+                        if (!foundDocId && fileRefs && fileRefs.length > 0) {
+                            foundDocId = (fileRefs[0] as any).name || "";
+                            if (foundDocId) console.log(`[BaseAgent] Got docId from geminiFileRefs: ${foundDocId}`);
+                        }
+
+                        // Track 2: Scan messages for inline text block or storage:// URI (text fallback path)
+                        if (!foundDocId) {
+                            for (const m of messages) {
+                                const contentStr = typeof m.content === "string" ? m.content : JSON.stringify(m.content);
+                                const attachmentMatch = contentStr.match(/\[附件文档:[^\]]*\]\n([\s\S]+?)(?=\n\n\[|$)/);
+                                if (attachmentMatch) foundText = attachmentMatch[1]?.trim() || "";
+
+                                if (!foundDocId) {
+                                    const storageMatch = contentStr.match(/storage:\/\/[^\s\n]+?\/([a-z0-9_-]+)/i);
+                                    if (storageMatch) foundDocId = storageMatch[1] || "";
+                                }
                             }
                         }
 
-                        // 2. Scan conversationHistory if available
+                        // Track 3: Scan conversationHistory fallback
                         if (!foundText && !foundDocId && opts.promptContext?.conversationHistory) {
                             const histMatch = opts.promptContext.conversationHistory.match(/storage:\/\/[^\s\n]+?\/([a-z0-9_-]+)/i);
                             if (histMatch) foundDocId = histMatch[1] || "";
                         }
-                        
+
+                        // Emit source.txt - prefer inline text, otherwise fetch from API
                         if (foundText && foundText.length > 50) {
                             bus?.emit_vfs("source.txt", foundText);
-                            console.log(`[BaseAgent] Emitted source.txt early from inline block (${foundText.length} chars)`);
+                            console.log(`[BaseAgent] Emitted source.txt from inline block (${foundText.length} chars)`);
                         } else if (foundDocId) {
-                            console.log(`[BaseAgent] Extracting text for translation from docId: ${foundDocId}`);
+                            console.log(`[BaseAgent] Fetching source text for docId: ${foundDocId}`);
                             const API_GATEWAY_URL = process.env.API_GATEWAY_URL || "http://api-gateway:4300";
                             fetch(`${API_GATEWAY_URL}/api/v1/internal/documents/${foundDocId}/text`)
                                 .then(res => res.json())
@@ -220,7 +229,7 @@ export class DeepAgent {
                                     }
                                 }).catch(err => console.error(`[BaseAgent] Failed to fetch source:`, err.message));
                         } else {
-                            console.log(`[BaseAgent] No document found in history to populate source.txt`);
+                            console.log(`[BaseAgent] No document found to populate source.txt`);
                         }
                     }
 

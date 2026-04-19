@@ -9,7 +9,7 @@ import { TermsService } from "../terminology/terms.service";
 import { createBus, destroyBus } from "../../stream/agent-bus";
 import { AgentClientService } from "../agent/agent.service";
 import { DocumentsService } from "../cases/documents.service";
-import { uploadToGemini, deleteGeminiFile } from "../cases/gemini-file";
+
 
 /**
  * Legal Agent SSE Controller
@@ -219,10 +219,8 @@ export class LegalStreamController {
             destroyBus(threadId);
             reply.raw.end();
 
-            // Cleanup Gemini File API uploads in background (fire-and-forget)
-            for (const ref of geminiFileRefs) {
-                deleteGeminiFile(ref.name).catch(() => { });
-            }
+            // Do NOT delete geminiFileRefs here — they are 48h cached files.
+            // Cleanup only happens when getFreshFileUri triggers a re-upload.
         }
     }
 }

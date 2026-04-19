@@ -1,0 +1,80 @@
+CNIPA 官方没有公开 RESTful API，中文专利走 EPO OPS 的 INPADOC 数据即可覆盖大多数场景。
+
+开源组件选型（按层）
+P0 层 — 文件去重
+crypto（Node.js 内置）做 SHA-256，零新增依赖：
+typescriptimport { createHash } from "crypto";
+const rawHash = createHash("sha256").update(fileBuffer).digest("hex");
+P1 层 — Patent XML 解析
+fast-xml-parser（npm，~50KB，零运行时依赖）：
+bashnpm install fast-xml-parser
+专门处理 EPO OPS 返回的 ST.96 XML，比 xml2js 快 3-5 倍，且支持属性前缀配置，适合专利 XML 的命名空间结构。
+P1 层 — EPO OPS 客户端（FastAPI 侧）
+bashpip install python-epo-ops-client
+后台任务队列
+BullMQ 你 MyDex 那边已经在用，复用即可，concurrency 设为 1，2核4G 不要同时跑多个 embedding 任务。
+文本切片（RAG pipeline）
+不要引入完整 LangChain，只装切片器：
+bashnpm install @langchain/textsplitters
+单独这个包 < 20KB，不带 LangChain 的其他 2MB 依赖。
+
+P0 — 文件去重 + 双管道路由
+file_registry collection，两个 hash 字段都存：
+json{
+  "raw_hash": "sha256(buffer)",
+  "content_hash": "sha256(extracted_text)",
+  "doc_id": "doc_xxxx",
+  "gemini_uri": "...",
+  "gemini_uri_expires_at": "ISODate",
+  "rag_status": "indexed | pending | not_indexed",
+  "rag_namespace": "case_yyy"
+}
+路由判断入口放在 documents.service.ts，按 intent 字段分发。两个状态严格独立，任何情况下禁止把 File API URI 堆进 context 做"伪检索"。
+
+P1 — Patent API 注入管道
+Python FastAPI 侧，Agent 工具 fetch_prior_art：
+pythonimport epo_ops
+
+client = epo_ops.Client(key=EPO_KEY, secret=EPO_SECRET)
+
+def fetch_patent(pub_number: str):
+    # 拿 claims + description 两个端点
+    claims = client.published_data("publication", epo_ops.models.Epodoc(pub_number), "claims")
+    desc = client.published_data("publication", epo_ops.models.Epodoc(pub_number), "description")
+    return parse_patent_xml(claims.text, desc.text)
+Node.js 侧 XML 转 Markdown，用 fast-xml-parser：
+typescriptimport { XMLParser } from "fast-xml-parser";
+
+const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "@_" });
+
+function patentXmlToSections(xml: string) {
+  const doc = parser.parse(xml);
+  return {
+    claims: extractClaims(doc),      // 独立权利要求 / 从属权利要求分开
+    description: extractDesc(doc),   // 说明书正文
+    abstract: extractAbstract(doc),  // 摘要
+  };
+}
+三段分别向量化，打不同的 section_type 标签，检索时可以只查 claims 段，不把无关说明书噪音拉进来。
+注入标签：type: "prior_art", source: "epo_ops", pub_number: "US10xxxxxx", case_id: "xxx"，走现有 processDocument 管道。
+EPO OPS 响应缓存：同一个专利号在同一案件里可能被多次引用，用 Alibaba Cloud Redis 缓存原始 XML，key 为 epo:pub_number，TTL 7 天。2核4G 上绝对不能每次 OA 分析都实时拉 API。
+
+P2 — 轻量 Graph（MongoDB，不引 Neo4j）
+json{
+  "entity": "独立权利要求1·传感器模块",
+  "type": "claim_element",
+  "case_id": "case_xxx",
+  "relations": [
+    { "rel": "cited_by_prior_art", "target_doc": "US10xxxxxx", "target_element": "sensor array", "basis": "obviousness" },
+    { "rel": "rebutted_by", "target_doc": "oa_response_draft_001" }
+  ]
+}
+Agent 层做两跳展开，不需要图数据库引擎。三元组提取 prompt 交给 Gemini，不要本地跑 spaCy 或 NER 模型，2核4G 撑不住。
+
+服务器资源红线（2核4G）
+禁止替代方案Neo4jMongoDB adjacency list本地 NLP 模型（spaCy / NER）Gemini API 做实体提取BullMQ concurrency > 1concurrency=1，顺序处理完整 LangChain@langchain/textsplitters 单包实时拉 EPO APIRedis 缓存 7 天 TTL同时跑多份 PDF 向量化BullMQ 队列串行
+所有重计算全部 offload 到 Gemini API，服务器只做路由、缓存、状态管理。
+
+实施顺序
+P0（本周）→ P1（OA 功能上线前）→ P2（有真实律师反馈后）
+P3（三元组 schema 优化）等 P2 跑出真实案例数据再动，不要提前过度设计。
