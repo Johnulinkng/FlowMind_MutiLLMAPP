@@ -125,8 +125,13 @@ export class DeepAgent {
             // Reset per-turn flag: allow reply_chunk for the final "stop" turn even after draft
             inToolCallTurn = false;
 
+            // Dynamically strip out translate_document if we are already in translation mode to forbid looping
+            const currentTurnTools = isTranslationMode 
+                ? toolSchemas.filter(t => t.function.name !== "translate_document")
+                : toolSchemas;
+
             const response = await chatCompletionStream(
-                opts.model, messages, toolSchemas, 8192,
+                opts.model, messages, currentTurnTools.length > 0 ? currentTurnTools : undefined, 8192,
                 (text) => {
                     // Stream text tokens in real time
                     // Suppress during tool-call turns (draft content is streamed via emit_chunk)
