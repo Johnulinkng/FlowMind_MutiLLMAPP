@@ -190,7 +190,12 @@ export async function chatCompletionStream(
                             toolCallAccum[idx] = { id: tc.id ?? "", name: tc.function?.name ?? "", arguments: tc.function?.arguments ?? "" };
                         } else {
                             if (tc.id) toolCallAccum[idx].id = tc.id;
-                            if (tc.function?.name) toolCallAccum[idx].name += tc.function.name;
+                            if (tc.function?.name) {
+                                // Some proxies repeat the full function.name in every chunk
+                                if (!toolCallAccum[idx].name.includes(tc.function.name)) {
+                                    toolCallAccum[idx].name += tc.function.name;
+                                }
+                            }
                             if (tc.function?.arguments) toolCallAccum[idx].arguments += tc.function.arguments;
                         }
                     }
