@@ -273,7 +273,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     e.preventDefault();
     setIsDragging(false);
     const dropped = Array.from(e.dataTransfer.files).filter((f) =>
-      f.name.endsWith(".pdf") || f.name.endsWith(".docx") || f.name.endsWith(".doc") || f.type.startsWith("image/"),
+      f.name.toLowerCase().endsWith(".pdf") || f.name.toLowerCase().endsWith(".docx") || f.name.toLowerCase().endsWith(".doc") || f.type.startsWith("image/"),
     );
     if (dropped.length > 0) setFiles((prev) => [...prev, ...dropped]);
   }, []);
@@ -587,7 +587,7 @@ function EmptyState({ suggestions, onSuggest, text, onFileDrop, onTranslationDro
     e.preventDefault();
     setDropActive(false);
     const dropped = Array.from(e.dataTransfer.files).filter((f) =>
-      f.name.endsWith(".pdf") || f.name.endsWith(".docx") || f.name.endsWith(".doc") || f.type.startsWith("image/"),
+      f.name.toLowerCase().endsWith(".pdf") || f.name.toLowerCase().endsWith(".docx") || f.name.toLowerCase().endsWith(".doc") || f.type.startsWith("image/"),
     );
     if (dropped.length > 0 && onTranslationDrop) onTranslationDrop(dropped);
   }
