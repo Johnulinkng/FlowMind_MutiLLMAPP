@@ -1,4 +1,13 @@
 services:
+  redis:
+    image: redis:alpine
+    container_name: flowmind-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+
   mongodb:
     image: mongo:7
     container_name: flowmind-mongodb
@@ -79,7 +88,7 @@ services:
       LITELLM_PROXY_BASE_URL: http://litellm:4000
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       API_GATEWAY_URL: http://api-gateway:4300
-      REDIS_URL: ${REDIS_URL}
+      REDIS_URL: redis://redis:6379
     ports:
       - "4501:4501"
 
@@ -123,7 +132,7 @@ services:
       LITELLM_PROXY_BASE_URL: http://litellm:4000
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       GEMINI_API_KEY: ${GEMINI_API_KEY}
-      REDIS_URL: ${REDIS_URL}
+      REDIS_URL: redis://redis:6379
     ports:
       - "4300:4300"
     volumes:
@@ -171,3 +180,4 @@ volumes:
   caddy_data:
   caddy_config:
   api_gateway_uploads:
+  redis_data:
