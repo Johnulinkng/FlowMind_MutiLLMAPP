@@ -125,13 +125,8 @@ export class DeepAgent {
             // Reset per-turn flag: allow reply_chunk for the final "stop" turn even after draft
             inToolCallTurn = false;
 
-            // Dynamically strip out translate_document if we are already in translation mode to forbid looping
-            const currentTurnTools = isTranslationMode 
-                ? toolSchemas.filter(t => t.function.name !== "translate_document")
-                : toolSchemas;
-
             const response = await chatCompletionStream(
-                opts.model, messages, currentTurnTools.length > 0 ? currentTurnTools : undefined, 8192,
+                opts.model, messages, toolSchemas, 8192,
                 (text) => {
                     // Stream text tokens in real time
                     // Suppress during tool-call turns (draft content is streamed via emit_chunk)
@@ -282,7 +277,21 @@ export class DeepAgent {
                             args.__threadId = context.threadId;
                             // Inject orgId for tools that need it
                             if (context.orgId) args.__orgId = context.orgId;
-                            toolResult = await toolFn.execute(args);
+                            
+                            // Prevent recursive loop: if translate_document is called multiple times, forcefully reject it
+                            if (toolFnName === "translate_document" && isTranslationMode) {
+                                toolResult = {
+                                    status: "FATAL_ERROR",
+                                    message: "YOU ALREADY CALLED translate_document. DO NOT CALL IT AGAIN. YOU ARE STUCK IN A LOOP. YOU MUST IMMEDIATELY CALL write_file({path:'draft.txt', content:'...'}) WITH THE TRANSLATION RESULT NOW!"
+                                };
+                                console.warn(`[BaseAgent] Intercepted recursive translate_document call for thread ${context.threadId}`);
+                            } else {
+                                toolResult = await toolFn.execute(args);
+                            }
+
+                            if (toolFnName === "translate_document") {
+                                isTranslationMode = true;
+                            }
 
                             // Emit VFS update so frontend can access all written files
                             if (toolFnName === "write_file") {
