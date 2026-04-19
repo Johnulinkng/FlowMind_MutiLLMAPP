@@ -51,7 +51,7 @@ export async function runLegalStream(
             { threadId, workspaceId: "default", agentId: "assistant", orgId: promptContext?.orgId },
             finalQuery,
             {
-                model: "gemini/gemini-2.5-flash",
+                model: "gemini/gemini-1.5-pro",
                 systemPrompt: prompt,
                 promptContext,
                 maxIterations: 15

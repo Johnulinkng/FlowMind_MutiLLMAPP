@@ -82,9 +82,6 @@ export async function chatCompletion(
             signal: AbortSignal.timeout(120000)
         });
     } catch (e: any) {
-        if (model !== "deepseek-chat") {
-            return chatCompletion("deepseek-chat", messages, tools, maxTokens, fallbackAttempts);
-        }
         throw e;
     }
 
@@ -99,10 +96,6 @@ export async function chatCompletion(
         if (isBalanceError && fallbackAttempts < FALLBACK_MODELS.length) {
             const nextModel = FALLBACK_MODELS[fallbackAttempts] as string;
             return chatCompletion(nextModel, messages, tools, maxTokens, fallbackAttempts + 1);
-        }
-
-        if (model !== "deepseek-chat") {
-            return chatCompletion("deepseek-chat", messages, tools, maxTokens, fallbackAttempts);
         }
 
         throw new Error(`LiteLLM [${model}] error ${response.status}: ${errText}`);
@@ -136,9 +129,6 @@ export async function chatCompletionStream(
             signal: AbortSignal.timeout(120000)
         });
     } catch (e: any) {
-        if (model !== "deepseek-chat") {
-            return chatCompletionStream("deepseek-chat", messages, tools, maxTokens, onChunk, fallbackAttempts);
-        }
         throw e;
     }
 
@@ -153,10 +143,6 @@ export async function chatCompletionStream(
         if (isBalanceError && fallbackAttempts < FALLBACK_MODELS.length) {
             const nextModel = FALLBACK_MODELS[fallbackAttempts] as string;
             return chatCompletionStream(nextModel, messages, tools, maxTokens, onChunk, fallbackAttempts + 1);
-        }
-
-        if (model !== "deepseek-chat") {
-            return chatCompletionStream("deepseek-chat", messages, tools, maxTokens, onChunk, fallbackAttempts);
         }
 
         throw new Error(`LiteLLM stream [${model}] error ${response.status}: ${errText}`);
