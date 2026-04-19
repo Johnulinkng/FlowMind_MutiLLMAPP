@@ -83,6 +83,7 @@ export interface StoredDocument {
   filename: string;
   mimeType: string;
   storagePath: string; // Local path or OSS key
+  registryId?: string; // Links back to the canonical physical file in fileRegistry
   sizeBytes: number;
   uploadedAt: string;
   geminiFileUri?: string;
@@ -121,8 +122,11 @@ export interface StoredFileRegistry {
   doc_id: string;
   gemini_uri?: string;
   gemini_uri_expires_at?: string;
+
   rag_status: "indexed" | "pending" | "not_indexed";
   rag_namespace: string;
+  storage_path?: string; // Canonical physical location of the cached file
+  original_filename?: string;
 }
 
 @Injectable()

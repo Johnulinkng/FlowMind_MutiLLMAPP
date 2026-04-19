@@ -71,7 +71,10 @@ export class DocumentsService {
         if (existingRegistry) {
             existingRegistryId = existingRegistry.doc_id;
             isDuplicate = true;
-            storagePath = path.join(this.uploadDir, `${existingRegistryId}${ext}`);
+            // Lookup original storage path exactly how it was saved, avoiding extension-case mismatch bugs
+            const originalDoc = await this.store.documents.findOne({ id: existingRegistryId });
+            storagePath = existingRegistry.storage_path || (originalDoc ? originalDoc.storagePath : path.join(this.uploadDir, `${existingRegistryId}${ext}`));
+            
             console.log(`[DocumentService] Physical Deduplication match for ${filename}, reusing parsed file from doc ${existingRegistryId}`);
         } else {
             storagePath = path.join(this.uploadDir, `${id}${ext}`);
@@ -93,6 +96,7 @@ export class DocumentsService {
             parseStatus: isDuplicate ? "completed" : "pending",
             mimeType: "application/octet-stream", // simplify MIME
             storagePath: storagePath,
+            registryId: isDuplicate ? existingRegistryId : id,
             sizeBytes: buffer.length,
             uploadedAt: new Date().toISOString()
         };
@@ -107,7 +111,9 @@ export class DocumentsService {
                  raw_hash: rawHash,
                  doc_id: id,
                  rag_status: "not_indexed",
-                 rag_namespace: caseId
+                 rag_namespace: caseId,
+                 storage_path: storagePath,
+                 original_filename: filename
              });
         }
 
@@ -144,7 +150,8 @@ export class DocumentsService {
         const doc = await this.store.documents.findOne({ id: docId });
         if (!doc) throw new NotFoundException("Document not found");
 
-        const registry = await this.store.fileRegistry.findOne({ doc_id: docId });
+        const targetRegistryId = doc.registryId || doc.id;
+        const registry = await this.store.fileRegistry.findOne({ doc_id: targetRegistryId });
         if (!registry) throw new NotFoundException("File registry not found");
 
         let isExpired = true;
