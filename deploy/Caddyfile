@@ -3,8 +3,10 @@
 }
 
 www.flowmind.love {
-    tls {
-        issuer zerossl
+    tls admin@flowmind.love {
+        issuer acme {
+            dir https://acme.zerossl.com/v2/DV90
+        }
     }
     # Auto-HTTPS via Let's Encrypt
     # Bypass Next.js API Proxy for large files/SSE
@@ -35,8 +37,10 @@ www.flowmind.love {
 
 # Redirect bare domain to www
 flowmind.love {
-    tls {
-        issuer zerossl
+    tls admin@flowmind.love {
+        issuer acme {
+            dir https://acme.zerossl.com/v2/DV90
+        }
     }
     redir https://www.flowmind.love{uri} permanent
 }
