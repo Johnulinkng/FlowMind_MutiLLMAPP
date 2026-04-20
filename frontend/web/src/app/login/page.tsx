@@ -33,6 +33,8 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const heroLines = [text.heroLine1, text.heroLine2].filter(Boolean);
+  const valueNotes = [text.note1, text.note3, text.note2];
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -124,21 +126,22 @@ export default function LoginPage() {
 
             <span className="alma-auth-eyebrow">{text.eyebrow}</span>
             <h1 className="alma-auth-hero">
-              {text.heroLine1}
-              <br />
-              {text.heroLine2}
+              {heroLines.map((line, index) => (
+                <React.Fragment key={`hero-line-${index}`}>
+                  {index > 0 ? <br /> : null}
+                  {line}
+                </React.Fragment>
+              ))}
             </h1>
             <p className="alma-auth-copy">{text.storyCopy}</p>
 
             <div className="alma-auth-notes">
-              <div className="alma-auth-note">
-                <span className="alma-auth-note-index">01</span>
-                <p>{text.note1}</p>
-              </div>
-              <div className="alma-auth-note">
-                <span className="alma-auth-note-index">02</span>
-                <p>{text.note2}</p>
-              </div>
+              {valueNotes.map((note, index) => (
+                <div key={`value-note-${index}`} className="alma-auth-note">
+                  <span className="alma-auth-note-index">{String(index + 1).padStart(2, "0")}</span>
+                  <p>{note}</p>
+                </div>
+              ))}
             </div>
           </div>
         </aside>
