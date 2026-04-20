@@ -326,6 +326,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                     }}
                                 >
                                     {editingParagraph === idx ? (
+                                        <>
                                         <textarea
                                             value={para}
                                             autoFocus
@@ -373,7 +374,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                 onMouseOut={(e) => (e.currentTarget.style.opacity = "1")}
                                             >保存文本</button>
                                         </div>
-                                    </div>
+                                        </>
+                                     ) : (
                                         <div 
                                             onClick={() => {
                                                 setActiveTransIndex(idx);
