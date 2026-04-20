@@ -2,13 +2,12 @@
 
 import React, { useState, type FormEvent } from "react";
 import { Cormorant_Garamond, Manrope } from "next/font/google";
-import { Globe } from "lucide-react";
 import { useRouter } from "next/navigation";
 
 import { useI18n } from "@/components/providers/i18n-provider";
-import type { Locale } from "@/i18n/locales";
 
-type Mode = "login" | "register";
+type AuthMode = "login" | "register";
+type LoginMethod = "code" | "password";
 
 const authSerif = Cormorant_Garamond({
   subsets: ["latin"],
@@ -24,70 +23,162 @@ const authSans = Manrope({
 
 export default function LoginPage() {
   const router = useRouter();
-  const { locale, setLocale, messages } = useI18n();
+  const { messages } = useI18n();
   const text = messages.auth;
 
-  const [mode, setMode] = useState<Mode>("login");
-  const [displayName, setDisplayName] = useState("");
-  const [identifier, setIdentifier] = useState("");
+  const [authMode, setAuthMode] = useState<AuthMode>("login");
+  const [loginMethod, setLoginMethod] = useState<LoginMethod>("code");
+  const [username, setUsername] = useState("");
+  const [phone, setPhone] = useState("");
+  const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [codeSending, setCodeSending] = useState(false);
+  const [countdown, setCountdown] = useState(0);
 
-  async function handleSubmit(e: FormEvent) {
+  async function handleSendCode() {
+    if (!phone) {
+      setError("请输入手机号");
+      return;
+    }
+
+    setError("");
+    setCodeSending(true);
+
+    try {
+      const res = await fetch("/api/auth/send-code", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ phone, scene: authMode }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+
+      // 调试信息
+      console.log('API Response:', data);
+      console.log('res.ok:', res.ok);
+      console.log('data.ok:', data.ok);
+      console.log('Need Register:', data.needRegister);
+      console.log('Message:', data.message);
+      
+      if (!res.ok || !data.ok) {
+        if (data.needRegister || data.message === "用户不存在，请先注册") {
+          // 显示提示词
+          const errorMessage = data.message || "用户不存在，请先注册";
+          setError(errorMessage);
+          console.log('Showing error message:', errorMessage);
+          
+          // 2秒后跳转到注册页面
+          setTimeout(() => {
+            console.log('Redirecting to register page after 2 seconds...');
+            setAuthMode("register");
+          }, 2000);
+        } else {
+          setError(data.message || "发送失败");
+        }
+        return;
+      }
+
+      setCountdown(60);
+      const timer = setInterval(() => {
+        setCountdown((prev) => {
+          if (prev <= 1) {
+            clearInterval(timer);
+            return 0;
+          }
+          return prev - 1;
+        });
+      }, 1000);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "发送失败");
+    } finally {
+      setCodeSending(false);
+    }
+  }
+
+  async function handleCodeAuth(e: FormEvent) {
     e.preventDefault();
     setError("");
     setLoading(true);
 
     try {
-      if (mode === "login") {
-        const res = await fetch("/api/auth/login", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "include",
-          body: JSON.stringify({ identifier, password }),
-        });
-
-        if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
-          throw new Error(data.message || "Login failed. Check your credentials.");
-        }
-
-        window.location.href = "/workbench";
-        return;
-      }
-
-      const res = await fetch("/api/auth/register", {
+      const res = await fetch("/api/auth/verify-code", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ displayName, identifier, password }),
+        body: JSON.stringify({
+          phone,
+          code,
+          displayName: authMode === "register" ? username : undefined,
+          password: authMode === "register" ? password : undefined,
+        }),
       });
 
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        throw new Error(data.message || "Registration failed.");
+        throw new Error(data.message || (authMode === "login" ? "登录失败" : "注册失败"));
       }
 
-      const loginRes = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ identifier, password }),
-      });
-
-      if (loginRes.ok) {
-        window.location.href = "/workbench";
-      } else {
-        setMode("login");
-        setError(text.registerSuccess);
-      }
+      window.location.href = "/workbench";
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : text.fallbackError);
     } finally {
       setLoading(false);
     }
   }
+
+  async function handlePasswordLogin(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    setLoading(true);
+
+    try {
+      const body: Record<string, string> = { password };
+      if (username) body.username = username;
+      if (phone) body.phone = phone;
+
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(body),
+      });
+
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (data.needRegister) {
+          setAuthMode("register");
+          setError(data.message || "请先注册");
+          return;
+        }
+        throw new Error(data.message || "登录失败");
+      }
+
+      window.location.href = "/workbench";
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : text.fallbackError);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function switchAuthMode(mode: AuthMode) {
+    setAuthMode(mode);
+    // 清空错误提示
+    setError("");
+    setCode("");
+    setUsername("");
+    // 保留手机号
+    // setPhone("");
+    setPassword("");
+    setLoginMethod("code");
+  }
+
+  const handleSubmit = authMode === "login" && loginMethod === "password"
+    ? handlePasswordLogin
+    : handleCodeAuth;
 
   return (
     <main className={`alma-auth-page ${authSerif.variable} ${authSans.variable}`}>
@@ -96,20 +187,6 @@ export default function LoginPage() {
         <span className="alma-auth-orb alma-auth-orb-two" />
         <span className="alma-auth-grid" />
       </div>
-
-      {/* <div className="alma-auth-toolbar">
-        <label className="alma-auth-locale" aria-label={text.languageLabel}>
-          <Globe size={14} strokeWidth={1.8} />
-          <select
-            className="alma-auth-locale-select"
-            value={locale}
-            onChange={(e) => setLocale(e.target.value as Locale)}
-          >
-            <option value="zh-CN">中文</option>
-            <option value="en">EN</option>
-          </select>
-        </label>
-      </div> */}
 
       <section className="alma-auth-shell">
         <aside className="alma-auth-story">
@@ -146,86 +223,163 @@ export default function LoginPage() {
         <section className="alma-auth-panel-wrap">
           <div className="alma-auth-panel">
             <div className="alma-auth-panel-head">
-              <p className="alma-auth-kicker">{mode === "login" ? text.loginKicker : text.registerKicker}</p>
-              <h2 className="alma-auth-kicker-p">{mode === "login" ? text.loginTitle : text.registerTitle}</h2>
+              <p className="alma-auth-kicker">
+                {authMode === "login" ? text.loginKicker : text.registerKicker}
+              </p>
+              <h2 className="alma-auth-kicker-p">
+                {authMode === "login" ? text.loginTitle : text.registerTitle}
+              </h2>
               <p className="alma-auth-subcopy">
-                {mode === "login" ? text.loginSubcopy : text.registerSubcopy}
+                {authMode === "login" ? text.loginSubcopy : text.registerSubcopy}
               </p>
             </div>
 
-            <div className="alma-auth-tabs" role="tablist" aria-label="Authentication mode">
-              {(["login", "register"] as Mode[]).map((value) => (
+            {/* 登录方式切换（仅登录模式显示） */}
+            {authMode === "login" && (
+              <div className="alma-auth-tabs" role="tablist" aria-label="Login method">
                 <button
-                  key={value}
-                  id={`tab-${value}`}
+                  id="tab-code"
                   type="button"
-                  className={`alma-auth-tab ${mode === value ? "active" : ""}`}
-                  onClick={() => {
-                    setMode(value);
-                    setError("");
-                  }}
+                  className={`alma-auth-tab ${loginMethod === "code" ? "active" : ""}`}
+                  onClick={() => setLoginMethod("code")}
                 >
-                  {value === "login" ? text.loginTab : text.registerTab}
+                  {text.codeLoginTab}
                 </button>
-              ))}
-            </div>
+                <button
+                  id="tab-password"
+                  type="button"
+                  className={`alma-auth-tab ${loginMethod === "password" ? "active" : ""}`}
+                  onClick={() => setLoginMethod("password")}
+                >
+                  {text.passwordLoginTab}
+                </button>
+              </div>
+            )}
 
             <form onSubmit={handleSubmit} className="alma-auth-form">
-              {mode === "register" ? (
-                <label className="alma-auth-field" htmlFor="input-displayName">
-                  <span>{text.displayName}</span>
-                  <input
-                    id="input-displayName"
-                    type="text"
-                    required
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder={text.displayNamePlaceholder}
-                    className="alma-auth-input"
-                  />
-                </label>
-              ) : null}
+              {/* 验证码登录/注册表单 */}
+              {(authMode === "register" || loginMethod === "code") && (
+                <>
+                  <label className="alma-auth-field" htmlFor="input-phone">
+                    <span>{text.phoneLabel}</span>
+                    <div className="alma-auth-phone-row">
+                      <input
+                        id="input-phone"
+                        type="tel"
+                        required
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        placeholder={text.phonePlaceholder}
+                        className="alma-auth-input"
+                      />
+                      <button
+                        type="button"
+                        className="alma-auth-code-btn"
+                        onClick={handleSendCode}
+                        disabled={codeSending || countdown > 0}
+                      >
+                        {codeSending ? "发送中..." : countdown > 0 ? `${countdown}s` : text.sendCode}
+                      </button>
+                    </div>
+                  </label>
 
-              <label className="alma-auth-field" htmlFor="input-identifier">
-                <span>{text.identifier}</span>
-                <input
-                  id="input-identifier"
-                  type="text"
-                  required
-                  value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder={text.identifierPlaceholder}
-                  className="alma-auth-input"
-                />
-              </label>
+                  <label className="alma-auth-field" htmlFor="input-code">
+                    <span>{text.codeLabel}</span>
+                    <input
+                      id="input-code"
+                      type="text"
+                      required
+                      value={code}
+                      onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                      placeholder={text.codePlaceholder}
+                      className="alma-auth-input"
+                    />
+                  </label>
 
-              <label className="alma-auth-field" htmlFor="input-password">
-                <span>{text.password}</span>
-                <input
-                  id="input-password"
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={text.passwordPlaceholder}
-                  className="alma-auth-input"
-                />
-              </label>
+                  {authMode === "register" && (
+                    <>
+                      <label className="alma-auth-field" htmlFor="input-username">
+                        <span>{text.usernameLabel}</span>
+                        <input
+                          id="input-username"
+                          type="text"
+                          value={username}
+                          onChange={(e) => setUsername(e.target.value)}
+                          placeholder={text.usernamePlaceholder}
+                          className="alma-auth-input"
+                        />
+                      </label>
+
+                      <label className="alma-auth-field" htmlFor="input-password">
+                        <span>{text.passwordOptional}</span>
+                        <input
+                          id="input-password"
+                          type="password"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder={text.passwordPlaceholder}
+                          className="alma-auth-input"
+                        />
+                      </label>
+                    </>
+                  )}
+                </>
+              )}
+
+              {/* 密码登录表单 */}
+              {authMode === "login" && loginMethod === "password" && (
+                <>
+                  <label className="alma-auth-field" htmlFor="input-phone-pwd">
+                    <span>{text.phoneLabel}</span>
+                    <input
+                      id="input-phone-pwd"
+                      type="tel"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder={text.phonePlaceholder}
+                      className="alma-auth-input"
+                    />
+                  </label>
+
+                  <label className="alma-auth-field" htmlFor="input-password-login">
+                    <span>{text.password}</span>
+                    <input
+                      id="input-password-login"
+                      type="password"
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder={text.passwordPlaceholder}
+                      className="alma-auth-input"
+                    />
+                  </label>
+                </>
+              )}
 
               {error ? <p className="alma-auth-error">{error}</p> : null}
-
-              <button id="btn-submit" type="submit" disabled={loading} className="alma-auth-submit">
-                {loading
-                  ? mode === "login"
-                    ? text.signingIn
-                    : text.creatingAccount
-                  : mode === "login"
-                    ? text.signIn
-                    : text.createAccount}
-              </button>
             </form>
 
-            <p className="alma-auth-footer">{text.footer}</p>
+            <div className="alma-auth-footer-buttons">
+              {authMode === "login" ? (
+                <>
+                  <button type="submit" disabled={loading} className="alma-auth-submit alma-auth-main-btn">
+                    {loading ? text.signingIn : text.signIn}
+                  </button>
+                  <button onClick={() => switchAuthMode("register")} className="alma-auth-register-btn">
+                    {text.registerNow}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button type="submit" disabled={loading} className="alma-auth-submit alma-auth-main-btn">
+                    {loading ? text.creatingAccount : text.createAccount}
+                  </button>
+                  <button onClick={() => switchAuthMode("login")} className="alma-auth-register-btn">
+                    {text.signInNow}
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         </section>
       </section>

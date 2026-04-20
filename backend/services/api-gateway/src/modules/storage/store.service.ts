@@ -1,5 +1,6 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { MongoClient, type Collection } from "mongodb";
+import * as crypto from "node:crypto";
 
 import { env } from "../../common/env";
 
@@ -7,13 +8,30 @@ export interface StoredUser {
   id: string;
   email?: string;
   phone?: string;
+  username?: string;
   displayName: string;
   role: "admin" | "lawyer" | "user" | "viewer";
   orgId: string;
-  passwordSalt: string;
-  passwordHash: string;
+  passwordSalt?: string;
+  passwordHash?: string;
   createdAt: string;
+  updatedAt?: string;
+  phoneVerifiedAt?: string;
   lastLoginAt: string | null;
+  lastLoginMethod?: "sms" | "password";
+  hasPassword?: boolean;
+}
+
+export interface StoredSmsCode {
+  id: string;
+  phone: string;
+  codeHash: string;
+  scene: "login" | "register";
+  expiresAt: string;
+  usedAt: string | null;
+  createdAt: string;
+  attempts: number;
+  bizId?: string;
 }
 
 export interface UsageLogRecord {
@@ -50,7 +68,7 @@ export interface StoredSession {
   id: string;
   caseId: string;
   lawyerId: string;
-  threadId: string; // The AgentBus threadId
+  threadId: string;
   title: string;
   createdAt: string;
   updatedAt: string;
@@ -67,7 +85,7 @@ export interface StoredMessage {
 export interface StoredUserPreference {
   id: string;
   lawyerId: string;
-  preferences: string; // Extracted long-term memory summary
+  preferences: string;
   lastUpdated: string;
 }
 
@@ -75,14 +93,14 @@ export interface StoredDocument {
   id: string;
   caseId: string;
   lawyerId: string;
-  parentDocId?: string; // Phase M2: Tree schema for document chaining (OA -> Patent)
-  chainRole?: "root" | "node" | "leaf"; // Structural indicator
+  parentDocId?: string;
+  chainRole?: "root" | "node" | "leaf";
   type?: "patent_app" | "oa_notice" | "oa_reply" | "translation" | string;
   parseStatus?: "pending" | "processing" | "completed" | "failed";
   reviewStatus?: "pending" | "approved" | "rejected";
   filename: string;
   mimeType: string;
-  storagePath: string; // Local path or OSS key
+  storagePath: string;
   sizeBytes: number;
   uploadedAt: string;
   geminiFileUri?: string;
@@ -121,6 +139,7 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
 
   private client!: MongoClient;
   public users!: Collection<StoredUser>;
+  public smsCodes!: Collection<StoredSmsCode>;
   public usageLogs!: Collection<UsageLogRecord>;
   public cases!: Collection<StoredCase>;
   public sessions!: Collection<StoredSession>;
@@ -142,6 +161,7 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
 
     const db = this.client.db(env.MONGODB_DB_NAME);
     this.users = db.collection<StoredUser>("users");
+    this.smsCodes = db.collection<StoredSmsCode>("auth_sms_codes");
     this.usageLogs = db.collection<UsageLogRecord>("usage_logs");
     this.cases = db.collection<StoredCase>("cases");
     this.sessions = db.collection<StoredSession>("sessions");
@@ -155,6 +175,9 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
     await this.normalizeLegacyUserIdentifiers();
     await Promise.all([
       this.users.createIndex({ id: 1 }, { unique: true }),
+      this.smsCodes.createIndex({ id: 1 }, { unique: true }),
+      this.smsCodes.createIndex({ phone: 1, scene: 1, createdAt: -1 }),
+      this.smsCodes.createIndex({ expiresAt: 1 }),
       this.usageLogs.createIndex({ id: 1 }, { unique: true }),
       this.usageLogs.createIndex({ userId: 1, createdAt: -1 }),
       this.usageLogs.createIndex({ createdAt: -1 }),
@@ -195,6 +218,11 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
         name: "phone_1",
         key: { phone: 1 },
         partialFilterExpression: { phone: { $type: "string" } }
+      }),
+      this.ensureOptionalUniqueIndex({
+        name: "username_1",
+        key: { username: 1 },
+        partialFilterExpression: { username: { $type: "string" } }
       })
     ]);
   }
@@ -209,6 +237,14 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
 
   async findUserById(id: string) {
     return this.users.findOne({ id });
+  }
+
+  async findUserByPhone(phone: string) {
+    return this.users.findOne({ phone });
+  }
+
+  async findUserByUsername(username: string) {
+    return this.users.findOne({ username: username.toLowerCase() });
   }
 
   async findUserByIdentifier(identifier: { email: string | null; phone: string | null }) {
@@ -236,6 +272,36 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
     }
 
     return this.users.findOne({ id });
+  }
+
+  async createSmsCode(record: StoredSmsCode) {
+    await this.smsCodes.insertOne(record);
+    return record;
+  }
+
+  async findLatestSmsCode(phone: string, scene: StoredSmsCode["scene"]) {
+    return this.smsCodes.findOne(
+      { phone, scene, usedAt: null },
+      { sort: { createdAt: -1 } }
+    );
+  }
+
+  async findRecentSmsCodeForRateLimit(phone: string, scene: StoredSmsCode["scene"]) {
+    const sixtySecondsAgo = new Date(Date.now() - 60 * 1000).toISOString();
+    return this.smsCodes.findOne(
+      { phone, scene, createdAt: { $gte: sixtySecondsAgo } },
+      { sort: { createdAt: -1 } }
+    );
+  }
+
+  async markSmsCodeUsed(id: string, usedAt: string) {
+    await this.smsCodes.updateOne({ id }, { $set: { usedAt } });
+    return this.smsCodes.findOne({ id });
+  }
+
+  async incrementSmsCodeAttempts(id: string) {
+    await this.smsCodes.updateOne({ id }, { $inc: { attempts: 1 } });
+    return this.smsCodes.findOne({ id });
   }
 
   async appendUsage(log: UsageLogRecord) {

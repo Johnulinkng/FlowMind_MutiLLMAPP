@@ -4,6 +4,7 @@ import { AgentController } from "./modules/agent/agent.controller";
 import { AgentClientService } from "./modules/agent/agent.service";
 import { AuthController } from "./modules/auth/auth.controller";
 import { AuthService } from "./modules/auth/auth.service";
+import { AliyunSmsService } from "./modules/auth/aliyun-sms.service";
 import { CatalogController } from "./modules/catalog/catalog.controller";
 import { ChatController } from "./modules/chat/chat.controller";
 import { LegalStreamController } from "./modules/chat/legal-stream.controller";
@@ -35,6 +36,7 @@ import { KnowledgeController } from "./modules/knowledge/knowledge.controller";
   ],
   providers: [
     StoreService,
+    AliyunSmsService,
     AuthService,
     AgentClientService,
     GatewayService,

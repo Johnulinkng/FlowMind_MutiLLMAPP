@@ -8,6 +8,8 @@
     "start": "node dist/main.js"
   },
   "dependencies": {
+    "@alicloud/dysmsapi20170525": "^3.1.1",
+    "@alicloud/openapi-client": "^0.4.13",
     "@fastify/cookie": "^11.0.2",
     "@flowmind/contracts": "file:../../../packages/contracts",
     "@google/genai": "^1.48.0",
