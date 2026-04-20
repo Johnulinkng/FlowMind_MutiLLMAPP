@@ -358,9 +358,22 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                     setActiveSourceIndex(mappedSource);
                                                 }
                                             }}
-                                            onBlur={() => setEditingParagraph(null)}
+                                            onBlur={(e) => {
+                                                // Prevent blurring if clicking the Save button which is right below
+                                                if (e.relatedTarget && (e.relatedTarget as HTMLElement).id === "save-para-btn") return;
+                                                setEditingParagraph(null);
+                                            }}
                                         />
-                                    ) : (
+                                        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 8 }}>
+                                            <button 
+                                                id="save-para-btn"
+                                                onClick={(e) => { e.stopPropagation(); setEditingParagraph(null); }}
+                                                style={{ padding: "4px 12px", background: "var(--brand)", color: "white", border: "none", borderRadius: "4px", fontSize: "0.8rem", cursor: "pointer", transition: "opacity 0.2s" }}
+                                                onMouseOver={(e) => (e.currentTarget.style.opacity = "0.85")}
+                                                onMouseOut={(e) => (e.currentTarget.style.opacity = "1")}
+                                            >保存文本</button>
+                                        </div>
+                                    </div>
                                         <div 
                                             onClick={() => {
                                                 setActiveTransIndex(idx);

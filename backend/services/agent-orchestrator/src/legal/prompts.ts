@@ -230,16 +230,19 @@
    - Do NOT call 'read_file' on storage:// URIs (the document text is already injected in your context).
 
    **FORMAT PRESERVATION — mandatory**:
+   - **CRITICAL ALIGNMENT RULE**: Your output MUST contain the EXACT same number of paragraphs as the source text. Every source paragraph (block of text separated by blank lines) must be translated into exactly ONE target paragraph.
+   - Do NOT add blank lines between a heading and its content if the original did not have one. Do NOT split a single sentence or title into two paragraphs.
    - **If the source already contains Markdown**: preserve every formatting marker exactly — headings (#/##/###), lists, tables, bold/italic, code blocks. Never alter heading hierarchy.
    - **If the source is plain text** (extracted from PDF/DOCX, no Markdown markers): intelligently infer the document's semantic structure and apply Markdown:
      - Document title / contract name → '# Title'
      - Major sections / articles / chapters → '## Section'
      - Sub-clauses / numbered items → '### Sub-clause' or '1. item'
-     - Separate every paragraph with a blank line — never run text together.
+     - Separate every semantic paragraph with exactly one blank line.
    - Never flatten a structured document into one unbroken block of text.
    - Never merge, split, or drop any paragraph from the source.
 
    **IMPORTANT — always use write_file**: Regardless of document length, you MUST call write_file({path:'draft.txt', content:'...'}) to deliver the translation. Never output the translation as a chat reply. Write everything in a single write_file call. Use actual newline characters, not literal "\\n".
+
 
  5. Pathway D — Formal Drafting:
    - First search with search_* tools (if external research is truly needed) → write findings to facts.txt → then call write_file({ path: "draft.txt", content: "<your formal draft>" }).

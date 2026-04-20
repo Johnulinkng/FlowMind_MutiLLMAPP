@@ -139,6 +139,10 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const currentReplyRef = useRef<string>("");
 
+  // Store uploaded URIs right away
+  const [uploadedFiles, setUploadedFiles] = useState<{file: File, uri?: string, error?: boolean}[]>([]);
+
+
   const stepLabels: Record<string, string> = {
     supervisor: text.stepSupervisor,
     researcher: text.stepResearcher,
@@ -190,13 +194,13 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
   }, [messages, thought, isStreaming]);
 
   async function handleSend() {
-    if (!input.trim() && files.length === 0) return;
+    if (!input.trim() && files.length === 0 && uploadedFiles.length === 0) return;
 
     const userMsg: ChatMsg = {
       id: `user_${Date.now()}`,
       role: "user",
       text: input.trim() || text.filesAttached,
-      files: files.length > 0 ? files.map((f) => f.name) : undefined,
+      files: uploadedFiles.length > 0 ? uploadedFiles.map((f) => f.file.name) : undefined,
     };
     setMessages((prev) => [...prev, userMsg]);
     setThought(null);
@@ -207,48 +211,15 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
 
     let queryWithContext = query;
     let usedCaseId: string | undefined;
-    if (files.length > 0) {
-      setIsUploading(true);
-      try {
-        const uploadedUrls: string[] = [];
-        const caseId = activeCaseId ?? (activeConvId && !activeConvId.startsWith("conv_") ? activeConvId : `temp_${Date.now()}`);
-        usedCaseId = caseId;
-
-        for (const file of files) {
-          try {
-            const reader = new FileReader();
-            const b64Promise = new Promise<string>((resolve, reject) => {
-              reader.onload = () => resolve((reader.result as string).split(",")[1] || "");
-              reader.onerror = reject;
-              reader.readAsDataURL(file);
-            });
-            const base64Content = await b64Promise;
-
-            const res = await fetch(`/api/v1/cases/${caseId}/documents`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              credentials: "include",
-              body: JSON.stringify({ filename: file.name, base64Content }),
-            });
-            if (res.ok) {
-              const document = await res.json();
-              uploadedUrls.push(`storage://${caseId}/${document.id}`);
-            }
-          } catch {
-            // upload failure: continue with other files
-          }
-        }
-
-        if (uploadedUrls.length > 0) {
+    if (uploadedFiles.length > 0) {
+      const uploadedUrls = uploadedFiles.map(f => f.uri).filter(Boolean) as string[];
+      if (uploadedUrls.length > 0) {
           queryWithContext = `${query}\n\n${text.attachedDocuments}\n${uploadedUrls.join("\n")}`;
           setMessages(prev => prev.map(m => m.id === userMsg.id ? { ...m, storageUris: uploadedUrls } : m));
-        }
-      } finally {
-        setIsUploading(false);
       }
     }
 
-    setFiles([]);
+    setUploadedFiles([]);
     onSubmit(queryWithContext, usedCaseId);
   }
 
@@ -275,17 +246,58 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     const dropped = Array.from(e.dataTransfer.files).filter((f) =>
       f.name.toLowerCase().endsWith(".pdf") || f.name.toLowerCase().endsWith(".docx") || f.name.toLowerCase().endsWith(".doc") || f.type.startsWith("image/"),
     );
-    if (dropped.length > 0) setFiles((prev) => [...prev, ...dropped]);
+    if (dropped.length > 0) handleFilesAdded(dropped);
   }, []);
+
+  async function handleFilesAdded(newFiles: File[]) {
+    // Add to pending uploads
+    const newUploads = newFiles.map(file => ({ file }));
+    setUploadedFiles(prev => [...prev, ...newUploads]);
+
+    setIsUploading(true);
+    const caseId = activeCaseId ?? (activeConvId && !activeConvId.startsWith("conv_") ? activeConvId : `temp_${Date.now()}`);
+    
+    // Upload files sequentially to not overload
+    for (const item of newUploads) {
+      try {
+        const reader = new FileReader();
+        const b64Promise = new Promise<string>((resolve, reject) => {
+          reader.onload = () => resolve((reader.result as string).split(",")[1] || "");
+          reader.onerror = reject;
+          reader.readAsDataURL(item.file);
+        });
+        const base64Content = await b64Promise;
+
+        const res = await fetch(`/api/v1/cases/${caseId}/documents`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ filename: item.file.name, base64Content }),
+        });
+        if (res.ok) {
+          const document = await res.json();
+          const uri = `storage://${caseId}/${document.id}`;
+          setUploadedFiles(prev => prev.map(uf => uf.file === item.file ? { ...uf, uri } : uf));
+        } else {
+          setUploadedFiles(prev => prev.map(uf => uf.file === item.file ? { ...uf, error: true } : uf));
+        }
+      } catch (err) {
+         setUploadedFiles(prev => prev.map(uf => uf.file === item.file ? { ...uf, error: true } : uf));
+      }
+    }
+    
+    // Check if any uploads are still pending overall
+    setIsUploading(false); // Can be refined if concurrent, but we did sequential
+  }
 
   function handleFileInput(e: React.ChangeEvent<HTMLInputElement>) {
     const selectedFiles = e.currentTarget.files;
-    if (selectedFiles) setFiles((prev) => [...prev, ...Array.from(selectedFiles)]);
-    e.target.value = ""; // Reset input so the same file can be selected again
+    if (selectedFiles && selectedFiles.length > 0) handleFilesAdded(Array.from(selectedFiles));
+    e.target.value = ""; 
   }
 
   function removeFile(idx: number) {
-    setFiles((prev) => prev.filter((_, i) => i !== idx));
+    setUploadedFiles((prev) => prev.filter((_, i) => i !== idx));
   }
 
   /** Auto-upload files and fire a translation request — no manual send needed */
@@ -349,10 +361,16 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
   const isEmpty = messages.length === 0 && !isStreaming && !hasDraft;
 
   return (
-    <div className="chat-col" style={{ position: "relative" }}>
+    <div className="chat-col" style={{ position: "relative" }} onDragEnter={handleDragEnter} onDragLeave={handleDragLeave} onDragOver={handleDragOver} onDrop={handleDrop}>
+       {isDragging && (
+          <div className="drag-overlay chat-drag-overlay" style={{ position: "absolute", inset: 0, zIndex: 1000, background: "rgba(10,10,15,0.85)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "var(--brand)", fontSize: "1.2rem", fontWeight: 600, backdropFilter: "blur(4px)" }}>
+            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ marginBottom: "16px" }}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" /></svg>
+            {text.dropUpload}
+          </div>
+        )}
       <div className="chat-messages">
         {isEmpty ? (
-          <EmptyState suggestions={suggestions} onSuggest={(q) => { setInput(q); textareaRef.current?.focus(); }} text={text} onFileDrop={(droppedFiles) => { setFiles(prev => [...prev, ...droppedFiles]); }} onTranslationDrop={handleTranslationDrop} />
+          <EmptyState suggestions={suggestions} onSuggest={(q) => { setInput(q); textareaRef.current?.focus(); }} text={text} onFileDrop={(droppedFiles) => { handleFilesAdded(droppedFiles); }} onTranslationDrop={handleTranslationDrop} />
         ) : (
           <>
             {messages.map((msg) => (
@@ -469,32 +487,29 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
         <div ref={bottomRef} />
       </div>
 
-      <div className="input-bar" onDragEnter={handleDragEnter} onDragLeave={handleDragLeave} onDragOver={handleDragOver} onDrop={handleDrop}>
+      <div className="input-bar">
         <div className="input-bar-inner">
-          {files.length > 0 && (
+          {uploadedFiles.length > 0 && (
             <div className="input-attachments">
-              {files.map((f, i) => (
-                <span key={i} className={`attachment-chip${isUploading ? " uploading" : ""}`}>
-                  {isUploading ? (
-                    <span className="spin" style={{ fontSize: "11px" }}>→</span>
+              {uploadedFiles.map((f, i) => (
+                <span key={i} className={`attachment-chip${!f.uri && !f.error ? " uploading" : ""}${f.error ? " error" : ""}`}>
+                  {!f.uri && !f.error ? (
+                    <span className="spin" style={{ fontSize: "11px", color: "var(--brand)" }}>→</span>
+                  ) : f.error ? (
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--red)" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
                   ) : (
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16" /><polyline points="14 2 14 8 20 8" /></svg>
                   )}
-                  {f.name}
-                  {!isUploading && <button onClick={() => removeFile(i)} aria-label={text.removeFile}>&times;</button>}
+                  <span style={{ color: f.error ? "var(--red)" : "inherit" }}>{f.file.name}</span>
+                  {f.uri && <button onClick={() => removeFile(i)} aria-label={text.removeFile}>&times;</button>}
+                  {f.error && <button onClick={() => removeFile(i)} aria-label={text.removeFile}>&times;</button>}
                 </span>
               ))}
-              {isUploading && <span style={{ fontSize: "0.75rem", color: "var(--ink-muted)", alignSelf: "center" }}>{text.uploading}</span>}
+              {uploadedFiles.some(f => !f.uri && !f.error) && <span style={{ fontSize: "0.75rem", color: "var(--ink-muted)", alignSelf: "center" }}>{text.uploading}</span>}
             </div>
           )}
 
-          <div className={`input-box${isDragging ? " drag-over" : ""}`}>
-            {isDragging && (
-              <div className="drag-overlay">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" /></svg>
-                {text.dropUpload}
-              </div>
-            )}
+          <div className="input-box">
 
             <input ref={fileInputRef} type="file" multiple accept=".pdf,.docx,.doc,image/*" onChange={handleFileInput} style={{ display: "none" }} />
 
@@ -522,7 +537,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="10" /></svg>
                 </button>
               ) : (
-                <button className="input-send-btn" type="button" onClick={() => void handleSend()} disabled={(!input.trim() && files.length === 0) || isUploading} title={text.send}>
+                <button className="input-send-btn" type="button" onClick={() => void handleSend()} disabled={(!input.trim() && uploadedFiles.length === 0) || uploadedFiles.some(f => !f.uri && !f.error)} title={text.send}>
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                     <line x1="22" y1="2" x2="11" y2="13" />
                     <polygon points="22 2 15 22 11 13 2 9 22 2" />
