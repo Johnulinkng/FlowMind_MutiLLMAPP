@@ -178,8 +178,14 @@ services:
 
 volumes:
   mongodb_data:
+    name: mongodb_data
   qdrant_data:
+    name: qdrant_data
   caddy_data:
+    name: caddy_data
   caddy_config:
+    name: caddy_config
   api_gateway_uploads:
+    name: api_gateway_uploads
   redis_data:
+    name: redis_data
