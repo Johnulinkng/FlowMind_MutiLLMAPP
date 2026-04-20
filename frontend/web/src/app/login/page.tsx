@@ -3,6 +3,7 @@
 import React, { useState, type FormEvent } from "react";
 import { Cormorant_Garamond, Manrope } from "next/font/google";
 import { Globe } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { useI18n } from "@/components/providers/i18n-provider";
@@ -31,8 +32,11 @@ export default function LoginPage() {
   const [displayName, setDisplayName] = useState("");
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
+  const [agreedToLegal, setAgreedToLegal] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const heroLines = [text.heroLine1, text.heroLine2].filter(Boolean);
+  const valueNotes = [text.note1, text.note3, text.note2];
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -55,6 +59,10 @@ export default function LoginPage() {
 
         window.location.href = "/workbench";
         return;
+      }
+
+      if (!agreedToLegal) {
+        throw new Error(text.legalAgreementRequired);
       }
 
       const res = await fetch("/api/auth/register", {
@@ -124,21 +132,22 @@ export default function LoginPage() {
 
             <span className="alma-auth-eyebrow">{text.eyebrow}</span>
             <h1 className="alma-auth-hero">
-              {text.heroLine1}
-              <br />
-              {text.heroLine2}
+              {heroLines.map((line, index) => (
+                <React.Fragment key={`hero-line-${index}`}>
+                  {index > 0 ? <br /> : null}
+                  {line}
+                </React.Fragment>
+              ))}
             </h1>
             <p className="alma-auth-copy">{text.storyCopy}</p>
 
             <div className="alma-auth-notes">
-              <div className="alma-auth-note">
-                <span className="alma-auth-note-index">01</span>
-                <p>{text.note1}</p>
-              </div>
-              <div className="alma-auth-note">
-                <span className="alma-auth-note-index">02</span>
-                <p>{text.note2}</p>
-              </div>
+              {valueNotes.map((note, index) => (
+                <div key={`value-note-${index}`} className="alma-auth-note">
+                  <span className="alma-auth-note-index">{String(index + 1).padStart(2, "0")}</span>
+                  <p>{note}</p>
+                </div>
+              ))}
             </div>
           </div>
         </aside>
@@ -162,6 +171,9 @@ export default function LoginPage() {
                   className={`alma-auth-tab ${mode === value ? "active" : ""}`}
                   onClick={() => {
                     setMode(value);
+                    if (value === "register") {
+                      setAgreedToLegal(false);
+                    }
                     setError("");
                   }}
                 >
@@ -212,9 +224,36 @@ export default function LoginPage() {
                 />
               </label>
 
+              {mode === "register" ? (
+                <label className="alma-auth-legal-agreement" htmlFor="input-legalAgreement">
+                  <input
+                    id="input-legalAgreement"
+                    type="checkbox"
+                    checked={agreedToLegal}
+                    onChange={(e) => setAgreedToLegal(e.target.checked)}
+                  />
+                  <span>
+                    {text.legalAgreementPrefix}
+                    <Link href="/legal/terms" target="_blank" rel="noopener noreferrer">
+                      {text.termsOfService}
+                    </Link>
+                    {text.legalAgreementConnector}
+                    <Link href="/legal/privacy" target="_blank" rel="noopener noreferrer">
+                      {text.privacyPolicy}
+                    </Link>
+                    {text.legalAgreementSuffix}
+                  </span>
+                </label>
+              ) : null}
+
               {error ? <p className="alma-auth-error">{error}</p> : null}
 
-              <button id="btn-submit" type="submit" disabled={loading} className="alma-auth-submit">
+              <button
+                id="btn-submit"
+                type="submit"
+                disabled={loading || (mode === "register" && !agreedToLegal)}
+                className="alma-auth-submit"
+              >
                 {loading
                   ? mode === "login"
                     ? text.signingIn

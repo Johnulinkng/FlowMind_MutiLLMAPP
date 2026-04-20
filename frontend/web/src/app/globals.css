@@ -2281,6 +2281,35 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   text-transform: uppercase;
 }
 
+.alma-auth-legal-agreement {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 10px;
+  align-items: start;
+  color: rgba(95, 76, 63, 0.8);
+  font-size: 0.8rem;
+  line-height: 1.55;
+}
+
+.alma-auth-legal-agreement input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  accent-color: #7b5c47;
+}
+
+.alma-auth-legal-agreement a {
+  color: #6a4d3d;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1px;
+  transition: color var(--t-fast), opacity var(--t-fast);
+}
+
+.alma-auth-legal-agreement a:hover {
+  color: #4f3a2e;
+}
+
 .alma-auth-input {
   width: 100%;
   min-height: 50px;
