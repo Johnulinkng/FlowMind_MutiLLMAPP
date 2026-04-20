@@ -1,4 +1,11 @@
+{
+    email admin@flowmind.love
+}
+
 www.flowmind.love {
+    tls {
+        issuer zerossl
+    }
     # Auto-HTTPS via Let's Encrypt
     # Bypass Next.js API Proxy for large files/SSE
     handle /api/* {
@@ -28,6 +35,9 @@ www.flowmind.love {
 
 # Redirect bare domain to www
 flowmind.love {
+    tls {
+        issuer zerossl
+    }
     redir https://www.flowmind.love{uri} permanent
 }
 
