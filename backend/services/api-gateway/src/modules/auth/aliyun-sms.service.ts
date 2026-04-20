@@ -3,7 +3,11 @@ import * as crypto from "node:crypto";
 import Dysmsapi20170525, * as $Dysmsapi20170525 from '@alicloud/dysmsapi20170525';
 import OpenApi, * as $OpenApi from '@alicloud/openapi-client';
 
-import { env } from "../../common/env";
+// 阿里云短信服务参数直接写死
+const ALIYUN_ACCESS_KEY_ID = "LTAI5t8xgmTmaoF5W7CrpV11";
+const ALIYUN_ACCESS_KEY_SECRET = "wazx0vAvmvEFvnMQfX2Uii0TrCbU0S";
+const ALIYUN_SMS_SIGN_NAME = "深圳流思数字科技";
+const ALIYUN_SMS_TEMPLATE_CODE = "SMS_505705005";
 
 @Injectable()
 export class AliyunSmsService implements OnModuleInit {
@@ -12,11 +16,11 @@ export class AliyunSmsService implements OnModuleInit {
   private readonly templateCode: string;
 
   constructor() {
-    this.signName = env.ALIYUN_SMS_SIGN_NAME;
-    this.templateCode = env.ALIYUN_SMS_TEMPLATE_CODE;
+    this.signName = ALIYUN_SMS_SIGN_NAME;
+    this.templateCode = ALIYUN_SMS_TEMPLATE_CODE;
 
     // Check if credentials are configured
-    if (!env.ALIYUN_ACCESS_KEY_ID || !env.ALIYUN_ACCESS_KEY_SECRET) {
+    if (!ALIYUN_ACCESS_KEY_ID || !ALIYUN_ACCESS_KEY_SECRET) {
       console.warn('[AliyunSmsService] 阿里云 AccessKey 未配置，短信功能将不可用');
       // Create a placeholder client (will fail at runtime)
       const config = new $OpenApi.Config({
@@ -29,8 +33,8 @@ export class AliyunSmsService implements OnModuleInit {
     }
 
     const config = new $OpenApi.Config({
-      accessKeyId: env.ALIYUN_ACCESS_KEY_ID,
-      accessKeySecret: env.ALIYUN_ACCESS_KEY_SECRET,
+      accessKeyId: ALIYUN_ACCESS_KEY_ID,
+      accessKeySecret: ALIYUN_ACCESS_KEY_SECRET,
       endpoint: 'dysmsapi.aliyuncs.com',
     });
 
@@ -40,15 +44,15 @@ export class AliyunSmsService implements OnModuleInit {
 
   onModuleInit() {
     // Log configuration status
-    if (env.ALIYUN_ACCESS_KEY_ID && env.ALIYUN_ACCESS_KEY_SECRET) {
-      const maskedKey = env.ALIYUN_ACCESS_KEY_ID.substring(0, 4) + '****' + env.ALIYUN_ACCESS_KEY_ID.substring(env.ALIYUN_ACCESS_KEY_ID.length - 4);
+    if (ALIYUN_ACCESS_KEY_ID && ALIYUN_ACCESS_KEY_SECRET) {
+      const maskedKey = ALIYUN_ACCESS_KEY_ID.substring(0, 4) + '****' + ALIYUN_ACCESS_KEY_ID.substring(ALIYUN_ACCESS_KEY_ID.length - 4);
       console.log(`[AliyunSmsService] AccessKey ID: ${maskedKey}`);
       console.log(`[AliyunSmsService] SignName: ${this.signName}, TemplateCode: ${this.templateCode}`);
     }
   }
 
   async sendSmsCode(phone: string, code: string): Promise<{ bizId: string }> {
-    if (!env.ALIYUN_ACCESS_KEY_ID || !env.ALIYUN_ACCESS_KEY_SECRET) {
+    if (!ALIYUN_ACCESS_KEY_ID || !ALIYUN_ACCESS_KEY_SECRET) {
       throw new BadRequestException("阿里云 AccessKey 未配置");
     }
 
