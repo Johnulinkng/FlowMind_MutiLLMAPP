@@ -1,0 +1,3 @@
+{"id":"g001","prompt":"用人单位违法解除劳动合同，劳动者可以主张哪些赔偿？","collections":["laws","cases"],"notes":"劳动 / 合同 — 法规与类案"}
+{"id":"g002","prompt":"发明专利新颖性判断中，现有技术的时间节点如何界定？","collections":["laws","patents"],"notes":"专利 + 可能的法条引用"}
+{"id":"g003","prompt":"民事诉讼中举证责任倒置适用于哪些情形？","notes":"三集合全跑（省略 collections 时使用默认）"}

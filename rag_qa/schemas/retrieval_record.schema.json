@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flowmind.local/schemas/rag_qa/retrieval_record.json",
+  "title": "RAG retrieval QA record",
+  "type": "object",
+  "required": ["id", "prompt", "collection", "mode", "meta"],
+  "properties": {
+    "id": { "type": "string", "description": "Golden case id from prompts file" },
+    "prompt": { "type": "string" },
+    "collection": {
+      "type": "string",
+      "enum": ["laws", "cases", "patents"]
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["tool", "direct"],
+      "description": "tool = agent Tool.execute (top 3); direct = searchKnowledgeBase (top 5, gateway-aligned)"
+    },
+    "retrieval_text": { "type": "string" },
+    "error": { "type": ["string", "null"] },
+    "notes": { "type": ["string", "null"] },
+    "meta": {
+      "type": "object",
+      "required": ["timestamp", "limit", "embedding_model", "retrieval_char_count", "empty"],
+      "properties": {
+        "timestamp": { "type": "string", "format": "date-time" },
+        "limit": { "type": "integer" },
+        "embedding_model": { "type": "string" },
+        "retrieval_char_count": { "type": "integer" },
+        "empty": { "type": "boolean" },
+        "qdrant_url": { "type": "string" },
+        "litellm_proxy_base_url": { "type": "string" }
+      }
+    }
+  }
+}
