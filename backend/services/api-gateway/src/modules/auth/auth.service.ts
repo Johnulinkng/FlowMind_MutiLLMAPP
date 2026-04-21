@@ -75,6 +75,15 @@ export class AuthService implements OnApplicationBootstrap {
           message: "用户不存在，请先注册"
         };
       }
+    } else if (scene === "register") {
+      const existingUser = await this.store.findUserByPhone(phone);
+      if (existingUser) {
+        return {
+          ok: false,
+          needLogin: true,
+          message: "该用户已存在，请登录"
+        };
+      }
     }
 
     const recentCode = await this.store.findRecentSmsCodeForRateLimit(phone, scene);

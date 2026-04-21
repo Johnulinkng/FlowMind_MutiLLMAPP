@@ -49,6 +49,13 @@ export default function LoginPage() {
       return;
     }
 
+    // 验证手机号格式
+    const phoneRegex = /^1[3-9]\d{9}$/;
+    if (!phoneRegex.test(phone)) {
+      setError("请输入11位数字");
+      return;
+    }
+
     setError("");
     setCodeSending(true);
 
@@ -81,6 +88,17 @@ export default function LoginPage() {
             console.log('Redirecting to register page after 2 seconds...');
             setAuthMode("register");
           }, 2000);
+        } else if (data.needLogin || data.message === "该用户已存在，请登录") {
+          // 显示提示词
+          const errorMessage = data.message || "该用户已存在，请登录";
+          setError(errorMessage);
+          console.log('Showing error message:', errorMessage);
+          
+          // 2秒后跳转到登录页面，保持手机号
+          setTimeout(() => {
+            console.log('Redirecting to login page after 2 seconds...');
+            setAuthMode("login");
+          }, 2000);
         } else {
           setError(data.message || "发送失败");
         }
@@ -108,6 +126,12 @@ export default function LoginPage() {
     e.preventDefault();
     setError("");
     
+    // 注册时验证法律协议
+    if (authMode === "register" && !agreedToLegal) {
+      setError("请阅读并同意用户协议和隐私政策");
+      return;
+    }
+    
     // 注册时先验证密码长度
     if (authMode === "register" && password && password.length < 4) {
       setError("密码至少4个字符");
@@ -134,10 +158,14 @@ export default function LoginPage() {
         throw new Error(data.message || (authMode === "login" ? "登录失败" : "注册失败"));
       }
 
-      // 登录/注册成功，1秒后恢复按钮状态
+      // 登录/注册成功，显示自动登录提示
+      setError("自动登录中...");
+      
+      // 1秒后跳转到主页
       setTimeout(() => {
         setLoading(false);
-        // window.location.href = "/workbench";
+        setError("");
+        window.location.href = "/workbench";
       }, 1000);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : text.fallbackError);
@@ -194,6 +222,10 @@ export default function LoginPage() {
     // setPhone("");
     setPassword("");
     setLoginMethod("code");
+    // 切换到注册模式时重置法律协议同意状态
+    if (mode === "register") {
+      setAgreedToLegal(false);
+    }
   }
 
   const handleSubmit = authMode === "login" && loginMethod === "password"
@@ -287,7 +319,6 @@ export default function LoginPage() {
                       <input
                         id="input-phone"
                         type="tel"
-                        required
                         value={phone}
                         onChange={(e) => setPhone(e.target.value)}
                         placeholder={text.phonePlaceholder}
@@ -307,14 +338,13 @@ export default function LoginPage() {
                   <label className="alma-auth-field" htmlFor="input-code">
                     <span>{text.codeLabel}</span>
                     <input
-                      id="input-code"
-                      type="text"
-                      required
-                      value={code}
-                      onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 4))}
-                      placeholder={text.codePlaceholder}
-                      className="alma-auth-input"
-                    />
+                        id="input-code"
+                        type="text"
+                        value={code}
+                        onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                        placeholder={text.codePlaceholder}
+                        className="alma-auth-input"
+                      />
                   </label>
 
                   {authMode === "register" && (
@@ -365,19 +395,18 @@ export default function LoginPage() {
                   <label className="alma-auth-field" htmlFor="input-password-login">
                     <span>{text.password}</span>
                     <input
-                      id="input-password-login"
-                      type="password"
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder={text.passwordPlaceholder}
-                      className="alma-auth-input"
-                    />
+                        id="input-password-login"
+                        type="password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder={text.passwordPlaceholder}
+                        className="alma-auth-input"
+                      />
                   </label>
                 </>
               )}
 
-              {mode === "register" ? (
+              {authMode === "register" ? (
                 <label className="alma-auth-legal-agreement" htmlFor="input-legalAgreement">
                   <input
                     id="input-legalAgreement"
