@@ -1,4 +1,9 @@
+{
+    email admin@flowmind.love
+    acme_ca https://acme.zerossl.com/v2/DV90
+}
 www.flowmind.love {
+
     # Auto-HTTPS via Let's Encrypt
     # Bypass Next.js API Proxy for large files/SSE
     handle /api/* {
@@ -28,6 +33,7 @@ www.flowmind.love {
 
 # Redirect bare domain to www
 flowmind.love {
+
     redir https://www.flowmind.love{uri} permanent
 }
 

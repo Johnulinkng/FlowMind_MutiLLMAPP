@@ -50,3 +50,7 @@ runtime/llm-smoke/
 *.swo
 .DS_Store
 Thumbs.db
+
+
+# ─── Ziwen_临时文件 ──────────────────────────────────────────────────
+/DeleteMe_ziwen_note

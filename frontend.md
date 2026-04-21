@@ -1484,7 +1484,7 @@ When `canvasIntent === "translation"`, the translation dual-pane view supports t
 | `GET` | `/api/v1/cases/:caseId/sessions` | Yes | List sessions for case |
 | `GET` | `/api/v1/sessions` | Yes | List all sessions |
 | `GET` | `/api/v1/sessions/:sessionId/messages` | Yes | Get messages |
-| `POST` | `/api/v1/cases/:caseId/documents` | Yes | Upload document |
+| `POST` | `/api/v1/cases/:caseId/documents` | Yes | Upload document (Body: `{ filename, base64Content, intent: 'vectorize' \| 'agent_read' }`) |
 | `GET` | `/api/v1/cases/:caseId/documents` | Yes | List documents |
 | `DELETE` | `/api/v1/cases/:caseId/documents/:docId` | Yes | Delete document |
 | `PATCH` | `/api/v1/cases/:caseId/documents/:docId/status` | Yes | Update review status |

@@ -1,0 +1,12 @@
+
+const fs = require("fs");
+
+let doc = fs.readFileSync("backend/services/api-gateway/src/modules/cases/documents.service.ts", "utf8");
+doc = doc.replace(/\r\n/g, "\n");
+let oldImage = `            } else if ([".png", ".jpg", ".jpeg"].includes(ext)) {\n                // Images: still use Gemini for OCR\n                console.log(\`[DocumentService] Sending image \${filename} to Gemini File API for OCR...\`);\n                text = await extractTextWithGemini(filePath, filename);\n            } else {\n                console.log(\`[DocumentService] Unsupported file type, skipping: \${filename}\`);\n                return;\n            }`;
+
+let newXml = `            } else if ([".png", ".jpg", ".jpeg"].includes(ext)) {\n                console.log(\`[DocumentService] Sending image \${filename} to Gemini File API for OCR...\`);\n                text = await extractTextWithGemini(filePath, filename);\n            } else if (ext === ".xml") {\n                 console.log(\`[DocumentService] Parsing XML \${filename} natively...\`);\n                 const buf = await fs.readFile(filePath, "utf-8");\n                 const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "@_" });\n                 try {\n                      const parsed = parser.parse(buf);\n                      text = JSON.stringify(parsed); // Serialize flat for general text split if no schema\n                      // Try to extract claims and desc safely\n                      let claims = "";\n                      let desc = "";\n                      if (parsed["patent-data"]) {\n                          claims = JSON.stringify(parsed["patent-data"].claims || "") + JSON.stringify(parsed["patent-data"]["ep-patent-document"]?.claims || "");\n                          desc = JSON.stringify(parsed["patent-data"].description || "") + JSON.stringify(parsed["patent-data"]["ep-patent-document"]?.description || "");\n                      }\n                      if (claims.length > 50 || desc.length > 50) {\n                           text = "CLAIMS:\\n" + claims + "\\n\\nDESCRIPTION:\\n" + desc;\n                      }\n                 } catch(err) {\n                      text = buf;\n                 }\n            } else {\n                console.log(\`[DocumentService] Unsupported file type, skipping: \${filename}\`);\n                return;\n            }`;
+
+doc = doc.replace(oldImage, newXml);
+fs.writeFileSync("backend/services/api-gateway/src/modules/cases/documents.service.ts", doc);
+

@@ -5,7 +5,7 @@ import { buildUnifiedAgentPrompt } from "../prompts";
 import type { PromptContext } from "../prompts";
 
 // Tools
-import { search_laws, search_cases, search_patents, write_file, read_file, write_todos, translate_document } from "../tools";
+import { search_laws, search_cases, search_patents, write_file, read_file, write_todos, translate_document, fetch_prior_art } from "../tools";
 import { TodoListMiddleware, FilesystemMiddleware } from "../middleware";
 
 export async function runLegalStream(
@@ -20,7 +20,7 @@ export async function runLegalStream(
 
     try {
 
-        const allTools = [search_laws, search_cases, search_patents, write_file, read_file, write_todos, translate_document];
+        const allTools = [search_laws, search_cases, search_patents, write_file, read_file, write_todos, translate_document, fetch_prior_art];
         const middlewares = [new TodoListMiddleware(), new FilesystemMiddleware()];
 
         const agent = new DeepAgent("assistant", middlewares, allTools);
@@ -56,7 +56,7 @@ export async function runLegalStream(
             { threadId, workspaceId: "default", agentId: "assistant", orgId: promptContext?.orgId },
             finalQuery,
             {
-                model: "gemini/gemini-3.1-flash-lite-preview",
+                model: "gemini/gemini-3.1-pro-preview",
                 systemPrompt: prompt,
                 promptContext,
                 maxIterations: 15

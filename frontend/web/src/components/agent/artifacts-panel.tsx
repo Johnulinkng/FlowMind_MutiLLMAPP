@@ -38,14 +38,18 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     const [copied, setCopied] = useState(false);
     const [isExpanded, setIsExpanded] = useState(false);
     const previewRef = useRef<HTMLDivElement>(null);
-    // Ref to the source-text pane so we can scroll+highlight into it
+    // Ref to the source-text pane (left) and translation pane (right) for bidirectional scroll
     const sourcePaneRef = useRef<HTMLDivElement>(null);
+    const transPaneRef = useRef<HTMLDivElement>(null);
 
-    // Translation dual-pane state — tracks edited translation text for single-pane editor
-    const [translatedText, setTranslatedText] = useState<string>("");
-    // Monaco cursor line (1-based) → mapped to source paragraph index
-    const [activeLineIdx, setActiveLineIdx] = useState<number | null>(null);
-    const [activeParaIdx, setActiveParaIdx] = useState<number | null>(null);
+    // Translation dual-pane state — chunked by paragraphs
+    const [translatedParas, setTranslatedParas] = useState<string[]>([]);
+    
+    // Separate active states for bidirectional proportional highlight
+    const [activeSourceIndex, setActiveSourceIndex] = useState<number | null>(null);
+    const [activeTransIndex, setActiveTransIndex] = useState<number | null>(null);
+    // Which paragraph is currently being edited in textarea
+    const [editingParagraph, setEditingParagraph] = useState<number | null>(null);
 
     // Text-selection floating menu state
     const [selectionMenu, setSelectionMenu] = useState<{
@@ -64,59 +68,56 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     //   RIGHT pane = draft          (translation output written by LLM to draft.txt — should be pure target language)
     // No fallback parsing — each column has a single source of truth.
 
+    // Helper to normalize lists so they don't break paragraph chunking parity
+    const normalizeSpacing = (text: string) => {
+        if (!text) return "";
+        let t = text.replace(/\r\n/g, "\n");
+        // Remove empty lines between Markdown bullet lists (*, -, +)
+        t = t.replace(/^([ \t]*[-*+]\s+[^\n]+)\n+(?=[ \t]*[-*+]\s+)/gm, "$1\n");
+        // Remove empty lines between numbered lists (1. )
+        t = t.replace(/^([ \t]*\d+\.\s+[^\n]+)\n+(?=[ \t]*\d+\.\s+)/gm, "$1\n");
+        // Remove empty lines between Chinese numbered lists (一、, （一）)
+        t = t.replace(/^([ \t]*[一二三四五六七八九十]+\s*[、）\.]\s+[^\n]+)\n+(?=[ \t]*[一二三四五六七八九十]+\s*[、）\.]\s+)/gm, "$1\n");
+        return t;
+    };
+
     // Sync editable translation text whenever draft updates during streaming
     useEffect(() => {
-        if (isTranslation && draft) {
-            setTranslatedText(draft);
+        if (isTranslation && draft && editingParagraph === null) {
+            // Strip any hallucinated line numbers from AI (e.g. "  5    " or "12: ") to keep UI clean
+            let cleanedDraft = draft.replace(/^(?:\s*\d+[\s:\|]+)(.*)/gm, "$1").replace(/^(?:\s*\d+\s+)(.*)/gm, "$1");
+            cleanedDraft = normalizeSpacing(cleanedDraft);
+            const draftParas = cleanedDraft.split(/\n{2,}/).map(p => p.trim()).filter(Boolean);
+            setTranslatedParas(draftParas);
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [draft, isTranslation]);
+    }, [draft, isTranslation, editingParagraph]);
 
     // Split source doc into paragraphs (by blank line or heading boundary)
     const sourceParas = useCallback((): string[] => {
         if (!sourceDocText) return [];
-        // Split on double newlines; keep headings as separate blocks
-        return sourceDocText
+        // Extract plain text and normalize list spacing to align with LLM clustering
+        const normalized = normalizeSpacing(sourceDocText);
+        return normalized
             .split(/\n{2,}/)
             .map(p => p.trim())
             .filter(Boolean);
     }, [sourceDocText]);
 
-    // Map Monaco line number → closest source paragraph, then scroll + highlight it
     useEffect(() => {
-        if (activeLineIdx === null || !sourcePaneRef.current) return;
-        const paras = sourceParas();
-        if (paras.length === 0) return;
-
-        // Build a cumulative line-count map for the *translation* text
-        // so we know which para a given Monaco line belongs to.
-        const transParas = (translatedText || draft)
-            .split(/\n{2,}/)
-            .map(p => p.trim())
-            .filter(Boolean);
-
-        let cumLines = 0;
-        let paraIdx = 0;
-        for (let i = 0; i < transParas.length; i++) {
-            const linesInPara = (transParas[i].match(/\n/g) || []).length + 1;
-            if (cumLines + linesInPara >= activeLineIdx) {
-                paraIdx = i;
-                break;
-            }
-            cumLines += linesInPara;
-            paraIdx = i;
+        if (activeSourceIndex !== null) {
+            const srcEl = sourcePaneRef.current?.querySelector<HTMLElement>(`[data-para-idx="${activeSourceIndex}"]`);
+            srcEl?.scrollIntoView({ behavior: "smooth", block: "center" });
         }
-        // Clamp to valid source paragraph range
-        const clampedIdx = Math.min(paraIdx, paras.length - 1);
-        setActiveParaIdx(clampedIdx);
+    }, [activeSourceIndex]);
 
-        // Scroll the source pane to bring the highlighted paragraph into view
-        const pane = sourcePaneRef.current;
-        const target = pane.querySelector<HTMLElement>(`[data-para-idx="${clampedIdx}"]`);
-        if (target) {
-            target.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    useEffect(() => {
+        if (activeTransIndex !== null) {
+            const safeTransIdx = Math.min(activeTransIndex, Math.max(0, translatedParas.length - 1));
+            const transEl = transPaneRef.current?.querySelector<HTMLElement>(`[data-trans-idx="${safeTransIdx}"]`);
+            transEl?.scrollIntoView({ behavior: "smooth", block: "center" });
         }
-    }, [activeLineIdx, sourceDocText, translatedText, draft, sourceParas]);
+    }, [activeTransIndex, translatedParas.length]);
 
     // Handle text selection in translation area → show floating menu
     function handleTranslationMouseUp(e: React.MouseEvent) {
@@ -261,6 +262,15 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                     <div
                                         key={idx}
                                         data-para-idx={idx}
+                                        onClick={() => {
+                                            setActiveSourceIndex(idx);
+                                            const sLen = sourceParas().length;
+                                            const tLen = translatedParas.length;
+                                            if (tLen > 0 && sLen > 0) {
+                                                const mappedIdx = Math.round((idx / Math.max(1, sLen - 1)) * (tLen - 1));
+                                                setActiveTransIndex(mappedIdx);
+                                            }
+                                        }}
                                         style={{
                                             fontSize: "0.88rem",
                                             lineHeight: 1.75,
@@ -268,14 +278,15 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             marginBottom: "14px",
                                             padding: "4px 8px",
                                             borderRadius: "6px",
+                                            cursor: "pointer",
                                             transition: "background 0.25s, border-left 0.25s",
-                                            borderLeft: activeParaIdx === idx && editorMode === "monaco"
-                                                ? "3px solid var(--brand)"
-                                                : "3px solid transparent",
-                                            background: activeParaIdx === idx && editorMode === "monaco"
-                                                ? "var(--brand-faint, rgba(99,102,241,0.08))"
+                                            borderLeft: activeSourceIndex === idx
+                                                ? "4px solid var(--brand)"
+                                                : "4px solid transparent",
+                                            background: activeSourceIndex === idx
+                                                ? "rgba(99,102,241,0.2)"
                                                 : "transparent",
-                                            color: "var(--ink-muted)",
+                                            color: "var(--ink)",
                                         }}
                                     >
                                         <ReactMarkdown remarkPlugins={[remarkGfm]}>{para}</ReactMarkdown>
@@ -288,53 +299,111 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     </div>
                 )}
                 
-                <div style={{ display: "flex", flexDirection: "column", flex: 1, overflowY: "auto", padding: "20px", position: "relative" }}>
+                <div ref={transPaneRef} style={{ display: "flex", flexDirection: "column", flex: 1, overflowY: "auto", padding: "20px", position: "relative" }}>
                     {isExpanded && (
                         <div style={{ fontSize: "0.85rem", fontWeight: 600, color: "var(--brand)", marginBottom: "16px", textTransform: "uppercase", letterSpacing: "1px", flexShrink: 0 }}>
                             译文 (Translation)
                         </div>
                     )}
-                    {editorMode === "monaco" ? (
-                        <div style={{ flex: 1, minHeight: 400 }}>
-                            <MonacoEditor
-                                key="trans-editor"
-                                height="100%"
-                                defaultLanguage="markdown"
-                                value={translatedText || draft}
-                                theme="vs-light"
-                                onChange={(val) => setTranslatedText(val || "")}
-                                options={{
-                                    wordWrap: "on",
-                                    minimap: { enabled: false },
-                                    fontSize: 14,
-                                    lineHeight: 24,
-                                    padding: { top: 8 },
-                                    scrollBeyondLastLine: false,
-                                }}
-                                onMount={(editor) => {
-                                    editor.onDidChangeCursorPosition((e: any) => {
-                                        setActiveLineIdx(e.position.lineNumber - 1);
-                                    });
-                                }}
-                            />
+                    {draft ? (
+                        <div className="doc-markdown" style={{ fontSize: "0.88rem", lineHeight: 1.85, color: "var(--ink)" }}>
+                            {translatedParas.map((para, idx) => (
+                                <div 
+                                    key={idx}
+                                    data-trans-idx={idx}
+                                    style={{
+                                        position: "relative",
+                                        marginBottom: "14px",
+                                        padding: "4px 8px",
+                                        borderRadius: "6px",
+                                        transition: "background 0.25s, border-left 0.25s",
+                                        borderLeft: activeTransIndex === idx
+                                            ? "4px solid var(--brand)"
+                                            : "4px solid transparent",
+                                        background: activeTransIndex === idx
+                                            ? "var(--bg-elevated)"
+                                            : "transparent",
+                                    }}
+                                >
+                                    {editingParagraph === idx ? (
+                                        <>
+                                        <textarea
+                                            value={para}
+                                            autoFocus
+                                            style={{
+                                                width: "100%",
+                                                minHeight: "100px",
+                                                padding: "12px",
+                                                fontFamily: "inherit",
+                                                fontSize: "0.88rem",
+                                                lineHeight: 1.85,
+                                                border: "1px dashed var(--brand)",
+                                                borderRadius: "4px",
+                                                resize: "vertical",
+                                                outline: "none",
+                                                background: "var(--bg-elevated)",
+                                                color: "var(--ink)",
+                                                boxShadow: "0 0 0 2px rgba(99,102,241,0.15)"
+                                            }}
+                                            onChange={(e) => {
+                                                const newParas = [...translatedParas];
+                                                newParas[idx] = e.target.value;
+                                                setTranslatedParas(newParas);
+                                            }}
+                                            onFocus={() => {
+                                                setActiveTransIndex(idx);
+                                                const sLen = sourceParas().length;
+                                                const tLen = translatedParas.length;
+                                                if (sLen > 0 && tLen > 0) {
+                                                    const mappedSource = Math.round((idx / Math.max(1, tLen - 1)) * (sLen - 1));
+                                                    setActiveSourceIndex(mappedSource);
+                                                }
+                                            }}
+                                            onBlur={(e) => {
+                                                // Prevent blurring if clicking the Save button which is right below
+                                                if (e.relatedTarget && (e.relatedTarget as HTMLElement).id === "save-para-btn") return;
+                                                setEditingParagraph(null);
+                                            }}
+                                        />
+                                        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 8 }}>
+                                            <button 
+                                                id="save-para-btn"
+                                                onClick={(e) => { e.stopPropagation(); setEditingParagraph(null); }}
+                                                style={{ padding: "4px 12px", background: "var(--brand)", color: "white", border: "none", borderRadius: "4px", fontSize: "0.8rem", cursor: "pointer", transition: "opacity 0.2s" }}
+                                                onMouseOver={(e) => (e.currentTarget.style.opacity = "0.85")}
+                                                onMouseOut={(e) => (e.currentTarget.style.opacity = "1")}
+                                            >保存文本</button>
+                                        </div>
+                                        </>
+                                     ) : (
+                                        <div 
+                                            onClick={() => {
+                                                setActiveTransIndex(idx);
+                                                setEditingParagraph(idx);
+                                                const sLen = sourceParas().length;
+                                                const tLen = translatedParas.length;
+                                                if (sLen > 0 && tLen > 0) {
+                                                    const mappedSource = Math.round((idx / Math.max(1, tLen - 1)) * (sLen - 1));
+                                                    setActiveSourceIndex(mappedSource);
+                                                }
+                                            }}
+                                            style={{ cursor: "text" }}
+                                        >
+                                            <ReactMarkdown remarkPlugins={[remarkGfm]}>{para}</ReactMarkdown>
+                                        </div>
+                                    )}
+                                </div>
+                            ))}
                         </div>
                     ) : (
-                        <>
-                            {draft ? (
-                                <div className="doc-markdown" style={{ fontSize: "0.88rem", lineHeight: 1.85, color: "var(--ink)" }}>
-                                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{translatedText || draft}</ReactMarkdown>
-                                </div>
-                            ) : (
-                                <div style={{ padding: "24px 0", color: "var(--ink-faint)", fontSize: "0.82rem", fontStyle: "italic" }}>
-                                    {isGenerating ? (
-                                        <span><span className="spin">↻</span> 翻译中...</span>
-                                    ) : "（尚无译文）"}
-                                </div>
-                            )}
-                            {isGenerating && draft && (
-                                <span className="typewriter-caret" />
-                            )}
-                        </>
+                        <div style={{ padding: "24px 0", color: "var(--ink-faint)", fontSize: "0.82rem", fontStyle: "italic" }}>
+                            {isGenerating ? (
+                                <span><span className="spin">↻</span> 翻译中...</span>
+                            ) : "（尚无译文）"}
+                        </div>
+                    )}
+                    {isGenerating && draft && (
+                        <span className="typewriter-caret" />
                     )}
                 </div>
             </div>
@@ -348,7 +417,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         }
         return (
             <div className="doc-content" style={{ display: "flex", flexDirection: "column", height: "100%", position: "relative" }}>
-                {renderDraftContent(draft || translatedText)}
+                {renderDraftContent(isTranslation ? translatedParas.join("\n\n") : (draft || editedDraft))}
                 {isGenerating && (
                     <div className="doc-generating-overlay">
                         <span className="spin" style={{ fontSize: "0.85rem" }}>↻</span>
@@ -467,7 +536,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                 method: 'POST',
                                 headers: { 'Content-Type': 'application/json' },
                                 credentials: 'include',
-                                body: JSON.stringify({ draftContent: editedDraft || draft })
+                                body: JSON.stringify({ draftContent: isTranslation ? translatedParas.join('\n\n') : (editedDraft || draft) })
                             });
                             if (!res.ok) throw new Error("Export failed");
                             const blob = await res.blob();
@@ -493,24 +562,26 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         Word 导出
                     </button>
 
-                    <button className={`art-tool-btn ${editorMode === 'monaco' ? 'active' : ''}`} disabled={!draft || isGenerating} onClick={() => {
-                        if (editorMode !== "monaco") {
-                            setEditedDraft(editedDraft || draft);
-                            setEditorMode("monaco");
-                        } else {
-                            setEditorMode("preview");
-                        }
-                    }}>
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <path d="M12 20h9" />
-                            <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
-                        </svg>
-                        单栏修改
-                    </button>
+                    {!isTranslation && (
+                        <button className={`art-tool-btn ${editorMode === 'monaco' ? 'active' : ''}`} disabled={!draft || isGenerating} onClick={() => {
+                            if (editorMode !== "monaco") {
+                                setEditedDraft(editedDraft || draft);
+                                setEditorMode("monaco");
+                            } else {
+                                setEditorMode("preview");
+                            }
+                        }}>
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                <path d="M12 20h9" />
+                                <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                            </svg>
+                            单栏修改
+                        </button>
+                    )}
 
                     <div style={{ flex: 1 }} />
                     
-                    {(editorMode === "monaco" || editorMode === "diff") && (
+                    {(editorMode === "monaco" || editorMode === "diff") && !isTranslation && (
                         <button className="art-tool-btn primary" style={{ background: 'var(--brand)', color: 'white', border: 'none' }} onClick={() => setEditorMode("preview")}>
                             完成并预览
                         </button>

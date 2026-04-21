@@ -1,8 +1,21 @@
 services:
+  redis:
+    image: redis:alpine
+    container_name: flowmind-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+
   mongodb:
     image: mongo:7
     container_name: flowmind-mongodb
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 512M
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGODB_ROOT_USERNAME}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGODB_ROOT_PASSWORD}
@@ -21,6 +34,10 @@ services:
     image: qdrant/qdrant:latest
     container_name: flowmind-qdrant
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 512M
     ports:
       - "6333:6333"
     volumes:
@@ -30,12 +47,17 @@ services:
     image: docker.litellm.ai/berriai/litellm:main-latest
     container_name: flowmind-litellm
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 512M
     command: [ "--config", "/app/config.yaml", "--port", "4000" ]
     environment:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       OPENAI_API_KEY: ${OPENAI_API_KEY}
-      GEMINI_API_KEY: ${GEMINI_API_KEY}
       DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY}
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
       HUGGINGFACE_API_KEY: ${HUGGINGFACE_API_KEY}
     ports:
@@ -55,6 +77,10 @@ services:
     image: flowmind-agent:local
     container_name: flowmind-agent-orchestrator
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 512M
     environment:
       NODE_ENV: production
       AGENT_SERVICE_HOST: 0.0.0.0
@@ -62,7 +88,9 @@ services:
       QDRANT_URL: http://qdrant:6333
       LITELLM_PROXY_BASE_URL: http://litellm:4000
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
       API_GATEWAY_URL: http://api-gateway:4300
+      REDIS_URL: redis://redis:6379
     ports:
       - "4501:4501"
 
@@ -73,6 +101,10 @@ services:
     image: flowmind-api:local
     container_name: flowmind-api-gateway
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 512M
     depends_on:
       mongodb:
         condition: service_healthy
@@ -102,6 +134,7 @@ services:
       LITELLM_PROXY_BASE_URL: http://litellm:4000
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       GEMINI_API_KEY: ${GEMINI_API_KEY}
+      REDIS_URL: redis://redis:6379
     ports:
       - "4300:4300"
     volumes:
@@ -114,6 +147,10 @@ services:
     image: flowmind-web:local
     container_name: flowmind-web
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 512M
     depends_on:
       api-gateway:
         condition: service_started
@@ -125,6 +162,10 @@ services:
     image: caddy:2
     container_name: flowmind-caddy
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 128M
     ports:
       - "80:80"
       - "443:443"
@@ -137,7 +178,14 @@ services:
 
 volumes:
   mongodb_data:
+    name: mongodb_data
   qdrant_data:
+    name: qdrant_data
   caddy_data:
+    name: caddy_data
   caddy_config:
+    name: caddy_config
   api_gateway_uploads:
+    name: api_gateway_uploads
+  redis_data:
+    name: redis_data

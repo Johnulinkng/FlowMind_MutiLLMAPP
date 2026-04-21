@@ -47,6 +47,11 @@ model_list:
       api_key: os.environ/DASHSCOPE_API_KEY
       api_base: https://dashscope-intl.aliyuncs.com/compatible-mode/v1
 
+  - model_name: openai-embedding
+    litellm_params:
+      model: text-embedding-3-small
+      api_key: os.environ/OPENAI_API_KEY
+
 litellm_settings:
   drop_params: true
   telemetry: false
@@ -61,6 +66,7 @@ router_settings:
     - "gemini/gemini-3.1-flash": ["openai-fallback"]
     - "legal-drafting": ["openai-fallback"]
     - "legal-supervisor": ["openai-fallback"]
+    - "dashscope/text-embedding-v3": ["openai-embedding"]
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY

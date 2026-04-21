@@ -322,7 +322,7 @@ export class AuthService implements OnApplicationBootstrap {
   }
 
   logout(reply: FastifyReply) {
-    reply.clearCookie("fm_session", this.getCookieOptions());
+    reply.clearCookie("fm_session_v2", this.getCookieOptions());
 
     return {
       ok: true
@@ -339,7 +339,7 @@ export class AuthService implements OnApplicationBootstrap {
   }
 
   async getCurrentUser(request: FastifyRequest) {
-    const token = request.cookies?.fm_session;
+    const token = request.cookies?.fm_session_v2;
     if (!token) {
       return null;
     }
@@ -463,7 +463,7 @@ export class AuthService implements OnApplicationBootstrap {
   }
 
   private setSessionCookie(reply: FastifyReply, token: string) {
-    reply.setCookie("fm_session", token, {
+    reply.setCookie("fm_session_v2", token, {
       ...this.getCookieOptions(),
       maxAge: Math.floor(SESSION_TTL_MS / 1000)
     });

@@ -100,7 +100,8 @@ export interface StoredDocument {
   reviewStatus?: "pending" | "approved" | "rejected";
   filename: string;
   mimeType: string;
-  storagePath: string;
+  storagePath: string; // Local path or OSS key
+  registryId?: string; // Links back to the canonical physical file in fileRegistry
   sizeBytes: number;
   uploadedAt: string;
   geminiFileUri?: string;
@@ -133,6 +134,19 @@ export interface StoredTerm {
   source: "system" | "import" | "manual";
 }
 
+export interface StoredFileRegistry {
+  raw_hash: string;
+  content_hash?: string;
+  doc_id: string;
+  gemini_uri?: string;
+  gemini_uri_expires_at?: string;
+
+  rag_status: "indexed" | "pending" | "not_indexed";
+  rag_namespace: string;
+  storage_path?: string; // Canonical physical location of the cached file
+  original_filename?: string;
+}
+
 @Injectable()
 export class StoreService implements OnModuleInit, OnModuleDestroy {
   readonly mode = "mongodb" as const;
@@ -149,6 +163,7 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
   public oaOpinions!: Collection<StoredOAOpinion>;
   public translations!: Collection<StoredTranslation>;
   public terms!: Collection<StoredTerm>;
+  public fileRegistry!: Collection<StoredFileRegistry>;
 
   async onModuleInit() {
     this.client = new MongoClient(env.MONGODB_URI, {
@@ -171,6 +186,7 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
     this.oaOpinions = db.collection<StoredOAOpinion>("oa_opinions");
     this.translations = db.collection<StoredTranslation>("translations");
     this.terms = db.collection<StoredTerm>("terms");
+    this.fileRegistry = db.collection<StoredFileRegistry>("file_registry");
 
     await this.normalizeLegacyUserIdentifiers();
     await Promise.all([
@@ -205,7 +221,10 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
       this.translations.createIndex({ documentId: 1, version: -1 }),
 
       this.terms.createIndex({ id: 1 }, { unique: true }),
-      this.terms.createIndex({ orgId: 1, zh: 1 })
+      this.terms.createIndex({ orgId: 1, zh: 1 }),
+
+      this.fileRegistry.createIndex({ raw_hash: 1 }, { unique: true }),
+      this.fileRegistry.createIndex({ doc_id: 1 })
     ]);
 
     await Promise.all([

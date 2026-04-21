@@ -139,3 +139,4 @@ export const search_patents: Tool = {
         }
     },
 };
+export { fetch_prior_art } from './fetch_prior_art';

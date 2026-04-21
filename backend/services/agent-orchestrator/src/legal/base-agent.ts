@@ -273,9 +273,18 @@ export class DeepAgent {
                                 bus?.emit_vfs(args.path, args.content);
                                 // Only stream chunk events for draft.txt
                                 if (args.path === "draft.txt") {
-                                    // Use the flag set when translate_document was called — avoids
-                                    // re-detecting from keywords which is unreliable with multimodal content
-                                    const isTranslation = isTranslationMode;
+                                    // Use the flag set when translate_document was called OR fallback to user query keyword detection.
+                                    let isTranslation = isTranslationMode;
+                                    if (!isTranslation) {
+                                        const lastUserMsg = [...messages].reverse().find(m => m.role === "user");
+                                        if (lastUserMsg) {
+                                            const rawContent = typeof lastUserMsg.content === "string" ? lastUserMsg.content : JSON.stringify(lastUserMsg.content);
+                                            if (rawContent.includes("翻译") || rawContent.toLowerCase().includes("translate") || rawContent.toLowerCase().includes("translation")) {
+                                                isTranslation = true;
+                                            }
+                                        }
+                                    }
+                                    
                                     bus?.emit_canvas_intent(isTranslation ? "translation" : "document_drafting");
                                     drewDraftFile = true;
 
