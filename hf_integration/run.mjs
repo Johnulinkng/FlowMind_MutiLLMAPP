@@ -11,19 +11,40 @@ async function main() {
 
   const jar = new Map();
 
-  if (identifier && password) {
-    await requestJson(baseUrl, jar, "/api/auth/login", {
+  const auth = await safeRun(async () => {
+    if (!identifier || !password) {
+      return { skipped: true, reason: "FLOWMIND_TEST_IDENTIFIER/PASSWORD not set" };
+    }
+    return requestJson(baseUrl, jar, "/api/auth/login", {
       method: "POST",
       body: { identifier, password }
     });
-  }
+  });
 
   const models = await requestJson(baseUrl, jar, "/api/models");
-  const chat = await safeRun(() =>
+  const chatSupervisor = await safeRun(() =>
     requestJson(baseUrl, jar, "/api/chat", {
       method: "POST",
       body: {
         model: "legal-supervisor",
+        prompt: "请用一句话说明合同违约责任。"
+      }
+    })
+  );
+  const chatInternlm = await safeRun(() =>
+    requestJson(baseUrl, jar, "/api/chat", {
+      method: "POST",
+      body: {
+        model: "internlm-law-7b",
+        prompt: "请用一句话说明合同违约责任。"
+      }
+    })
+  );
+  const chatUnilaw = await safeRun(() =>
+    requestJson(baseUrl, jar, "/api/chat", {
+      method: "POST",
+      body: {
+        model: "unilaw-r1-7b",
         prompt: "请用一句话说明合同违约责任。"
       }
     })
@@ -33,10 +54,13 @@ async function main() {
   const report = {
     generatedAt: new Date().toISOString(),
     baseUrl,
+    auth,
     modelCount: Array.isArray(models?.models) ? models.models.length : 0,
     hasInternlm: Array.isArray(models?.models) && models.models.some((m) => m.id === "internlm-law-7b"),
     hasUnilaw: Array.isArray(models?.models) && models.models.some((m) => m.id === "unilaw-r1-7b"),
-    chat
+    chatSupervisor,
+    chatInternlm,
+    chatUnilaw
   };
 
   const jsonPath = path.join(outputDir, `report-${now}.json`);
@@ -52,7 +76,10 @@ async function main() {
       `- Models count: ${report.modelCount}`,
       `- InternLM alias present: ${report.hasInternlm}`,
       `- Unilaw alias present: ${report.hasUnilaw}`,
-      `- Chat check: ${chat.ok ? "PASS" : "FAIL"}`
+      `- Auth check: ${report.auth.ok ? "PASS" : "FAIL"}`,
+      `- Chat check (legal-supervisor): ${report.chatSupervisor.ok ? "PASS" : "FAIL"}`,
+      `- Chat check (internlm-law-7b): ${report.chatInternlm.ok ? "PASS" : "FAIL"}`,
+      `- Chat check (unilaw-r1-7b): ${report.chatUnilaw.ok ? "PASS" : "FAIL"}`
     ].join("\n"),
     "utf8"
   );
