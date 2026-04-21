@@ -1,5 +1,5 @@
-import "reflect-metadata";
 import "dotenv/config";
+import "reflect-metadata";
 
 import cookie from "@fastify/cookie";
 import { NestFactory } from "@nestjs/core";

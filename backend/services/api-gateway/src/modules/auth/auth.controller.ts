@@ -42,4 +42,9 @@ export class AuthController {
   logout(@Res({ passthrough: true }) reply: FastifyReply) {
     return this.authService.logout(reply);
   }
+
+  @Post("auth/check-phone")
+  checkPhoneExists(@Body() body: { phone?: string }) {
+    return this.authService.checkPhoneExists(body.phone!);
+  }
 }

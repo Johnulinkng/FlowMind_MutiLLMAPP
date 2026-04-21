@@ -68,7 +68,7 @@ export interface StoredSession {
   id: string;
   caseId: string;
   lawyerId: string;
-  threadId: string;
+  threadId: string; // The AgentBus threadId
   title: string;
   createdAt: string;
   updatedAt: string;
@@ -85,16 +85,16 @@ export interface StoredMessage {
 export interface StoredUserPreference {
   id: string;
   lawyerId: string;
-  preferences: string;
+  preferences: string; // Extracted long-term memory summary
   lastUpdated: string;
 }
 
 export interface StoredDocument {
   id: string;
   caseId: string;
-  lawyerId: string;
-  parentDocId?: string;
-  chainRole?: "root" | "node" | "leaf";
+  lawyerId: string; 
+  parentDocId?: string;  // Phase M2: Tree schema for document chaining (OA -> Patent)
+  chainRole?: "root" | "node" | "leaf";  // Structural indicator
   type?: "patent_app" | "oa_notice" | "oa_reply" | "translation" | string;
   parseStatus?: "pending" | "processing" | "completed" | "failed";
   reviewStatus?: "pending" | "approved" | "rejected";

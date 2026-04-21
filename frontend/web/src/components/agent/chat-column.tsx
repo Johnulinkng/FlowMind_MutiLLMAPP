@@ -144,12 +144,12 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
 
 
   const stepLabels: Record<string, string> = {
-    supervisor: text?.tepSupervisor ?? "",
-    researcher: text?.stepResearcher ?? "",
-    drafter: text?.stepDrafter ?? "",
-    assistant: text?.stepAssistant ?? "",
-    done: text?.stepDone ?? "",
-    error: text?.stepError ?? "", 
+    supervisor: text.stepSupervisor,
+    researcher: text.stepResearcher,
+    drafter: text.stepDrafter,
+    assistant: text.stepAssistant,
+    done: text.stepDone,
+    error: text.stepError,
   };
 
   useEffect(() => {

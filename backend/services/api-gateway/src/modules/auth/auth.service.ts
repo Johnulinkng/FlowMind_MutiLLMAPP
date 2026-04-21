@@ -338,6 +338,15 @@ export class AuthService implements OnApplicationBootstrap {
     };
   }
 
+  async checkPhoneExists(phone: string) {
+    const normalizedPhone = this.normalizePhone(phone);
+    const existingUser = await this.store.findUserByPhone(normalizedPhone);
+    return {
+      ok: true,
+      exists: !!existingUser
+    };
+  }
+
   async getSession(request: FastifyRequest) {
     const user = await this.getCurrentUser(request);
 

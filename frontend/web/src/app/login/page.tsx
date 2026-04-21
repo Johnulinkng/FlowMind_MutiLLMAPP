@@ -56,6 +56,30 @@ export default function LoginPage() {
       return;
     }
 
+    // 检查手机号是否存在
+    try {
+      const checkRes = await fetch("/api/auth/check-phone", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ phone }),
+      });
+
+      const checkData = await checkRes.json().catch(() => ({}));
+      
+      if (checkData.ok && checkData.exists) {
+        // 手机号已存在，提示并跳转到登录页
+        setError("该用户已存在，请登录");
+        setTimeout(() => {
+          setAuthMode("login");
+        }, 1000);
+        return;
+      }
+    } catch (err: unknown) {
+      setError("检查手机号失败");
+      return;
+    }
+
     setError("");
     setCodeSending(true);
 
@@ -68,36 +92,16 @@ export default function LoginPage() {
       });
 
       const data = await res.json().catch(() => ({}));
-
-      // 调试信息
-      console.log('API Response:', data);
-      console.log('res.ok:', res.ok);
-      console.log('data.ok:', data.ok);
-      console.log('Need Register:', data.needRegister);
-      console.log('Message:', data.message);
       
       if (!res.ok || !data.ok) {
         if (data.needRegister || data.message === "用户不存在，请先注册") {
           // 显示提示词
           const errorMessage = data.message || "用户不存在，请先注册";
           setError(errorMessage);
-          console.log('Showing error message:', errorMessage);
           
           // 2秒后跳转到注册页面
           setTimeout(() => {
-            console.log('Redirecting to register page after 2 seconds...');
             setAuthMode("register");
-          }, 2000);
-        } else if (data.needLogin || data.message === "该用户已存在，请登录") {
-          // 显示提示词
-          const errorMessage = data.message || "该用户已存在，请登录";
-          setError(errorMessage);
-          console.log('Showing error message:', errorMessage);
-          
-          // 2秒后跳转到登录页面，保持手机号
-          setTimeout(() => {
-            console.log('Redirecting to login page after 2 seconds...');
-            setAuthMode("login");
           }, 2000);
         } else {
           setError(data.message || "发送失败");
@@ -126,13 +130,32 @@ export default function LoginPage() {
     e.preventDefault();
     setError("");
     
+    // 验证手机号
+    if (!phone) {
+      setError("请输入手机号");
+      return;
+    }
+
+    // 验证手机号格式
+    const phoneRegex = /^1[3-9]\d{9}$/;
+    if (!phoneRegex.test(phone)) {
+      setError("请输入11位数字");
+      return;
+    }
+
+    // 验证验证码
+    if (!code) {
+      setError("请输入验证码");
+      return;
+    }
+    
     // 注册时验证法律协议
     if (authMode === "register" && !agreedToLegal) {
       setError("请阅读并同意用户协议和隐私政策");
       return;
     }
     
-    // 注册时先验证密码长度
+    // 注册时验证密码长度（如果输入了密码）
     if (authMode === "register" && password && password.length < 4) {
       setError("密码至少4个字符");
       return;
@@ -158,13 +181,9 @@ export default function LoginPage() {
         throw new Error(data.message || (authMode === "login" ? "登录失败" : "注册失败"));
       }
 
-      // 登录/注册成功，显示自动登录提示
-      setError("自动登录中...");
-      
-      // 1秒后跳转到主页
+      // 登录/注册成功，直接跳转到主页
       setTimeout(() => {
         setLoading(false);
-        setError("");
         window.location.href = "/workbench";
       }, 1000);
     } catch (err: unknown) {
@@ -201,10 +220,10 @@ export default function LoginPage() {
         throw new Error(data.message || "登录失败");
       }
 
-      // 登录成功，1秒后恢复按钮状态
+      // 登录成功，直接跳转到主页
       setTimeout(() => {
         setLoading(false);
-        // window.location.href = "/workbench";
+        window.location.href = "/workbench";
       }, 1000);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : text.fallbackError);
