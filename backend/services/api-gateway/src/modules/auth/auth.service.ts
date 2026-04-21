@@ -413,8 +413,8 @@ export class AuthService implements OnApplicationBootstrap {
 
   private async hashPassword(password: string | undefined): Promise<{ salt: string, hash: string }> {
     const secret = String(password || "");
-    if (secret.length > 0 && secret.length < 8) {
-      throw new BadRequestException("密码至少8个字符");
+    if (secret.length > 0 && secret.length < 4) {
+      throw new BadRequestException("密码至少4个字符");
     }
 
     if (secret.length === 0) {

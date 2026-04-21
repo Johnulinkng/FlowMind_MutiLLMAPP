@@ -34,6 +34,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [success, setSuccess] = useState(false);
   const [codeSending, setCodeSending] = useState(false);
   const [countdown, setCountdown] = useState(0);
 
@@ -101,6 +102,13 @@ export default function LoginPage() {
   async function handleCodeAuth(e: FormEvent) {
     e.preventDefault();
     setError("");
+    
+    // 注册时先验证密码长度
+    if (authMode === "register" && password && password.length < 4) {
+      setError("密码至少4个字符");
+      return;
+    }
+    
     setLoading(true);
 
     try {
@@ -121,10 +129,13 @@ export default function LoginPage() {
         throw new Error(data.message || (authMode === "login" ? "登录失败" : "注册失败"));
       }
 
-      window.location.href = "/workbench";
+      // 登录/注册成功，1秒后恢复按钮状态
+      setTimeout(() => {
+        setLoading(false);
+        // window.location.href = "/workbench";
+      }, 1000);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : text.fallbackError);
-    } finally {
       setLoading(false);
     }
   }
@@ -151,15 +162,19 @@ export default function LoginPage() {
         if (data.needRegister) {
           setAuthMode("register");
           setError(data.message || "请先注册");
+          setLoading(false);
           return;
         }
         throw new Error(data.message || "登录失败");
       }
 
-      window.location.href = "/workbench";
+      // 登录成功，1秒后恢复按钮状态
+      setTimeout(() => {
+        setLoading(false);
+        // window.location.href = "/workbench";
+      }, 1000);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : text.fallbackError);
-    } finally {
       setLoading(false);
     }
   }
@@ -311,7 +326,7 @@ export default function LoginPage() {
                       </label>
 
                       <label className="alma-auth-field" htmlFor="input-password">
-                        <span>{text.passwordOptional}</span>
+                        <span>{text.passwordOptional} (至少4位)</span>
                         <input
                           id="input-password"
                           type="password"
@@ -357,15 +372,14 @@ export default function LoginPage() {
               )}
 
               {error ? <p className="alma-auth-error">{error}</p> : null}
-            </form>
 
-            <div className="alma-auth-footer-buttons">
+              <div className="alma-auth-footer-buttons">
               {authMode === "login" ? (
                 <>
                   <button type="submit" disabled={loading} className="alma-auth-submit alma-auth-main-btn">
                     {loading ? text.signingIn : text.signIn}
                   </button>
-                  <button onClick={() => switchAuthMode("register")} className="alma-auth-register-btn">
+                  <button type="button" onClick={() => switchAuthMode("register")} className="alma-auth-register-btn">
                     {text.registerNow}
                   </button>
                 </>
@@ -374,12 +388,13 @@ export default function LoginPage() {
                   <button type="submit" disabled={loading} className="alma-auth-submit alma-auth-main-btn">
                     {loading ? text.creatingAccount : text.createAccount}
                   </button>
-                  <button onClick={() => switchAuthMode("login")} className="alma-auth-register-btn">
+                  <button type="button" onClick={() => switchAuthMode("login")} className="alma-auth-register-btn">
                     {text.signInNow}
                   </button>
                 </>
               )}
             </div>
+            </form>
           </div>
         </section>
       </section>
