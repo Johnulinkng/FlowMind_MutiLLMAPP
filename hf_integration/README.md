@@ -25,8 +25,10 @@ FLOWMIND_TEST_IDENTIFIER=you@example.com FLOWMIND_TEST_PASSWORD=*** node hf_inte
 - model aliases include:
   - `internlm-law-7b`
   - `unilaw-r1-7b`
+  - `qwen-hf-7b`
 - auth login result (if credentials are provided)
 - chat route for:
   - `legal-supervisor`
   - `internlm-law-7b`
   - `unilaw-r1-7b`
+  - `qwen-hf-7b`

@@ -136,6 +136,21 @@ export const internalModelCatalog: InternalModelCatalogEntry[] = [
       temperature: 0.2,
       maxTokens: 8192
     }
+  },
+  {
+    id: "qwen-hf-7b",
+    label: "Qwen HF (7B Instruct)",
+    provider: "HuggingFace",
+    litellmModel: "qwen-hf-7b",
+    description: "HF Router chat-compatible baseline small model for integration verification.",
+    supportsImage: false,
+    supportsSearch: false,
+    gateway: {
+      endpoint: "/v1/chat/completions",
+      requestMode: "chat",
+      temperature: 0.2,
+      maxTokens: 8192
+    }
   }
 ];
 

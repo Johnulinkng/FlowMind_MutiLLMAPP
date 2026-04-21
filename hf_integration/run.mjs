@@ -49,6 +49,15 @@ async function main() {
       }
     })
   );
+  const chatQwen = await safeRun(() =>
+    requestJson(baseUrl, jar, "/api/chat", {
+      method: "POST",
+      body: {
+        model: "qwen-hf-7b",
+        prompt: "请用一句话说明合同违约责任。"
+      }
+    })
+  );
 
   const now = new Date().toISOString().replace(/[:.]/g, "-");
   const report = {
@@ -58,9 +67,11 @@ async function main() {
     modelCount: Array.isArray(models?.models) ? models.models.length : 0,
     hasInternlm: Array.isArray(models?.models) && models.models.some((m) => m.id === "internlm-law-7b"),
     hasUnilaw: Array.isArray(models?.models) && models.models.some((m) => m.id === "unilaw-r1-7b"),
+    hasQwen: Array.isArray(models?.models) && models.models.some((m) => m.id === "qwen-hf-7b"),
     chatSupervisor,
     chatInternlm,
-    chatUnilaw
+    chatUnilaw,
+    chatQwen
   };
 
   const jsonPath = path.join(outputDir, `report-${now}.json`);
@@ -76,10 +87,12 @@ async function main() {
       `- Models count: ${report.modelCount}`,
       `- InternLM alias present: ${report.hasInternlm}`,
       `- Unilaw alias present: ${report.hasUnilaw}`,
+      `- Qwen alias present: ${report.hasQwen}`,
       `- Auth check: ${report.auth.ok ? "PASS" : "FAIL"}`,
       `- Chat check (legal-supervisor): ${report.chatSupervisor.ok ? "PASS" : "FAIL"}`,
       `- Chat check (internlm-law-7b): ${report.chatInternlm.ok ? "PASS" : "FAIL"}`,
-      `- Chat check (unilaw-r1-7b): ${report.chatUnilaw.ok ? "PASS" : "FAIL"}`
+      `- Chat check (unilaw-r1-7b): ${report.chatUnilaw.ok ? "PASS" : "FAIL"}`,
+      `- Chat check (qwen-hf-7b): ${report.chatQwen.ok ? "PASS" : "FAIL"}`
     ].join("\n"),
     "utf8"
   );
