@@ -21,10 +21,39 @@ model_list:
       model: gemini/gemini-3.1-flash-lite-preview
       api_key: os.environ/GEMINI_API_KEY
 
+  - model_name: legal-research
+    litellm_params:
+      model: gemini/gemini-3.1-flash-lite-preview
+      api_key: os.environ/GEMINI_API_KEY
+
+  - model_name: legal-review
+    litellm_params:
+      model: gemini/gemini-3.1-flash-lite-preview
+      api_key: os.environ/GEMINI_API_KEY
+
+  - model_name: legal-vision
+    litellm_params:
+      model: gemini/gemini-3.1-flash-lite-preview
+      api_key: os.environ/GEMINI_API_KEY
+
   - model_name: legal-supervisor
     litellm_params:
       model: gemini/gemini-3.1-flash-lite-preview
       api_key: os.environ/GEMINI_API_KEY
+
+  # ── Hugging Face small legal models (registered, strategy-decoupled by default) ──
+  # Keep these aliases out of default fallback chains until routing strategy is enabled.
+  - model_name: internlm-law-7b
+    litellm_params:
+      model: openai/internlm-law-7b
+      api_base: os.environ/HUGGINGFACE_API_BASE
+      api_key: os.environ/HUGGINGFACE_API_KEY
+
+  - model_name: unilaw-r1-7b
+    litellm_params:
+      model: openai/unilaw-r1-7b
+      api_base: os.environ/HUGGINGFACE_API_BASE
+      api_key: os.environ/HUGGINGFACE_API_KEY
 
   # ── Fallback: OpenAI GPT 5.4 ───────────────────────────────────────
   # Real OpenAI endpoint — activated automatically when Gemini returns
@@ -65,10 +94,12 @@ router_settings:
     - "gemini/gemini-3.1-pro-preview": ["openai-fallback"]
     - "gemini/gemini-3.1-flash": ["openai-fallback"]
     - "legal-drafting": ["openai-fallback"]
+    - "legal-research": ["openai-fallback"]
+    - "legal-review": ["openai-fallback"]
+    - "legal-vision": ["openai-fallback"]
     - "legal-supervisor": ["openai-fallback"]
     - "dashscope/text-embedding-v3": ["openai-embedding"]
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
   store_model_in_db: false
-

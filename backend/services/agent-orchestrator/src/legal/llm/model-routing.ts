@@ -1,0 +1,20 @@
+export type LegalModelRole =
+  | "supervisor"
+  | "research"
+  | "drafting"
+  | "review"
+  | "unified"
+  | "extraction";
+
+const CORE_ROLE_MODEL_MAP: Record<LegalModelRole, string> = {
+  supervisor: process.env.LEGAL_MODEL_SUPERVISOR || "legal-supervisor",
+  research: process.env.LEGAL_MODEL_RESEARCH || "legal-research",
+  drafting: process.env.LEGAL_MODEL_DRAFTING || "legal-drafting",
+  review: process.env.LEGAL_MODEL_REVIEW || "legal-review",
+  unified: process.env.LEGAL_MODEL_UNIFIED || "legal-supervisor",
+  extraction: process.env.LEGAL_MODEL_EXTRACTION || "legal-supervisor"
+};
+
+export function resolveModelByRole(role: LegalModelRole): string {
+  return CORE_ROLE_MODEL_MAP[role];
+}

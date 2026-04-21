@@ -3,6 +3,7 @@ import { DeepAgent } from "../base-agent";
 import { globalVFS } from "../middleware/filesystem";
 import { buildUnifiedAgentPrompt } from "../prompts";
 import type { PromptContext } from "../prompts";
+import { resolveModelByRole } from "../llm/model-routing";
 
 // Tools
 import { search_laws, search_cases, search_patents, write_file, read_file, write_todos, translate_document, fetch_prior_art } from "../tools";
@@ -56,7 +57,7 @@ export async function runLegalStream(
             { threadId, workspaceId: "default", agentId: "assistant", orgId: promptContext?.orgId },
             finalQuery,
             {
-                model: "gemini/gemini-3.1-pro-preview",
+                model: resolveModelByRole("unified"),
                 systemPrompt: prompt,
                 promptContext,
                 maxIterations: 15

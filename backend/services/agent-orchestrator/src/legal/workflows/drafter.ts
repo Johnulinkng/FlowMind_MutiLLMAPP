@@ -3,6 +3,7 @@ import { read_file, write_file, execute_sandbox, list_files } from "../tools";
 import { FilesystemMiddleware } from "../middleware/filesystem";
 import { globalVFS } from "../middleware/filesystem";
 import { buildDrafterPrompt, type PromptContext } from "../prompts";
+import { resolveModelByRole } from "../llm/model-routing";
 
 export const draftingAgent = new DeepAgent(
     "drafter",
@@ -20,7 +21,7 @@ export async function runDrafter(contextId: string, promptContext?: PromptContex
     console.log(`[Drafter] Reading VFS and drafting legal output...`);
 
     const result = await draftingAgent.run(context, { action: "draft_document" }, {
-        model: "gemini/gemini-3.1-flash-lite-preview",
+        model: resolveModelByRole("drafting"),
         systemPrompt: buildDrafterPrompt(promptContext),
         maxIterations: 6,
     });

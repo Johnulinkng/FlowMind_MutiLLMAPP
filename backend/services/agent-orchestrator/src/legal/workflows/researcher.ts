@@ -2,6 +2,7 @@ import { DeepAgent } from "../base-agent";
 import { write_file, search_laws, search_cases, search_patents, list_files } from "../tools";
 import { FilesystemMiddleware } from "../middleware/filesystem";
 import { buildResearcherPrompt, type PromptContext } from "../prompts";
+import { resolveModelByRole } from "../llm/model-routing";
 
 export const researchAgent = new DeepAgent(
     "researcher",
@@ -19,7 +20,7 @@ export async function runResearcher(contextId: string, task: string, intent: str
     console.log(`[Researcher] Investigating: ${task}`);
 
     const result = await researchAgent.run(context, { task, intent }, {
-       model: "gemini/gemini-3.1-flash-lite-preview",
+       model: resolveModelByRole("research"),
         systemPrompt: buildResearcherPrompt(promptContext),
         maxIterations: 8,
     });

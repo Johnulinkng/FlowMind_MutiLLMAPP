@@ -2,6 +2,7 @@ import { DeepAgent } from "../base-agent";
 import { write_todos, task_subagent } from "../tools";
 import { TodoListMiddleware } from "../middleware";
 import { buildSupervisorPrompt, type PromptContext } from "../prompts";
+import { resolveModelByRole } from "../llm/model-routing";
 
 export const supervisorAgent = new DeepAgent(
     "supervisor",
@@ -19,7 +20,7 @@ export async function runSupervisor(contextId: string, instruction: string, prom
     console.log(`[Supervisor] Received task: ${instruction}`);
 
     const result = await supervisorAgent.run(context, { query: instruction }, {
-        model: "gemini/gemini-3.1-flash-lite-preview",
+        model: resolveModelByRole("supervisor"),
         systemPrompt: buildSupervisorPrompt(promptContext),
         maxIterations: 5,
     });

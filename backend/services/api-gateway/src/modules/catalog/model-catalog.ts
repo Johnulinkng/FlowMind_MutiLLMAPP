@@ -19,7 +19,7 @@ export const internalModelCatalog: InternalModelCatalogEntry[] = [
     id: "legal-supervisor",
     label: "Legal Supervisor",
     provider: "Google",
-   litellmModel: "gemini/gemini-3.1-pro",
+    litellmModel: "legal-supervisor",
     description: "Strongest reasoning model used for planning, decomposition, and high-level synthesis.",
     supportsImage: false,
     supportsSearch: true,
@@ -27,15 +27,15 @@ export const internalModelCatalog: InternalModelCatalogEntry[] = [
       endpoint: "/v1/chat/completions",
       requestMode: "chat",
       temperature: 0.2,
-     maxTokens: 8192,
+      maxTokens: 8192,
       searchTool: { googleSearch: {} }
     }
   },
   {
     id: "legal-research",
     label: "Legal Research",
-   provider: "Google",
-   litellmModel: "gemini/gemini-3.1-pro",
+    provider: "Google",
+    litellmModel: "legal-research",
     description: "Fast model with search or tool support for retrieval-guided reasoning.",
     supportsImage: false,
     supportsSearch: true,
@@ -43,14 +43,14 @@ export const internalModelCatalog: InternalModelCatalogEntry[] = [
       endpoint: "/v1/chat/completions",
       requestMode: "chat",
       temperature: 0.1,
-     maxTokens: 8192
+      maxTokens: 8192
     }
   },
   {
     id: "legal-drafting",
     label: "Legal Drafting",
-   provider: "Google",
-   litellmModel: "gemini/gemini-3.1-pro",
+    provider: "Google",
+    litellmModel: "legal-drafting",
     description: "Legal fine-tuned model for structured drafting and style alignment.",
     supportsImage: false,
     supportsSearch: false,
@@ -58,14 +58,14 @@ export const internalModelCatalog: InternalModelCatalogEntry[] = [
       endpoint: "/v1/chat/completions",
       requestMode: "chat",
       temperature: 0.3,
-     maxTokens: 16384
+      maxTokens: 16384
     }
   },
   {
     id: "legal-review",
     label: "Legal Review",
-   provider: "Google",
-   litellmModel: "gemini/gemini-3.1-pro",
+    provider: "Google",
+    litellmModel: "legal-review",
     description: "Accuracy-focused review model for consistency and citation checking.",
     supportsImage: false,
     supportsSearch: false,
@@ -73,14 +73,14 @@ export const internalModelCatalog: InternalModelCatalogEntry[] = [
       endpoint: "/v1/chat/completions",
       requestMode: "chat",
       temperature: 0.0,
-     maxTokens: 8192
+      maxTokens: 8192
     }
   },
   {
     id: "legal-vision",
     label: "Legal Vision",
     provider: "Google",
-    litellmModel: "gemini/gemini-3.1-pro",
+    litellmModel: "legal-vision",
     description: "Multimodal model for images, scans, screenshots, or evidence attachments.",
     supportsImage: true,
     supportsSearch: false,
@@ -103,6 +103,38 @@ export const internalModelCatalog: InternalModelCatalogEntry[] = [
       endpoint: "/v1/embeddings",
       requestMode: "responses",
       maxTokens: 0
+    }
+  },
+  {
+    id: "internlm-law-7b",
+    label: "InternLM-Law (7B)",
+    provider: "HuggingFace",
+    litellmModel: "internlm-law-7b",
+    description:
+      "Legal small model for formatting alignment and legal-language polishing. Strategy-decoupled by default.",
+    supportsImage: false,
+    supportsSearch: false,
+    gateway: {
+      endpoint: "/v1/chat/completions",
+      requestMode: "chat",
+      temperature: 0.2,
+      maxTokens: 8192
+    }
+  },
+  {
+    id: "unilaw-r1-7b",
+    label: "Unilaw-R1 (7B)",
+    provider: "HuggingFace",
+    litellmModel: "unilaw-r1-7b",
+    description:
+      "Legal small model for coherent dispute narrative refinement. Strategy-decoupled by default.",
+    supportsImage: false,
+    supportsSearch: false,
+    gateway: {
+      endpoint: "/v1/chat/completions",
+      requestMode: "chat",
+      temperature: 0.2,
+      maxTokens: 8192
     }
   }
 ];

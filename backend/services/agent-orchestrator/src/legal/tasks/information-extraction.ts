@@ -5,6 +5,7 @@ import {
     buildPatentExtractionPrompt
 } from "../prompts";
 import { chatCompletion, type LLMMessage } from "../llm/client";
+import { resolveModelByRole } from "../llm/model-routing";
 
 /**
  * JSON parser tolerant of raw control characters (newlines, tabs…) inside
@@ -107,7 +108,7 @@ export async function processDocumentExtraction(type: string, text: string) {
     ];
 
     try {
-        const response = await chatCompletion("gemini/gemini-3.1-pro-preview", messages, undefined, 8192);
+        const response = await chatCompletion(resolveModelByRole("extraction"), messages, undefined, 8192);
         let content = response.choices[0]?.message?.content || "";
         if (typeof content === "string") {
             content = content.replace(/```json/g, "").replace(/```/g, "").trim();
@@ -132,7 +133,7 @@ export async function processMemoryAnalysis(lawyerId: string, conversation: stri
     ];
 
     try {
-        const response = await chatCompletion("legal-supervisor", messages, undefined, 2048);
+        const response = await chatCompletion(resolveModelByRole("supervisor"), messages, undefined, 2048);
         return response.choices[0]?.message?.content || "";
     } catch (err) {
         console.error(`[MemoryAnalysisTask] Failed to process memory for ${lawyerId}:`, err);
