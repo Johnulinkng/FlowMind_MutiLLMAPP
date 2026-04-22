@@ -2,6 +2,7 @@ import type { Middleware, AgentContext } from "./middleware";
 import type { Tool } from "./tools";
 import { chatCompletionStream, type LLMMessage, type LLMTool } from "./llm/client";
 import { getBus } from "./stream/agent-bus";
+import { globalVFS } from "./middleware/filesystem";
 import type { PromptContext } from "./prompts";
 
 export interface AgentRunOptions {
@@ -204,19 +205,27 @@ export class DeepAgent {
                         }
                         
                         if (foundText && foundText.length > 50) {
-                            bus?.emit_vfs("source.txt", foundText);
+                            // Write into shared VFS so translate_document can read it,
+                            // and let VFS emit the same vfs_update event to frontend.
+                            globalVFS.write("source.txt", foundText);
                             console.log(`[BaseAgent] Emitted source.txt early from inline block (${foundText.length} chars)`);
                         } else if (foundDocId) {
                             console.log(`[BaseAgent] Extracting text for translation from docId: ${foundDocId}`);
                             const API_GATEWAY_URL = process.env.API_GATEWAY_URL || "http://api-gateway:4300";
-                            fetch(`${API_GATEWAY_URL}/api/v1/internal/documents/${foundDocId}/text`)
-                                .then(res => res.json())
-                                .then(data => {
+                            try {
+                                const res = await fetch(`${API_GATEWAY_URL}/api/v1/internal/documents/${foundDocId}/text`);
+                                if (res.ok) {
+                                    const data = await res.json();
                                     if (data?.text) {
-                                        bus?.emit_vfs("source.txt", data.text.trim());
+                                        globalVFS.write("source.txt", data.text.trim());
                                         console.log(`[BaseAgent] Emitted source.txt from REST API (${data.text.length} chars)`);
                                     }
-                                }).catch(err => console.error(`[BaseAgent] Failed to fetch source:`, err.message));
+                                } else {
+                                    console.error(`[BaseAgent] Failed to fetch source: ${res.status}`);
+                                }
+                            } catch (err: any) {
+                                console.error(`[BaseAgent] Failed to fetch source:`, err.message);
+                            }
                         } else {
                             console.log(`[BaseAgent] No document found in history to populate source.txt`);
                         }
@@ -377,7 +386,7 @@ export class DeepAgent {
 
                                         // Only emit source.txt if we have real document content
                                         if (sourceText && sourceText.trim().length > 50) {
-                                            bus?.emit_vfs("source.txt", sourceText);
+                                            globalVFS.write("source.txt", sourceText);
                                         }
                                     }
 

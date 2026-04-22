@@ -3,6 +3,19 @@ import { getBus } from "../stream/agent-bus";
 import { globalVFS } from "../middleware/filesystem";
 import { runSegmentedTranslation } from "../tasks/segmented-translation";
 
+const SOURCE_WAIT_TIMEOUT_MS = Number(process.env.TRANSLATION_SOURCE_WAIT_TIMEOUT_MS || 8000);
+const SOURCE_WAIT_POLL_MS = Number(process.env.TRANSLATION_SOURCE_WAIT_POLL_MS || 100);
+
+async function waitForSourceText(timeoutMs = SOURCE_WAIT_TIMEOUT_MS, pollMs = SOURCE_WAIT_POLL_MS): Promise<string> {
+    const started = Date.now();
+    while (Date.now() - started <= timeoutMs) {
+        const source = globalVFS.read("source.txt") ?? "";
+        if (source.trim().length > 0) return source;
+        await new Promise((resolve) => setTimeout(resolve, pollMs));
+    }
+    return "";
+}
+
 export const translate_document: Tool = {
     name: "translate_document",
     description: "用户要求翻译文件时必须首选使用此工具。该工具会执行完整的分段翻译流水线并自动写入 draft.txt。",
@@ -13,14 +26,14 @@ export const translate_document: Tool = {
         // Signal the frontend to open the translation canvas
         bus?.emit_canvas_intent("translation");
 
-        const source = globalVFS.read("source.txt") ?? "";
-        if (!source || source.trim().length === 0) {
-            bus?.emit_translation_failed("source.txt is empty", []);
-            return { error: "source.txt is empty. Cannot start segmented translation pipeline." };
-        }
-
         if (!__threadId) {
             return { error: "threadId is required for streaming segmented translation." };
+        }
+
+        const source = await waitForSourceText();
+        if (!source || source.trim().length === 0) {
+            bus?.emit_translation_failed(`source.txt wait timeout (${SOURCE_WAIT_TIMEOUT_MS}ms)`, []);
+            return { error: `source.txt wait timeout (${SOURCE_WAIT_TIMEOUT_MS}ms). Cannot start segmented translation pipeline.` };
         }
 
         const result = await runSegmentedTranslation(source, __threadId);
