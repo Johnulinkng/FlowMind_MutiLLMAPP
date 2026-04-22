@@ -33,8 +33,7 @@ www.flowmind.love {
             not path /_next/static/*
             not path /api/*
         }
-        header @htmlPages -Cache-Control
-        header @htmlPages Cache-Control "no-cache, no-store, must-revalidate"
+        header @htmlPages >Cache-Control "no-cache, no-store, must-revalidate"
     }
 }
 
