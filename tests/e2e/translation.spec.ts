@@ -98,35 +98,36 @@ test.describe("Document Translation E2E", () => {
     expect(chatText).not.toMatch(garbledPatterns);
     console.log("✅ No garbled text in chat");
 
-    // Step 8: Check if translation mode was activated (file-ref-card or canvas)
-    // Either the file-ref-card appears (click to open canvas) or canvas auto-opens
-    const hasFileRefCard = await page.locator(".file-ref-card").count();
-    const hasTranslationPanel = await page.locator(".translation-panel, .artifacts-panel").count();
-
-    if (hasFileRefCard > 0) {
-      console.log("✅ File reference card found, clicking to open canvas...");
-      await page.click(".file-ref-card");
-      await page.waitForSelector(".translation-panel, .artifacts-panel", {
-        timeout: 5_000,
-      });
-    }
-
-    // Step 9: Verify canvas content
+    // Step 8: Canvas should auto-open and topbar toggle should be visible
+    await page.waitForSelector(".translation-panel, .artifacts-panel", { timeout: 20_000 });
     const canvasPanel = page.locator(".translation-panel, .artifacts-panel");
-    if (await canvasPanel.count() > 0) {
-      const canvasText = await canvasPanel.textContent();
-      console.log(`📄 Canvas content (${canvasText?.length} chars): ${canvasText?.slice(0, 300)}...`);
+    await expect(canvasPanel).toBeVisible();
 
-      // Canvas should have substantial content
-      expect(canvasText).toBeTruthy();
-      expect(canvasText!.length).toBeGreaterThan(50);
+    const canvasToggle = page.getByRole("button", { name: /打开画板|关闭画板/ });
+    await expect(canvasToggle).toBeVisible();
+    await expect(canvasToggle).toHaveText(/关闭画板/);
+    console.log("✅ Canvas auto-opened and topbar toggle is visible");
 
-      // No garbled text in canvas
-      expect(canvasText).not.toMatch(garbledPatterns);
-      console.log("✅ Canvas content verified - no garbled text");
-    } else {
-      console.log("⚠️ No canvas panel found - checking draft content in chat");
-    }
+    // Step 9: Verify close -> reopen works without refreshing/switching sessions
+    await canvasToggle.click();
+    await expect(canvasPanel).toHaveCount(0);
+    await expect(canvasToggle).toHaveText(/打开画板/);
+
+    await canvasToggle.click();
+    await expect(canvasPanel).toBeVisible();
+    await expect(canvasToggle).toHaveText(/关闭画板/);
+    console.log("✅ Canvas can be closed and reopened from topbar toggle");
+
+    const canvasText = await canvasPanel.textContent();
+    console.log(`📄 Canvas content (${canvasText?.length} chars): ${canvasText?.slice(0, 300)}...`);
+
+    // Canvas should have substantial content
+    expect(canvasText).toBeTruthy();
+    expect(canvasText!.length).toBeGreaterThan(50);
+
+    // No garbled text in canvas
+    expect(canvasText).not.toMatch(garbledPatterns);
+    console.log("✅ Canvas content verified - no garbled text");
 
     // Step 10: Take a screenshot for visual verification
     await page.screenshot({ path: "tests/e2e/screenshots/translation-result.png", fullPage: true });

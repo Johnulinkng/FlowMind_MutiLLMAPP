@@ -415,14 +415,16 @@ export default function WorkbenchPage() {
     return chatMessages.find(m => m.id === activeCanvasMsgId)?.canvasContent ?? null;
   }, [activeCanvasMsgId, chatMessages]);
 
-  const hasDraft = !!state.draft;
-  // Canvas is shown when: actively generating with canvas intent/draft, OR user pinned a historical canvas message.
-  // Deliberately exclude bare `hasDraft` so that leftover draft from a previous turn doesn't re-open canvas on a fresh Q&A.
-  const showCanvas = !canvasDismissed && (
-    (state.isStreaming && (!!state.canvasIntent || !!state.draft || state.agentStatus === "drafter")) ||
-    (!state.isStreaming && state.agentStatus === "done" && !!state.canvasIntent) ||
-    activeCanvasMsgId !== null
+  const effectiveDraft = state.vfsFiles["draft.txt"] || state.draft;
+  const hasHistoryCanvas = chatMessages.some((m) => !!m.canvasContent);
+  const hasStreamingCanvasSignal = state.isStreaming && (
+    !!state.canvasIntent || !!effectiveDraft || state.agentStatus === "drafter"
   );
+  const hasDoneCanvasSignal = !state.isStreaming && state.agentStatus === "done" && (
+    !!state.canvasIntent || !!effectiveDraft
+  );
+  const hasCanvasAvailable = hasStreamingCanvasSignal || hasDoneCanvasSignal || activeCanvasMsgId !== null || hasHistoryCanvas;
+  const showCanvas = !canvasDismissed && hasCanvasAvailable;
   const sourcesContent = state.vfsFiles["facts.txt"] ?? "";
   // Source document text for translation left pane (emitted by backend when doing translation)
   const sourceDocText = state.vfsFiles["source.txt"] ?? "";
@@ -624,7 +626,7 @@ export default function WorkbenchPage() {
           </span>
           {state.isStreaming && <button className="topbar-btn danger" onClick={() => { abort(); }}>{text.stop}</button>}
           {/* Canvas toggle — always visible when draft/translation result exists */}
-          {hasDraft && (
+          {hasCanvasAvailable && (
             <button
               className="topbar-btn"
               onClick={() => setCanvasDismissed(v => !v)}
@@ -646,11 +648,11 @@ export default function WorkbenchPage() {
               toolEvents={state.toolEvents}
               isStreaming={state.isStreaming}
               agentStatus={state.agentStatus}
-              draft={state.draft}
+              draft={effectiveDraft}
               directReply={state.directReply}
               error={state.error}
               suggestions={intentCards}
-              hasDraft={hasDraft}
+              hasDraft={hasCanvasAvailable}
               activeConvId={activeSessionId}
               activeCaseId={activeCaseId}
               messages={chatMessages}
@@ -670,7 +672,7 @@ export default function WorkbenchPage() {
           {showCanvas && (
             <ArtifactsPanel
               caseId={activeCaseId}
-              draft={activeCanvasContent?.draft ?? (state.vfsFiles["draft.txt"] || state.draft)}
+              draft={activeCanvasContent?.draft ?? effectiveDraft}
               sources={sourcesContent}
               sourceDocText={activeCanvasContent?.sourceDocText ?? sourceDocText}
               segments={activeCanvasContent?.segments ?? state.segments}
