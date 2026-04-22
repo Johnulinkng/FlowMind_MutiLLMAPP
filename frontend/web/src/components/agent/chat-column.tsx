@@ -452,9 +452,9 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
               </div>
             ))}
 
-            {isStreaming && thought && (thought.steps.length > 0 || thought.tools.length > 0) && (
+            {isStreaming && (
               <ThinkingTrace
-                thought={{ ...thought, tools: toolEvents }}
+                thought={thought ? { ...thought, tools: toolEvents } : undefined}
                 agentStatus={agentStatus}
                 stepLabels={stepLabels}
                 text={text}
@@ -465,21 +465,6 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
               <div className="thinking-trace">
                 <div style={{ padding: "12px 16px", borderRadius: "var(--r-sm)", background: "var(--red-soft)", border: "1px solid rgba(184,92,82,0.3)", color: "var(--red)", fontSize: "0.85rem" }}>
                   <strong>{text.errorLabel}</strong> {error}
-                </div>
-              </div>
-            )}
-
-            {/* AI Thinking Bubble — shows during streaming before any reply/draft content arrives */}
-            {isStreaming && !directReply && !draft && agentStatus !== "done" && agentStatus !== "error" && (
-              <div className="msg-row assistant">
-                <div className="msg-inner">
-                  <div className="msg-bubble thinking-bubble">
-                    <div className="thinking-dots">
-                      <span className="dot" />
-                      <span className="dot" />
-                      <span className="dot" />
-                    </div>
-                  </div>
                 </div>
               </div>
             )}
@@ -685,13 +670,15 @@ function EmptyState({ suggestions, onSuggest, text, onFileDrop, onTranslationDro
 }
 
 function ThinkingTrace({ thought, agentStatus, stepLabels, text }: {
-  thought: AgentThought;
+  thought?: AgentThought;
   agentStatus: AgentStatus;
   stepLabels: Record<string, string>;
   text: ChatColumnText;
 }) {
-  const hasTranslationActivity = thought.tools.some((t) => t.tool_name === "translate_document");
-  const hasCompletedStep = thought.steps.some((s) => s.state === "done");
+  const tools = thought?.tools ?? [];
+  const steps = thought?.steps ?? [];
+  const hasTranslationActivity = tools.some((t) => t.tool_name === "translate_document");
+  const hasCompletedStep = steps.some((s) => s.state === "done");
 
   const summaryLabel = hasCompletedStep || agentStatus === "assistant" || agentStatus === "drafter" || hasTranslationActivity
     ? text.progressOrganizing
@@ -700,7 +687,11 @@ function ThinkingTrace({ thought, agentStatus, stepLabels, text }: {
   return (
     <div className="thinking-trace">
       <div className="thinking-disclosure">
-        <span className="thinking-dot" />
+        <span className="thinking-dots inline" aria-hidden="true">
+          <span className="dot" />
+          <span className="dot" />
+          <span className="dot" />
+        </span>
         <span>{summaryLabel}</span>
       </div>
     </div>
