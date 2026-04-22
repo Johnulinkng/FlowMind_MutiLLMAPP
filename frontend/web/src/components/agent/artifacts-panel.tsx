@@ -599,15 +599,19 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         });
                                         if (!res.ok) throw new Error("Export failed");
                                         const blob = await res.blob();
-                                        const url = URL.createObjectURL(blob);
-                                        const a = document.createElement("a");
-                                        a.href = url;
                                         const dateStr = new Date().toISOString().slice(0, 10);
-                                        a.download = `FlowMind_Draft_${dateStr}.docx`;
-                                        document.body.appendChild(a);
-                                        a.click();
-                                        document.body.removeChild(a);
-                                        URL.revokeObjectURL(url);
+                                        const filename = `FlowMind_Draft_${dateStr}.docx`;
+                                        // Use FileReader to convert to data: URL — avoids blob UUID filename bug in Chrome
+                                        const reader = new FileReader();
+                                        reader.onload = () => {
+                                            const a = document.createElement("a");
+                                            a.href = reader.result as string;
+                                            a.download = filename;
+                                            document.body.appendChild(a);
+                                            a.click();
+                                            document.body.removeChild(a);
+                                        };
+                                        reader.readAsDataURL(blob);
                                     } catch (err) {
                                         console.error(err);
                                         alert("Word Export failed, please try again.");
@@ -627,15 +631,18 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         });
                                         if (!res.ok) throw new Error("Export failed");
                                         const blob = await res.blob();
-                                        const url = URL.createObjectURL(blob);
-                                        const a = document.createElement("a");
-                                        a.href = url;
                                         const dateStrPdf = new Date().toISOString().slice(0, 10);
-                                        a.download = `FlowMind_Draft_${dateStrPdf}.pdf`;
-                                        document.body.appendChild(a);
-                                        a.click();
-                                        document.body.removeChild(a);
-                                        URL.revokeObjectURL(url);
+                                        const filenamePdf = `FlowMind_Draft_${dateStrPdf}.pdf`;
+                                        const readerPdf = new FileReader();
+                                        readerPdf.onload = () => {
+                                            const a = document.createElement("a");
+                                            a.href = readerPdf.result as string;
+                                            a.download = filenamePdf;
+                                            document.body.appendChild(a);
+                                            a.click();
+                                            document.body.removeChild(a);
+                                        };
+                                        readerPdf.readAsDataURL(blob);
                                     } catch (err) {
                                         console.error(err);
                                         alert("PDF Export failed, please try again.");
