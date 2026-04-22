@@ -706,9 +706,10 @@ function ThinkingTrace({ thought, agentStatus, open, onToggle, stepLabels, text 
   const uniqueToolCount = toolSummary.length;
 
   // Determine a friendly summary label based on the most active/relevant tool
-  let summaryLabel = isDone ? stepLabels.done : (isError ? stepLabels.error : stepLabels[agentStatus] ?? text.thinkingProcessing);
+  let summaryLabel = isDone ? stepLabels.done : (isError ? stepLabels.error : ((stepLabels as Record<string, string | undefined>)[agentStatus]) ?? text.thinkingProcessing);
   if (toolSummary.length > 0) {
-      const primaryTool = toolSummary[toolSummary.length - 1][0];
+      const lastEntry = toolSummary[toolSummary.length - 1]!;
+      const primaryTool = lastEntry[0];
       const friendlyName = TOOL_NAME_MAP[primaryTool] || primaryTool;
       if (isDone) {
           if (primaryTool === "write_file" && toolSummary.some(t => t[0] === "translate_document")) summaryLabel = "翻译及保存完成";
