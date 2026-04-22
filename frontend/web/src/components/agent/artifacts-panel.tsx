@@ -636,10 +636,6 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 </div>
             )}
 
-                    )}
-                </div>
-            )}
-
             {/* Body */}
             <div className="artifacts-body" ref={previewRef}>
                 {activeTab === "document" ? (

@@ -411,7 +411,7 @@ export default function LoginPage() {
                         className="alma-auth-input"
                       />
                   </label>
-
+                  {authMode !== "login" && (
                     <>
                       {authMode === "register" && (
                         <label className="alma-auth-field" htmlFor="input-username">
