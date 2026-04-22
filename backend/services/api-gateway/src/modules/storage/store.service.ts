@@ -26,7 +26,7 @@ export interface StoredSmsCode {
   id: string;
   phone: string;
   codeHash: string;
-  scene: "login" | "register";
+  scene: "login" | "register" | "reset";
   expiresAt: string;
   usedAt: string | null;
   createdAt: string;
