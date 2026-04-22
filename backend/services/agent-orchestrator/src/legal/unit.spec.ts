@@ -41,6 +41,42 @@ test("VirtualFileSystem: read/write/list", async (t) => {
     });
 });
 
+// ─── 1.5 Segmented translation planner ───────────────────────────────────────
+test("Segmented translation: segmentation and batching", async (t) => {
+    const { buildSegments, buildBatches } = await import("./tasks/segmented-translation");
+
+    await t.test("segments heading/list/table conservatively", () => {
+        const input = [
+            "# Title",
+            "",
+            "This is a paragraph.",
+            "",
+            "- item one",
+            "- item two",
+            "",
+            "| col1 | col2 |",
+            "| --- | --- |",
+            "| a | b |",
+        ].join("\n");
+        const segments = buildSegments(input);
+        assert.ok(segments.some((s: any) => s.type === "heading"));
+        assert.ok(segments.some((s: any) => s.type === "list_item"));
+        assert.ok(segments.some((s: any) => s.type === "table_row"));
+        assert.strictEqual(segments[0]?.id, "seg_0001");
+    });
+
+    await t.test("batches preserve order and stay non-empty", () => {
+        const input = Array.from({ length: 16 }, (_, i) => `Paragraph ${i + 1}: this is sample content.`).join("\n\n");
+        const segments = buildSegments(input);
+        const batches = buildBatches(segments, 800, 200);
+        assert.ok(batches.length > 1, "Should split into multiple batches under small budget");
+        assert.ok(batches.every((b: any) => b.segmentIds.length > 0), "Every batch should contain at least one segment");
+        const flattened = batches.flatMap((b: any) => b.segmentIds);
+        assert.strictEqual(flattened.length, segments.length, "All segments should be covered");
+        assert.strictEqual(new Set(flattened).size, segments.length, "No segment should be duplicated");
+    });
+});
+
 // ─── 2. VFS Tools ────────────────────────────────────────────────────────────
 test("VFS Tools: write_file / read_file / write_todos", async (t) => {
     const { write_file, read_file, write_todos } = await import("./tools");
@@ -79,10 +115,10 @@ test("VFS Tools: write_file / read_file / write_todos", async (t) => {
 test("translate_document: input validation", async (t) => {
     const { translate_document } = await import("./tools");
 
-    await t.test("returns error when documentId is missing", async () => {
+    await t.test("returns error when threadId is missing", async () => {
         const result = await translate_document.execute({ __threadId: undefined });
-        assert.ok(result.error, "Should return error when documentId is missing");
-        assert.ok(result.error.includes("documentId"), "Error should mention documentId");
+        assert.ok(result.error, "Should return error when threadId is missing");
+        assert.ok(result.error.includes("threadId"), "Error should mention threadId");
     });
 });
 

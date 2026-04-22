@@ -70,7 +70,13 @@ type ChatMsg = {
   files?: string[];
   storageUris?: string[];
   /** Canvas content bound to this message (for assistant messages with artifacts) */
-  canvasContent?: { intent: string; draft: string; sourceDocText?: string };
+  canvasContent?: {
+    intent: string;
+    draft: string;
+    sourceDocText?: string;
+    segments?: { id: string; order: number; type: "heading" | "paragraph" | "list_item" | "table_row"; source?: string }[];
+    draftSegments?: Record<string, { id: string; order: number; target: string; batchId: string }>;
+  };
 };
 
 type AgentThought = {

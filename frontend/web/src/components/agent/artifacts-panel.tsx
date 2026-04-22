@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import dynamic from "next/dynamic";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -28,11 +28,17 @@ interface ArtifactsPanelProps {
     syncHeight?: number;
     /** Intent signal from backend — "translation" triggers dual-pane view */
     canvasIntent?: string | null;
+    /** Structured source segments emitted by backend segmented translation pipeline */
+    segments?: { id: string; order: number; type: "heading" | "paragraph" | "list_item" | "table_row"; source?: string }[];
+    /** Structured translated segments emitted by backend segmented translation pipeline */
+    draftSegments?: Record<string, { id: string; order: number; target: string; batchId: string }>;
+    /** Translation progress for segmented pipeline */
+    translationProgress?: { done: number; total: number; percent: number } | null;
     /** Close handler — allows user to dismiss the canvas */
     onClose?: () => void;
 }
 
-export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, onClose }: ArtifactsPanelProps) {
+export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose }: ArtifactsPanelProps) {
     const [activeTab, setActiveTab] = useState<"document" | "sources">("document");
     const [editorMode, setEditorMode] = useState<"preview" | "monaco" | "diff">("preview");
     const [editedDraft, setEditedDraft] = useState<string>("");
@@ -49,6 +55,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     // Separate active states for bidirectional proportional highlight
     const [activeSourceIndex, setActiveSourceIndex] = useState<number | null>(null);
     const [activeTransIndex, setActiveTransIndex] = useState<number | null>(null);
+    const [srcToTransMap, setSrcToTransMap] = useState<number[]>([]);
+    const [transToSrcMap, setTransToSrcMap] = useState<number[]>([]);
     // Which paragraph is currently being edited in textarea
     const [editingParagraph, setEditingParagraph] = useState<number | null>(null);
 
@@ -82,6 +90,11 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
     // Detect translation intent
     const isTranslation = canvasIntent === "translation" || canvasIntent?.includes("translat");
+    const orderedSegments = useMemo(() => {
+        if (!segments || segments.length === 0) return [];
+        return [...segments].sort((a, b) => a.order - b.order);
+    }, [segments]);
+    const segmentedMode = isTranslation && orderedSegments.length > 0;
 
     // Translation pane data:
     //   LEFT  pane = sourceDocText  (original document text, fetched from API gateway → VFS source.txt)
@@ -104,10 +117,18 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     // Sync editable translation text whenever draft updates during streaming
     const prevDraftRef = useRef(draft);
     useEffect(() => {
-        if (isTranslation && draft) {
-            if (editingParagraph !== null) return; // Pause sync while editing
-            if (draft === prevDraftRef.current && translatedParas.length > 0) return;
+        if (!isTranslation) return;
+        if (editingParagraph !== null) return; // Pause sync while editing
 
+        if (segmentedMode) {
+            const translated = orderedSegments.map((seg) => {
+                return draftSegments?.[seg.id]?.target ?? "";
+            });
+            setTranslatedParas(translated);
+            return;
+        }
+
+        if (draft && !(draft === prevDraftRef.current && translatedParas.length > 0)) {
             prevDraftRef.current = draft;
             // Strip any hallucinated line numbers from AI (e.g. "  5    " or "12: ") to keep UI clean
             let cleanedDraft = draft.replace(/^(?:\s*\d+[\s:\|]+)(.*)/gm, "$1").replace(/^(?:\s*\d+\s+)(.*)/gm, "$1");
@@ -116,18 +137,97 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             setTranslatedParas(draftParas);
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [draft, isTranslation, editingParagraph]);
+    }, [draft, draftSegments, isTranslation, editingParagraph, segmentedMode, orderedSegments]);
 
     // Split source doc into paragraphs (by blank line or heading boundary)
-    const sourceParas = useCallback((): string[] => {
+    const sourceParagraphs = useMemo((): string[] => {
+        if (segmentedMode) {
+            return orderedSegments.map((s) => s.source ?? "");
+        }
         if (!sourceDocText) return [];
-        // Extract plain text and normalize list spacing to align with LLM clustering
         const normalized = normalizeSpacing(sourceDocText);
         return normalized
             .split(/\n{2,}/)
             .map(p => p.trim())
             .filter(Boolean);
-    }, [sourceDocText]);
+    }, [sourceDocText, segmentedMode, orderedSegments]);
+
+    function tokenizeForMapping(text: string): string[] {
+        const lower = text.toLowerCase();
+        const latinTokens = lower.match(/[a-z0-9]+/g) ?? [];
+        const cjkTokens = Array.from(lower).filter(ch => /[\u3400-\u9fff]/.test(ch));
+        return [...latinTokens, ...cjkTokens];
+    }
+
+    function computeSimilarity(a: string, b: string, aPos: number, bPos: number): number {
+        const aTokens = tokenizeForMapping(a);
+        const bTokens = tokenizeForMapping(b);
+
+        const setA = new Set(aTokens);
+        const setB = new Set(bTokens);
+        const overlap = [...setA].filter(t => setB.has(t)).length;
+        const union = new Set([...setA, ...setB]).size;
+        const lexical = union > 0 ? overlap / union : 0;
+
+        const position = 1 - Math.min(1, Math.abs(aPos - bPos));
+        return lexical * 0.75 + position * 0.25;
+    }
+
+    function buildParagraphMap(fromParas: string[], toParas: string[]): number[] {
+        if (fromParas.length === 0) return [];
+        if (toParas.length === 0) return fromParas.map(() => -1);
+
+        const map = fromParas.map(() => -1);
+        let lowerBound = 0;
+        const fromDen = Math.max(1, fromParas.length - 1);
+        const toDen = Math.max(1, toParas.length - 1);
+
+        for (let i = 0; i < fromParas.length; i++) {
+            let bestScore = -1;
+            let bestIdx = -1;
+            const fromPos = i / fromDen;
+
+            for (let j = lowerBound; j < toParas.length; j++) {
+                const toPos = j / toDen;
+                const score = computeSimilarity(fromParas[i] ?? "", toParas[j] ?? "", fromPos, toPos);
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestIdx = j;
+                }
+            }
+
+            // Weak matches are treated as "no reliable alignment".
+            if (bestScore < 0.12) {
+                map[i] = -1;
+                continue;
+            }
+
+            map[i] = bestIdx;
+            if (bestIdx >= 0) lowerBound = bestIdx;
+        }
+
+        return map;
+    }
+
+    useEffect(() => {
+        const srcToTrans = segmentedMode
+            ? sourceParagraphs.map((_, idx) => (translatedParas.length > idx ? idx : -1))
+            : buildParagraphMap(sourceParagraphs, translatedParas);
+        const transToSrc = segmentedMode
+            ? translatedParas.map((_, idx) => (sourceParagraphs.length > idx ? idx : -1))
+            : buildParagraphMap(translatedParas, sourceParagraphs);
+        setSrcToTransMap(srcToTrans);
+        setTransToSrcMap(transToSrc);
+    }, [sourceParagraphs, translatedParas, segmentedMode]);
+
+    useEffect(() => {
+        if (activeSourceIndex !== null && activeSourceIndex >= sourceParagraphs.length) {
+            setActiveSourceIndex(null);
+        }
+        if (activeTransIndex !== null && activeTransIndex >= translatedParas.length) {
+            setActiveTransIndex(null);
+        }
+    }, [activeSourceIndex, activeTransIndex, sourceParagraphs.length, translatedParas.length]);
 
     useEffect(() => {
         if (activeSourceIndex !== null) {
@@ -292,15 +392,14 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         </div>
                         {sourceDocText ? (
                             <div style={{ flex: 1, overflowX: "hidden" }}>
-                                {sourceParas().map((para, idx) => (
+                                {sourceParagraphs.map((para, idx) => (
                                     <div
                                         key={idx}
                                         data-para-idx={idx}
                                         onClick={() => {
                                             setActiveSourceIndex(idx);
-                                            if (translatedParas.length > idx) {
-                                                setActiveTransIndex(idx);
-                                            }
+                                            const mappedTransIdx = srcToTransMap[idx] ?? -1;
+                                            setActiveTransIndex(mappedTransIdx >= 0 ? mappedTransIdx : null);
                                         }}
                                         style={{
                                             fontSize: "0.87rem",
@@ -335,6 +434,11 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "var(--brand)", marginBottom: "20px", textTransform: "uppercase", letterSpacing: "1.5px", flexShrink: 0, display: "flex", alignItems: "center", gap: 6 }}>
                             <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "var(--brand)" }} />
                             译文 Translation
+                            {translationProgress && (
+                                <span style={{ marginLeft: 8, fontWeight: 500, color: "var(--ink-faint)", letterSpacing: 0, textTransform: "none" }}>
+                                    {translationProgress.done}/{translationProgress.total} ({translationProgress.percent}%)
+                                </span>
+                            )}
                         </div>
                     )}
                     {draft ? (
@@ -394,10 +498,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             }}
                                             onFocus={() => {
                                                 setActiveTransIndex(idx);
-                                                // Direct 1:1 mapping back to source
-                                                if (sourceParas().length > idx) {
-                                                    setActiveSourceIndex(idx);
-                                                }
+                                                const mappedSourceIdx = transToSrcMap[idx] ?? -1;
+                                                setActiveSourceIndex(mappedSourceIdx >= 0 ? mappedSourceIdx : null);
                                             }}
                                             onBlur={(e) => {
                                                 // Prevent blurring if clicking the Save button which is right below
@@ -425,10 +527,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             onClick={() => {
                                                 setActiveTransIndex(idx);
                                                 setEditingParagraph(idx);
-                                                // Direct 1:1 mapping
-                                                if (sourceParas().length > idx) {
-                                                    setActiveSourceIndex(idx);
-                                                }
+                                                const mappedSourceIdx = transToSrcMap[idx] ?? -1;
+                                                setActiveSourceIndex(mappedSourceIdx >= 0 ? mappedSourceIdx : null);
                                             }}
                                             style={{ cursor: "text" }}
                                         >

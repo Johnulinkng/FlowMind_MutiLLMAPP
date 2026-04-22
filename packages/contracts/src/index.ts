@@ -210,3 +210,35 @@ export interface AgentPlan {
   summary: string;
   steps: AgentPlanStep[];
 }
+
+export type TranslationSegmentType = "heading" | "paragraph" | "list_item" | "table_row";
+
+export interface TranslationSegment {
+  id: string;
+  order: number;
+  type: TranslationSegmentType;
+  source: string;
+  headingLevel?: number;
+  listKind?: "ordered" | "unordered" | "chinese_ordered";
+  tableRowIndex?: number;
+}
+
+export interface TranslationSegmentMeta {
+  id: string;
+  order: number;
+  type: TranslationSegmentType;
+  source?: string;
+}
+
+export interface TranslationSegmentEvent {
+  id: string;
+  order: number;
+  target: string;
+  batchId: string;
+}
+
+export interface TranslationProgressEvent {
+  done: number;
+  total: number;
+  percent: number;
+}

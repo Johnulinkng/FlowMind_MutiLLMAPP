@@ -42,7 +42,13 @@ type ChatMsg = {
   text: string;
   files?: string[];
   /** Canvas content bound to this message (for assistant messages with artifacts) */
-  canvasContent?: { intent: string; draft: string; sourceDocText?: string };
+  canvasContent?: {
+    intent: string;
+    draft: string;
+    sourceDocText?: string;
+    segments?: { id: string; order: number; type: "heading" | "paragraph" | "list_item" | "table_row"; source?: string }[];
+    draftSegments?: Record<string, { id: string; order: number; target: string; batchId: string }>;
+  };
 };
 type SidebarView = "sessions" | "runlog" | "knowledge" | "cases" | "dashboard";
 
@@ -443,6 +449,8 @@ export default function WorkbenchPage() {
       const fullDraft = state.vfsFiles["draft.txt"] || state.draft;
       const intent = state.canvasIntent ?? "";
       const srcDocText = state.vfsFiles["source.txt"] ?? "";
+      const segments = state.segments ?? [];
+      const draftSegments = state.draftSegments ?? {};
 
       setChatMessages(prev => {
         // Find the last __DRAFT_READY__ message that has not yet been bound
@@ -457,13 +465,13 @@ export default function WorkbenchPage() {
         if (targetIdx === -1) return prev; // nothing to bind
         return prev.map((m, i) =>
           i === targetIdx
-            ? { ...m, canvasContent: { intent, draft: fullDraft, sourceDocText: srcDocText } }
+            ? { ...m, canvasContent: { intent, draft: fullDraft, sourceDocText: srcDocText, segments, draftSegments } }
             : m,
         );
       });
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.agentStatus, state.isStreaming, state.draft, state.canvasIntent, state.vfsFiles]);
+  }, [state.agentStatus, state.isStreaming, state.draft, state.canvasIntent, state.vfsFiles, state.segments, state.draftSegments]);
 
   const sessionGroups = groupSessionsByDate(sessions, {
     today: text.today,
@@ -665,6 +673,9 @@ export default function WorkbenchPage() {
               draft={activeCanvasContent?.draft ?? (state.vfsFiles["draft.txt"] || state.draft)}
               sources={sourcesContent}
               sourceDocText={activeCanvasContent?.sourceDocText ?? sourceDocText}
+              segments={activeCanvasContent?.segments ?? state.segments}
+              draftSegments={activeCanvasContent?.draftSegments ?? state.draftSegments}
+              translationProgress={state.translationProgress}
               isGenerating={state.isStreaming}
               syncHeight={chatHeight}
               canvasIntent={activeCanvasContent?.intent ?? state.canvasIntent}

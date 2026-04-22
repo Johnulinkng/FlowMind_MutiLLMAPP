@@ -2,6 +2,26 @@
 
 import { useCallback, useRef, useState } from "react";
 
+export interface TranslationSegmentMeta {
+    id: string;
+    order: number;
+    type: "heading" | "paragraph" | "list_item" | "table_row";
+    source?: string;
+}
+
+export interface TranslationSegmentEvent {
+    id: string;
+    order: number;
+    target: string;
+    batchId: string;
+}
+
+export interface TranslationProgressEvent {
+    done: number;
+    total: number;
+    percent: number;
+}
+
 export type AgentStatus = "idle" | "supervisor" | "researcher" | "drafter" | "assistant" | "done" | "error";
 
 export interface ToolEvent {
@@ -38,6 +58,10 @@ export interface AgentStreamState {
     error: string | null;
     /** Set when backend signals a canvas artifact is being produced */
     canvasIntent: string | null;
+    segments: TranslationSegmentMeta[];
+    draftSegments: Record<string, TranslationSegmentEvent>;
+    translationProgress: TranslationProgressEvent | null;
+    translationError: { reason: string; failedSegmentIds: string[] } | null;
 }
 
 const INITIAL_STATE: AgentStreamState = {
@@ -53,6 +77,10 @@ const INITIAL_STATE: AgentStreamState = {
     sessionId: null,
     error: null,
     canvasIntent: null,
+    segments: [],
+    draftSegments: {},
+    translationProgress: null,
+    translationError: null,
 };
 
 /**
@@ -184,6 +212,43 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
         }
         case "canvas_intent": {
             return { ...prev, canvasIntent: event.data.intent };
+        }
+        case "segment_parsed": {
+            return {
+                ...prev,
+                segments: event.data.segmentsMeta ?? [],
+                translationProgress: {
+                    done: 0,
+                    total: event.data.total ?? 0,
+                    percent: 0,
+                },
+                draftSegments: {},
+                translationError: null,
+            };
+        }
+        case "segment_translated": {
+            const seg: TranslationSegmentEvent = {
+                id: event.data.id,
+                order: event.data.order,
+                target: event.data.target,
+                batchId: event.data.batchId,
+            };
+            return {
+                ...prev,
+                draftSegments: { ...prev.draftSegments, [seg.id]: seg },
+            };
+        }
+        case "translation_progress": {
+            return { ...prev, translationProgress: event.data };
+        }
+        case "translation_failed": {
+            return {
+                ...prev,
+                translationError: {
+                    reason: event.data.reason ?? "Translation failed",
+                    failedSegmentIds: event.data.failedSegmentIds ?? [],
+                },
+            };
         }
         case "content_chunk": {
             const newChunks = [...prev.draftChunks, event.data.text];

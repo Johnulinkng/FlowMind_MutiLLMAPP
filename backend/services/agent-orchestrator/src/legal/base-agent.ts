@@ -266,7 +266,28 @@ export class DeepAgent {
                             args.__threadId = context.threadId;
                             // Inject orgId for tools that need it
                             if (context.orgId) args.__orgId = context.orgId;
-                            toolResult = await toolFn.execute(args);
+                            if (
+                                toolFnName === "write_file" &&
+                                isTranslationMode &&
+                                drewDraftFile &&
+                                args.path === "draft.txt"
+                            ) {
+                                toolResult = { status: "ignored", reason: "translation draft already produced by translate_document pipeline" };
+                            } else {
+                                toolResult = await toolFn.execute(args);
+                            }
+
+                            // translate_document now runs a full segmented translation pipeline
+                            // and writes draft.txt directly via VFS.
+                            if (
+                                toolFnName === "translate_document" &&
+                                toolResult &&
+                                !toolResult.error &&
+                                (toolResult.artifact === "draft.txt" || toolResult.status === "translated")
+                            ) {
+                                drewDraftFile = true;
+                                bus?.emit_canvas_intent("translation");
+                            }
 
                             // Emit VFS update so frontend can access all written files
                             if (toolFnName === "write_file") {

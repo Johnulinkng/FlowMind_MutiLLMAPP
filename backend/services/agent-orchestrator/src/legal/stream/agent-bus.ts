@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import type { TranslationProgressEvent, TranslationSegmentEvent, TranslationSegmentMeta } from "@flowmind/contracts";
 
 /**
  * AgentBus - per-session event bus for streaming agent events to SSE clients.
@@ -65,6 +66,34 @@ export class AgentBus extends EventEmitter {
         this.emit("event", {
             type: "canvas_intent",
             data: { intent, ts: Date.now() },
+        });
+    }
+
+    emit_segment_parsed(total: number, segmentsMeta: TranslationSegmentMeta[]) {
+        this.emit("event", {
+            type: "segment_parsed",
+            data: { total, segmentsMeta, ts: Date.now() },
+        });
+    }
+
+    emit_segment_translated(segment: TranslationSegmentEvent) {
+        this.emit("event", {
+            type: "segment_translated",
+            data: { ...segment, ts: Date.now() },
+        });
+    }
+
+    emit_translation_progress(progress: TranslationProgressEvent) {
+        this.emit("event", {
+            type: "translation_progress",
+            data: { ...progress, ts: Date.now() },
+        });
+    }
+
+    emit_translation_failed(reason: string, failedSegmentIds: string[]) {
+        this.emit("event", {
+            type: "translation_failed",
+            data: { reason, failedSegmentIds, ts: Date.now() },
         });
     }
 }
