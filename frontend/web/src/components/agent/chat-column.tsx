@@ -422,12 +422,12 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                       </div>
                     </div>
                   ) : (
-                    <div style={{ position: "relative" }}>
-                      <div className="msg-bubble msg-markdown">
+                    <div style={{ position: "relative", width: "fit-content", maxWidth: msg.role === "assistant" ? "100%" : "75%", display: "flex", flexDirection: "column", alignItems: msg.role === "assistant" ? "flex-start" : "flex-end" }}>
+                      <div className="msg-bubble msg-markdown" style={{ maxWidth: "100%" }}>
                         <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.text}</ReactMarkdown>
                       </div>
                       {msg.canvasContent && onViewCanvas && (
-                        <div style={{ display: "flex", justifyContent: msg.role === "assistant" ? "flex-start" : "flex-end", marginTop: 6 }}>
+                        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 6, width: "100%" }}>
                           <button
                             onClick={() => onViewCanvas(msg.id)}
                             style={{ padding: "6px 12px", borderRadius: "var(--r-sm)", border: "1px solid rgba(200,147,108,0.4)", background: "var(--brand-soft)", color: "var(--brand)", fontSize: "0.78rem", cursor: "pointer", transition: "all 0.15s", display: "flex", alignItems: "center", gap: 6 }}

@@ -519,7 +519,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   border-radius: var(--r-lg);
   font-size: 0.9rem;
   line-height: 1.7;
-  max-width: 75%;
+  max-width: 100%;
   word-break: break-word;
 }
 
@@ -1057,8 +1057,8 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  padding: 4px 8px;
+  min-height: 26px;
   border: none;
   border-radius: var(--r-xs);
   background: transparent;
