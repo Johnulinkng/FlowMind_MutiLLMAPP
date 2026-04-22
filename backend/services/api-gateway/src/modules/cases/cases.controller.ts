@@ -163,7 +163,7 @@ export class CasesController {
         
         reply
             .header('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
-            .header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent('FlowMind_译文.docx')}`)
+            .header('Content-Disposition', 'attachment; filename="flowmind_export.docx"')
             .send(buffer);
     }
 
@@ -183,7 +183,7 @@ export class CasesController {
 
         reply
             .header('Content-Type', 'application/pdf')
-            .header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent('FlowMind_译文.pdf')}`)
+            .header('Content-Disposition', 'attachment; filename="flowmind_export.pdf"')
             .send(buffer);
     }
 

@@ -532,7 +532,27 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
             </div>
           )}
 
-          <div className="input-box" style={isDragging ? { boxShadow: "0 0 0 2px var(--brand), 0 0 16px rgba(200,147,108,0.25)", borderColor: "var(--brand)", transition: "all 0.15s" } : {}}>
+          {isDragging && (
+            <div style={{
+              display: "flex", alignItems: "center", gap: "10px",
+              padding: "10px 14px", marginBottom: "6px",
+              border: "2px dashed var(--brand)",
+              borderRadius: "var(--r-md)",
+              background: "var(--brand-soft)",
+              color: "var(--brand)",
+              fontSize: "0.83rem", fontWeight: 500,
+              pointerEvents: "none",
+            }}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ flexShrink: 0 }}>
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="17 8 12 3 7 8" />
+                <line x1="12" y1="3" x2="12" y2="15" />
+              </svg>
+              <span>{text.dropUpload || "松开即可上传文件"}</span>
+            </div>
+          )}
+
+          <div className="input-box">
 
             <input ref={fileInputRef} type="file" multiple accept=".pdf,.docx,.doc,image/*" onChange={handleFileInput} style={{ display: "none" }} />
 
