@@ -28,7 +28,11 @@ const schema = z.object({
   AGENT_SERVICE_HOST: z.string().default("127.0.0.1"),
   AGENT_SERVICE_PORT: z.coerce.number().default(4501),
   LITELLM_PROXY_BASE_URL: z.string().optional(),
-  LITELLM_MASTER_KEY: z.string().optional()
+  LITELLM_MASTER_KEY: z.string().optional(),
+  ALIYUN_ACCESS_KEY_ID: z.string().optional(),
+  ALIYUN_ACCESS_KEY_SECRET: z.string().optional(),
+  ALIYUN_SMS_SIGN_NAME: z.string().default("FlowMind"),
+  ALIYUN_SMS_TEMPLATE_CODE: z.string().default("SMS_505705005")
 });
 
 const parsed = schema.parse(process.env);
