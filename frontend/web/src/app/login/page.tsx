@@ -2,9 +2,7 @@
 
 import React, { useState, type FormEvent } from "react";
 import { Cormorant_Garamond, Manrope } from "next/font/google";
-import { Globe } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 
 import { useI18n } from "@/components/providers/i18n-provider";
 
@@ -12,6 +10,28 @@ import { Eye, EyeOff } from "lucide-react";
 
 type AuthMode = "login" | "register" | "reset";
 type LoginMethod = "code" | "password";
+type ErrorField = "phone" | "code" | "password" | "form";
+type FieldErrors = Partial<Record<ErrorField, string>>;
+
+const ERROR_COPY = {
+  phoneRequired: "请输入手机号",
+  phoneInvalid: "请输入正确的11位手机号",
+  codeRequired: "请输入验证码",
+  codeInvalid: "请输入4位验证码",
+  passwordRequired: "请输入密码",
+  passwordMin: "密码至少4个字符",
+  newPasswordMin: "新密码至少4个字符",
+  legalRequired: "请阅读并同意用户协议和隐私政策",
+  userNotFound: "用户不存在，请先注册",
+  userExists: "该用户已存在，请登录",
+  accountOrPasswordWrong: "账号或密码错误",
+  accountNeedsPassword: "该账号未设置密码，请使用验证码登录",
+  sendCodeFailed: "验证码发送失败，请稍后再试",
+  checkPhoneFailed: "检查手机号失败，请稍后重试",
+  resetFailed: "密码重置失败",
+  loginFailed: "登录失败",
+  registerFailed: "注册失败",
+};
 
 const authSerif = Cormorant_Garamond({
   subsets: ["latin"],
@@ -25,8 +45,76 @@ const authSans = Manrope({
   weight: ["400", "500", "600", "700"],
 });
 
+function normalizePhone(value: string) {
+  return value.trim().replace(/\s+/g, "").replace(/^\+?86/, "");
+}
+
+function isValidPhone(value: string) {
+  return /^1[3-9]\d{9}$/.test(value);
+}
+
+function isValidCode(value: string) {
+  return /^\d{4}$/.test(value);
+}
+
+function mapServerError(
+  message: string | undefined,
+  fallback: string
+): { field: ErrorField; message: string; shouldSwitchToRegister?: boolean } {
+  const raw = String(message || "").trim();
+
+  if (!raw) {
+    return { field: "form", message: fallback };
+  }
+
+  if (raw === "请输入手机号") {
+    return { field: "phone", message: ERROR_COPY.phoneRequired };
+  }
+
+  if (raw.includes("手机号格式") || raw.includes("11位")) {
+    return { field: "phone", message: ERROR_COPY.phoneInvalid };
+  }
+
+  if (raw === "请输入验证码") {
+    return { field: "code", message: ERROR_COPY.codeRequired };
+  }
+
+  if (raw.includes("4位验证码")) {
+    return { field: "code", message: ERROR_COPY.codeInvalid };
+  }
+
+  if (raw.includes("验证码") && (raw.includes("错误") || raw.includes("过期") || raw.includes("超限"))) {
+    return { field: "code", message: raw };
+  }
+
+  if (raw === "密码错误") {
+    return { field: "form", message: ERROR_COPY.accountOrPasswordWrong };
+  }
+
+  if (raw.includes("未设置密码")) {
+    return { field: "form", message: ERROR_COPY.accountNeedsPassword };
+  }
+
+  if (raw.includes("用户不存在") || raw.includes("未注册") || raw.includes("请先注册")) {
+    return { field: "form", message: ERROR_COPY.userNotFound, shouldSwitchToRegister: true };
+  }
+
+  if (raw.includes("已存在") && raw.includes("请登录")) {
+    return { field: "form", message: ERROR_COPY.userExists };
+  }
+
+  if (raw.includes("密码至少4个字符")) {
+    return { field: "password", message: ERROR_COPY.passwordMin };
+  }
+
+  if (raw.includes("新密码至少4个字符")) {
+    return { field: "password", message: ERROR_COPY.newPasswordMin };
+  }
+
+  return { field: "form", message: raw || fallback };
+}
+
 export default function LoginPage() {
-  const router = useRouter();
   const { messages } = useI18n();
   const text = messages.auth;
 
@@ -38,7 +126,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [agreedToLegal, setAgreedToLegal] = useState(false);
-  const [error, setError] = useState("");
+  const [errors, setErrors] = useState<FieldErrors>({});
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
   const [codeSending, setCodeSending] = useState(false);
@@ -46,45 +134,83 @@ export default function LoginPage() {
   const heroLines = [text.heroLine1, text.heroLine2].filter(Boolean);
   const valueNotes = [text.note1, text.note3, text.note2];
 
+  function clearAllErrors() {
+    setErrors({});
+  }
+
+  function setFieldError(field: ErrorField, message: string) {
+    setErrors((prev) => ({ ...prev, [field]: message }));
+  }
+
+  function clearFieldError(field: ErrorField, clearForm = false) {
+    setErrors((prev) => {
+      if (!prev[field] && !(clearForm && prev.form)) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[field];
+      if (clearForm) {
+        delete next.form;
+      }
+      return next;
+    });
+  }
+
+  function applyMappedError(mapped: { field: ErrorField; message: string }) {
+    if (mapped.field === "form") {
+      setFieldError("form", mapped.message);
+      return;
+    }
+    setFieldError(mapped.field, mapped.message);
+  }
+
+  function validatePhoneField(): { ok: true; normalized: string } | { ok: false } {
+    const normalized = normalizePhone(phone);
+    if (!normalized) {
+      setFieldError("phone", ERROR_COPY.phoneRequired);
+      return { ok: false };
+    }
+    if (!isValidPhone(normalized)) {
+      setFieldError("phone", ERROR_COPY.phoneInvalid);
+      return { ok: false };
+    }
+    return { ok: true, normalized };
+  }
+
   async function handleSendCode() {
-    if (!phone) {
-      setError("请输入手机号");
+    clearAllErrors();
+
+    const phoneValidation = validatePhoneField();
+    if (!phoneValidation.ok) {
       return;
     }
 
-    // 验证手机号格式
-    const phoneRegex = /^1[3-9]\d{9}$/;
-    if (!phoneRegex.test(phone)) {
-      setError("请输入11位数字");
-      return;
-    }
+    const normalizedPhone = phoneValidation.normalized;
 
-    // 检查手机号是否已注册（仅注册场景需要检查，reset和login场景由后端判断）
     if (authMode === "register") {
       try {
         const checkRes = await fetch("/api/auth/check-phone", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "include",
-          body: JSON.stringify({ phone }),
+          body: JSON.stringify({ phone: normalizedPhone }),
         });
 
         const checkData = await checkRes.json().catch(() => ({}));
-        
+
         if (checkData.ok && checkData.exists) {
-          setError("该用户已存在，请登录");
+          setFieldError("form", ERROR_COPY.userExists);
           setTimeout(() => {
             setAuthMode("login");
           }, 1000);
           return;
         }
-      } catch (err: unknown) {
-        setError("检查手机号失败");
+      } catch {
+        setFieldError("form", ERROR_COPY.checkPhoneFailed);
         return;
       }
     }
 
-    setError("");
     setCodeSending(true);
 
     try {
@@ -92,25 +218,20 @@ export default function LoginPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ phone, scene: authMode }),
+        body: JSON.stringify({ phone: normalizedPhone, scene: authMode }),
       });
 
       const data = await res.json().catch(() => ({}));
-      
+
       if (!res.ok || !data.ok) {
-        if (data.needRegister || data.message === "用户不存在，请先注册" || (authMode === "reset" && data.message === "该手机号未注册")) {
-          // 显示提示词
-          const errorMessage = data.message || "用户不存在，请先注册";
-          setError(errorMessage);
-          
+        const mapped = mapServerError(data.message, ERROR_COPY.sendCodeFailed);
+        applyMappedError(mapped);
+        if (data.needRegister || mapped.shouldSwitchToRegister) {
           if (authMode !== "reset") {
-              // 2秒后跳转到注册页面
-              setTimeout(() => {
-                setAuthMode("register");
-              }, 2000);
+            setTimeout(() => {
+              setAuthMode("register");
+            }, 2000);
           }
-        } else {
-          setError(data.message || "发送失败");
         }
         return;
       }
@@ -126,7 +247,8 @@ export default function LoginPage() {
         });
       }, 1000);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "发送失败");
+      const mapped = mapServerError(err instanceof Error ? err.message : "", ERROR_COPY.sendCodeFailed);
+      applyMappedError(mapped);
     } finally {
       setCodeSending(false);
     }
@@ -134,43 +256,37 @@ export default function LoginPage() {
 
   async function handleCodeAuth(e: FormEvent) {
     e.preventDefault();
-    setError("");
+    clearAllErrors();
 
     if (authMode === "reset") {
       return handlePasswordReset(e);
     }
-    
-    // 验证手机号
-    if (!phone) {
-      setError("请输入手机号");
+
+    const phoneValidation = validatePhoneField();
+    if (!phoneValidation.ok) {
       return;
     }
 
-    // 验证手机号格式
-    const phoneRegex = /^1[3-9]\d{9}$/;
-    if (!phoneRegex.test(phone)) {
-      setError("请输入11位数字");
-      return;
-    }
-
-    // 验证验证码
     if (!code) {
-      setError("请输入验证码");
+      setFieldError("code", ERROR_COPY.codeRequired);
       return;
     }
-    
-    // 注册时验证法律协议
+
+    if (!isValidCode(code)) {
+      setFieldError("code", ERROR_COPY.codeInvalid);
+      return;
+    }
+
     if (authMode === "register" && !agreedToLegal) {
-      setError("请阅读并同意用户协议和隐私政策");
+      setFieldError("form", ERROR_COPY.legalRequired);
       return;
     }
-    
-    // 注册时验证密码长度（如果输入了密码）
+
     if (authMode === "register" && password && password.length < 4) {
-      setError("密码至少4个字符");
+      setFieldError("password", ERROR_COPY.passwordMin);
       return;
     }
-    
+
     setLoading(true);
 
     try {
@@ -179,7 +295,7 @@ export default function LoginPage() {
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
-          phone,
+          phone: phoneValidation.normalized,
           code,
           displayName: authMode === "register" ? username : undefined,
           password: authMode === "register" ? password : undefined,
@@ -188,115 +304,141 @@ export default function LoginPage() {
 
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        throw new Error(data.message || (authMode === "login" ? "登录失败" : "注册失败"));
+        const mapped = mapServerError(data.message, authMode === "login" ? ERROR_COPY.loginFailed : ERROR_COPY.registerFailed);
+        applyMappedError(mapped);
+        return;
       }
 
-      // 登录/注册成功，直接跳转到主页
       setTimeout(() => {
         setLoading(false);
         window.location.href = "/workbench";
       }, 1000);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : text.fallbackError);
+      const mapped = mapServerError(err instanceof Error ? err.message : "", text.fallbackError);
+      applyMappedError(mapped);
+    } finally {
       setLoading(false);
     }
   }
 
   async function handlePasswordReset(e: FormEvent) {
     e.preventDefault();
-    setError("");
-    setLoading(true);
+    clearAllErrors();
 
-    if (!phone) { setError("请输入手机号"); setLoading(false); return; }
-    if (!code) { setError("请输入验证码"); setLoading(false); return; }
-    if (!password || password.length < 4) { setError("新密码至少4个字符"); setLoading(false); return; }
+    const phoneValidation = validatePhoneField();
+    if (!phoneValidation.ok) {
+      return;
+    }
+
+    if (!code) {
+      setFieldError("code", ERROR_COPY.codeRequired);
+      return;
+    }
+
+    if (!isValidCode(code)) {
+      setFieldError("code", ERROR_COPY.codeInvalid);
+      return;
+    }
+
+    if (!password || password.length < 4) {
+      setFieldError("password", ERROR_COPY.newPasswordMin);
+      return;
+    }
+
+    setLoading(true);
 
     try {
       const res = await fetch("/api/auth/reset-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ phone, code, newPassword: password }),
+        body: JSON.stringify({ phone: phoneValidation.normalized, code, newPassword: password }),
       });
 
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        throw new Error(data.message || "密码重置失败");
+        const mapped = mapServerError(data.message, ERROR_COPY.resetFailed);
+        applyMappedError(mapped);
+        return;
       }
 
-      setError("");
       setSuccess(true);
       setTimeout(() => {
         setSuccess(false);
         setAuthMode("login");
         setLoginMethod("password");
-        setLoading(false);
       }, 1500);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "重置失败");
+      const mapped = mapServerError(err instanceof Error ? err.message : "", ERROR_COPY.resetFailed);
+      applyMappedError(mapped);
+    } finally {
       setLoading(false);
     }
   }
 
   async function handlePasswordLogin(e: FormEvent) {
     e.preventDefault();
-    setError("");
+    clearAllErrors();
+
+    const phoneValidation = validatePhoneField();
+    if (!phoneValidation.ok) {
+      return;
+    }
+
+    if (!password) {
+      setFieldError("password", ERROR_COPY.passwordRequired);
+      return;
+    }
+
     setLoading(true);
 
     try {
-      const body: Record<string, string> = { password };
-      if (username) body.username = username;
-      if (phone) body.phone = phone;
-
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify(body),
+        body: JSON.stringify({ phone: phoneValidation.normalized, password }),
       });
 
+      const data = await res.json().catch(() => ({}));
+
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
         if (data.needRegister) {
           setAuthMode("register");
-          setError(data.message || "请先注册");
-          setLoading(false);
-          return;
         }
-        throw new Error(data.message || "登录失败");
-      }
-
-      // 处理200 OK但是 needRegister 的情况
-      const jsonData = await res.json().catch(() => ({}));
-      if (jsonData.needRegister) {
-        setAuthMode("register");
-        setError(jsonData.message || "请先注册");
-        setLoading(false);
+        const mapped = mapServerError(data.message, ERROR_COPY.loginFailed);
+        applyMappedError(mapped);
+        if (mapped.shouldSwitchToRegister) {
+          setAuthMode("register");
+        }
         return;
       }
 
-      // 登录成功，直接跳转到主页
+      if (data.needRegister) {
+        setAuthMode("register");
+        setFieldError("form", ERROR_COPY.userNotFound);
+        return;
+      }
+
       setTimeout(() => {
         setLoading(false);
         window.location.href = "/workbench";
       }, 1000);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : text.fallbackError);
+      const mapped = mapServerError(err instanceof Error ? err.message : "", text.fallbackError);
+      applyMappedError(mapped);
+    } finally {
       setLoading(false);
     }
   }
 
   function switchAuthMode(mode: AuthMode) {
     setAuthMode(mode);
-    // 清空错误提示
-    setError("");
+    clearAllErrors();
     setCode("");
     setUsername("");
-    // 保留手机号
-    // setPhone("");
     setPassword("");
     setLoginMethod("code");
-    // 切换到注册模式时重置法律协议同意状态
     if (mode === "register") {
       setAgreedToLegal(false);
     }
@@ -362,14 +504,16 @@ export default function LoginPage() {
               </p>
             </div>
 
-            {/* 登录方式切换（仅登录模式显示） */}
             {authMode === "login" && (
               <div className="alma-auth-tabs" role="tablist" aria-label="Login method">
                 <button
                   id="tab-code"
                   type="button"
                   className={`alma-auth-tab ${loginMethod === "code" ? "active" : ""}`}
-                  onClick={() => setLoginMethod("code")}
+                  onClick={() => {
+                    clearAllErrors();
+                    setLoginMethod("code");
+                  }}
                 >
                   {text.codeLoginTab}
                 </button>
@@ -377,7 +521,10 @@ export default function LoginPage() {
                   id="tab-password"
                   type="button"
                   className={`alma-auth-tab ${loginMethod === "password" ? "active" : ""}`}
-                  onClick={() => setLoginMethod("password")}
+                  onClick={() => {
+                    clearAllErrors();
+                    setLoginMethod("password");
+                  }}
                 >
                   {text.passwordLoginTab}
                 </button>
@@ -385,7 +532,6 @@ export default function LoginPage() {
             )}
 
             <form onSubmit={handleSubmit} className="alma-auth-form">
-              {/* 验证码登录/注册/重置表单 */}
               {(authMode === "register" || authMode === "reset" || loginMethod === "code") && (
                 <>
                   <label className="alma-auth-field" htmlFor="input-phone">
@@ -395,7 +541,10 @@ export default function LoginPage() {
                         id="input-phone"
                         type="tel"
                         value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
+                        onChange={(e) => {
+                          setPhone(e.target.value);
+                          clearFieldError("phone", true);
+                        }}
                         placeholder={text.phonePlaceholder}
                         className="alma-auth-input"
                       />
@@ -408,18 +557,23 @@ export default function LoginPage() {
                         {codeSending ? "发送中..." : countdown > 0 ? `${countdown}s` : text.sendCode}
                       </button>
                     </div>
+                    {errors.phone ? <p className="alma-auth-field-error">{errors.phone}</p> : null}
                   </label>
 
                   <label className="alma-auth-field" htmlFor="input-code">
                     <span>{text.codeLabel}</span>
                     <input
-                        id="input-code"
-                        type="text"
-                        value={code}
-                        onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 4))}
-                        placeholder={text.codePlaceholder}
-                        className="alma-auth-input"
-                      />
+                      id="input-code"
+                      type="text"
+                      value={code}
+                      onChange={(e) => {
+                        setCode(e.target.value.replace(/\D/g, "").slice(0, 4));
+                        clearFieldError("code", true);
+                      }}
+                      placeholder={text.codePlaceholder}
+                      className="alma-auth-input"
+                    />
+                    {errors.code ? <p className="alma-auth-field-error">{errors.code}</p> : null}
                   </label>
                   {authMode !== "login" && (
                     <>
@@ -444,7 +598,10 @@ export default function LoginPage() {
                             id="input-password"
                             type={showPassword ? "text" : "password"}
                             value={password}
-                            onChange={(e) => setPassword(e.target.value)}
+                            onChange={(e) => {
+                              setPassword(e.target.value);
+                              clearFieldError("password", true);
+                            }}
                             placeholder={text.passwordPlaceholder}
                             className="alma-auth-input"
                             style={{ paddingRight: "40px" }}
@@ -458,13 +615,13 @@ export default function LoginPage() {
                             {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                           </button>
                         </div>
+                        {errors.password ? <p className="alma-auth-field-error">{errors.password}</p> : null}
                       </label>
                     </>
                   )}
                 </>
               )}
 
-              {/* 密码登录表单 */}
               {authMode === "login" && loginMethod === "password" && (
                 <>
                   <label className="alma-auth-field" htmlFor="input-phone-pwd">
@@ -473,35 +630,43 @@ export default function LoginPage() {
                       id="input-phone-pwd"
                       type="tel"
                       value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
+                      onChange={(e) => {
+                        setPhone(e.target.value);
+                        clearFieldError("phone", true);
+                      }}
                       placeholder={text.phonePlaceholder}
                       className="alma-auth-input"
                     />
+                    {errors.phone ? <p className="alma-auth-field-error">{errors.phone}</p> : null}
                   </label>
 
                   <label className="alma-auth-field" htmlFor="input-password-login">
                     <span>{text.password}</span>
                     <div style={{ position: "relative" }}>
                       <input
-                          id="input-password-login"
-                          type={showPassword ? "text" : "password"}
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          placeholder={text.passwordPlaceholder}
-                          className="alma-auth-input"
-                          style={{ paddingRight: "40px" }}
-                        />
-                        <button
-                          type="button"
-                          className="password-toggle"
-                          onClick={() => setShowPassword(!showPassword)}
-                          aria-label="Toggle password visibility"
-                        >
-                          {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                        </button>
+                        id="input-password-login"
+                        type={showPassword ? "text" : "password"}
+                        value={password}
+                        onChange={(e) => {
+                          setPassword(e.target.value);
+                          clearFieldError("password", true);
+                        }}
+                        placeholder={text.passwordPlaceholder}
+                        className="alma-auth-input"
+                        style={{ paddingRight: "40px" }}
+                      />
+                      <button
+                        type="button"
+                        className="password-toggle"
+                        onClick={() => setShowPassword(!showPassword)}
+                        aria-label="Toggle password visibility"
+                      >
+                        {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                      </button>
                     </div>
+                    {errors.password ? <p className="alma-auth-field-error">{errors.password}</p> : null}
                   </label>
-                  
+
                   <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "-8px", marginBottom: "8px" }}>
                     <button type="button" onClick={() => switchAuthMode("reset")} style={{ background: "none", border: "none", fontSize: "0.85rem", color: "var(--brand)", cursor: "pointer" }}>
                       忘记密码？
@@ -516,7 +681,10 @@ export default function LoginPage() {
                     id="input-legalAgreement"
                     type="checkbox"
                     checked={agreedToLegal}
-                    onChange={(e) => setAgreedToLegal(e.target.checked)}
+                    onChange={(e) => {
+                      setAgreedToLegal(e.target.checked);
+                      clearFieldError("form");
+                    }}
                   />
                   <span>
                     {text.legalAgreementPrefix}
@@ -532,30 +700,30 @@ export default function LoginPage() {
                 </label>
               ) : null}
 
-              {success ? <p className="alma-auth-success" style={{color: "var(--brand)"}}>密码重置成功，请重新登录</p> : null}
-              {error ? <p className="alma-auth-error">{error}</p> : null}
+              {success ? <p className="alma-auth-success" style={{ color: "var(--brand)" }}>密码重置成功，请重新登录</p> : null}
+              {errors.form ? <p className="alma-auth-error">{errors.form}</p> : null}
 
               <div className="alma-auth-footer-buttons">
-              {authMode === "login" ? (
-                <>
-                  <button type="submit" disabled={loading} className="alma-auth-submit alma-auth-main-btn">
-                    {loading ? text.signingIn : text.signIn}
-                  </button>
-                  <button type="button" onClick={() => switchAuthMode("register")} className="alma-auth-register-btn">
-                    {text.registerNow}
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button type="submit" disabled={loading} className="alma-auth-submit alma-auth-main-btn">
-                    {authMode === "reset" ? (loading ? "重置中..." : "重置密码") : (loading ? text.creatingAccount : text.createAccount)}
-                  </button>
-                  <button type="button" onClick={() => switchAuthMode("login")} className="alma-auth-register-btn">
-                    {text.signInNow}
-                  </button>
-                </>
-              )}
-            </div>
+                {authMode === "login" ? (
+                  <>
+                    <button type="submit" disabled={loading} className="alma-auth-submit alma-auth-main-btn">
+                      {loading ? text.signingIn : text.signIn}
+                    </button>
+                    <button type="button" onClick={() => switchAuthMode("register")} className="alma-auth-register-btn">
+                      {text.registerNow}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button type="submit" disabled={loading} className="alma-auth-submit alma-auth-main-btn">
+                      {authMode === "reset" ? (loading ? "重置中..." : "重置密码") : (loading ? text.creatingAccount : text.createAccount)}
+                    </button>
+                    <button type="button" onClick={() => switchAuthMode("login")} className="alma-auth-register-btn">
+                      {text.signInNow}
+                    </button>
+                  </>
+                )}
+              </div>
             </form>
           </div>
         </section>

@@ -2399,6 +2399,13 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   background: rgba(109, 86, 71, 0.06);
 }
 
+.alma-auth-field-error {
+  margin: 6px 0 0;
+  color: #8f3a29;
+  font-size: 0.78rem;
+  line-height: 1.3;
+}
+
 .alma-auth-error {
   margin: 0;
   padding: 11px 14px;
