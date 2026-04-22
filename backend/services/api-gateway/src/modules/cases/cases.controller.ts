@@ -163,7 +163,7 @@ export class CasesController {
         
         reply
             .header('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
-            .header('Content-Disposition', 'attachment; filename="flowmind_export.docx"')
+            .header('Content-Disposition', 'attachment')
             .send(buffer);
     }
 
@@ -183,7 +183,7 @@ export class CasesController {
 
         reply
             .header('Content-Type', 'application/pdf')
-            .header('Content-Disposition', 'attachment; filename="flowmind_export.pdf"')
+            .header('Content-Disposition', 'attachment')
             .send(buffer);
     }
 
