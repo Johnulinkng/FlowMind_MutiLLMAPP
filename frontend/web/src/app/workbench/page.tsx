@@ -278,22 +278,42 @@ export default function WorkbenchPage() {
           return documentTextCache.get(docId)!;
         };
 
-        const hydratedMessages = await Promise.all(data.map(async (m, i) => {
+        const hydratedMessages: ChatMsg[] = [];
+        for (let i = 0; i < data.length; i++) {
+          const m = data[i]!;
           let text = m.content;
-          let canvasContent;
-          if (m.role === "assistant" && text.startsWith("__DRAFT_READY__")) {
+
+          // Backward/forward-compatible parser:
+          // "__DRAFT_READY__" may appear as the whole assistant message OR as a tail block
+          // after a normal assistant reply.
+          const marker = "__DRAFT_READY__";
+          const markerIdx = m.role === "assistant" ? text.indexOf(marker) : -1;
+          if (m.role === "assistant" && markerIdx >= 0) {
+            const plainReply = text.slice(0, markerIdx).trim();
+            const markerBlock = text.slice(markerIdx);
+            const lines = markerBlock.split("\n");
+
             // New format: __DRAFT_READY__\n__DOC_ID__:<id>\n__INTENT__:<intent>\n\n<draft>
             // Legacy format: __DRAFT_READY__\n\n<draft>
-            const lines = text.split("\n");
             let embeddedDocId: string | null = null;
             let embeddedIntent: string | null = null;
             let draftStartIdx = 1; // default: content starts after first line
             for (let li = 1; li < lines.length; li++) {
               const line = lines[li] ?? "";
-              if (line.startsWith("__DOC_ID__:")) { embeddedDocId = line.slice("__DOC_ID__:".length).trim(); draftStartIdx = li + 1; }
-              else if (line.startsWith("__INTENT__:")) { embeddedIntent = line.slice("__INTENT__:".length).trim(); draftStartIdx = li + 1; }
-              else if (line === "") { draftStartIdx = li + 1; break; } // blank line = draft starts
-              else break;
+              if (line.startsWith("__DOC_ID__:")) {
+                embeddedDocId = line.slice("__DOC_ID__:".length).trim();
+                draftStartIdx = li + 1;
+              } else if (line.startsWith("__INTENT__:")) {
+                embeddedIntent = line.slice("__INTENT__:".length).trim();
+                draftStartIdx = li + 1;
+              } else if (line.trim() === "") {
+                draftStartIdx = li + 1;
+                break;
+              } else {
+                // Non-meta line: treat as draft start (metadata section ended)
+                draftStartIdx = li;
+                break;
+              }
             }
             const draft = lines.slice(draftStartIdx).join("\n").trim();
 
@@ -303,15 +323,34 @@ export default function WorkbenchPage() {
               .find((entry) => entry.role === "user")?.content ?? "");
             const docId = embeddedDocId ?? extractStorageDocId(previousUserText);
             const sourceDocText = docId ? await getDocumentText(docId) : "";
-            text = "__DRAFT_READY__";
-            canvasContent = {
-              intent: embeddedIntent ?? inferCanvasIntent(previousUserText),
-              draft,
-              sourceDocText,
-            };
+
+            if (plainReply) {
+              hydratedMessages.push({
+                id: `hist_${i}_reply`,
+                role: "assistant",
+                text: plainReply,
+              });
+            }
+
+            hydratedMessages.push({
+              id: `hist_${i}_draft`,
+              role: "assistant",
+              text: "__DRAFT_READY__",
+              canvasContent: {
+                intent: embeddedIntent ?? inferCanvasIntent(previousUserText),
+                draft,
+                sourceDocText,
+              },
+            });
+            continue;
           }
-          return { id: `hist_${i}`, role: m.role as "user" | "assistant", text, canvasContent };
-        }));
+
+          hydratedMessages.push({
+            id: `hist_${i}`,
+            role: m.role as "user" | "assistant",
+            text,
+          });
+        }
 
         setChatMessages(hydratedMessages);
       }
