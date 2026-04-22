@@ -508,15 +508,15 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         <polyline points="14 2 14 8 20 8" />
                     </svg>
                 </div>
-                <span className="art-name">{isTranslation ? "Translation" : "Draft / Final Document"}</span>
+                <span className="art-name">{isTranslation ? "译文对比" : "文档与草稿"}</span>
                 <span className={`art-indicator${isGenerating ? " live" : ""}`} title={isGenerating ? "Generating" : "Ready"} />
 
                 <div className="artifacts-tabs">
                     <button className={`art-tab${activeTab === "document" ? " active" : ""}`} onClick={() => setActiveTab("document")}>
-                        Document
+                        {isTranslation ? "全屏译文" : "文档明细"}
                     </button>
                     <button className={`art-tab${activeTab === "sources" ? " active" : ""}`} onClick={() => setActiveTab("sources")}>
-                        Sources {sourceBlocks.length > 0 && `(${sourceBlocks.length})`}
+                        参考内容 {sourceBlocks.length > 0 && `(${sourceBlocks.length})`}
                     </button>
                 </div>
                 

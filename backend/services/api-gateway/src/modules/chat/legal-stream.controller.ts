@@ -183,23 +183,25 @@ export class LegalStreamController {
             await this.agentClientService.streamLegalRequest(threadId, expandedQuery, promptContext, bus);
 
             // Persist the agent's finalized answer back into MongoDB
-            if (finalReplyBuffer.trim()) {
-                await this.casesService.saveMessage(currentSessionId, "assistant", finalReplyBuffer.trim());
-            } else if (generatedDraft) {
-                // Save the draft tag along with the literal drafted content so historical canvases can read it back
-                // Infer canvas intent from the original user query
+            let finalMsgToSave = finalReplyBuffer.trim();
+
+            if (generatedDraft) {
                 const queryLower = query.trim().toLowerCase();
                 const canvasIntent = (queryLower.includes("翻译") || queryLower.includes("translate") || queryLower.includes("双语"))
                     ? "translation"
                     : "document_drafting";
-                // Embed metadata markers so historical canvas restoration is deterministic
                 const metaLines = resolvedDocId
                     ? `__DOC_ID__:${resolvedDocId}\n__INTENT__:${canvasIntent}\n`
                     : `__INTENT__:${canvasIntent}\n`;
-                const storedMsg = finalDraftBuffer.trim()
-                    ? `__DRAFT_READY__\n${metaLines}\n${finalDraftBuffer.trim()}`
-                    : `__DRAFT_READY__\n${metaLines}`;
-                await this.casesService.saveMessage(currentSessionId, "assistant", storedMsg);
+                const draftPart = finalDraftBuffer.trim()
+                    ? `\n\n__DRAFT_READY__\n${metaLines}\n${finalDraftBuffer.trim()}`
+                    : `\n\n__DRAFT_READY__\n${metaLines}`;
+                
+                finalMsgToSave += draftPart;
+            }
+
+            if (finalMsgToSave) {
+                await this.casesService.saveMessage(currentSessionId, "assistant", finalMsgToSave.trim());
             }
 
             // After successful generation, background extract long-term preferences
