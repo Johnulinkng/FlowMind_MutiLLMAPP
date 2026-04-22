@@ -52,6 +52,8 @@ runtime/llm-smoke/
 *.swo
 .DS_Store
 Thumbs.db
+.codex
+.cursor
 
 
 # ─── Ziwen_临时文件 ──────────────────────────────────────────────────
