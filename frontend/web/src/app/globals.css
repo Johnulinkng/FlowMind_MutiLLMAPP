@@ -838,12 +838,14 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   flex: 0 0 50%;
   width: 50%;
   min-width: 320px;
-  border-left: 1px solid var(--border);
-  background: var(--bg-panel);
+  border-left: 1px solid rgba(180, 140, 80, 0.18);
+  background: #fffdf8;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   height: 100%;
+  border-radius: 12px 0 0 12px;
+  box-shadow: -4px 0 24px rgba(160, 120, 60, 0.07);
   animation: panel-slide-in var(--t-slow) var(--ease-out) both;
 }
 
@@ -966,8 +968,8 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   align-items: center;
   gap: 10px;
   padding: 14px 16px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-panel);
+  border-bottom: 1px solid rgba(180, 140, 80, 0.15);
+  background: #fffdf8;
   flex-shrink: 0;
 }
 
@@ -1095,7 +1097,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   border-left: none;
   border-radius: 0;
   box-shadow: none;
-  background: var(--bg-base);
+  background: #fffdf8;
   animation: expanded-fade-in var(--t-slow) var(--ease-out) both;
 }
 
@@ -1106,8 +1108,8 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 
 /* In expanded mode, ensure the toolbar and headers get a subtle separator */
 .artifacts-panel.expanded .artifacts-header {
-  border-bottom: 1px solid var(--border-strong);
-  background: var(--bg-panel);
+  border-bottom: 1px solid rgba(180, 140, 80, 0.18);
+  background: #fffdf8;
 }
 
 

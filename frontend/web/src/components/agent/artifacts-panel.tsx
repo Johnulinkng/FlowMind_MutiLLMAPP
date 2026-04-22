@@ -278,12 +278,12 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         ref={sourcePaneRef}
                         style={{
                             flex: 1,
-                            borderRight: "1px solid var(--border)",
+                            borderRight: "1px solid rgba(180, 140, 80, 0.18)",
                             overflowY: "auto",
                             padding: "24px 20px",
                             display: "flex",
                             flexDirection: "column",
-                            background: "var(--bg-base)"
+                            background: "#faf7f0"
                         }}
                     >
                         <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "var(--ink-faint)", marginBottom: "20px", textTransform: "uppercase", letterSpacing: "1.5px", flexShrink: 0, display: "flex", alignItems: "center", gap: 6 }}>
@@ -330,7 +330,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     </div>
                 )}
                 
-                <div ref={transPaneRef} style={{ display: "flex", flexDirection: "column", flex: 1, overflowY: "auto", padding: "24px 20px", position: "relative", background: "var(--bg-panel)" }}>
+                <div ref={transPaneRef} style={{ display: "flex", flexDirection: "column", flex: 1, overflowY: "auto", padding: "24px 20px", position: "relative", background: "#fffdf8" }}>
                     {isExpanded && (
                         <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "var(--brand)", marginBottom: "20px", textTransform: "uppercase", letterSpacing: "1.5px", flexShrink: 0, display: "flex", alignItems: "center", gap: 6 }}>
                             <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "var(--brand)" }} />
@@ -497,7 +497,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 zIndex: 100,
                 width: "100%",
                 height: "100%",
-                background: "var(--bg-base)",
+                background: "#fffdf8",
                 borderLeft: "none",
                 display: "flex",
                 flexDirection: "column"

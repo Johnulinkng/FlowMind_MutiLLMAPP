@@ -59,28 +59,29 @@ export default function LoginPage() {
       return;
     }
 
-    // 检查手机号是否存在
-    try {
-      const checkRes = await fetch("/api/auth/check-phone", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ phone }),
-      });
+    // 检查手机号是否已注册（仅注册场景需要检查，reset和login场景由后端判断）
+    if (authMode === "register") {
+      try {
+        const checkRes = await fetch("/api/auth/check-phone", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ phone }),
+        });
 
-      const checkData = await checkRes.json().catch(() => ({}));
-      
-      if (checkData.ok && checkData.exists) {
-        // 手机号已存在，提示并跳转到登录页
-        setError("该用户已存在，请登录");
-        setTimeout(() => {
-          setAuthMode("login");
-        }, 1000);
+        const checkData = await checkRes.json().catch(() => ({}));
+        
+        if (checkData.ok && checkData.exists) {
+          setError("该用户已存在，请登录");
+          setTimeout(() => {
+            setAuthMode("login");
+          }, 1000);
+          return;
+        }
+      } catch (err: unknown) {
+        setError("检查手机号失败");
         return;
       }
-    } catch (err: unknown) {
-      setError("检查手机号失败");
-      return;
     }
 
     setError("");
