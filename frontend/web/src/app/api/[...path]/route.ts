@@ -66,16 +66,29 @@ async function proxy(req: NextRequest, { params }: { params: Promise<{ path: str
     });
   }
 
-  // For regular requests, buffer and return
   const responseHeaders = new Headers();
   upstream.headers.forEach((value, key) => {
-    // Forward Set-Cookie so session cookies propagate to the browser
+    // We handle Set-Cookie separately below
     if (key.toLowerCase() === "set-cookie") {
-      responseHeaders.append(key, value);
+      return;
     } else if (!["transfer-encoding", "connection"].includes(key.toLowerCase())) {
       responseHeaders.set(key, value);
     }
   });
+
+  // Safely forward all Set-Cookie headers as an array to prevent comma-concatenation bugs
+  const setCookies = upstream.headers.getSetCookie ? upstream.headers.getSetCookie() : [];
+  for (const cookie of setCookies) {
+    responseHeaders.append("Set-Cookie", cookie);
+  }
+
+  // Automatic Cookie Cleanup on 401: 
+  // If the backend rejects the session (e.g. server restarted, secret changed, DB cleared),
+  // we force the browser to wipe the cookies immediately so users don't get stuck in a broken loop.
+  if (upstream.status === 401) {
+    responseHeaders.append("Set-Cookie", "fm_session_v2=; Path=/; Max-Age=0; HttpOnly");
+    responseHeaders.append("Set-Cookie", "fm_session=; Path=/; Max-Age=0; HttpOnly");
+  }
 
   const responseBody = await upstream.arrayBuffer();
   return new NextResponse(responseBody, {
