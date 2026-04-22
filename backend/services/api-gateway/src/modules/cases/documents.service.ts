@@ -56,7 +56,9 @@ export class DocumentsService {
         }
 
         const buffer = Buffer.from(base64Content, 'base64');
-        const rawHash = crypto.createHash("sha256").update(buffer).digest("hex");
+        // Scope deduplication to the specific case to avoid Database UNIQUE INDEX collisions 
+        // across different namespaces in fileRegistry and documents collections.
+        const rawHash = crypto.createHash("sha256").update(buffer).update(caseId).digest("hex");
 
         let id: string;
         let isDuplicate = false;
