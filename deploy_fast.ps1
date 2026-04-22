@@ -1,7 +1,7 @@
 param(
     [string]$ServerIP = "47.237.194.136",
     [string]$PemKey = "C:\\Users\\Administrator.SC-202505251914\\Downloads\\flowmind.pem",
-    [string]$RemoteDir = "/app/FlowMind_Live"
+    [string]$RemoteDir = "/root/FlowMind"
 )
 
 $ErrorActionPreference = "Stop"
