@@ -1,1 +1,0 @@
-const fs=require('fs'); const file='/root/FlowMind/backend/services/api-gateway/src/modules/auth/auth.controller.ts'; let code=fs.readFileSync(file, 'utf8'); code=code.replace('return this.authService.getSession(request);', 'console.log(\"DEBUG COOKIE:\", request.headers.cookie); return this.authService.getSession(request);'); fs.writeFileSync(file, code);

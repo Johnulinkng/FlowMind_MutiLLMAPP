@@ -519,7 +519,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   border-radius: var(--r-lg);
   font-size: 0.9rem;
   line-height: 1.7;
-  max-width: 75%;
+  max-width: 100%;
   word-break: break-word;
 }
 
@@ -838,12 +838,14 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   flex: 0 0 50%;
   width: 50%;
   min-width: 320px;
-  border-left: 1px solid var(--border);
-  background: var(--bg-panel);
+  border-left: 1px solid rgba(180, 140, 80, 0.18);
+  background: #fffdf8;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   height: 100%;
+  border-radius: 12px 0 0 12px;
+  box-shadow: -4px 0 24px rgba(160, 120, 60, 0.07);
   animation: panel-slide-in var(--t-slow) var(--ease-out) both;
 }
 
@@ -966,8 +968,8 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   align-items: center;
   gap: 10px;
   padding: 14px 16px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-panel);
+  border-bottom: 1px solid rgba(180, 140, 80, 0.15);
+  background: #fffdf8;
   flex-shrink: 0;
 }
 
@@ -1057,8 +1059,8 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  padding: 4px 8px;
+  min-height: 26px;
   border: none;
   border-radius: var(--r-xs);
   background: transparent;
@@ -1095,6 +1097,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   border-left: none;
   border-radius: 0;
   box-shadow: none;
+  background: #fffdf8;
   animation: expanded-fade-in var(--t-slow) var(--ease-out) both;
 }
 
@@ -1105,8 +1108,8 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 
 /* In expanded mode, ensure the toolbar and headers get a subtle separator */
 .artifacts-panel.expanded .artifacts-header {
-  border-bottom: 1px solid var(--border-strong);
-  background: var(--bg-panel);
+  border-bottom: 1px solid rgba(180, 140, 80, 0.18);
+  background: #fffdf8;
 }
 
 
@@ -2281,6 +2284,39 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   text-transform: uppercase;
 }
 
+.alma-auth-phone-row {
+  display: flex;
+  gap: 8px;
+}
+
+.alma-auth-phone-row .alma-auth-input {
+  flex: 1;
+}
+
+.alma-auth-code-btn {
+  min-width: 100px;
+  height: 50px;
+  border: 1px solid rgba(90, 68, 55, 0.12);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.88);
+  color: rgba(98, 77, 63, 0.9);
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--t-fast);
+  white-space: nowrap;
+}
+
+.alma-auth-code-btn:hover:not(:disabled) {
+  border-color: rgba(124, 92, 71, 0.18);
+  background: rgba(255, 255, 255, 0.96);
+}
+
+.alma-auth-code-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .alma-auth-legal-agreement {
   display: grid;
   grid-template-columns: 18px 1fr;
@@ -2340,6 +2376,29 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   transform: translateY(-1px);
 }
 
+.password-toggle {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: none;
+  border: none;
+  padding: 4px;
+  cursor: pointer;
+  color: rgba(109, 86, 71, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  transition: color 0.15s ease;
+  line-height: 0;
+}
+
+.password-toggle:hover {
+  color: rgba(109, 86, 71, 0.85);
+  background: rgba(109, 86, 71, 0.06);
+}
+
 .alma-auth-error {
   margin: 0;
   padding: 11px 14px;
@@ -2372,6 +2431,42 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 .alma-auth-submit:disabled {
   opacity: 0.62;
   cursor: not-allowed;
+}
+
+.alma-auth-register-btn {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--alma-accent);
+  font-weight: 600;
+  font-size: 0.85rem;
+  transition: color var(--t-fast), transform var(--t-fast), border-color var(--t-fast);
+  border: 1px solid var(--alma-accent);
+}
+
+.alma-auth-register-btn:hover {
+  transform: translateY(-1px);
+  color: var(--alma-accent-deep);
+  border-color: var(--alma-accent-deep);
+}
+
+.alma-auth-footer-buttons {
+  display: flex;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.alma-auth-main-btn {
+  flex: 3;
+  min-height: 52px;
+}
+
+.alma-auth-register-btn {
+  flex: 1;
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .alma-auth-footer {

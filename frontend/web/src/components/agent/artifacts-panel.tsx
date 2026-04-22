@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
+import { ChevronDown, ChevronUp, Download, EyeOff } from "lucide-react";
 
 const MonacoEditor = dynamic(() => import('@monaco-editor/react').then(mod => mod.Editor), {
     ssr: false,
@@ -51,6 +52,25 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     // Which paragraph is currently being edited in textarea
     const [editingParagraph, setEditingParagraph] = useState<number | null>(null);
 
+    // Track which paragraphs have been edited to highlight them
+    const [editedParaIndices, setEditedParaIndices] = useState<Set<number>>(new Set());
+
+    // Terminology count state
+    const [terminologyCount, setTerminologyCount] = useState<number>(0);
+    useEffect(() => {
+        fetch("/api/v1/terminology", { credentials: "include" })
+            .then(res => res.json())
+            .then(data => {
+                if (data && data.terms) {
+                    setTerminologyCount(data.terms.length);
+                }
+            })
+            .catch(() => {});
+    }, []);
+
+    // Export dropdown state
+    const [exportFormatMenuOpen, setExportFormatMenuOpen] = useState(false);
+
     // Text-selection floating menu state
     const [selectionMenu, setSelectionMenu] = useState<{
         text: string;
@@ -82,8 +102,13 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     };
 
     // Sync editable translation text whenever draft updates during streaming
+    const prevDraftRef = useRef(draft);
     useEffect(() => {
-        if (isTranslation && draft && editingParagraph === null) {
+        if (isTranslation && draft) {
+            if (editingParagraph !== null) return; // Pause sync while editing
+            if (draft === prevDraftRef.current && translatedParas.length > 0) return;
+
+            prevDraftRef.current = draft;
             // Strip any hallucinated line numbers from AI (e.g. "  5    " or "12: ") to keep UI clean
             let cleanedDraft = draft.replace(/^(?:\s*\d+[\s:\|]+)(.*)/gm, "$1").replace(/^(?:\s*\d+\s+)(.*)/gm, "$1");
             cleanedDraft = normalizeSpacing(cleanedDraft);
@@ -251,10 +276,19 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     <div
                         className="source-pane"
                         ref={sourcePaneRef}
-                        style={{ flex: 1, borderRight: "1px solid var(--border)", overflowY: "auto", padding: "20px", display: "flex", flexDirection: "column" }}
+                        style={{
+                            flex: 1,
+                            borderRight: "1px solid rgba(180, 140, 80, 0.18)",
+                            overflowY: "auto",
+                            padding: "24px 20px",
+                            display: "flex",
+                            flexDirection: "column",
+                            background: "#faf7f0"
+                        }}
                     >
-                        <div style={{ fontSize: "0.85rem", fontWeight: 600, color: "var(--ink-muted)", marginBottom: "16px", textTransform: "uppercase", letterSpacing: "1px", flexShrink: 0 }}>
-                            原文 (Source)
+                        <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "var(--ink-faint)", marginBottom: "20px", textTransform: "uppercase", letterSpacing: "1.5px", flexShrink: 0, display: "flex", alignItems: "center", gap: 6 }}>
+                            <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "var(--ink-faint)" }} />
+                            原文 Source
                         </div>
                         {sourceDocText ? (
                             <div style={{ flex: 1, overflowX: "hidden" }}>
@@ -264,27 +298,24 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         data-para-idx={idx}
                                         onClick={() => {
                                             setActiveSourceIndex(idx);
-                                            const sLen = sourceParas().length;
-                                            const tLen = translatedParas.length;
-                                            if (tLen > 0 && sLen > 0) {
-                                                const mappedIdx = Math.round((idx / Math.max(1, sLen - 1)) * (tLen - 1));
-                                                setActiveTransIndex(mappedIdx);
+                                            if (translatedParas.length > idx) {
+                                                setActiveTransIndex(idx);
                                             }
                                         }}
                                         style={{
-                                            fontSize: "0.88rem",
-                                            lineHeight: 1.75,
+                                            fontSize: "0.87rem",
+                                            lineHeight: 1.8,
                                             wordBreak: "break-word",
-                                            marginBottom: "14px",
-                                            padding: "4px 8px",
-                                            borderRadius: "6px",
+                                            marginBottom: "12px",
+                                            padding: "8px 12px",
+                                            borderRadius: "8px",
                                             cursor: "pointer",
-                                            transition: "background 0.25s, border-left 0.25s",
+                                            transition: "background 0.2s, border-left 0.2s",
                                             borderLeft: activeSourceIndex === idx
-                                                ? "4px solid var(--brand)"
-                                                : "4px solid transparent",
+                                                ? "3px solid var(--brand)"
+                                                : "3px solid transparent",
                                             background: activeSourceIndex === idx
-                                                ? "rgba(99,102,241,0.2)"
+                                                ? "var(--brand-soft)"
                                                 : "transparent",
                                             color: "var(--ink)",
                                         }}
@@ -299,10 +330,11 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     </div>
                 )}
                 
-                <div ref={transPaneRef} style={{ display: "flex", flexDirection: "column", flex: 1, overflowY: "auto", padding: "20px", position: "relative" }}>
+                <div ref={transPaneRef} style={{ display: "flex", flexDirection: "column", flex: 1, overflowY: "auto", padding: "24px 20px", position: "relative", background: "#fffdf8" }}>
                     {isExpanded && (
-                        <div style={{ fontSize: "0.85rem", fontWeight: 600, color: "var(--brand)", marginBottom: "16px", textTransform: "uppercase", letterSpacing: "1px", flexShrink: 0 }}>
-                            译文 (Translation)
+                        <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "var(--brand)", marginBottom: "20px", textTransform: "uppercase", letterSpacing: "1.5px", flexShrink: 0, display: "flex", alignItems: "center", gap: 6 }}>
+                            <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "var(--brand)" }} />
+                            译文 Translation
                         </div>
                     )}
                     {draft ? (
@@ -319,10 +351,20 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         transition: "background 0.25s, border-left 0.25s",
                                         borderLeft: activeTransIndex === idx
                                             ? "4px solid var(--brand)"
-                                            : "4px solid transparent",
+                                            : (editedParaIndices.has(idx) ? "3px solid #EAB308" : "4px solid transparent"),
                                         background: activeTransIndex === idx
                                             ? "var(--bg-elevated)"
-                                            : "transparent",
+                                            : (editedParaIndices.has(idx) ? "rgba(234, 179, 8, 0.05)" : "transparent"),
+                                    }}
+                                    onMouseEnter={(e) => {
+                                        if (editingParagraph !== idx && activeTransIndex !== idx) {
+                                            e.currentTarget.style.backgroundColor = "var(--bg-elevated)";
+                                        }
+                                    }}
+                                    onMouseLeave={(e) => {
+                                        if (editingParagraph !== idx && activeTransIndex !== idx) {
+                                            e.currentTarget.style.backgroundColor = editedParaIndices.has(idx) ? "rgba(234, 179, 8, 0.05)" : "transparent";
+                                        }
                                     }}
                                 >
                                     {editingParagraph === idx ? (
@@ -352,11 +394,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             }}
                                             onFocus={() => {
                                                 setActiveTransIndex(idx);
-                                                const sLen = sourceParas().length;
-                                                const tLen = translatedParas.length;
-                                                if (sLen > 0 && tLen > 0) {
-                                                    const mappedSource = Math.round((idx / Math.max(1, tLen - 1)) * (sLen - 1));
-                                                    setActiveSourceIndex(mappedSource);
+                                                // Direct 1:1 mapping back to source
+                                                if (sourceParas().length > idx) {
+                                                    setActiveSourceIndex(idx);
                                                 }
                                             }}
                                             onBlur={(e) => {
@@ -368,11 +408,16 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 8 }}>
                                             <button 
                                                 id="save-para-btn"
-                                                onClick={(e) => { e.stopPropagation(); setEditingParagraph(null); }}
+                                                onMouseDown={(e) => { 
+                                                    e.preventDefault(); 
+                                                    e.stopPropagation(); 
+                                                    setEditingParagraph(null);
+                                                    setEditedParaIndices(prev => new Set(prev).add(idx));
+                                                }}
                                                 style={{ padding: "4px 12px", background: "var(--brand)", color: "white", border: "none", borderRadius: "4px", fontSize: "0.8rem", cursor: "pointer", transition: "opacity 0.2s" }}
                                                 onMouseOver={(e) => (e.currentTarget.style.opacity = "0.85")}
                                                 onMouseOut={(e) => (e.currentTarget.style.opacity = "1")}
-                                            >保存文本</button>
+                                            >保存修改</button>
                                         </div>
                                         </>
                                      ) : (
@@ -380,11 +425,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             onClick={() => {
                                                 setActiveTransIndex(idx);
                                                 setEditingParagraph(idx);
-                                                const sLen = sourceParas().length;
-                                                const tLen = translatedParas.length;
-                                                if (sLen > 0 && tLen > 0) {
-                                                    const mappedSource = Math.round((idx / Math.max(1, tLen - 1)) * (sLen - 1));
-                                                    setActiveSourceIndex(mappedSource);
+                                                // Direct 1:1 mapping
+                                                if (sourceParas().length > idx) {
+                                                    setActiveSourceIndex(idx);
                                                 }
                                             }}
                                             style={{ cursor: "text" }}
@@ -454,7 +497,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 zIndex: 100,
                 width: "100%",
                 height: "100%",
-                background: "var(--bg-panel)",
+                background: "#fffdf8",
                 borderLeft: "none",
                 display: "flex",
                 flexDirection: "column"
@@ -468,17 +511,19 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         <polyline points="14 2 14 8 20 8" />
                     </svg>
                 </div>
-                <span className="art-name">{isTranslation ? "Translation" : "Draft / Final Document"}</span>
+                <span className="art-name">{isTranslation ? "译文对比" : "文档与草稿"}</span>
                 <span className={`art-indicator${isGenerating ? " live" : ""}`} title={isGenerating ? "Generating" : "Ready"} />
 
                 <div className="artifacts-tabs">
                     <button className={`art-tab${activeTab === "document" ? " active" : ""}`} onClick={() => setActiveTab("document")}>
-                        Document
+                        {isTranslation ? "全屏译文" : "文档明细"}
                     </button>
                     <button className={`art-tab${activeTab === "sources" ? " active" : ""}`} onClick={() => setActiveTab("sources")}>
-                        Sources {sourceBlocks.length > 0 && `(${sourceBlocks.length})`}
+                        参考内容 {sourceBlocks.length > 0 && `(${sourceBlocks.length})`}
                     </button>
                 </div>
+                
+                <div style={{ flex: 1 }} />
 
                 {/* Expand / Collapse button */}
                 <button
@@ -504,6 +549,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                             <line x1="3" y1="21" x2="10" y2="14" />
                         </svg>
                     )}
+                    <span style={{ fontSize: "0.75rem", marginLeft: 6, fontWeight: 500 }}>
+                        {isExpanded ? "收起对照" : "原文译文对照"}
+                    </span>
                 </button>
 
                 {onClose && (
@@ -519,77 +567,92 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             {/* Toolbar */}
             {activeTab === "document" && (
                 <div className="artifacts-toolbar">
-                    <button className="art-tool-btn" onClick={handleCopy} disabled={!draft}>
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            {copied
-                                ? <polyline points="20 6 9 17 4 12" />
-                                : <><rect x="9" y="9" width="13" height="13" rx="2" ry="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></>
-                            }
-                        </svg>
-                        {copied ? "Copied" : "Copy"}
-                    </button>
-
-                    <button className="art-tool-btn" disabled={!draft || isGenerating} onClick={async () => {
-                        try {
-                            const cId = caseId || "temp_export";
-                            const res = await fetch(`/api/v1/cases/${cId}/export/docx`, {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                credentials: 'include',
-                                body: JSON.stringify({ draftContent: isTranslation ? translatedParas.join('\n\n') : (editedDraft || draft) })
-                            });
-                            if (!res.ok) throw new Error("Export failed");
-                            const blob = await res.blob();
-                            const url = URL.createObjectURL(blob);
-                            const windowExt = window as any;
-                            const a = document.createElement("a");
-                            a.href = url;
-                            a.download = `Draft_Export_${new Date().getTime()}.docx`;
-                            document.body.appendChild(a);
-                            a.click();
-                            document.body.removeChild(a);
-                            URL.revokeObjectURL(url);
-                        } catch (err) {
-                            console.error(err);
-                            alert("Export failed, please try again.");
-                        }
-                    }}>
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                            <polyline points="7 10 12 15 17 10" />
-                            <line x1="12" y1="15" x2="12" y2="3" />
-                        </svg>
-                        Word 导出
-                    </button>
-
-                    {!isTranslation && (
-                        <button className={`art-tool-btn ${editorMode === 'monaco' ? 'active' : ''}`} disabled={!draft || isGenerating} onClick={() => {
-                            if (editorMode !== "monaco") {
-                                setEditedDraft(editedDraft || draft);
-                                setEditorMode("monaco");
-                            } else {
-                                setEditorMode("preview");
-                            }
-                        }}>
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                <path d="M12 20h9" />
-                                <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
-                            </svg>
-                            单栏修改
+                    <div style={{ position: "relative" }}>
+                        <button 
+                            className="art-tool-btn" 
+                            disabled={!draft || isGenerating} 
+                            onClick={() => setExportFormatMenuOpen(!exportFormatMenuOpen)}
+                            onBlur={() => setTimeout(() => setExportFormatMenuOpen(false), 200)}
+                        >
+                            <Download size={12} style={{ marginRight: 6 }} />
+                            导出文件
+                            <ChevronDown size={12} style={{ marginLeft: 4 }} />
                         </button>
-                    )}
+                        
+                        {exportFormatMenuOpen && (
+                            <div style={{ 
+                                position: "absolute", top: "100%", left: 0, marginTop: 4, 
+                                background: "var(--bg-elevated)", border: "1px solid var(--border)", 
+                                borderRadius: 6, padding: 4, display: "flex", flexDirection: "column", 
+                                gap: 2, zIndex: 50, boxShadow: "var(--shadow-md)", minWidth: 120 
+                            }}>
+                                <button className="dropdown-item" onMouseDown={async (e) => {
+                                    e.preventDefault();
+                                    setExportFormatMenuOpen(false);
+                                    try {
+                                        const cId = caseId || "temp_export";
+                                        const res = await fetch(`/api/v1/cases/${cId}/export/docx`, {
+                                            method: 'POST',
+                                            headers: { 'Content-Type': 'application/json' },
+                                            credentials: 'include',
+                                            body: JSON.stringify({ draftContent: isTranslation ? translatedParas.join('\n\n') : (editedDraft || draft) })
+                                        });
+                                        if (!res.ok) throw new Error("Export failed");
+                                        const blob = await res.blob();
+                                        const dateStr = new Date().toISOString().slice(0, 10);
+                                        const filename = `FlowMind_Draft_${dateStr}.docx`;
+                                        // Use FileReader to convert to data: URL — avoids blob UUID filename bug in Chrome
+                                        const reader = new FileReader();
+                                        reader.onload = () => {
+                                            const a = document.createElement("a");
+                                            a.href = reader.result as string;
+                                            a.download = filename;
+                                            document.body.appendChild(a);
+                                            a.click();
+                                            document.body.removeChild(a);
+                                        };
+                                        reader.readAsDataURL(blob);
+                                    } catch (err) {
+                                        console.error(err);
+                                        alert("Word Export failed, please try again.");
+                                    }
+                                }}>导出为 Word</button>
+                                
+                                <button className="dropdown-item" onMouseDown={async (e) => {
+                                    e.preventDefault();
+                                    setExportFormatMenuOpen(false);
+                                    try {
+                                        const cId = caseId || "temp_export";
+                                        const res = await fetch(`/api/v1/cases/${cId}/export/pdf`, {
+                                            method: 'POST',
+                                            headers: { 'Content-Type': 'application/json' },
+                                            credentials: 'include',
+                                            body: JSON.stringify({ draftContent: isTranslation ? translatedParas.join('\n\n') : (editedDraft || draft) })
+                                        });
+                                        if (!res.ok) throw new Error("Export failed");
+                                        const blob = await res.blob();
+                                        const dateStrPdf = new Date().toISOString().slice(0, 10);
+                                        const filenamePdf = `FlowMind_Draft_${dateStrPdf}.pdf`;
+                                        const readerPdf = new FileReader();
+                                        readerPdf.onload = () => {
+                                            const a = document.createElement("a");
+                                            a.href = readerPdf.result as string;
+                                            a.download = filenamePdf;
+                                            document.body.appendChild(a);
+                                            a.click();
+                                            document.body.removeChild(a);
+                                        };
+                                        readerPdf.readAsDataURL(blob);
+                                    } catch (err) {
+                                        console.error(err);
+                                        alert("PDF Export failed, please try again.");
+                                    }
+                                }}>导出为 PDF</button>
+                            </div>
+                        )}
+                    </div>
 
                     <div style={{ flex: 1 }} />
-                    
-                    {(editorMode === "monaco" || editorMode === "diff") && !isTranslation && (
-                        <button className="art-tool-btn primary" style={{ background: 'var(--brand)', color: 'white', border: 'none' }} onClick={() => setEditorMode("preview")}>
-                            完成并预览
-                        </button>
-                    )}
-
-                    <span style={{ fontSize: "0.72rem", color: "var(--ink-faint)" }}>
-                        {draft ? `${draft.split(/\s+/).filter(Boolean).length} 字` : ""}
-                    </span>
                 </div>
             )}
 
@@ -694,6 +757,25 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     </div>
                 )}
             </div>
+            
+            {/* Status Bar */}
+            <div className="artifacts-status-bar" style={{
+                display: "flex", justifyContent: "space-between", alignItems: "center",
+                padding: "8px 16px", background: "var(--bg-base)", borderTop: "1px solid var(--border)",
+                fontSize: "0.75rem", color: "var(--ink-faint)"
+            }}>
+                <div style={{ display: "flex", gap: "16px" }}>
+                    <span>术语库: <strong style={{ color: "var(--ink-muted)" }}>{terminologyCount}</strong> 条</span>
+                </div>
+                <span>{draft ? `${draft.split(/\s+/).filter(Boolean).length} 字` : "0 字"}</span>
+            </div>
+
+            <style jsx>{`
+                .dropdown-item {
+                    display: block; width: 100%; text-align: left; padding: 6px 10px; background: none; border: none; font-size: 0.8rem; color: var(--ink); cursor: pointer; border-radius: 4px; transition: background 0.15s;
+                }
+                .dropdown-item:hover { background: var(--bg-hover); color: var(--brand); }
+            `}</style>
         </aside>
     );
 }

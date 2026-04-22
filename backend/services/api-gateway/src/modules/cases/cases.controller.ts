@@ -57,6 +57,17 @@ export class CasesController {
         return this.casesService.listAllSessions(user.id);
     }
 
+    @Patch("sessions/:sessionId/title")
+    async updateSessionTitle(
+        @Req() request: FastifyRequest,
+        @Param("sessionId") sessionId: string,
+        @Body() body: { title: string }
+    ) {
+        const user = await this.authService.requireAuth(request);
+        await this.casesService.updateSessionTitle(sessionId, user.id, body.title);
+        return { ok: true };
+    }
+
     @Get("sessions/:sessionId/messages")
     async getMessages(@Req() request: FastifyRequest, @Param("sessionId") sessionId: string) {
         const user = await this.authService.requireAuth(request);
@@ -152,7 +163,27 @@ export class CasesController {
         
         reply
             .header('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
-            .header('Content-Disposition', `attachment; filename=flowmind_export_${Date.now()}.docx`)
+            .header('Content-Disposition', 'attachment')
+            .send(buffer);
+    }
+
+    @Post("cases/:caseId/export/pdf")
+    async exportPdf(
+        @Req() request: FastifyRequest,
+        @Res() reply: FastifyReply,
+        @Param("caseId") caseId: string,
+        @Body() body: { draftContent: string }
+    ) {
+        const user = await this.authService.requireAuth(request);
+        if (!caseId.startsWith("temp_")) {
+            await this.casesService.getCase(caseId, user.orgId, user.id);
+        }
+
+        const buffer = await this.exportService.exportPdf(caseId, body.draftContent);
+
+        reply
+            .header('Content-Type', 'application/pdf')
+            .header('Content-Disposition', 'attachment')
             .send(buffer);
     }
 

@@ -55,7 +55,13 @@ export class LegalStreamController {
             // Auto-create case and session if missing, so chat can proceed simply
             if (!currentSessionId) {
                 const targetCaseId = caseId ?? (await this.casesService.createCase(user.orgId, user.id, "Auto case")).id;
-                currentSessionId = (await this.casesService.createSession(targetCaseId, user.id, query.trim().substring(0, 20))).id;
+                // Generate a short, meaningful title from the user's first message
+                const rawTitle = query.trim()
+                    .replace(/^(请|帮我|帮|你好|您好|麻烦|可以|能否|能|请问|我想|我要|我需要|我想要|我希望)\s*/u, "")
+                    .replace(/[？?。！!，,、\n\r]+.*/s, "")
+                    .trim()
+                    .substring(0, 12);
+                currentSessionId = (await this.casesService.createSession(targetCaseId, user.id, rawTitle || "新对话")).id;
             }
 
             // Always save user's current query
@@ -183,23 +189,25 @@ export class LegalStreamController {
             await this.agentClientService.streamLegalRequest(threadId, expandedQuery, promptContext, bus);
 
             // Persist the agent's finalized answer back into MongoDB
-            if (finalReplyBuffer.trim()) {
-                await this.casesService.saveMessage(currentSessionId, "assistant", finalReplyBuffer.trim());
-            } else if (generatedDraft) {
-                // Save the draft tag along with the literal drafted content so historical canvases can read it back
-                // Infer canvas intent from the original user query
+            let finalMsgToSave = finalReplyBuffer.trim();
+
+            if (generatedDraft) {
                 const queryLower = query.trim().toLowerCase();
                 const canvasIntent = (queryLower.includes("翻译") || queryLower.includes("translate") || queryLower.includes("双语"))
                     ? "translation"
                     : "document_drafting";
-                // Embed metadata markers so historical canvas restoration is deterministic
                 const metaLines = resolvedDocId
                     ? `__DOC_ID__:${resolvedDocId}\n__INTENT__:${canvasIntent}\n`
                     : `__INTENT__:${canvasIntent}\n`;
-                const storedMsg = finalDraftBuffer.trim()
-                    ? `__DRAFT_READY__\n${metaLines}\n${finalDraftBuffer.trim()}`
-                    : `__DRAFT_READY__\n${metaLines}`;
-                await this.casesService.saveMessage(currentSessionId, "assistant", storedMsg);
+                const draftPart = finalDraftBuffer.trim()
+                    ? `\n\n__DRAFT_READY__\n${metaLines}\n${finalDraftBuffer.trim()}`
+                    : `\n\n__DRAFT_READY__\n${metaLines}`;
+                
+                finalMsgToSave += draftPart;
+            }
+
+            if (finalMsgToSave) {
+                await this.casesService.saveMessage(currentSessionId, "assistant", finalMsgToSave.trim());
             }
 
             // After successful generation, background extract long-term preferences

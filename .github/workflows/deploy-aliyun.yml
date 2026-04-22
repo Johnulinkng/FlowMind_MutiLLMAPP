@@ -18,31 +18,26 @@ jobs:
           key: ${{ secrets.ALIYUN_SSH_KEY }}
           script: |
             # 1. Initialize directory if missing
-            mkdir -p /app/FlowMind_Live
+            mkdir -p /root/FlowMind
 
-            # 2. Setup GitHub Deploy Key
-            if [ ! -d "/root/.ssh" ]; then
-              mkdir -p /root/.ssh
-              chmod 700 /root/.ssh
-            fi
-            
-            # Ensure github.com is in known_hosts to prevent interactive prompts
+            # 2. Setup SSH known_hosts to prevent interactive prompts
+            mkdir -p /root/.ssh
+            chmod 700 /root/.ssh
             ssh-keyscan github.com >> /root/.ssh/known_hosts 2>/dev/null
 
-            # 3. Pull latest code (Zero-Downtime Pipeline)
-            cd /app/FlowMind_Live
+            # 3. Pull latest code — preserve existing deploy/.env
+            cd /root/FlowMind
             if [ -d ".git" ]; then
               echo "Pulling latest changes..."
-              git reset --hard HEAD
-              git clean -fd
-              git pull origin main
+              git fetch origin main
+              git reset --hard origin/main
             else
               echo "Initializing Git Repository..."
               git clone git@github.com:Johnulinkng/FlowMind_MutiLLMAPP.git .
             fi
 
-            # 4. Inject Environment Secrets dynamically
-            cat > deploy/.env << ENVEOF
+            # 4. Inject Environment Secrets (only if secrets are provided)
+            cat > deploy/.env << 'ENVEOF'
             FLOWMIND_APP_TITLE=FlowMind Legal AI
             FLOWMIND_STAGE=production
             FLOWMIND_ALLOW_REGISTRATION=true
@@ -65,20 +60,27 @@ jobs:
             DEEPSEEK_API_KEY=${{ secrets.DEEPSEEK_API_KEY }}
             DASHSCOPE_API_KEY=${{ secrets.DASHSCOPE_API_KEY }}
             HUGGINGFACE_API_KEY=${{ secrets.HUGGINGFACE_API_KEY }}
+            ALIYUN_ACCESS_KEY_ID=LTAI5t8xgmTmaoF5W7CrpV11
+            ALIYUN_ACCESS_KEY_SECRET=wazx0vAvmvEFvnMQfX2Uii0TrCbU0S
+            ALIYUN_SMS_SIGN_NAME=深圳流思数字科技
+            ALIYUN_SMS_TEMPLATE_CODE=SMS_505705005
             HUGGINGFACE_API_BASE=${{ secrets.HUGGINGFACE_API_BASE }}
             ENVEOF
             sed -i 's/\r//g' deploy/.env
 
-            # 5. Bring up Docker Containers
+            # 5. Rebuild and restart only stateless app containers
+            #    NEVER touch mongodb/qdrant/redis — their volumes hold persistent data
             cd deploy
-            if command -v docker-compose &> /dev/null; then
-              docker-compose down -v
-              docker-compose build
-              docker-compose up -d
-            else
-              docker compose down -v
-              docker compose build
-              docker compose up -d
-            fi
+            docker compose build agent-orchestrator api-gateway web
+            docker compose stop agent-orchestrator api-gateway web caddy litellm 2>/dev/null || true
+            docker compose rm -f agent-orchestrator api-gateway web caddy litellm 2>/dev/null || true
+            docker compose up -d --remove-orphans
             docker image prune -f
-            echo "DEPLOYMENT COMPLETE"
+
+            # 6. Quick health check
+            sleep 10
+            if curl -sf --max-time 15 http://localhost:4300/api/health | grep -q '"ok":true'; then
+              echo ">>> DEPLOYMENT COMPLETE — health OK <<<"
+            else
+              echo ">>> DEPLOYMENT COMPLETE — WARNING: health check failed, check logs <<<"
+            fi

@@ -238,7 +238,12 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
   }
 
   const handleDragEnter = useCallback((e: React.DragEvent) => { e.preventDefault(); setIsDragging(true); }, []);
-  const handleDragLeave = useCallback((e: React.DragEvent) => { e.preventDefault(); setIsDragging(false); }, []);
+  const handleDragLeave = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+        setIsDragging(false);
+    }
+  }, []);
   const handleDragOver = useCallback((e: React.DragEvent) => { e.preventDefault(); }, []);
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -362,12 +367,6 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
 
   return (
     <div className="chat-col" style={{ position: "relative" }} onDragEnter={handleDragEnter} onDragLeave={handleDragLeave} onDragOver={handleDragOver} onDrop={handleDrop}>
-       {isDragging && (
-          <div className="drag-overlay chat-drag-overlay" style={{ position: "absolute", inset: 0, zIndex: 1000, background: "rgba(10,10,15,0.85)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "var(--brand)", fontSize: "1.2rem", fontWeight: 600, backdropFilter: "blur(4px)" }}>
-            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ marginBottom: "16px" }}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" /></svg>
-            {text.dropUpload}
-          </div>
-        )}
       <div className="chat-messages">
         {isEmpty ? (
           <EmptyState suggestions={suggestions} onSuggest={(q) => { setInput(q); textareaRef.current?.focus(); }} text={text} onFileDrop={(droppedFiles) => { handleFilesAdded(droppedFiles); }} onTranslationDrop={handleTranslationDrop} />
@@ -393,31 +392,55 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                     </div>
                   )}
                   {msg.text === "__DRAFT_READY__" ? (
-                    <div className="msg-bubble draft-ready-bubble" style={{ background: "var(--brand-soft)", border: "1px solid rgba(200,147,108,0.35)", display: "flex", alignItems: "center", gap: "10px", fontSize: "0.85rem", color: "var(--ink)", padding: "10px 14px" }}>
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--brand)" strokeWidth="2" style={{ flexShrink: 0 }}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
-                      <span style={{ flex: 1, color: "var(--ink)" }}>{text.draftReady}</span>
-                      {onViewCanvas && (
-                        <button
-                          onClick={() => onViewCanvas(msg.id)}
-                          style={{ padding: "4px 10px", borderRadius: "var(--r-sm)", border: "1px solid rgba(200,147,108,0.5)", background: "var(--brand)", color: "white", fontSize: "0.78rem", cursor: "pointer", flexShrink: 0, transition: "all 0.15s" }}
-                        >
-                          查看画板
-                        </button>
-                      )}
+                    <div 
+                      className="msg-bubble draft-ready-bubble" 
+                      onClick={() => onViewCanvas && onViewCanvas(msg.id)}
+                      style={{ 
+                        background: "var(--brand-soft)", border: "1px solid rgba(200,147,108,0.35)", 
+                        display: "flex", alignItems: "center", gap: "12px", fontSize: "0.85rem", 
+                        color: "var(--ink)", padding: "12px 14px", cursor: onViewCanvas ? "pointer" : "default",
+                        boxShadow: "0 2px 8px rgba(0,0,0,0.03)", transition: "all 0.2s ease"
+                      }}
+                       onMouseEnter={(e) => {
+                          e.currentTarget.style.transform = "translateY(-2px)";
+                          e.currentTarget.style.boxShadow = "0 4px 12px rgba(0,0,0,0.08)";
+                          e.currentTarget.style.borderColor = "var(--brand)";
+                      }}
+                      onMouseLeave={(e) => {
+                          e.currentTarget.style.transform = "none";
+                          e.currentTarget.style.boxShadow = "0 2px 8px rgba(0,0,0,0.03)";
+                          e.currentTarget.style.borderColor = "rgba(200,147,108,0.35)";
+                      }}
+                    >
+                      <div style={{ background: "var(--brand-faint)", padding: 6, borderRadius: 6, color: "var(--brand)", display: "flex" }}>
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ flexShrink: 0 }}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
+                      </div>
+                      <div style={{ flex: 1, color: "var(--ink)" }}>
+                        <div style={{ fontWeight: 600, lineHeight: 1.2 }}>{text.draftReady || "文档已生成"}</div>
+                        <div style={{ fontSize: "0.75rem", color: "var(--ink-faint)", marginTop: 2 }}>{onViewCanvas ? "点击打开画板查看对比侧边栏" : "由于没有侧边栏视图，无法查看。"}</div>
+                      </div>
                     </div>
                   ) : (
-                    <div style={{ position: "relative" }}>
-                      <div className="msg-bubble msg-markdown">
+                    <div style={{ position: "relative", width: "fit-content", maxWidth: msg.role === "assistant" ? "100%" : "75%", display: "flex", flexDirection: "column", alignItems: msg.role === "assistant" ? "flex-start" : "flex-end" }}>
+                      <div className="msg-bubble msg-markdown" style={{ maxWidth: "100%" }}>
                         <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.text}</ReactMarkdown>
                       </div>
                       {msg.canvasContent && onViewCanvas && (
-                        <div style={{ display: "flex", justifyContent: msg.role === "assistant" ? "flex-start" : "flex-end", marginTop: 4 }}>
+                        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 6, width: "100%" }}>
                           <button
                             onClick={() => onViewCanvas(msg.id)}
-                            style={{ padding: "2px 8px", borderRadius: "var(--r-sm)", border: "1px solid rgba(200,147,108,0.4)", background: "var(--bg-elevated)", color: "var(--ink-muted)", fontSize: "0.72rem", cursor: "pointer", transition: "all 0.15s", display: "flex", alignItems: "center", gap: 4 }}
+                            style={{ padding: "6px 12px", borderRadius: "var(--r-sm)", border: "1px solid rgba(200,147,108,0.4)", background: "var(--brand-soft)", color: "var(--brand)", fontSize: "0.78rem", cursor: "pointer", transition: "all 0.15s", display: "flex", alignItems: "center", gap: 6 }}
+                             onMouseEnter={(e) => {
+                                e.currentTarget.style.background = "var(--brand)";
+                                e.currentTarget.style.color = "white";
+                            }}
+                            onMouseLeave={(e) => {
+                                e.currentTarget.style.background = "var(--brand-soft)";
+                                e.currentTarget.style.color = "var(--brand)";
+                            }}
                           >
-                            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
-                            查看画板
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
+                            查看完整文档
                           </button>
                         </div>
                       )}
@@ -506,6 +529,26 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                 </span>
               ))}
               {uploadedFiles.some(f => !f.uri && !f.error) && <span style={{ fontSize: "0.75rem", color: "var(--ink-muted)", alignSelf: "center" }}>{text.uploading}</span>}
+            </div>
+          )}
+
+          {isDragging && (
+            <div style={{
+              display: "flex", alignItems: "center", gap: "10px",
+              padding: "10px 14px", marginBottom: "6px",
+              border: "2px dashed var(--brand)",
+              borderRadius: "var(--r-md)",
+              background: "var(--brand-soft)",
+              color: "var(--brand)",
+              fontSize: "0.83rem", fontWeight: 500,
+              pointerEvents: "none",
+            }}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ flexShrink: 0 }}>
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="17 8 12 3 7 8" />
+                <line x1="12" y1="3" x2="12" y2="15" />
+              </svg>
+              <span>{text.dropUpload || "松开即可上传文件"}</span>
             </div>
           )}
 
@@ -652,6 +695,16 @@ function ThinkingTrace({ thought, agentStatus, open, onToggle, stepLabels, text 
   const isDone = agentStatus === "done";
   const isError = agentStatus === "error";
 
+  const TOOL_NAME_MAP: Record<string, string> = {
+      "translate_document": "翻译文档",
+      "write_file": "保存内容",
+      "search_laws": "检索法规",
+      "search_cases": "检索案例",
+      "search_patents": "检索专利",
+      "read_file": "分析文档",
+      "write_todos": "规划任务"
+  };
+
   // Deduplicate tools: group by name, show latest status, aggregate count
   const toolSummary = (() => {
     const map = new Map<string, { count: number; status: "running" | "success" | "error"; totalMs: number }>();
@@ -671,6 +724,21 @@ function ThinkingTrace({ thought, agentStatus, open, onToggle, stepLabels, text 
   const uniqueSuccess = toolSummary.filter(([, info]) => info.status === "success" || info.status === "running").length;
   const uniqueToolCount = toolSummary.length;
 
+  // Determine a friendly summary label based on the most active/relevant tool
+  let summaryLabel = isDone ? stepLabels.done : (isError ? stepLabels.error : ((stepLabels as Record<string, string | undefined>)[agentStatus]) ?? text.thinkingProcessing);
+  if (toolSummary.length > 0) {
+      const lastEntry = toolSummary[toolSummary.length - 1]!;
+      const primaryTool = lastEntry[0];
+      const friendlyName = TOOL_NAME_MAP[primaryTool] || primaryTool;
+      if (isDone) {
+          if (primaryTool === "write_file" && toolSummary.some(t => t[0] === "translate_document")) summaryLabel = "翻译及保存完成";
+          else if (primaryTool === "write_file") summaryLabel = "文档生成完毕";
+          else summaryLabel = `${friendlyName}完成`;
+      } else {
+          summaryLabel = `正在${friendlyName}...`;
+      }
+  }
+
   return (
     <div className="thinking-trace">
       <button
@@ -678,9 +746,9 @@ function ThinkingTrace({ thought, agentStatus, open, onToggle, stepLabels, text 
         onClick={onToggle}
       >
         <span className="thinking-dot" />
-        <span>{isDone ? stepLabels.done : isError ? stepLabels.error : stepLabels[agentStatus] ?? text.thinkingProcessing}</span>
+        <span>{summaryLabel}</span>
         {uniqueToolCount > 0 && (
-          <span className="pill-mini subtle" style={{ marginLeft: "4px" }}>
+          <span className="pill-mini subtle" style={{ marginLeft: "6px" }}>
             {uniqueSuccess}/{uniqueToolCount} {text.toolCalls}
           </span>
         )}
@@ -709,7 +777,7 @@ function ThinkingTrace({ thought, agentStatus, open, onToggle, stepLabels, text 
               <div className="tool-calls">
                 {toolSummary.map(([name, info], i) => (
                   <div key={i} className="tool-call-row">
-                    <span className="tool-call-name">{name}</span>
+                    <span className="tool-call-name">{TOOL_NAME_MAP[name] || name}</span>
                     {info.count > 1 && <span className="tool-call-args">×{info.count}</span>}
                     <span className={`tool-call-status ${info.status}`}>
                       {info.status === "running" ? <span className="spin">→</span> : info.status === "success" ? "✓" : "✕"}

@@ -12,14 +12,27 @@ export class AuthController {
     return this.authService.getSession(request);
   }
 
+  @Post("auth/send-code")
+  sendCode(@Body() body: { phone?: string; scene?: "login" | "register" }) {
+    return this.authService.sendCode(body);
+  }
+
+  @Post("auth/verify-code")
+  verifyCode(
+    @Body() body: { phone?: string; code?: string; displayName?: string; password?: string },
+    @Res({ passthrough: true }) reply: FastifyReply
+  ) {
+    return this.authService.verifyCode(body, reply);
+  }
+
   @Post("auth/register")
-  register(@Body() body: { displayName?: string; identifier?: string; password?: string }) {
+  register(@Body() body: { displayName?: string; phone?: string; password?: string }) {
     return this.authService.register(body);
   }
 
   @Post("auth/login")
   login(
-    @Body() body: { identifier?: string; password?: string },
+    @Body() body: { identifier?: string; phone?: string; username?: string; password?: string },
     @Res({ passthrough: true }) reply: FastifyReply
   ) {
     return this.authService.login(body, reply);
@@ -28,5 +41,15 @@ export class AuthController {
   @Post("auth/logout")
   logout(@Res({ passthrough: true }) reply: FastifyReply) {
     return this.authService.logout(reply);
+  }
+
+  @Post("auth/check-phone")
+  checkPhoneExists(@Body() body: { phone?: string }) {
+    return this.authService.checkPhoneExists(body.phone!);
+  }
+
+  @Post("auth/reset-password")
+  resetPassword(@Body() body: { phone?: string; code?: string; newPassword?: string }) {
+    return this.authService.resetPassword(body);
   }
 }
