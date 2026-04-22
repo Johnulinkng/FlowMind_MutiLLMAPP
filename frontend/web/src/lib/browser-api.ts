@@ -26,6 +26,17 @@ async function request<T>(path: string, options: ApiOptions = {}): Promise<T> {
     cache: "no-store"
   });
 
+  // JWT invalid / expired / secret rotated — silently redirect to login
+  // so users never need to manually clear cookies
+  if (response.status === 401) {
+    const isLoginPage = window.location.pathname.startsWith("/login");
+    if (!isLoginPage) {
+      window.location.href = "/login";
+    }
+    // Return a never-resolving promise so callers don't blow up mid-render
+    return new Promise(() => { }) as Promise<T>;
+  }
+
   const text = await response.text();
   const json = text ? JSON.parse(text) : {};
 
@@ -35,6 +46,7 @@ async function request<T>(path: string, options: ApiOptions = {}): Promise<T> {
 
   return json as T;
 }
+
 
 export function getAppMeta() {
   return request<AppMeta>("/api/meta");

@@ -128,12 +128,17 @@ export class AuthService implements OnApplicationBootstrap {
   }
 
   logout(reply: FastifyReply) {
-    reply.clearCookie("fm_session_v2", this.getCookieOptions());
+    const opts = this.getCookieOptions();
+    // Clear current cookie
+    reply.clearCookie("fm_session_v2", opts);
+    // Clear legacy cookie name so ghost cookies from old deploys don't linger
+    reply.clearCookie("fm_session", opts);
 
     return {
       ok: true
     };
   }
+
 
   async getSession(request: FastifyRequest) {
     const user = await this.getCurrentUser(request);
