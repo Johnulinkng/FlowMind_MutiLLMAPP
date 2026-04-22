@@ -436,6 +436,27 @@ export class AuthService implements OnApplicationBootstrap {
     return digits;
   }
 
+  private normalizeIdentifier(value: string | undefined) {
+    const raw = String(value || "").trim();
+    if (!raw) {
+      throw new BadRequestException("Please enter an email address or mainland China phone number.");
+    }
+
+    const email = raw.toLowerCase();
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return { email, phone: null };
+    }
+
+    const digits = raw.replace(/\s+/g, "").replace(/^\+?86/, "");
+    if (/^1[3-9]\d{9}$/.test(digits)) {
+      return { email: null, phone: digits };
+    }
+
+    throw new BadRequestException(
+      "The account identifier must be an email address or mainland China phone number."
+    );
+  }
+
   private async hashPassword(password: string | undefined): Promise<{ salt: string, hash: string }> {
     const secret = String(password || "");
     if (secret.length > 0 && secret.length < 4) {
