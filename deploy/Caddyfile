@@ -28,11 +28,12 @@ www.flowmind.love {
             flush_interval -1
             header_up X-Forwarded-Proto https
         }
-        # Prevent browsers from caching HTML entry pages so JS updates are always picked up
+        # Prevent browsers and CDNs from caching HTML entry pages so JS updates are always picked up
         @htmlPages {
             not path /_next/static/*
             not path /api/*
         }
+        header @htmlPages -Cache-Control
         header @htmlPages Cache-Control "no-cache, no-store, must-revalidate"
     }
 }
