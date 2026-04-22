@@ -228,7 +228,7 @@ export class AuthService implements OnApplicationBootstrap {
     };
   }
 
-  async login(body: { phone?: string; username?: string; password?: string }, reply: FastifyReply) {
+  async login(body: { identifier?: string; phone?: string; username?: string; password?: string }, reply: FastifyReply) {
     const password = String(body.password || "");
 
     let user: StoredUser | null = null;
@@ -239,10 +239,11 @@ export class AuthService implements OnApplicationBootstrap {
       user = await this.store.findUserByPhone(phone);
     }
 
-    // 如果手机号没找到，尝试用用户名查找
-    if (!user && body.username) {
-      const username = body.username.trim().toLowerCase();
-      user = await this.store.findUserByUsername(username);
+    // 如果手机号没找到，尝试用标识符（email或phone）查找
+    const ident = body.identifier || body.username;
+    if (!user && ident) {
+      const identifier = this.normalizeIdentifier(ident);
+      user = await this.store.findUserByIdentifier(identifier);
     }
 
     if (!user) {

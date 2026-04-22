@@ -32,7 +32,7 @@ export class AuthController {
 
   @Post("auth/login")
   login(
-    @Body() body: { phone?: string; username?: string; password?: string },
+    @Body() body: { identifier?: string; phone?: string; username?: string; password?: string },
     @Res({ passthrough: true }) reply: FastifyReply
   ) {
     return this.authService.login(body, reply);
