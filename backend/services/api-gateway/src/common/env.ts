@@ -31,7 +31,7 @@ const schema = z.object({
   LITELLM_MASTER_KEY: z.string().optional(),
   ALIYUN_ACCESS_KEY_ID: z.string().optional(),
   ALIYUN_ACCESS_KEY_SECRET: z.string().optional(),
-  ALIYUN_SMS_SIGN_NAME: z.string().default("FlowMind"),
+  ALIYUN_SMS_SIGN_NAME: z.string().default("深圳流思数字科技"),
   ALIYUN_SMS_TEMPLATE_CODE: z.string().default("SMS_505705005")
 });
 
