@@ -599,7 +599,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         const url = URL.createObjectURL(blob);
                                         const a = document.createElement("a");
                                         a.href = url;
-                                        a.download = `Draft_Export_${new Date().getTime()}.docx`;
+                                        a.download = `FlowMind_译文_${new Date().toLocaleDateString('zh-CN').replace(/\//g, '-')}.docx`;
                                         document.body.appendChild(a);
                                         a.click();
                                         document.body.removeChild(a);
@@ -626,7 +626,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         const url = URL.createObjectURL(blob);
                                         const a = document.createElement("a");
                                         a.href = url;
-                                        a.download = `Draft_Export_${new Date().getTime()}.pdf`;
+                                        a.download = `FlowMind_译文_${new Date().toLocaleDateString('zh-CN').replace(/\//g, '-')}.pdf`;
                                         document.body.appendChild(a);
                                         a.click();
                                         document.body.removeChild(a);

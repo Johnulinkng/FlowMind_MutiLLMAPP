@@ -367,12 +367,6 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
 
   return (
     <div className="chat-col" style={{ position: "relative" }} onDragEnter={handleDragEnter} onDragLeave={handleDragLeave} onDragOver={handleDragOver} onDrop={handleDrop}>
-       {isDragging && (
-          <div className="drag-overlay chat-drag-overlay" style={{ position: "absolute", inset: 0, zIndex: 1000, background: "rgba(10,10,15,0.85)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "var(--brand)", fontSize: "1.2rem", fontWeight: 600, backdropFilter: "blur(4px)" }}>
-            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ marginBottom: "16px" }}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" /></svg>
-            {text.dropUpload}
-          </div>
-        )}
       <div className="chat-messages">
         {isEmpty ? (
           <EmptyState suggestions={suggestions} onSuggest={(q) => { setInput(q); textareaRef.current?.focus(); }} text={text} onFileDrop={(droppedFiles) => { handleFilesAdded(droppedFiles); }} onTranslationDrop={handleTranslationDrop} />
@@ -538,7 +532,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
             </div>
           )}
 
-          <div className="input-box">
+          <div className="input-box" style={isDragging ? { boxShadow: "0 0 0 2px var(--brand), 0 0 16px rgba(200,147,108,0.25)", borderColor: "var(--brand)", transition: "all 0.15s" } : {}}>
 
             <input ref={fileInputRef} type="file" multiple accept=".pdf,.docx,.doc,image/*" onChange={handleFileInput} style={{ display: "none" }} />
 
