@@ -758,7 +758,7 @@ function ThinkingTrace({ thought, agentStatus, open, onToggle, stepLabels, text 
               <div className="tool-calls">
                 {toolSummary.map(([name, info], i) => (
                   <div key={i} className="tool-call-row">
-                    <span className="tool-call-name">{TOOL_NAME_MAP[name] || name} <span style={{ color: "var(--ink-faint)", fontSize: "0.7rem", fontFamily: "monospace", marginLeft: 4 }}>({name})</span></span>
+                    <span className="tool-call-name">{TOOL_NAME_MAP[name] || name}</span>
                     {info.count > 1 && <span className="tool-call-args">×{info.count}</span>}
                     <span className={`tool-call-status ${info.status}`}>
                       {info.status === "running" ? <span className="spin">→</span> : info.status === "success" ? "✓" : "✕"}

@@ -217,10 +217,14 @@ export default function WorkbenchPage() {
           return prev;
         }
         const first = chatMessages.find((m) => m.role === "user");
+        const parseTitle = (raw: string) => {
+          const clean = raw.replace(/[\n#*`\-]/g, " ").replace(/\s+/g, " ").trim();
+          return clean.length > 20 ? clean.slice(0, 20) + "..." : clean;
+        };
         return [{
           id: state.sessionId!,
           caseId: activeCaseId ?? undefined,
-          title: first?.text?.slice(0, 40) || text.newSession,
+          title: first?.text ? parseTitle(first.text) : text.newSession,
           updatedAt: new Date().toISOString(),
         }, ...prev];
       });

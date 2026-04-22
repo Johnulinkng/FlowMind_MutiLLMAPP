@@ -66,6 +66,13 @@ export class CasesService {
         return s;
     }
 
+    async updateSessionTitle(id: string, lawyerId: string, title: string) {
+        await this.store.sessions.updateOne(
+            { id, lawyerId },
+            { $set: { title, updatedAt: new Date().toISOString() } }
+        );
+    }
+
     // --- Messages ---
 
     async saveMessage(sessionId: string, role: "user" | "assistant" | "system" | "tool", content: string) {

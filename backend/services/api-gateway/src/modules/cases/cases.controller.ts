@@ -57,6 +57,17 @@ export class CasesController {
         return this.casesService.listAllSessions(user.id);
     }
 
+    @Patch("sessions/:sessionId/title")
+    async updateSessionTitle(
+        @Req() request: FastifyRequest,
+        @Param("sessionId") sessionId: string,
+        @Body() body: { title: string }
+    ) {
+        const user = await this.authService.requireAuth(request);
+        await this.casesService.updateSessionTitle(sessionId, user.id, body.title);
+        return { ok: true };
+    }
+
     @Get("sessions/:sessionId/messages")
     async getMessages(@Req() request: FastifyRequest, @Param("sessionId") sessionId: string) {
         const user = await this.authService.requireAuth(request);

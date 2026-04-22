@@ -102,8 +102,13 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     };
 
     // Sync editable translation text whenever draft updates during streaming
+    const prevDraftRef = useRef(draft);
     useEffect(() => {
-        if (isTranslation && draft && editingParagraph === null) {
+        if (isTranslation && draft) {
+            if (editingParagraph !== null) return; // Pause sync while editing
+            if (draft === prevDraftRef.current && translatedParas.length > 0) return;
+
+            prevDraftRef.current = draft;
             // Strip any hallucinated line numbers from AI (e.g. "  5    " or "12: ") to keep UI clean
             let cleanedDraft = draft.replace(/^(?:\s*\d+[\s:\|]+)(.*)/gm, "$1").replace(/^(?:\s*\d+\s+)(.*)/gm, "$1");
             cleanedDraft = normalizeSpacing(cleanedDraft);
@@ -398,7 +403,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 8 }}>
                                             <button 
                                                 id="save-para-btn"
-                                                onClick={(e) => { 
+                                                onMouseDown={(e) => { 
+                                                    e.preventDefault(); 
                                                     e.stopPropagation(); 
                                                     setEditingParagraph(null);
                                                     setEditedParaIndices(prev => new Set(prev).add(idx));
@@ -513,6 +519,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         Sources {sourceBlocks.length > 0 && `(${sourceBlocks.length})`}
                     </button>
                 </div>
+                
+                <div style={{ flex: 1 }} />
 
                 {/* Expand / Collapse button */}
                 <button
