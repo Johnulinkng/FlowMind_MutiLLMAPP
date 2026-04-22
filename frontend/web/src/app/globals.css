@@ -1095,6 +1095,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   border-left: none;
   border-radius: 0;
   box-shadow: none;
+  background: var(--bg-base);
   animation: expanded-fade-in var(--t-slow) var(--ease-out) both;
 }
 

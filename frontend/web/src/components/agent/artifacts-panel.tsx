@@ -276,10 +276,19 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     <div
                         className="source-pane"
                         ref={sourcePaneRef}
-                        style={{ flex: 1, borderRight: "1px solid var(--border)", overflowY: "auto", padding: "20px", display: "flex", flexDirection: "column" }}
+                        style={{
+                            flex: 1,
+                            borderRight: "1px solid var(--border)",
+                            overflowY: "auto",
+                            padding: "24px 20px",
+                            display: "flex",
+                            flexDirection: "column",
+                            background: "var(--bg-base)"
+                        }}
                     >
-                        <div style={{ fontSize: "0.85rem", fontWeight: 600, color: "var(--ink-muted)", marginBottom: "16px", textTransform: "uppercase", letterSpacing: "1px", flexShrink: 0 }}>
-                            原文 (Source)
+                        <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "var(--ink-faint)", marginBottom: "20px", textTransform: "uppercase", letterSpacing: "1.5px", flexShrink: 0, display: "flex", alignItems: "center", gap: 6 }}>
+                            <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "var(--ink-faint)" }} />
+                            原文 Source
                         </div>
                         {sourceDocText ? (
                             <div style={{ flex: 1, overflowX: "hidden" }}>
@@ -289,25 +298,24 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         data-para-idx={idx}
                                         onClick={() => {
                                             setActiveSourceIndex(idx);
-                                            // Direct 1:1 mapping — same paragraph index in both panes
                                             if (translatedParas.length > idx) {
                                                 setActiveTransIndex(idx);
                                             }
                                         }}
                                         style={{
-                                            fontSize: "0.88rem",
-                                            lineHeight: 1.75,
+                                            fontSize: "0.87rem",
+                                            lineHeight: 1.8,
                                             wordBreak: "break-word",
-                                            marginBottom: "14px",
-                                            padding: "4px 8px",
-                                            borderRadius: "6px",
+                                            marginBottom: "12px",
+                                            padding: "8px 12px",
+                                            borderRadius: "8px",
                                             cursor: "pointer",
-                                            transition: "background 0.25s, border-left 0.25s",
+                                            transition: "background 0.2s, border-left 0.2s",
                                             borderLeft: activeSourceIndex === idx
-                                                ? "4px solid var(--brand)"
-                                                : "4px solid transparent",
+                                                ? "3px solid var(--brand)"
+                                                : "3px solid transparent",
                                             background: activeSourceIndex === idx
-                                                ? "rgba(99,102,241,0.2)"
+                                                ? "var(--brand-soft)"
                                                 : "transparent",
                                             color: "var(--ink)",
                                         }}
@@ -322,10 +330,11 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     </div>
                 )}
                 
-                <div ref={transPaneRef} style={{ display: "flex", flexDirection: "column", flex: 1, overflowY: "auto", padding: "20px", position: "relative" }}>
+                <div ref={transPaneRef} style={{ display: "flex", flexDirection: "column", flex: 1, overflowY: "auto", padding: "24px 20px", position: "relative", background: "var(--bg-panel)" }}>
                     {isExpanded && (
-                        <div style={{ fontSize: "0.85rem", fontWeight: 600, color: "var(--brand)", marginBottom: "16px", textTransform: "uppercase", letterSpacing: "1px", flexShrink: 0 }}>
-                            译文 (Translation)
+                        <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "var(--brand)", marginBottom: "20px", textTransform: "uppercase", letterSpacing: "1.5px", flexShrink: 0, display: "flex", alignItems: "center", gap: 6 }}>
+                            <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "var(--brand)" }} />
+                            译文 Translation
                         </div>
                     )}
                     {draft ? (
@@ -488,7 +497,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 zIndex: 100,
                 width: "100%",
                 height: "100%",
-                background: "var(--bg-panel)",
+                background: "var(--bg-base)",
                 borderLeft: "none",
                 display: "flex",
                 flexDirection: "column"
@@ -593,7 +602,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         const url = URL.createObjectURL(blob);
                                         const a = document.createElement("a");
                                         a.href = url;
-                                        a.download = `FlowMind_译文_${new Date().toLocaleDateString('zh-CN').replace(/\//g, '-')}.docx`;
+                                        const dateStr = new Date().toISOString().slice(0, 10);
+                                        a.download = `FlowMind_Draft_${dateStr}.docx`;
                                         document.body.appendChild(a);
                                         a.click();
                                         document.body.removeChild(a);
@@ -620,7 +630,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         const url = URL.createObjectURL(blob);
                                         const a = document.createElement("a");
                                         a.href = url;
-                                        a.download = `FlowMind_译文_${new Date().toLocaleDateString('zh-CN').replace(/\//g, '-')}.pdf`;
+                                        const dateStrPdf = new Date().toISOString().slice(0, 10);
+                                        a.download = `FlowMind_Draft_${dateStrPdf}.pdf`;
                                         document.body.appendChild(a);
                                         a.click();
                                         document.body.removeChild(a);
