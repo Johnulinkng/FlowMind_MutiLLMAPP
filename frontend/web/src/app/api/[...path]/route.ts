@@ -39,6 +39,7 @@ async function proxy(req: NextRequest, { params }: { params: Promise<{ path: str
       method: req.method,
       headers,
       body: body ?? undefined,
+      cache: "no-store",
       // @ts-expect-error — Node.js fetch supports duplex for streaming
       duplex: "half",
       signal: req.signal,
@@ -76,25 +77,27 @@ async function proxy(req: NextRequest, { params }: { params: Promise<{ path: str
     }
   });
 
-  // Safely forward all Set-Cookie headers as an array to prevent comma-concatenation bugs
+  const responseBody = await upstream.arrayBuffer();
+  const response = new NextResponse(responseBody, {
+    status: upstream.status,
+    headers: responseHeaders,
+  });
+
+  // Safely forward all Set-Cookie headers using response.headers.append to prevent Next.js constructor mangling
   const setCookies = upstream.headers.getSetCookie ? upstream.headers.getSetCookie() : [];
   for (const cookie of setCookies) {
-    responseHeaders.append("Set-Cookie", cookie);
+    response.headers.append("Set-Cookie", cookie);
   }
 
   // Automatic Cookie Cleanup on 401: 
   // If the backend rejects the session (e.g. server restarted, secret changed, DB cleared),
   // we force the browser to wipe the cookies immediately so users don't get stuck in a broken loop.
   if (upstream.status === 401) {
-    responseHeaders.append("Set-Cookie", "fm_session_v2=; Path=/; Max-Age=0; HttpOnly");
-    responseHeaders.append("Set-Cookie", "fm_session=; Path=/; Max-Age=0; HttpOnly");
+    response.cookies.delete("fm_session_v2");
+    response.cookies.delete("fm_session");
   }
 
-  const responseBody = await upstream.arrayBuffer();
-  return new NextResponse(responseBody, {
-    status: upstream.status,
-    headers: responseHeaders,
-  });
+  return response;
 }
 
 export const GET = proxy;
