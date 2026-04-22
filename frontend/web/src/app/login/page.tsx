@@ -265,6 +265,15 @@ export default function LoginPage() {
         throw new Error(data.message || "登录失败");
       }
 
+      // 处理200 OK但是 needRegister 的情况
+      const jsonData = await res.json().catch(() => ({}));
+      if (jsonData.needRegister) {
+        setAuthMode("register");
+        setError(jsonData.message || "请先注册");
+        setLoading(false);
+        return;
+      }
+
       // 登录成功，直接跳转到主页
       setTimeout(() => {
         setLoading(false);
