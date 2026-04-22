@@ -133,6 +133,11 @@ const en = {
     dropZoneHint: "Drop files here to auto-translate",
     dropZoneActive: "Release to upload",
     thinkingProcessing: "Processing...",
+    progressWorking: "Working on your request...",
+    progressOrganizing: "Organizing the result...",
+    progressTranslationDone: "Translation complete",
+    progressGenerationDone: "Content is ready",
+    progressFailed: "Something went wrong. Please try again.",
     toolCalls: "tool calls",
   },
   runLog: {

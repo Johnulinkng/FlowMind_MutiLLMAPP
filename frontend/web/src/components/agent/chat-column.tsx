@@ -30,7 +30,11 @@ type ChatColumnText = {
   emptyTitle: string;
   emptyDesc: string;
   thinkingProcessing: string;
-  toolCalls: string;
+  progressWorking: string;
+  progressOrganizing: string;
+  progressTranslationDone: string;
+  progressGenerationDone: string;
+  progressFailed: string;
   dropZoneLabel: string;
   dropZoneHint: string;
   dropZoneActive: string;
@@ -76,18 +80,17 @@ type AgentThought = {
   collapsed: boolean;
 };
 
-function buildSteps(statusEvents: AgentStatusEvent[], stepLabels: Record<string, string>) {
+function buildSteps(statusEvents: AgentStatusEvent[], stepLabels: Record<string, string>, fallbackLabel: string) {
   const stepsMap = new Map<string, { label: string; state: "pending" | "active" | "done" | "error" }>();
   for (const s of statusEvents) {
     if (!stepsMap.has(s.agent)) {
       stepsMap.set(s.agent, {
-        label: s.message || stepLabels[s.agent] || s.agent,
+        label: stepLabels[s.agent] ?? fallbackLabel,
         state: s.status === "error" ? "error" : s.status === "done" ? "done" : "active",
       });
     } else {
       const step = stepsMap.get(s.agent)!;
       step.state = s.status === "error" ? "error" : s.status === "done" ? "done" : "active";
-      if (s.message) step.label = s.message;
     }
   }
   return Array.from(stepsMap.values());
@@ -99,7 +102,6 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [thought, setThought] = useState<AgentThought | null>(null);
-  const [thoughtOpen, setThoughtOpen] = useState(false);
 
   // File preview floating window state
   const [filePreview, setFilePreview] = useState<{ filename: string; text: string } | null>(null);
@@ -156,7 +158,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     if (agentStatus === "idle") return;
     setThought({
       id: `thought_${Date.now()}`,
-      steps: buildSteps(statusEvents, stepLabels),
+      steps: buildSteps(statusEvents, stepLabels, text.thinkingProcessing),
       tools: toolEvents,
       collapsed: false,
     });
@@ -450,12 +452,10 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
               </div>
             ))}
 
-            {(isStreaming || agentStatus === "done" || agentStatus === "error") && thought && (thought.steps.length > 0 || thought.tools.length > 0) && (
+            {isStreaming && thought && (thought.steps.length > 0 || thought.tools.length > 0) && (
               <ThinkingTrace
                 thought={{ ...thought, tools: toolEvents }}
                 agentStatus={agentStatus}
-                open={thoughtOpen}
-                onToggle={() => setThoughtOpen((o) => !o)}
                 stepLabels={stepLabels}
                 text={text}
               />
@@ -684,112 +684,25 @@ function EmptyState({ suggestions, onSuggest, text, onFileDrop, onTranslationDro
   );
 }
 
-function ThinkingTrace({ thought, agentStatus, open, onToggle, stepLabels, text }: {
+function ThinkingTrace({ thought, agentStatus, stepLabels, text }: {
   thought: AgentThought;
   agentStatus: AgentStatus;
-  open: boolean;
-  onToggle: () => void;
   stepLabels: Record<string, string>;
   text: ChatColumnText;
 }) {
-  const isDone = agentStatus === "done";
-  const isError = agentStatus === "error";
+  const hasTranslationActivity = thought.tools.some((t) => t.tool_name === "translate_document");
+  const hasCompletedStep = thought.steps.some((s) => s.state === "done");
 
-  const TOOL_NAME_MAP: Record<string, string> = {
-      "translate_document": "翻译文档",
-      "write_file": "保存内容",
-      "search_laws": "检索法规",
-      "search_cases": "检索案例",
-      "search_patents": "检索专利",
-      "read_file": "分析文档",
-      "write_todos": "规划任务"
-  };
-
-  // Deduplicate tools: group by name, show latest status, aggregate count
-  const toolSummary = (() => {
-    const map = new Map<string, { count: number; status: "running" | "success" | "error"; totalMs: number }>();
-    for (const t of thought.tools) {
-      const existing = map.get(t.tool_name);
-      if (existing) {
-        existing.count++;
-        existing.status = t.status;
-        if (t.latency_ms) existing.totalMs += t.latency_ms;
-      } else {
-        map.set(t.tool_name, { count: 1, status: t.status, totalMs: t.latency_ms ?? 0 });
-      }
-    }
-    return Array.from(map.entries());
-  })();
-
-  const uniqueSuccess = toolSummary.filter(([, info]) => info.status === "success" || info.status === "running").length;
-  const uniqueToolCount = toolSummary.length;
-
-  // Determine a friendly summary label based on the most active/relevant tool
-  let summaryLabel = isDone ? stepLabels.done : (isError ? stepLabels.error : ((stepLabels as Record<string, string | undefined>)[agentStatus]) ?? text.thinkingProcessing);
-  if (toolSummary.length > 0) {
-      const lastEntry = toolSummary[toolSummary.length - 1]!;
-      const primaryTool = lastEntry[0];
-      const friendlyName = TOOL_NAME_MAP[primaryTool] || primaryTool;
-      if (isDone) {
-          if (primaryTool === "write_file" && toolSummary.some(t => t[0] === "translate_document")) summaryLabel = "翻译及保存完成";
-          else if (primaryTool === "write_file") summaryLabel = "文档生成完毕";
-          else summaryLabel = `${friendlyName}完成`;
-      } else {
-          summaryLabel = `正在${friendlyName}...`;
-      }
-  }
+  const summaryLabel = hasCompletedStep || agentStatus === "assistant" || agentStatus === "drafter" || hasTranslationActivity
+    ? text.progressOrganizing
+    : text.progressWorking;
 
   return (
     <div className="thinking-trace">
-      <button
-        className={`thinking-disclosure${open ? " open" : ""}${isDone ? " done" : ""}${isError ? " error" : ""}`}
-        onClick={onToggle}
-      >
+      <div className="thinking-disclosure">
         <span className="thinking-dot" />
         <span>{summaryLabel}</span>
-        {uniqueToolCount > 0 && (
-          <span className="pill-mini subtle" style={{ marginLeft: "6px" }}>
-            {uniqueSuccess}/{uniqueToolCount} {text.toolCalls}
-          </span>
-        )}
-        <span className="thinking-chevron">&#9660;</span>
-      </button>
-
-      {open && (
-        <div className="thinking-body">
-          <div className="step-track">
-            {thought.steps.map((s, i) => {
-              const effectiveState = isDone && s.state === "active" ? "done" : s.state;
-              return (
-                <div key={i} className={`step-item ${effectiveState}`}>
-                  <span className="step-icon">
-                    {effectiveState === "done" ? "✓" : effectiveState === "active" ? <span className="spin">→</span> : effectiveState === "error" ? "✕" : "○"}
-                  </span>
-                  {s.label}
-                </div>
-              );
-            })}
-          </div>
-
-          {toolSummary.length > 0 && (
-            <>
-              <div style={{ height: 1, background: "var(--border)", margin: "4px 0" }} />
-              <div className="tool-calls">
-                {toolSummary.map(([name, info], i) => (
-                  <div key={i} className="tool-call-row">
-                    <span className="tool-call-name">{TOOL_NAME_MAP[name] || name}</span>
-                    {info.count > 1 && <span className="tool-call-args">×{info.count}</span>}
-                    <span className={`tool-call-status ${info.status}`}>
-                      {info.status === "running" ? <span className="spin">→</span> : info.status === "success" ? "✓" : "✕"}
-                    </span>
-                    {info.totalMs > 0 && <span className="tool-call-latency">{info.totalMs}ms</span>}
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
-      )}
+      </div>
     </div>
   );
 }

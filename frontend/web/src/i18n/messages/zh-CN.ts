@@ -133,6 +133,11 @@ const zhCN = {
     dropZoneHint: "将文件拖放到此处进行自动翻译",
     dropZoneActive: "松开以上传",
     thinkingProcessing: "处理中...",
+    progressWorking: "正在处理内容...",
+    progressOrganizing: "正在整理结果...",
+    progressTranslationDone: "翻译已完成",
+    progressGenerationDone: "内容已生成",
+    progressFailed: "处理遇到问题，请重试",
     toolCalls: "工具调用",
   },
   runLog: {

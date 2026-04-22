@@ -166,6 +166,8 @@ services:
     environment:
       NODE_ENV: production
       FLOWMIND_API_BASE_URL: http://api-gateway:4300
+    ports:
+      - "3000:3000"
 
   caddy:
     image: caddy:2

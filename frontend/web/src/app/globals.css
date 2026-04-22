@@ -571,25 +571,17 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 .thinking-disclosure {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--border);
-  background: var(--bg-panel);
-  cursor: pointer;
-  font-size: 0.8rem;
+  gap: 6px;
+  padding: 2px 0;
+  font-size: 0.74rem;
   color: var(--ink-muted);
   width: fit-content;
-  transition: background var(--t-fast), border-color var(--t-fast);
-  user-select: none;
-  gap: 8px;
+  opacity: 0.88;
 }
 
-.thinking-disclosure:hover { background: var(--bg-hover); border-color: var(--border-strong); }
-
 .thinking-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: var(--r-full);
   background: var(--teal);
   animation: thinking-pulse 1.4s ease-in-out infinite;
@@ -599,81 +591,6 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.45; transform: scale(0.75); }
 }
-
-.thinking-disclosure.done .thinking-dot { background: var(--green); animation: none; }
-.thinking-disclosure.error .thinking-dot { background: var(--red); animation: none; }
-
-.thinking-chevron {
-  margin-left: 4px;
-  font-size: 0.65rem;
-  transition: transform var(--t-fast);
-}
-
-.thinking-disclosure.open .thinking-chevron { transform: rotate(180deg); }
-
-.thinking-body {
-  margin-top: 6px;
-  padding: 12px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--border);
-  background: var(--bg-panel);
-  display: grid;
-  gap: 6px;
-  overflow: hidden;
-  animation: expand-in var(--t-mid) var(--ease-out);
-}
-
-@keyframes expand-in {
-  from { opacity: 0; transform: translateY(-4px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-
-/* Step tracker inside thinking */
-.step-track {
-  display: grid;
-  gap: 6px;
-}
-
-.step-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 0.8rem;
-  color: var(--ink-muted);
-  padding: 6px 8px;
-  border-radius: var(--r-xs);
-}
-
-.step-item.active { color: var(--teal); background: var(--teal-soft); }
-.step-item.done   { color: var(--green); }
-.step-item.error  { color: var(--red); background: var(--red-soft); }
-
-.step-icon { font-size: 0.75rem; width: 14px; text-align: center; flex-shrink: 0; }
-
-/* Tool calls */
-.tool-calls {
-  display: grid;
-  gap: 4px;
-}
-
-.tool-call-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: var(--r-xs);
-  background: var(--bg-elevated);
-  font-size: 0.78rem;
-  font-family: ui-monospace, "SF Mono", Consolas, monospace;
-}
-
-.tool-call-name { color: var(--brand); }
-.tool-call-args { color: var(--ink-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-.tool-call-status { margin-left: auto; flex-shrink: 0; }
-.tool-call-status.running { color: var(--teal); animation: badge-pulse 1.5s infinite; }
-.tool-call-status.success { color: var(--green); }
-.tool-call-status.error   { color: var(--red); }
-.tool-call-latency { color: var(--ink-faint); font-size: 0.72rem; flex-shrink: 0; }
 
 /* Spinning loader icon */
 .spin { animation: spin 1s linear infinite; display: inline-block; }
