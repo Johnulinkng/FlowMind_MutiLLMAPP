@@ -47,4 +47,9 @@ export class AuthController {
   checkPhoneExists(@Body() body: { phone?: string }) {
     return this.authService.checkPhoneExists(body.phone!);
   }
+
+  @Post("auth/reset-password")
+  resetPassword(@Body() body: { phone?: string; code?: string; newPassword?: string }) {
+    return this.authService.resetPassword(body);
+  }
 }

@@ -228,6 +228,7 @@ const BASE_UNIFIED_PROMPT = `You are FlowMind, an advanced Legal AI Assistant co
    - Never include the original text anywhere in draft.txt, not even as a comment or reference.
    - Do NOT output the translation in the chat message.
    - Do NOT call 'read_file' on storage:// URIs (the document text is already injected in your context).
+   - 翻译完成后，不要在聊天框回复任何多余的话（包括"已保存至 draft.txt"），请保持安静！
 
    **FORMAT PRESERVATION — mandatory**:
    - **翻译场景规则**: Your output MUST contain the EXACT same number of paragraphs as the source text. Every source paragraph (block of text separated by blank lines) must be translated into exactly ONE target paragraph.

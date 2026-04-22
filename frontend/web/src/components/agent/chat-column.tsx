@@ -393,17 +393,33 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                     </div>
                   )}
                   {msg.text === "__DRAFT_READY__" ? (
-                    <div className="msg-bubble draft-ready-bubble" style={{ background: "var(--brand-soft)", border: "1px solid rgba(200,147,108,0.35)", display: "flex", alignItems: "center", gap: "10px", fontSize: "0.85rem", color: "var(--ink)", padding: "10px 14px" }}>
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--brand)" strokeWidth="2" style={{ flexShrink: 0 }}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
-                      <span style={{ flex: 1, color: "var(--ink)" }}>{text.draftReady}</span>
-                      {onViewCanvas && (
-                        <button
-                          onClick={() => onViewCanvas(msg.id)}
-                          style={{ padding: "4px 10px", borderRadius: "var(--r-sm)", border: "1px solid rgba(200,147,108,0.5)", background: "var(--brand)", color: "white", fontSize: "0.78rem", cursor: "pointer", flexShrink: 0, transition: "all 0.15s" }}
-                        >
-                          查看画板
-                        </button>
-                      )}
+                    <div 
+                      className="msg-bubble draft-ready-bubble" 
+                      onClick={() => onViewCanvas && onViewCanvas(msg.id)}
+                      style={{ 
+                        background: "var(--brand-soft)", border: "1px solid rgba(200,147,108,0.35)", 
+                        display: "flex", alignItems: "center", gap: "12px", fontSize: "0.85rem", 
+                        color: "var(--ink)", padding: "12px 14px", cursor: onViewCanvas ? "pointer" : "default",
+                        boxShadow: "0 2px 8px rgba(0,0,0,0.03)", transition: "all 0.2s ease"
+                      }}
+                       onMouseEnter={(e) => {
+                          e.currentTarget.style.transform = "translateY(-2px)";
+                          e.currentTarget.style.boxShadow = "0 4px 12px rgba(0,0,0,0.08)";
+                          e.currentTarget.style.borderColor = "var(--brand)";
+                      }}
+                      onMouseLeave={(e) => {
+                          e.currentTarget.style.transform = "none";
+                          e.currentTarget.style.boxShadow = "0 2px 8px rgba(0,0,0,0.03)";
+                          e.currentTarget.style.borderColor = "rgba(200,147,108,0.35)";
+                      }}
+                    >
+                      <div style={{ background: "var(--brand-faint)", padding: 6, borderRadius: 6, color: "var(--brand)", display: "flex" }}>
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ flexShrink: 0 }}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
+                      </div>
+                      <div style={{ flex: 1, color: "var(--ink)" }}>
+                        <div style={{ fontWeight: 600, lineHeight: 1.2 }}>{text.draftReady || "文档已生成"}</div>
+                        <div style={{ fontSize: "0.75rem", color: "var(--ink-faint)", marginTop: 2 }}>{onViewCanvas ? "点击打开画板查看对比侧边栏" : "由于没有侧边栏视图，无法查看。"}</div>
+                      </div>
                     </div>
                   ) : (
                     <div style={{ position: "relative" }}>
@@ -411,13 +427,21 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                         <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.text}</ReactMarkdown>
                       </div>
                       {msg.canvasContent && onViewCanvas && (
-                        <div style={{ display: "flex", justifyContent: msg.role === "assistant" ? "flex-start" : "flex-end", marginTop: 4 }}>
+                        <div style={{ display: "flex", justifyContent: msg.role === "assistant" ? "flex-start" : "flex-end", marginTop: 6 }}>
                           <button
                             onClick={() => onViewCanvas(msg.id)}
-                            style={{ padding: "2px 8px", borderRadius: "var(--r-sm)", border: "1px solid rgba(200,147,108,0.4)", background: "var(--bg-elevated)", color: "var(--ink-muted)", fontSize: "0.72rem", cursor: "pointer", transition: "all 0.15s", display: "flex", alignItems: "center", gap: 4 }}
+                            style={{ padding: "6px 12px", borderRadius: "var(--r-sm)", border: "1px solid rgba(200,147,108,0.4)", background: "var(--brand-soft)", color: "var(--brand)", fontSize: "0.78rem", cursor: "pointer", transition: "all 0.15s", display: "flex", alignItems: "center", gap: 6 }}
+                             onMouseEnter={(e) => {
+                                e.currentTarget.style.background = "var(--brand)";
+                                e.currentTarget.style.color = "white";
+                            }}
+                            onMouseLeave={(e) => {
+                                e.currentTarget.style.background = "var(--brand-soft)";
+                                e.currentTarget.style.color = "var(--brand)";
+                            }}
                           >
-                            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
-                            查看画板
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
+                            查看完整文档
                           </button>
                         </div>
                       )}
@@ -652,6 +676,16 @@ function ThinkingTrace({ thought, agentStatus, open, onToggle, stepLabels, text 
   const isDone = agentStatus === "done";
   const isError = agentStatus === "error";
 
+  const TOOL_NAME_MAP: Record<string, string> = {
+      "translate_document": "翻译文档",
+      "write_file": "保存内容",
+      "search_laws": "检索法规",
+      "search_cases": "检索案例",
+      "search_patents": "检索专利",
+      "read_file": "分析文档",
+      "write_todos": "规划任务"
+  };
+
   // Deduplicate tools: group by name, show latest status, aggregate count
   const toolSummary = (() => {
     const map = new Map<string, { count: number; status: "running" | "success" | "error"; totalMs: number }>();
@@ -671,6 +705,20 @@ function ThinkingTrace({ thought, agentStatus, open, onToggle, stepLabels, text 
   const uniqueSuccess = toolSummary.filter(([, info]) => info.status === "success" || info.status === "running").length;
   const uniqueToolCount = toolSummary.length;
 
+  // Determine a friendly summary label based on the most active/relevant tool
+  let summaryLabel = isDone ? stepLabels.done : (isError ? stepLabels.error : stepLabels[agentStatus] ?? text.thinkingProcessing);
+  if (toolSummary.length > 0) {
+      const primaryTool = toolSummary[toolSummary.length - 1][0];
+      const friendlyName = TOOL_NAME_MAP[primaryTool] || primaryTool;
+      if (isDone) {
+          if (primaryTool === "write_file" && toolSummary.some(t => t[0] === "translate_document")) summaryLabel = "翻译及保存完成";
+          else if (primaryTool === "write_file") summaryLabel = "文档生成完毕";
+          else summaryLabel = `${friendlyName}完成`;
+      } else {
+          summaryLabel = `正在${friendlyName}...`;
+      }
+  }
+
   return (
     <div className="thinking-trace">
       <button
@@ -678,9 +726,9 @@ function ThinkingTrace({ thought, agentStatus, open, onToggle, stepLabels, text 
         onClick={onToggle}
       >
         <span className="thinking-dot" />
-        <span>{isDone ? stepLabels.done : isError ? stepLabels.error : stepLabels[agentStatus] ?? text.thinkingProcessing}</span>
+        <span>{summaryLabel}</span>
         {uniqueToolCount > 0 && (
-          <span className="pill-mini subtle" style={{ marginLeft: "4px" }}>
+          <span className="pill-mini subtle" style={{ marginLeft: "6px" }}>
             {uniqueSuccess}/{uniqueToolCount} {text.toolCalls}
           </span>
         )}
@@ -709,7 +757,7 @@ function ThinkingTrace({ thought, agentStatus, open, onToggle, stepLabels, text 
               <div className="tool-calls">
                 {toolSummary.map(([name, info], i) => (
                   <div key={i} className="tool-call-row">
-                    <span className="tool-call-name">{name}</span>
+                    <span className="tool-call-name">{TOOL_NAME_MAP[name] || name} <span style={{ color: "var(--ink-faint)", fontSize: "0.7rem", fontFamily: "monospace", marginLeft: 4 }}>({name})</span></span>
                     {info.count > 1 && <span className="tool-call-args">×{info.count}</span>}
                     <span className={`tool-call-status ${info.status}`}>
                       {info.status === "running" ? <span className="spin">→</span> : info.status === "success" ? "✓" : "✕"}

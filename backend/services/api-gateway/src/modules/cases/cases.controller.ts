@@ -156,6 +156,26 @@ export class CasesController {
             .send(buffer);
     }
 
+    @Post("cases/:caseId/export/pdf")
+    async exportPdf(
+        @Req() request: FastifyRequest,
+        @Res() reply: FastifyReply,
+        @Param("caseId") caseId: string,
+        @Body() body: { draftContent: string }
+    ) {
+        const user = await this.authService.requireAuth(request);
+        if (!caseId.startsWith("temp_")) {
+            await this.casesService.getCase(caseId, user.orgId, user.id);
+        }
+
+        const buffer = await this.exportService.exportPdf(caseId, body.draftContent);
+
+        reply
+            .header('Content-Type', 'application/pdf')
+            .header('Content-Disposition', `attachment; filename=flowmind_export_${Date.now()}.pdf`)
+            .send(buffer);
+    }
+
     // INTERNAL endpoint for the AI Agent Orchestrator to fetch documents attached in context
     @Get("internal/documents/:docId/text")
     async getDocumentText(@Param("docId") docId: string) {

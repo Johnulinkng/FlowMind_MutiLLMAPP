@@ -8,7 +8,9 @@ import { useRouter } from "next/navigation";
 
 import { useI18n } from "@/components/providers/i18n-provider";
 
-type AuthMode = "login" | "register";
+import { Eye, EyeOff } from "lucide-react";
+
+type AuthMode = "login" | "register" | "reset";
 type LoginMethod = "code" | "password";
 
 const authSerif = Cormorant_Garamond({
@@ -34,6 +36,7 @@ export default function LoginPage() {
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [agreedToLegal, setAgreedToLegal] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -94,15 +97,17 @@ export default function LoginPage() {
       const data = await res.json().catch(() => ({}));
       
       if (!res.ok || !data.ok) {
-        if (data.needRegister || data.message === "用户不存在，请先注册") {
+        if (data.needRegister || data.message === "用户不存在，请先注册" || (authMode === "reset" && data.message === "该手机号未注册")) {
           // 显示提示词
           const errorMessage = data.message || "用户不存在，请先注册";
           setError(errorMessage);
           
-          // 2秒后跳转到注册页面
-          setTimeout(() => {
-            setAuthMode("register");
-          }, 2000);
+          if (authMode !== "reset") {
+              // 2秒后跳转到注册页面
+              setTimeout(() => {
+                setAuthMode("register");
+              }, 2000);
+          }
         } else {
           setError(data.message || "发送失败");
         }
@@ -129,6 +134,10 @@ export default function LoginPage() {
   async function handleCodeAuth(e: FormEvent) {
     e.preventDefault();
     setError("");
+
+    if (authMode === "reset") {
+      return handlePasswordReset(e);
+    }
     
     // 验证手机号
     if (!phone) {
@@ -192,6 +201,42 @@ export default function LoginPage() {
     }
   }
 
+  async function handlePasswordReset(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    setLoading(true);
+
+    if (!phone) { setError("请输入手机号"); setLoading(false); return; }
+    if (!code) { setError("请输入验证码"); setLoading(false); return; }
+    if (!password || password.length < 4) { setError("新密码至少4个字符"); setLoading(false); return; }
+
+    try {
+      const res = await fetch("/api/auth/reset-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ phone, code, newPassword: password }),
+      });
+
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.message || "密码重置失败");
+      }
+
+      setError("");
+      setSuccess(true);
+      setTimeout(() => {
+        setSuccess(false);
+        setAuthMode("login");
+        setLoginMethod("password");
+        setLoading(false);
+      }, 1500);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "重置失败");
+      setLoading(false);
+    }
+  }
+
   async function handlePasswordLogin(e: FormEvent) {
     e.preventDefault();
     setError("");
@@ -245,6 +290,7 @@ export default function LoginPage() {
     if (mode === "register") {
       setAgreedToLegal(false);
     }
+    setShowPassword(false);
   }
 
   const handleSubmit = authMode === "login" && loginMethod === "password"
@@ -296,13 +342,13 @@ export default function LoginPage() {
           <div className="alma-auth-panel">
             <div className="alma-auth-panel-head">
               <p className="alma-auth-kicker">
-                {authMode === "login" ? text.loginKicker : text.registerKicker}
+                {authMode === "login" ? text.loginKicker : authMode === "register" ? text.registerKicker : "找回密码"}
               </p>
               <h2 className="alma-auth-kicker-p">
-                {authMode === "login" ? text.loginTitle : text.registerTitle}
+                {authMode === "login" ? text.loginTitle : authMode === "register" ? text.registerTitle : "重置密码"}
               </h2>
               <p className="alma-auth-subcopy">
-                {authMode === "login" ? text.loginSubcopy : text.registerSubcopy}
+                {authMode === "login" ? text.loginSubcopy : authMode === "register" ? text.registerSubcopy : "使用手机号和验证码重置密码。"}
               </p>
             </div>
 
@@ -329,8 +375,8 @@ export default function LoginPage() {
             )}
 
             <form onSubmit={handleSubmit} className="alma-auth-form">
-              {/* 验证码登录/注册表单 */}
-              {(authMode === "register" || loginMethod === "code") && (
+              {/* 验证码登录/注册/重置表单 */}
+              {(authMode === "register" || authMode === "reset" || loginMethod === "code") && (
                 <>
                   <label className="alma-auth-field" htmlFor="input-phone">
                     <span>{text.phoneLabel}</span>
@@ -366,30 +412,42 @@ export default function LoginPage() {
                       />
                   </label>
 
-                  {authMode === "register" && (
                     <>
-                      <label className="alma-auth-field" htmlFor="input-username">
-                        <span>{text.usernameLabel}</span>
-                        <input
-                          id="input-username"
-                          type="text"
-                          value={username}
-                          onChange={(e) => setUsername(e.target.value)}
-                          placeholder={text.usernamePlaceholder}
-                          className="alma-auth-input"
-                        />
-                      </label>
+                      {authMode === "register" && (
+                        <label className="alma-auth-field" htmlFor="input-username">
+                          <span>{text.usernameLabel}</span>
+                          <input
+                            id="input-username"
+                            type="text"
+                            value={username}
+                            onChange={(e) => setUsername(e.target.value)}
+                            placeholder={text.usernamePlaceholder}
+                            className="alma-auth-input"
+                          />
+                        </label>
+                      )}
 
                       <label className="alma-auth-field" htmlFor="input-password">
-                        <span>{text.passwordOptional} (至少4位)</span>
-                        <input
-                          id="input-password"
-                          type="password"
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          placeholder={text.passwordPlaceholder}
-                          className="alma-auth-input"
-                        />
+                        <span>{authMode === "reset" ? "新密码 (至少4位)" : `${text.passwordOptional} (至少4位)`}</span>
+                        <div style={{ position: "relative" }}>
+                          <input
+                            id="input-password"
+                            type={showPassword ? "text" : "password"}
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                            placeholder={text.passwordPlaceholder}
+                            className="alma-auth-input"
+                            style={{ paddingRight: "40px" }}
+                          />
+                          <button
+                            type="button"
+                            className="password-toggle"
+                            onClick={() => setShowPassword(!showPassword)}
+                            aria-label="Toggle password visibility"
+                          >
+                            {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                          </button>
+                        </div>
                       </label>
                     </>
                   )}
@@ -413,15 +471,32 @@ export default function LoginPage() {
 
                   <label className="alma-auth-field" htmlFor="input-password-login">
                     <span>{text.password}</span>
-                    <input
-                        id="input-password-login"
-                        type="password"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder={text.passwordPlaceholder}
-                        className="alma-auth-input"
-                      />
+                    <div style={{ position: "relative" }}>
+                      <input
+                          id="input-password-login"
+                          type={showPassword ? "text" : "password"}
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder={text.passwordPlaceholder}
+                          className="alma-auth-input"
+                          style={{ paddingRight: "40px" }}
+                        />
+                        <button
+                          type="button"
+                          className="password-toggle"
+                          onClick={() => setShowPassword(!showPassword)}
+                          aria-label="Toggle password visibility"
+                        >
+                          {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                        </button>
+                    </div>
                   </label>
+                  
+                  <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "-8px", marginBottom: "8px" }}>
+                    <button type="button" onClick={() => switchAuthMode("reset")} style={{ background: "none", border: "none", fontSize: "0.85rem", color: "var(--brand)", cursor: "pointer" }}>
+                      忘记密码？
+                    </button>
+                  </div>
                 </>
               )}
 
@@ -447,6 +522,7 @@ export default function LoginPage() {
                 </label>
               ) : null}
 
+              {success ? <p className="alma-auth-success" style={{color: "var(--brand)"}}>密码重置成功，请重新登录</p> : null}
               {error ? <p className="alma-auth-error">{error}</p> : null}
 
               <div className="alma-auth-footer-buttons">
@@ -462,7 +538,7 @@ export default function LoginPage() {
               ) : (
                 <>
                   <button type="submit" disabled={loading} className="alma-auth-submit alma-auth-main-btn">
-                    {loading ? text.creatingAccount : text.createAccount}
+                    {authMode === "reset" ? (loading ? "重置中..." : "重置密码") : (loading ? text.creatingAccount : text.createAccount)}
                   </button>
                   <button type="button" onClick={() => switchAuthMode("login")} className="alma-auth-register-btn">
                     {text.signInNow}

@@ -62,7 +62,7 @@ export class AuthService implements OnApplicationBootstrap {
     return env.allowRegistration;
   }
 
-  async sendCode(body: { phone?: string; scene?: "login" | "register" }) {
+  async sendCode(body: { phone?: string; scene?: "login" | "register" | "reset" }) {
     const phone = this.normalizePhone(body.phone);
     const scene = body.scene || "register";
 
@@ -82,6 +82,14 @@ export class AuthService implements OnApplicationBootstrap {
           ok: false,
           needLogin: true,
           message: "该用户已存在，请登录"
+        };
+      }
+    } else if (scene === "reset") {
+      const existingUser = await this.store.findUserByPhone(phone);
+      if (!existingUser) {
+        return {
+          ok: false,
+          message: "该手机号未注册"
         };
       }
     }
@@ -329,6 +337,52 @@ export class AuthService implements OnApplicationBootstrap {
       ok: true,
       message: "Registration completed."
     };
+  }
+
+  async resetPassword(body: { phone?: string; code?: string; newPassword?: string }) {
+    const phone = this.normalizePhone(body.phone);
+    const code = String(body.code || "").trim();
+    const newPassword = String(body.newPassword || "").trim();
+
+    if (!code || code.length !== 4) {
+      throw new BadRequestException("请输入4位验证码");
+    }
+    if (!newPassword || newPassword.length < 4) {
+      throw new BadRequestException("新密码至少4个字符");
+    }
+
+    const smsRecord = await this.store.findLatestSmsCode(phone, "reset");
+    if (!smsRecord) {
+      throw new BadRequestException("验证码错误或已过期，请先获取验证码");
+    }
+    if (new Date(smsRecord.expiresAt) < new Date()) {
+      throw new BadRequestException("验证码已过期，请重新获取");
+    }
+    if (smsRecord.attempts >= MAX_SMS_ATTEMPTS) {
+      throw new BadRequestException("验证次数超限，请稍后再试");
+    }
+
+    const codeHash = this.smsService.hashCode(code);
+    if (codeHash !== smsRecord.codeHash) {
+      await this.store.incrementSmsCodeAttempts(smsRecord.id);
+      throw new BadRequestException("验证码错误");
+    }
+
+    await this.store.markSmsCodeUsed(smsRecord.id, new Date().toISOString());
+
+    const user = await this.store.findUserByPhone(phone);
+    if (!user) {
+      throw new BadRequestException("用户不存在");
+    }
+
+    const passwordRecord = await this.hashPassword(newPassword);
+    await this.store.updateUser(user.id, {
+      passwordHash: passwordRecord.hash,
+      passwordSalt: passwordRecord.salt,
+      hasPassword: true
+    });
+
+    return { ok: true, message: "密码重置成功，请重新登录" };
   }
 
   logout(reply: FastifyReply) {
