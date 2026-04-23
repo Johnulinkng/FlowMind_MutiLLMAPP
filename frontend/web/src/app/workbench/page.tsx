@@ -675,7 +675,10 @@ export default function WorkbenchPage() {
           </button>
           <button className={`sidebar-nav-btn${sidebarView === "knowledge" ? " active" : ""}`} onClick={() => setSidebarView((v) => (v === "knowledge" ? "sessions" : "knowledge"))} title={text.knowledgeBase}>
             <BookOpen size={16} />
-            <span>{text.knowledge}</span>
+            <span style={{ flex: 1 }}>{text.knowledge}</span>
+            {sidebarView === "knowledge"
+              ? <ChevronDown size={13} style={{ opacity: 0.5, flexShrink: 0 }} />
+              : <ChevronRight size={13} style={{ opacity: 0.35, flexShrink: 0 }} />}
           </button>
           <button className={`sidebar-nav-btn${sidebarView === "cases" ? " active" : ""}`} onClick={() => setSidebarView((v) => (v === "cases" ? "sessions" : "cases"))} title={text.cases}>
             <FolderOpen size={16} />
@@ -694,7 +697,47 @@ export default function WorkbenchPage() {
             <RunLog statusEvents={state.statusEvents} toolEvents={state.toolEvents} agentStatus={state.agentStatus} isStreaming={state.isStreaming} text={messages.runLog} />
           )}
 
-          {/* Knowledge is rendered in the main area, not here */}
+          {/* Knowledge intro card — shows when knowledge engine is expanded */}
+          {sidebarView === "knowledge" && (
+            <div style={{ padding: "16px 12px", display: "flex", flexDirection: "column", gap: 14 }}>
+              <div style={{
+                padding: "18px 16px", borderRadius: 16,
+                background: "linear-gradient(135deg, rgba(252,192,122,0.12) 0%, rgba(249,181,103,0.06) 100%)",
+                border: "1px solid rgba(240,146,45,0.15)",
+              }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
+                  <BookOpen size={15} style={{ color: "var(--brand)" }} />
+                  <span style={{ fontSize: "0.82rem", fontWeight: 700, color: "var(--paper-ink-strong)" }}>知识引擎</span>
+                </div>
+                <p style={{ fontSize: "0.78rem", color: "var(--paper-ink-soft)", lineHeight: 1.65, margin: 0 }}>
+                  您的专属法律知识中枢。管理类案卷宗、专利文献与翻译术语，所有数据将自动向量化索引，为 AI Agent 提供精准的检索上下文。
+                </p>
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                {[
+                  { icon: "⚖️", title: "类案判例库", desc: "民事/刑事卷宗上传与语义检索" },
+                  { icon: "📄", title: "专利参考库", desc: "现有技术文献管理与对比分析" },
+                  { icon: "📖", title: "翻译词典", desc: "双语术语维护，确保译文统一" },
+                  { icon: "📊", title: "RAG 健康监控", desc: "向量集合连通状态实时监测" },
+                ].map((item, i) => (
+                  <div key={i} style={{
+                    display: "flex", alignItems: "center", gap: 10, padding: "8px 10px",
+                    borderRadius: 10, background: "var(--paper-surface)", border: "1px solid var(--paper-line)",
+                    fontSize: "0.78rem", transition: "all 0.15s",
+                  }}>
+                    <span style={{ fontSize: "0.9rem", flexShrink: 0 }}>{item.icon}</span>
+                    <span style={{ display: "flex", flexDirection: "column" }}>
+                      <span style={{ fontWeight: 600, color: "var(--paper-ink-strong)" }}>{item.title}</span>
+                      <span style={{ fontSize: "0.72rem", color: "var(--paper-ink-faint)" }}>{item.desc}</span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <p style={{ fontSize: "0.72rem", color: "var(--paper-ink-faint)", lineHeight: 1.5, margin: 0, fontStyle: "italic" }}>
+                点击左侧子导航切换不同知识库模块。上传的文件将自动进入异步解析→向量化→入库全链路。
+              </p>
+            </div>
+          )}
 
           {sidebarView === "cases" && (
             <div className="cases-panel">
