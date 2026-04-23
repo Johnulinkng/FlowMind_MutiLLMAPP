@@ -1,4 +1,4 @@
-﻿import type { Metadata } from "next";
+import type { Metadata } from "next";
 import { Noto_Sans_SC, Space_Grotesk } from "next/font/google";
 import type { ReactNode } from "react";
 
@@ -23,6 +23,14 @@ export const metadata: Metadata = {
   title: "FlowMind Legal AI",
   description:
     "AI-powered legal intelligence platform - multi-model orchestration for legal research, document drafting, and case analysis.",
+  icons: {
+    icon: "/logo.png",
+    shortcut: "/logo.png",
+    apple: "/logo.png",
+  },
+  openGraph: {
+    images: ["/logo.png"],
+  },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {

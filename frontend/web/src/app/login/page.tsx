@@ -461,7 +461,7 @@ export default function LoginPage() {
         <aside className="alma-auth-story">
           <div className="alma-auth-story-inner">
             <div className="alma-auth-brand">
-              <span className="alma-auth-brand-mark">FM</span>
+              <img src="/logo.png" alt="FlowMind" style={{ width: 44, height: 44, objectFit: "contain", flexShrink: 0 }} />
               <div>
                 <p className="alma-auth-brand-name">FlowMind</p>
                 <p className="alma-auth-brand-tag">{text.brandTag}</p>
