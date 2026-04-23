@@ -593,7 +593,7 @@ export default function WorkbenchPage() {
             <Activity size={16} />
             <span>{text.runLog}</span>
           </button>
-          <button className="sidebar-nav-btn" onClick={() => router.push("/knowledge")} title={text.knowledgeBase}>
+          <button className={`sidebar-nav-btn${sidebarView === "knowledge" ? " active" : ""}`} onClick={() => setSidebarView((v) => (v === "knowledge" ? "sessions" : "knowledge"))} title={text.knowledgeBase}>
             <BookOpen size={16} />
             <span>{text.knowledge}</span>
           </button>
