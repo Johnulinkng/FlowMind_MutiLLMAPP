@@ -6,7 +6,11 @@ import { useAgentStream } from "@/hooks/useAgentStream";
 import { ChatColumn } from "@/components/agent/chat-column";
 import { ArtifactsPanel } from "@/components/agent/artifacts-panel";
 import { RunLog } from "@/components/agent/run-log";
-import { KnowledgePanel } from "@/components/knowledge/KnowledgePanel";
+import TerminologyPanel from "@/components/knowledge/TerminologyPanel";
+import CasePrecedentsPanel from "@/components/knowledge/CasePrecedentsPanel";
+import PatentIPPanel from "@/components/knowledge/PatentIPPanel";
+import RAGHealthPanel from "@/components/knowledge/RAGHealthPanel";
+import { BookOpen as BookOpenKb, Scale, FileText as FileTextKb, Activity as ActivityKb } from "lucide-react";
 import { useI18n } from "@/components/providers/i18n-provider";
 import {
   MessageSquare, BookOpen, FolderOpen, Plus, ChevronDown, ChevronRight, Activity, LogOut,
@@ -574,6 +578,82 @@ export default function WorkbenchPage() {
     earlier: text.earlier,
   });
 
+  /* ── Knowledge full-width view (renders in main-area) ── */
+  type KbSection = "terminology" | "cases" | "patents" | "health";
+  const KnowledgeFullView = () => {
+    const [kbActive, setKbActive] = useState<KbSection>("cases");
+    const KB_NAV: { id: KbSection; icon: React.ReactNode; label: string; sub: string }[] = [
+      { id: "terminology", icon: <BookOpenKb size={16} />, label: "专利翻译词典", sub: "双语术语库" },
+      { id: "cases",       icon: <Scale size={16} />,        label: "类案判例库",    sub: "民事与刑事卷宗" },
+      { id: "patents",     icon: <FileTextKb size={16} />,   label: "专利参考库",    sub: "现有技术文献" },
+      { id: "health",      icon: <ActivityKb size={16} />,   label: "RAG 健康监控",  sub: "向量集连通状态" },
+    ];
+    const cur = KB_NAV.find(n => n.id === kbActive)!;
+    return (
+      <div style={{ display: "flex", height: "100%", overflow: "hidden" }}>
+        {/* Left sub-nav */}
+        <aside style={{
+          width: 220, minWidth: 220, display: "flex", flexDirection: "column", gap: 4,
+          padding: "20px 12px", borderRight: "1px solid var(--paper-line)",
+          background: "var(--paper-surface-muted)", overflowY: "auto",
+        }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "0 8px 12px", borderBottom: "1px solid var(--paper-line)", marginBottom: 8 }}>
+            <BookOpenKb size={18} style={{ color: "var(--brand)" }} />
+            <span style={{ fontSize: "0.92rem", fontWeight: 700, color: "var(--paper-ink-strong)" }}>律所知识引擎</span>
+          </div>
+          <div style={{ fontSize: "0.7rem", fontWeight: 600, color: "var(--paper-ink-faint)", textTransform: "uppercase", letterSpacing: "0.05em", padding: "8px 8px 4px" }}>律所知识资产库</div>
+          {KB_NAV.slice(0, 3).map(item => (
+            <button key={item.id} onClick={() => setKbActive(item.id)} style={{
+              display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", borderRadius: 10,
+              border: "none", cursor: "pointer", textAlign: "left", transition: "all 0.15s",
+              background: kbActive === item.id ? "linear-gradient(135deg, rgba(252,192,122,0.18) 0%, rgba(249,181,103,0.1) 100%)" : "transparent",
+              color: kbActive === item.id ? "var(--paper-accent)" : "var(--paper-ink-soft)",
+              fontWeight: kbActive === item.id ? 600 : 400,
+            }}>
+              {item.icon}
+              <span style={{ display: "flex", flexDirection: "column" }}>
+                <span style={{ fontSize: "0.84rem" }}>{item.label}</span>
+                <span style={{ fontSize: "0.7rem", color: "var(--paper-ink-faint)" }}>{item.sub}</span>
+              </span>
+            </button>
+          ))}
+          <div style={{ fontSize: "0.7rem", fontWeight: 600, color: "var(--paper-ink-faint)", textTransform: "uppercase", letterSpacing: "0.05em", padding: "16px 8px 4px" }}>系统监控</div>
+          {KB_NAV.slice(3).map(item => (
+            <button key={item.id} onClick={() => setKbActive(item.id)} style={{
+              display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", borderRadius: 10,
+              border: "none", cursor: "pointer", textAlign: "left", transition: "all 0.15s",
+              background: kbActive === item.id ? "linear-gradient(135deg, rgba(252,192,122,0.18) 0%, rgba(249,181,103,0.1) 100%)" : "transparent",
+              color: kbActive === item.id ? "var(--paper-accent)" : "var(--paper-ink-soft)",
+              fontWeight: kbActive === item.id ? 600 : 400,
+            }}>
+              {item.icon}
+              <span style={{ display: "flex", flexDirection: "column" }}>
+                <span style={{ fontSize: "0.84rem" }}>{item.label}</span>
+                <span style={{ fontSize: "0.7rem", color: "var(--paper-ink-faint)" }}>{item.sub}</span>
+              </span>
+            </button>
+          ))}
+        </aside>
+        {/* Right content */}
+        <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+          <header style={{
+            display: "flex", alignItems: "center", gap: 12, padding: "16px 28px",
+            borderBottom: "1px solid var(--paper-line)", background: "var(--paper-surface)",
+          }}>
+            <h1 style={{ fontSize: "1.1rem", fontWeight: 700, color: "var(--paper-ink-strong)", margin: 0 }}>{cur.label}</h1>
+            <span style={{ fontSize: "0.8rem", color: "var(--paper-ink-faint)" }}>{cur.sub}</span>
+          </header>
+          <section style={{ flex: 1, overflowY: "auto", padding: "24px 28px" }}>
+            {kbActive === "terminology" && <TerminologyPanel />}
+            {kbActive === "cases" && <CasePrecedentsPanel />}
+            {kbActive === "patents" && <PatentIPPanel />}
+            {kbActive === "health" && <RAGHealthPanel />}
+          </section>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -614,9 +694,7 @@ export default function WorkbenchPage() {
             <RunLog statusEvents={state.statusEvents} toolEvents={state.toolEvents} agentStatus={state.agentStatus} isStreaming={state.isStreaming} text={messages.runLog} />
           )}
 
-          {sidebarView === "knowledge" && (
-            <KnowledgePanel caseId={activeCaseId} onClose={() => setSidebarView("sessions")} />
-          )}
+          {/* Knowledge is rendered in the main area, not here */}
 
           {sidebarView === "cases" && (
             <div className="cases-panel">
@@ -735,72 +813,77 @@ export default function WorkbenchPage() {
       </aside>
 
       <main className="main-area">
-        <div className="topbar">
-          <span className="topbar-title">{activeCaseDetail ? activeCaseDetail.title : text.defaultTitle}</span>
-          <span className={`topbar-badge ${state.isStreaming ? "streaming" : state.agentStatus === "done" ? "done" : state.agentStatus === "error" ? "error" : "idle"}`}>
-            {state.isStreaming ? text.processing : state.agentStatus === "done" ? text.done : state.agentStatus === "error" ? text.error : text.ready}
-          </span>
-          {state.isStreaming && <button className="topbar-btn danger" onClick={() => { abort(); }}>{text.stop}</button>}
-          {/* Canvas toggle — always visible when draft/translation result exists */}
-          {hasCanvasAvailable && (
-            <button
-              className="topbar-btn"
-              onClick={() => setCanvasDismissed(v => !v)}
-              style={!canvasDismissed ? { background: "var(--brand-soft)", color: "var(--brand)", borderColor: "rgba(200,147,108,0.4)" } : undefined}
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: 4, verticalAlign: "middle" }}>
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" />
-              </svg>
-              {canvasDismissed ? "打开画板" : "关闭画板"}
-            </button>
-          )}
-          <button className="topbar-btn" onClick={handleNewChat}>{text.newChat}</button>
-        </div>
+        {sidebarView === "knowledge" ? (
+          <KnowledgeFullView />
+        ) : (
+          <>
+            <div className="topbar">
+              <span className="topbar-title">{activeCaseDetail ? activeCaseDetail.title : text.defaultTitle}</span>
+              <span className={`topbar-badge ${state.isStreaming ? "streaming" : state.agentStatus === "done" ? "done" : state.agentStatus === "error" ? "error" : "idle"}`}>
+                {state.isStreaming ? text.processing : state.agentStatus === "done" ? text.done : state.agentStatus === "error" ? text.error : text.ready}
+              </span>
+              {state.isStreaming && <button className="topbar-btn danger" onClick={() => { abort(); }}>{text.stop}</button>}
+              {hasCanvasAvailable && (
+                <button
+                  className="topbar-btn"
+                  onClick={() => setCanvasDismissed(v => !v)}
+                  style={!canvasDismissed ? { background: "var(--brand-soft)", color: "var(--brand)", borderColor: "rgba(200,147,108,0.4)" } : undefined}
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: 4, verticalAlign: "middle" }}>
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" />
+                  </svg>
+                  {canvasDismissed ? "打开画板" : "关闭画板"}
+                </button>
+              )}
+              <button className="topbar-btn" onClick={handleNewChat}>{text.newChat}</button>
+            </div>
 
-        <div className="content-pane">
-          <div ref={chatColumnRef} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
-            <ChatColumn
-              statusEvents={state.statusEvents}
-              toolEvents={state.toolEvents}
-              isStreaming={state.isStreaming}
-              agentStatus={state.agentStatus}
-              draft={effectiveDraft}
-              directReply={state.directReply}
-              error={state.error}
-              suggestions={intentCards}
-              hasDraft={hasCanvasAvailable}
-              activeConvId={activeSessionId}
-              activeCaseId={activeCaseId}
-              messages={chatMessages}
-              setMessages={setChatMessages}
-              onSubmit={handleSubmit}
-              onAbort={abort}
-              onToggleCanvas={() => setCanvasDismissed(v => !v)}
-              onViewCanvas={(msgId) => {
-                setActiveCanvasMsgId(msgId);
-                setCanvasDismissed(false);
-              }}
-              canvasDismissed={canvasDismissed}
-              text={messages.chatColumn}
-            />
-          </div>
+            <div className="content-pane">
+              <div ref={chatColumnRef} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+                <ChatColumn
+                  statusEvents={state.statusEvents}
+                  toolEvents={state.toolEvents}
+                  isStreaming={state.isStreaming}
+                  agentStatus={state.agentStatus}
+                  draft={effectiveDraft}
+                  directReply={state.directReply}
+                  error={state.error}
+                  suggestions={intentCards}
+                  hasDraft={hasCanvasAvailable}
+                  activeConvId={activeSessionId}
+                  activeCaseId={activeCaseId}
+                  messages={chatMessages}
+                  setMessages={setChatMessages}
+                  onSubmit={handleSubmit}
+                  onAbort={abort}
+                  onToggleCanvas={() => setCanvasDismissed(v => !v)}
+                  onViewCanvas={(msgId) => {
+                    setActiveCanvasMsgId(msgId);
+                    setCanvasDismissed(false);
+                  }}
+                  canvasDismissed={canvasDismissed}
+                  text={messages.chatColumn}
+                />
+              </div>
 
-          {showCanvas && (
-            <ArtifactsPanel
-              caseId={activeCaseId}
-              draft={activeCanvasContent?.draft ?? effectiveDraft}
-              sources={sourcesContent}
-              sourceDocText={activeCanvasContent?.sourceDocText ?? sourceDocText}
-              segments={activeCanvasContent?.segments ?? state.segments}
-              draftSegments={activeCanvasContent?.draftSegments ?? state.draftSegments}
-              translationProgress={state.translationProgress}
-              isGenerating={state.isStreaming}
-              syncHeight={chatHeight}
-              canvasIntent={activeCanvasContent?.intent ?? state.canvasIntent}
-              onClose={handleCloseCanvas}
-            />
-          )}
-        </div>
+              {showCanvas && (
+                <ArtifactsPanel
+                  caseId={activeCaseId}
+                  draft={activeCanvasContent?.draft ?? effectiveDraft}
+                  sources={sourcesContent}
+                  sourceDocText={activeCanvasContent?.sourceDocText ?? sourceDocText}
+                  segments={activeCanvasContent?.segments ?? state.segments}
+                  draftSegments={activeCanvasContent?.draftSegments ?? state.draftSegments}
+                  translationProgress={state.translationProgress}
+                  isGenerating={state.isStreaming}
+                  syncHeight={chatHeight}
+                  canvasIntent={activeCanvasContent?.intent ?? state.canvasIntent}
+                  onClose={handleCloseCanvas}
+                />
+              )}
+            </div>
+          </>
+        )}
       </main>
     </div>
   );
