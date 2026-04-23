@@ -20,6 +20,17 @@ export class CasesController {
         return this.casesService.createCase(user.orgId, user.id, body.title);
     }
 
+    @Patch("cases/:caseId/title")
+    async updateCaseTitle(
+        @Req() request: FastifyRequest,
+        @Param("caseId") caseId: string,
+        @Body() body: { title: string }
+    ) {
+        const user = await this.authService.requireAuth(request);
+        await this.casesService.updateCase(caseId, user.orgId, user.id, body.title);
+        return { ok: true };
+    }
+
     @Get("cases")
     async listCases(@Req() request: FastifyRequest) {
         const user = await this.authService.requireAuth(request);

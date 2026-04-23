@@ -64,6 +64,99 @@ function inferCanvasIntent(text: string): string {
     : "document_drafting";
 }
 
+function CaseDetailPanel({
+  caseId, caseTitle, sessions, activeSessionId, onSelectSession, onRenameCase,
+}: {
+  caseId: string;
+  caseTitle: string;
+  sessions: { id: string; title: string; updatedAt: string }[];
+  activeSessionId: string | null;
+  onSelectSession: (id: string) => void;
+  onRenameCase: (title: string) => Promise<void>;
+}) {
+  const [docs, setDocs] = useState<{ id: string; filename: string; type: string; parseStatus: string; sizeBytes: number; uploadedAt: string }[]>([]);
+  const [docsExpanded, setDocsExpanded] = useState(false);
+  const [sessExpanded, setSessExpanded] = useState(true);
+  const [renaming, setRenaming] = useState(false);
+  const [renameVal, setRenameVal] = useState(caseTitle);
+
+  useEffect(() => {
+    if (docsExpanded) {
+      fetch(`/api/v1/cases/${caseId}/documents`, { credentials: "include" })
+        .then(r => r.ok ? r.json() : [])
+        .then(setDocs)
+        .catch(() => {});
+    }
+  }, [caseId, docsExpanded]);
+
+  const parseStatusColor = (s: string) =>
+    s === "completed" ? "var(--teal)" : s === "failed" ? "var(--red)" : "var(--amber, #e8a838)";
+
+  return (
+    <div style={{ paddingLeft: 16, paddingBottom: 6, borderLeft: "2px solid var(--border)", marginLeft: 6 }}>
+      {/* Rename */}
+      {renaming ? (
+        <div style={{ display: "flex", gap: 4, alignItems: "center", padding: "4px 0" }}>
+          <input
+            value={renameVal}
+            onChange={e => setRenameVal(e.target.value)}
+            onKeyDown={async e => { if (e.key === "Enter") { await onRenameCase(renameVal); setRenaming(false); } if (e.key === "Escape") setRenaming(false); }}
+            autoFocus
+            style={{ flex: 1, fontSize: "0.78rem", padding: "3px 6px", borderRadius: 4, border: "1px solid var(--border-strong)", background: "var(--bg)", color: "var(--ink)", outline: "none" }}
+          />
+          <button onClick={async () => { await onRenameCase(renameVal); setRenaming(false); }} style={{ fontSize: "0.72rem", padding: "2px 6px", borderRadius: 4, background: "var(--brand)", color: "#fff", border: "none", cursor: "pointer" }}>✓</button>
+          <button onClick={() => setRenaming(false)} style={{ fontSize: "0.72rem", padding: "2px 6px", borderRadius: 4, background: "var(--bg-elevated)", color: "var(--ink-muted)", border: "1px solid var(--border)", cursor: "pointer" }}>✕</button>
+        </div>
+      ) : (
+        <button onClick={() => { setRenameVal(caseTitle); setRenaming(true); }} style={{ fontSize: "0.72rem", color: "var(--ink-muted)", background: "none", border: "none", cursor: "pointer", padding: "2px 0", display: "flex", alignItems: "center", gap: 4 }}>
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
+          重命名
+        </button>
+      )}
+
+      {/* Sessions */}
+      <button onClick={() => setSessExpanded(e => !e)} style={{ display: "flex", alignItems: "center", gap: 4, fontSize: "0.73rem", color: "var(--ink-muted)", background: "none", border: "none", cursor: "pointer", padding: "4px 0", width: "100%" }}>
+        {sessExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+        <span>对话记录 ({sessions.length})</span>
+      </button>
+      {sessExpanded && sessions.length > 0 && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 1, marginBottom: 4 }}>
+          {sessions.map(s => (
+            <button key={s.id} onClick={() => onSelectSession(s.id)}
+              style={{ display: "flex", alignItems: "center", gap: 6, padding: "3px 6px", borderRadius: 4, background: s.id === activeSessionId ? "var(--brand-soft)" : "transparent", border: "none", cursor: "pointer", textAlign: "left", fontSize: "0.75rem", color: s.id === activeSessionId ? "var(--brand)" : "var(--ink-muted)", transition: "background 0.1s" }}>
+              <MessageSquare size={11} />
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{s.title}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Documents */}
+      <button onClick={() => setDocsExpanded(e => !e)} style={{ display: "flex", alignItems: "center", gap: 4, fontSize: "0.73rem", color: "var(--ink-muted)", background: "none", border: "none", cursor: "pointer", padding: "4px 0", width: "100%" }}>
+        {docsExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+        <span>案件文件</span>
+      </button>
+      {docsExpanded && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+          {docs.length === 0 ? (
+            <span style={{ fontSize: "0.72rem", color: "var(--ink-faint)", fontStyle: "italic", paddingLeft: 4 }}>暂无文件</span>
+          ) : docs.map(d => (
+            <div key={d.id} style={{ fontSize: "0.72rem", padding: "3px 6px", borderRadius: 4, background: "var(--bg-elevated)", border: "1px solid var(--border)" }}>
+              <div style={{ fontWeight: 500, color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{d.filename}</div>
+              <div style={{ display: "flex", gap: 6, marginTop: 1, color: "var(--ink-muted)" }}>
+                <span style={{ color: parseStatusColor(d.parseStatus) }}>●</span>
+                <span>{d.parseStatus}</span>
+                <span>·</span>
+                <span>{new Date(d.uploadedAt).toLocaleDateString("zh-CN")}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function DashboardInline({ onClose, text }: {
   onClose: () => void;
   text: {
@@ -485,7 +578,7 @@ export default function WorkbenchPage() {
     <div className="app-shell">
       <aside className="sidebar">
         <div className="sidebar-logo">
-          <img src="/logo.png" alt="FlowMind" style={{ width: 28, height: 28, objectFit: "contain", flexShrink: 0 }} />
+          <img src="/logo.png" alt="FlowMind" style={{ width: 40, height: 40, objectFit: "contain", flexShrink: 0 }} />
           <span className="logo-text">FlowMind</span>
           <span className="logo-badge">{text.logoBadge}</span>
         </div>
@@ -542,10 +635,33 @@ export default function WorkbenchPage() {
                     <div className="cases-empty">{text.noCases}</div>
                   ) : (
                     cases.map((c) => (
-                      <button key={c.id} className={`case-item${c.id === activeCaseId ? " active" : ""}`} onClick={() => handleSelectCase(c.id)}>
-                        <FolderOpen size={13} />
-                        <span className="case-title">{c.title}</span>
-                      </button>
+                      <div key={c.id}>
+                        <button
+                          className={`case-item${c.id === activeCaseId ? " active" : ""}`}
+                          onClick={() => handleSelectCase(c.id)}
+                        >
+                          <FolderOpen size={13} />
+                          <span className="case-title">{c.title}</span>
+                        </button>
+                        {c.id === activeCaseId && (
+                          <CaseDetailPanel
+                            caseId={c.id}
+                            caseTitle={c.title}
+                            sessions={sessions.filter(s => s.caseId === c.id)}
+                            activeSessionId={activeSessionId}
+                            onSelectSession={handleSelectSession}
+                            onRenameCase={async (newTitle) => {
+                              await fetch(`/api/v1/cases/${c.id}/title`, {
+                                method: "PATCH",
+                                headers: { "Content-Type": "application/json" },
+                                credentials: "include",
+                                body: JSON.stringify({ title: newTitle }),
+                              });
+                              setCases(prev => prev.map(x => x.id === c.id ? { ...x, title: newTitle } : x));
+                            }}
+                          />
+                        )}
+                      </div>
                     ))
                   )}
                 </div>

@@ -30,6 +30,13 @@ export class CasesService {
         return this.store.cases.find({ orgId, lawyerId }).sort({ updatedAt: -1 }).toArray();
     }
 
+    async updateCase(id: string, orgId: string, lawyerId: string, title: string): Promise<void> {
+        await this.store.cases.updateOne(
+            { id, orgId, lawyerId },
+            { $set: { title, updatedAt: new Date().toISOString() } }
+        );
+    }
+
     async getCase(id: string, orgId: string, lawyerId: string) {
         const c = await this.store.cases.findOne({ id, orgId, lawyerId });
         if (!c) throw new NotFoundException("Case not found");

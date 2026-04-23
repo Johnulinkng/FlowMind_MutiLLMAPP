@@ -54,13 +54,14 @@ export class LegalStreamController {
         try {
             // Auto-create case and session if missing, so chat can proceed simply
             if (!currentSessionId) {
-                const targetCaseId = caseId ?? (await this.casesService.createCase(user.orgId, user.id, "Auto case")).id;
                 // Generate a short, meaningful title from the user's first message
                 const rawTitle = query.trim()
                     .replace(/^(请|帮我|帮|你好|您好|麻烦|可以|能否|能|请问|我想|我要|我需要|我想要|我希望)\s*/u, "")
                     .replace(/[？?。！!，,、\n\r]+.*/s, "")
                     .trim()
                     .substring(0, 12);
+                const caseTitle = rawTitle || "新案件";
+                const targetCaseId = caseId ?? (await this.casesService.createCase(user.orgId, user.id, caseTitle)).id;
                 currentSessionId = (await this.casesService.createSession(targetCaseId, user.id, rawTitle || "新对话")).id;
             }
 
