@@ -6,8 +6,10 @@ const MASTER_KEY = process.env.LITELLM_MASTER_KEY || "change-this-litellm-master
 
 export const qdrant = new QdrantClient({ url: QDRANT_URL });
 
+const EMBEDDING_MODEL = "openai-embedding";
+
 /**
- * Request vector embeddings from our Litellm Proxy (which invokes dashscope/text-embedding-v3)
+ * Request vector embeddings from our Litellm Proxy.
  */
 export async function getEmbedding(text: string): Promise<number[]> {
     const response = await fetch(`${LITELLM_PROXY}/v1/embeddings`, {
@@ -17,7 +19,7 @@ export async function getEmbedding(text: string): Promise<number[]> {
             "Authorization": `Bearer ${MASTER_KEY}`
         },
         body: JSON.stringify({
-            model: "dashscope/text-embedding-v3",
+            model: EMBEDDING_MODEL,
             input: text
         })
     });

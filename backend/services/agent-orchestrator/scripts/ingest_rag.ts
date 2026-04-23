@@ -24,7 +24,7 @@ async function ingest() {
     try {
         await qdrant.createCollection(collectionName, {
             vectors: {
-                size: 1024, // Dashscope text-embedding-v3 is exactly 1024 dims
+                size: 1536, // OpenAI text-embedding-3-small uses 1536 dims
                 distance: "Cosine"
             }
         });

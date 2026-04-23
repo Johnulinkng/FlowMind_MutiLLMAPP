@@ -1,2 +1,4 @@
 output/
 *.env.local
+prompts
+测试数据

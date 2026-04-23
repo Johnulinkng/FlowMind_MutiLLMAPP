@@ -21,7 +21,7 @@ const ORCHESTRATOR_ROOT = path.resolve(__dirname, "../..");
 const REPO_ROOT = path.resolve(ORCHESTRATOR_ROOT, "../../..");
 const DEFAULT_GOLDEN = path.join(REPO_ROOT, "rag_qa", "prompts", "golden.jsonl");
 
-const EMBEDDING_MODEL = "dashscope/text-embedding-v3";
+const EMBEDDING_MODEL = "openai-embedding";
 
 type CollectionKey = "laws" | "cases" | "patents";
 

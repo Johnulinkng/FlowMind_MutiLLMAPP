@@ -75,13 +75,7 @@ model_list:
       model: gpt-4.1
       api_key: os.environ/OPENAI_API_KEY
 
-  # ── Embedding: DashScope text-embedding-v3 ─────────────────────────
-  - model_name: dashscope/text-embedding-v3
-    litellm_params:
-      model: openai/text-embedding-v3
-      api_key: os.environ/DASHSCOPE_API_KEY
-      api_base: https://dashscope-intl.aliyuncs.com/compatible-mode/v1
-
+  # ── Embedding: OpenAI ───────────────────────────────────────────────
   - model_name: openai-embedding
     litellm_params:
       model: text-embedding-3-small
@@ -104,7 +98,6 @@ router_settings:
     - "legal-review": ["openai-fallback"]
     - "legal-vision": ["openai-fallback"]
     - "legal-supervisor": ["openai-fallback"]
-    - "dashscope/text-embedding-v3": ["openai-embedding"]
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
