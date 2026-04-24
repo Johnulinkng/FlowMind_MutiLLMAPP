@@ -33,6 +33,7 @@ export LITELLM_PROXY_BASE_URL=http://127.0.0.1:4000
 cd backend/services/agent-orchestrator
 npx tsx scripts/ingest_rag.ts cases_collection /path/to/your/cases.jsonl
 ```
+三个集合：laws_collection / cases_collection / patents_collection
 
 说明：
 
@@ -50,7 +51,7 @@ npx tsx scripts/ingest_rag.ts cases_collection /path/to/your/cases.jsonl
 入库后检查点数：
 
 ```bash
-curl -sS -X POST "http://127.0.0.1:6333/collections/cases_collection/points/count" \
+curl -sS -X POST "http://127.0.0.1:6333/collections/<XXXX_collection>/points/count" \
   -H "Content-Type: application/json" \
   -d '{"exact":true}'
 ```
