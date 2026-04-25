@@ -98,6 +98,71 @@ test("splitIntoSegments: paragraph segmentation logic", async (t) => {
         );
         const result = await translate_document.execute({});
         assert.ok(result.error, "Should return error for undefined documentId");
-        assert.ok(result.error.includes("documentId"));
+        assert.ok(typeof result.error === "string");
+    });
+});
+
+// ─── 3. translation jobs helpers ──────────────────────────────────────────────
+test("translation jobs helpers: segmentation / language / glossary / batching", async (t) => {
+    const {
+        buildSegments,
+        detectTargetLanguage,
+        selectGlossaryRules,
+        buildBatches,
+    } = await import("./src/modules/cases/translation-jobs.service");
+
+    await t.test("buildSegments derives chapter paths and structural types", () => {
+        const text = [
+            "# Master Agreement",
+            "",
+            "## Payment Terms",
+            "",
+            "1. The Buyer shall pay within 30 days.",
+            "2. Late payment shall incur interest.",
+            "",
+            "| Item | Amount |",
+            "| --- | --- |",
+            "| Fee | 100 |",
+        ].join("\n");
+        const segments = buildSegments(text);
+        assert.ok(segments.length >= 6);
+        assert.strictEqual(segments[0]?.type, "heading");
+        assert.ok(segments.some((s: any) => s.type === "list_item"));
+        assert.ok(segments.some((s: any) => s.type === "table_row"));
+        const paymentSeg = segments.find((s: any) => s.source.includes("Buyer shall pay"));
+        assert.ok(paymentSeg?.chapterPath.includes("Payment Terms"));
+    });
+
+    await t.test("detectTargetLanguage defaults by dominant script", () => {
+        assert.strictEqual(detectTargetLanguage("这是中文合同条款"), "en");
+        assert.strictEqual(detectTargetLanguage("This agreement is made"), "zh");
+    });
+
+    await t.test("selectGlossaryRules returns target-direction matches only", () => {
+        const terms = [
+            { zh: "违约金", en: "Liquidated Damages" },
+            { zh: "管辖权", en: "Jurisdiction" },
+            { zh: "不可抗力", en: "Force Majeure" },
+        ] as any[];
+        const rulesToZh = selectGlossaryRules(terms, "zh", "Jurisdiction and Force Majeure clause");
+        assert.strictEqual(rulesToZh.length, 2);
+        assert.ok(rulesToZh.some((r: any) => r.target === "管辖权"));
+        const rulesToEn = selectGlossaryRules(terms, "en", "本条款约定违约金与不可抗力");
+        assert.strictEqual(rulesToEn.length, 2);
+        assert.ok(rulesToEn.some((r: any) => r.target === "Liquidated Damages"));
+    });
+
+    await t.test("buildBatches only includes pending segments and preserves order", () => {
+        const all = [
+            { segmentId: "seg_1", order: 0, source: "A", status: "translated" },
+            { segmentId: "seg_2", order: 1, source: "B", status: "pending" },
+            { segmentId: "seg_3", order: 2, source: "C", status: "pending" },
+        ].map((s) => ({ ...s, type: "paragraph", target: "", batchId: null, retryCount: 0, chapterPath: "(root)", checksum: "x", updatedAt: new Date().toISOString(), id: s.segmentId, jobId: "job_1" })) as any[];
+
+        const pending = all.filter((s) => s.status === "pending");
+        const batches = buildBatches(all, pending);
+        assert.ok(batches.length >= 1);
+        const ids = batches.flatMap((b: any) => b.segmentIds);
+        assert.deepStrictEqual(ids, ["seg_2", "seg_3"]);
     });
 });

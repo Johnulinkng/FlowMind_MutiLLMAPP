@@ -48,6 +48,10 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     // Ref to the source-text pane (left) and translation pane (right) for bidirectional scroll
     const sourcePaneRef = useRef<HTMLDivElement>(null);
     const transPaneRef = useRef<HTMLDivElement>(null);
+    const [sourceScrollTop, setSourceScrollTop] = useState(0);
+    const [sourceViewportHeight, setSourceViewportHeight] = useState(720);
+    const [transScrollTop, setTransScrollTop] = useState(0);
+    const [transViewportHeight, setTransViewportHeight] = useState(720);
 
     // Translation dual-pane state — chunked by paragraphs
     const [translatedParas, setTranslatedParas] = useState<string[]>([]);
@@ -151,6 +155,50 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             .map(p => p.trim())
             .filter(Boolean);
     }, [sourceDocText, segmentedMode, orderedSegments]);
+
+    const VIRTUAL_THRESHOLD = 220;
+    const VIRTUAL_ROW_ESTIMATE = 120;
+    const VIRTUAL_OVERSCAN = 12;
+
+    const sourceWindow = useMemo(() => {
+        if (sourceParagraphs.length < VIRTUAL_THRESHOLD) {
+            return {
+                start: 0,
+                end: sourceParagraphs.length,
+                topPad: 0,
+                bottomPad: 0,
+            };
+        }
+        const visibleCount = Math.ceil(sourceViewportHeight / VIRTUAL_ROW_ESTIMATE);
+        const start = Math.max(0, Math.floor(sourceScrollTop / VIRTUAL_ROW_ESTIMATE) - VIRTUAL_OVERSCAN);
+        const end = Math.min(sourceParagraphs.length, start + visibleCount + VIRTUAL_OVERSCAN * 2);
+        return {
+            start,
+            end,
+            topPad: start * VIRTUAL_ROW_ESTIMATE,
+            bottomPad: Math.max(0, (sourceParagraphs.length - end) * VIRTUAL_ROW_ESTIMATE),
+        };
+    }, [sourceParagraphs.length, sourceViewportHeight, sourceScrollTop]);
+
+    const transWindow = useMemo(() => {
+        if (translatedParas.length < VIRTUAL_THRESHOLD) {
+            return {
+                start: 0,
+                end: translatedParas.length,
+                topPad: 0,
+                bottomPad: 0,
+            };
+        }
+        const visibleCount = Math.ceil(transViewportHeight / VIRTUAL_ROW_ESTIMATE);
+        const start = Math.max(0, Math.floor(transScrollTop / VIRTUAL_ROW_ESTIMATE) - VIRTUAL_OVERSCAN);
+        const end = Math.min(translatedParas.length, start + visibleCount + VIRTUAL_OVERSCAN * 2);
+        return {
+            start,
+            end,
+            topPad: start * VIRTUAL_ROW_ESTIMATE,
+            bottomPad: Math.max(0, (translatedParas.length - end) * VIRTUAL_ROW_ESTIMATE),
+        };
+    }, [translatedParas.length, transViewportHeight, transScrollTop]);
 
     function tokenizeForMapping(text: string): string[] {
         const lower = text.toLowerCase();
@@ -385,6 +433,11 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                             flexDirection: "column",
                             background: "#faf7f0"
                         }}
+                        onScroll={(e) => {
+                            const node = e.currentTarget;
+                            setSourceScrollTop(node.scrollTop);
+                            setSourceViewportHeight(node.clientHeight);
+                        }}
                     >
                         <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "var(--ink-faint)", marginBottom: "20px", textTransform: "uppercase", letterSpacing: "1.5px", flexShrink: 0, display: "flex", alignItems: "center", gap: 6 }}>
                             <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "var(--ink-faint)" }} />
@@ -392,7 +445,10 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         </div>
                         {sourceDocText ? (
                             <div style={{ flex: 1, overflowX: "hidden" }}>
-                                {sourceParagraphs.map((para, idx) => (
+                                {sourceWindow.topPad > 0 && <div style={{ height: sourceWindow.topPad }} />}
+                                {sourceParagraphs.slice(sourceWindow.start, sourceWindow.end).map((para, localIdx) => {
+                                    const idx = sourceWindow.start + localIdx;
+                                    return (
                                     <div
                                         key={idx}
                                         data-para-idx={idx}
@@ -421,7 +477,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                     >
                                         <ReactMarkdown remarkPlugins={[remarkGfm]}>{para}</ReactMarkdown>
                                     </div>
-                                ))}
+                                )})}
+                                {sourceWindow.bottomPad > 0 && <div style={{ height: sourceWindow.bottomPad }} />}
                             </div>
                         ) : (
                             <span style={{ color: "var(--ink-faint)", fontStyle: "italic", fontSize: "0.82rem" }}>（暂无原文）</span>
@@ -429,7 +486,15 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     </div>
                 )}
                 
-                <div ref={transPaneRef} style={{ display: "flex", flexDirection: "column", flex: 1, overflowY: "auto", padding: "24px 20px", position: "relative", background: "#fffdf8" }}>
+                <div
+                    ref={transPaneRef}
+                    style={{ display: "flex", flexDirection: "column", flex: 1, overflowY: "auto", padding: "24px 20px", position: "relative", background: "#fffdf8" }}
+                    onScroll={(e) => {
+                        const node = e.currentTarget;
+                        setTransScrollTop(node.scrollTop);
+                        setTransViewportHeight(node.clientHeight);
+                    }}
+                >
                     {isExpanded && (
                         <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "var(--brand)", marginBottom: "20px", textTransform: "uppercase", letterSpacing: "1.5px", flexShrink: 0, display: "flex", alignItems: "center", gap: 6 }}>
                             <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "var(--brand)" }} />
@@ -443,7 +508,10 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     )}
                     {draft ? (
                         <div className="doc-markdown" style={{ fontSize: "0.88rem", lineHeight: 1.85, color: "var(--ink)" }}>
-                            {translatedParas.map((para, idx) => (
+                            {transWindow.topPad > 0 && <div style={{ height: transWindow.topPad }} />}
+                            {translatedParas.slice(transWindow.start, transWindow.end).map((para, localIdx) => {
+                                const idx = transWindow.start + localIdx;
+                                return (
                                 <div 
                                     key={idx}
                                     data-trans-idx={idx}
@@ -536,7 +604,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         </div>
                                     )}
                                 </div>
-                            ))}
+                            )})}
+                            {transWindow.bottomPad > 0 && <div style={{ height: transWindow.bottomPad }} />}
                         </div>
                     ) : (
                         <div style={{ padding: "24px 0", color: "var(--ink-faint)", fontSize: "0.82rem", fontStyle: "italic" }}>

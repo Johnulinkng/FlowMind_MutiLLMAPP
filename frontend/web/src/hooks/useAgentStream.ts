@@ -168,6 +168,98 @@ export function useAgentStream() {
         }
     }, []);
 
+    const runTranslationJob = useCallback(async (
+        caseId: string,
+        docId: string,
+        options?: { sourceLang?: "auto" | "zh" | "en"; targetLang?: "zh" | "en" },
+    ) => {
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
+
+        setState({
+            ...INITIAL_STATE,
+            isStreaming: true,
+            agentStatus: "drafter",
+            canvasIntent: "translation",
+        });
+
+        try {
+            const createRes = await fetch(`/api/v1/cases/${encodeURIComponent(caseId)}/translation-jobs`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                credentials: "include",
+                signal: controller.signal,
+                body: JSON.stringify({
+                    docId,
+                    sourceLang: options?.sourceLang,
+                    targetLang: options?.targetLang,
+                }),
+            });
+
+            if (!createRes.ok) {
+                const text = await createRes.text().catch(() => "");
+                throw new Error(`Create translation job failed: ${createRes.status}${text ? ` — ${text}` : ""}`);
+            }
+
+            const payload = await createRes.json() as { jobId: string };
+            if (!payload?.jobId) {
+                throw new Error("Create translation job failed: missing jobId");
+            }
+
+            const streamRes = await fetch(
+                `/api/v1/cases/${encodeURIComponent(caseId)}/translation-jobs/${encodeURIComponent(payload.jobId)}/stream`,
+                {
+                    method: "GET",
+                    headers: { Accept: "text/event-stream" },
+                    credentials: "include",
+                    signal: controller.signal,
+                    cache: "no-store",
+                },
+            );
+
+            if (streamRes.status === 401) {
+                if (typeof window !== "undefined") window.location.href = "/login";
+                return;
+            }
+
+            if (!streamRes.ok || !streamRes.body) {
+                const text = await streamRes.text().catch(() => "");
+                throw new Error(`Translation stream failed: ${streamRes.status}${text ? ` — ${text}` : ""}`);
+            }
+
+            const reader = streamRes.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = "";
+
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+
+                buffer += decoder.decode(value, { stream: true });
+                const chunks = buffer.split("\n\n");
+                buffer = chunks.pop() ?? "";
+
+                for (const chunk of chunks) {
+                    const line = chunk.replace(/^data: /, "").trim();
+                    if (!line) continue;
+
+                    let event: { type: string; data: any };
+                    try {
+                        event = JSON.parse(line);
+                    } catch {
+                        continue;
+                    }
+
+                    setState(prev => applyEvent(prev, event));
+                }
+            }
+        } catch (err: any) {
+            if (err.name === "AbortError") return;
+            setState(prev => ({ ...prev, error: err.message, isStreaming: false, agentStatus: "error" }));
+        }
+    }, []);
+
     const reset = useCallback(() => {
         abortRef.current?.abort();
         setState(INITIAL_STATE);
@@ -178,7 +270,7 @@ export function useAgentStream() {
         setState(prev => ({ ...prev, isStreaming: false, agentStatus: "idle" }));
     }, []);
 
-    return { state, run, abort, reset };
+    return { state, run, runTranslationJob, abort, reset };
 }
 
 function applyEvent(prev: AgentStreamState, event: { type: string; data: any }): AgentStreamState {

@@ -234,7 +234,7 @@ function groupSessionsByDate(sessions: Session[], labels: { today: string; yeste
 }
 
 export default function WorkbenchPage() {
-  const { state, run, abort, reset } = useAgentStream();
+  const { state, run, runTranslationJob, abort, reset } = useAgentStream();
   const { messages } = useI18n();
   const text = messages.workbench;
 
@@ -898,6 +898,11 @@ export default function WorkbenchPage() {
                   messages={chatMessages}
                   setMessages={setChatMessages}
                   onSubmit={handleSubmit}
+                  onStartTranslationJob={(caseId, docId, options) => {
+                    setCanvasDismissed(false);
+                    setActiveCanvasMsgId(null);
+                    void runTranslationJob(caseId, docId, options);
+                  }}
                   onAbort={abort}
                   onToggleCanvas={() => setCanvasDismissed(v => !v)}
                   onViewCanvas={(msgId) => {

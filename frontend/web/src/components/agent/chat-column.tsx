@@ -55,6 +55,7 @@ interface ChatColumnProps {
   messages: ChatMsg[];
   setMessages: React.Dispatch<React.SetStateAction<ChatMsg[]>>;
   onSubmit: (query: string, caseId?: string) => void;
+  onStartTranslationJob?: (caseId: string, docId: string, options?: { sourceLang?: "auto" | "zh" | "en"; targetLang?: "zh" | "en" }) => void;
   onAbort?: () => void;
   onToggleCanvas?: () => void;
   /** View canvas for a specific historical message */
@@ -86,6 +87,11 @@ type AgentThought = {
   collapsed: boolean;
 };
 
+function uploadedUrlsFromQuery(query: string): string[] {
+  const matches = query.match(/storage:\/\/[^\s\n]+/g);
+  return matches ?? [];
+}
+
 function buildSteps(statusEvents: AgentStatusEvent[], stepLabels: Record<string, string>, fallbackLabel: string) {
   const stepsMap = new Map<string, { label: string; state: "pending" | "active" | "done" | "error" }>();
   for (const s of statusEvents) {
@@ -102,7 +108,7 @@ function buildSteps(statusEvents: AgentStatusEvent[], stepLabels: Record<string,
   return Array.from(stepsMap.values());
 }
 
-export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, text }: ChatColumnProps) {
+export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onStartTranslationJob, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, text }: ChatColumnProps) {
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
@@ -366,6 +372,16 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
       }
     } finally {
       setIsUploading(false);
+    }
+
+    if (onStartTranslationJob && usedCaseId) {
+      const firstUri = uploadedUrlsFromQuery(queryWithContext)[0];
+      const docIdMatch = firstUri?.match(/storage:\/\/[^/]+\/([^\s\n]+)/);
+      const docId = docIdMatch?.[1];
+      if (docId) {
+        onStartTranslationJob(usedCaseId, docId, { sourceLang: "auto" });
+        return;
+      }
     }
 
     onSubmit(queryWithContext, usedCaseId);

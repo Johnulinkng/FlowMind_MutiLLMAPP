@@ -125,6 +125,40 @@ export interface StoredTranslation {
   version: number;
 }
 
+export interface StoredTranslationJob {
+  id: string;
+  caseId: string;
+  docId: string;
+  lawyerId: string;
+  orgId: string;
+  sourceLang: "auto" | "zh" | "en";
+  targetLang: "zh" | "en";
+  status: "queued" | "running" | "failed" | "completed" | "cancelled";
+  totalSegments: number;
+  doneSegments: number;
+  failedSegmentIds: string[];
+  startedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  error?: string;
+}
+
+export interface StoredTranslationJobSegment {
+  id: string;
+  jobId: string;
+  segmentId: string;
+  order: number;
+  type: "heading" | "paragraph" | "list_item" | "table_row";
+  source: string;
+  target: string;
+  status: "pending" | "translated" | "failed";
+  batchId: string | null;
+  retryCount: number;
+  chapterPath: string;
+  checksum: string;
+  updatedAt: string;
+}
+
 export interface StoredTerm {
   id: string;
   orgId: string;
@@ -162,6 +196,8 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
   public documents!: Collection<StoredDocument>;
   public oaOpinions!: Collection<StoredOAOpinion>;
   public translations!: Collection<StoredTranslation>;
+  public translationJobs!: Collection<StoredTranslationJob>;
+  public translationJobSegments!: Collection<StoredTranslationJobSegment>;
   public terms!: Collection<StoredTerm>;
   public fileRegistry!: Collection<StoredFileRegistry>;
 
@@ -185,6 +221,8 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
     this.documents = db.collection<StoredDocument>("documents");
     this.oaOpinions = db.collection<StoredOAOpinion>("oa_opinions");
     this.translations = db.collection<StoredTranslation>("translations");
+    this.translationJobs = db.collection<StoredTranslationJob>("translation_jobs");
+    this.translationJobSegments = db.collection<StoredTranslationJobSegment>("translation_segments");
     this.terms = db.collection<StoredTerm>("terms");
     this.fileRegistry = db.collection<StoredFileRegistry>("file_registry");
 
@@ -219,6 +257,16 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
 
       this.translations.createIndex({ id: 1 }, { unique: true }),
       this.translations.createIndex({ documentId: 1, version: -1 }),
+
+      this.translationJobs.createIndex({ id: 1 }, { unique: true }),
+      this.translationJobs.createIndex({ caseId: 1, createdAt: -1 }),
+      this.translationJobs.createIndex({ docId: 1, createdAt: -1 }),
+      this.translationJobs.createIndex({ status: 1, updatedAt: -1 }),
+
+      this.translationJobSegments.createIndex({ id: 1 }, { unique: true }),
+      this.translationJobSegments.createIndex({ jobId: 1, order: 1 }),
+      this.translationJobSegments.createIndex({ jobId: 1, status: 1 }),
+      this.translationJobSegments.createIndex({ jobId: 1, segmentId: 1 }, { unique: true }),
 
       this.terms.createIndex({ id: 1 }, { unique: true }),
       this.terms.createIndex({ orgId: 1, zh: 1 }),
