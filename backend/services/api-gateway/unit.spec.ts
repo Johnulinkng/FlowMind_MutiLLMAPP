@@ -314,3 +314,400 @@ test("DocumentsService.uploadDocumentBase64: duplicate without txt cache is pend
     assert.strictEqual(result.parseStatus, "pending");
     assert.strictEqual(enqueued, 1);
 });
+
+// ─── 6. Ark OCR provider lifecycle ────────────────────────────────────────────
+test("ArkFile: extractTextWithArk upload -> responses -> delete", async (t) => {
+    const { extractTextWithArk } = await import("./src/modules/cases/ark-file");
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ark-file-success-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+
+    const filePath = path.join(tmpDir, "sample.pdf");
+    await fs.writeFile(filePath, "pdf-bytes", "utf-8");
+
+    const originalFetch = globalThis.fetch;
+    const originalEnv = {
+        ARK_API_KEY: process.env.ARK_API_KEY,
+        ARK_BASE_URL: process.env.ARK_BASE_URL,
+        ARK_OCR_MODEL: process.env.ARK_OCR_MODEL
+    };
+    const calls: { url: string; method: string }[] = [];
+
+    process.env.ARK_API_KEY = "ark_test_key";
+    process.env.ARK_BASE_URL = "https://ark.test/api/v3";
+    process.env.ARK_OCR_MODEL = "doubao-test";
+
+    globalThis.fetch = (async (url: any, init?: any) => {
+        const method = init?.method || "GET";
+        const urlStr = String(url);
+        calls.push({ url: urlStr, method });
+
+        if (urlStr === "https://ark.cn-beijing.volces.com/api/v3/files" && method === "POST") {
+            return new Response(JSON.stringify({ id: "file_ok_1" }), { status: 200 });
+        }
+        if (urlStr === "https://ark.cn-beijing.volces.com/api/v3/files/file_ok_1" && method === "GET") {
+            return new Response(JSON.stringify({ id: "file_ok_1", state: "active" }), { status: 200 });
+        }
+        if (urlStr === "https://ark.cn-beijing.volces.com/api/v3/responses" && method === "POST") {
+            return new Response(JSON.stringify({ output_text: "ark extracted text" }), { status: 200 });
+        }
+        if (urlStr === "https://ark.cn-beijing.volces.com/api/v3/files/file_ok_1" && method === "DELETE") {
+            return new Response("", { status: 200 });
+        }
+        return new Response("not found", { status: 404 });
+    }) as any;
+
+    try {
+        const text = await extractTextWithArk(filePath, "sample.pdf");
+        assert.strictEqual(text, "ark extracted text");
+        assert.deepStrictEqual(calls.map(c => `${c.method} ${c.url}`), [
+            "POST https://ark.cn-beijing.volces.com/api/v3/files",
+            "GET https://ark.cn-beijing.volces.com/api/v3/files/file_ok_1",
+            "POST https://ark.cn-beijing.volces.com/api/v3/responses",
+            "DELETE https://ark.cn-beijing.volces.com/api/v3/files/file_ok_1"
+        ]);
+    } finally {
+        globalThis.fetch = originalFetch;
+        process.env.ARK_API_KEY = originalEnv.ARK_API_KEY;
+        process.env.ARK_BASE_URL = originalEnv.ARK_BASE_URL;
+        process.env.ARK_OCR_MODEL = originalEnv.ARK_OCR_MODEL;
+    }
+});
+
+test("ArkFile: upload failure throws contextual error", async () => {
+    const { extractTextWithArk } = await import("./src/modules/cases/ark-file");
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ark-file-upload-fail-"));
+    try {
+        const filePath = path.join(tmpDir, "fail.pdf");
+        await fs.writeFile(filePath, "pdf-bytes", "utf-8");
+
+        const originalFetch = globalThis.fetch;
+        const originalEnv = {
+            ARK_API_KEY: process.env.ARK_API_KEY,
+            ARK_BASE_URL: process.env.ARK_BASE_URL
+        };
+        process.env.ARK_API_KEY = "ark_test_key";
+        process.env.ARK_BASE_URL = "https://ark.test/api/v3";
+
+        globalThis.fetch = (async () => new Response("bad upload", { status: 401 })) as any;
+
+        try {
+            await assert.rejects(
+                () => extractTextWithArk(filePath, "fail.pdf"),
+                /File upload failed \(401\)/
+            );
+        } finally {
+            globalThis.fetch = originalFetch;
+            process.env.ARK_API_KEY = originalEnv.ARK_API_KEY;
+            process.env.ARK_BASE_URL = originalEnv.ARK_BASE_URL;
+        }
+    } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test("ArkFile: responses failure still attempts delete", async () => {
+    const { extractTextWithArk } = await import("./src/modules/cases/ark-file");
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ark-file-response-fail-"));
+    try {
+        const filePath = path.join(tmpDir, "fail-response.pdf");
+        await fs.writeFile(filePath, "pdf-bytes", "utf-8");
+
+        const originalFetch = globalThis.fetch;
+        const originalEnv = {
+            ARK_API_KEY: process.env.ARK_API_KEY,
+            ARK_BASE_URL: process.env.ARK_BASE_URL
+        };
+        process.env.ARK_API_KEY = "ark_test_key";
+        process.env.ARK_BASE_URL = "https://ark.test/api/v3";
+
+        const methods: string[] = [];
+        globalThis.fetch = (async (url: any, init?: any) => {
+            const method = init?.method || "GET";
+            methods.push(`${method} ${String(url)}`);
+            if (String(url).endsWith("/files") && method === "POST") {
+                return new Response(JSON.stringify({ id: "file_fail_1" }), { status: 200 });
+            }
+            if (String(url).endsWith("/files/file_fail_1") && method === "GET") {
+                return new Response(JSON.stringify({ id: "file_fail_1", state: "active" }), { status: 200 });
+            }
+            if (String(url).endsWith("/responses") && method === "POST") {
+                return new Response("response failed", { status: 500 });
+            }
+            if (String(url).endsWith("/files/file_fail_1") && method === "DELETE") {
+                return new Response("", { status: 200 });
+            }
+            return new Response("not found", { status: 404 });
+        }) as any;
+
+        try {
+            await assert.rejects(
+                () => extractTextWithArk(filePath, "fail-response.pdf"),
+                /Responses request failed \(500\)/
+            );
+            assert.ok(
+                methods.includes("DELETE https://ark.cn-beijing.volces.com/api/v3/files/file_fail_1"),
+                "delete should be attempted in finally"
+            );
+        } finally {
+            globalThis.fetch = originalFetch;
+            process.env.ARK_API_KEY = originalEnv.ARK_API_KEY;
+            process.env.ARK_BASE_URL = originalEnv.ARK_BASE_URL;
+        }
+    } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test("ArkFile: delete failure only warns and does not fail extraction", async () => {
+    const { extractTextWithArk } = await import("./src/modules/cases/ark-file");
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ark-file-delete-fail-"));
+    try {
+        const filePath = path.join(tmpDir, "delete-fail.pdf");
+        await fs.writeFile(filePath, "pdf-bytes", "utf-8");
+
+        const originalFetch = globalThis.fetch;
+        const originalWarn = console.warn;
+        const originalEnv = {
+            ARK_API_KEY: process.env.ARK_API_KEY,
+            ARK_BASE_URL: process.env.ARK_BASE_URL
+        };
+        process.env.ARK_API_KEY = "ark_test_key";
+        process.env.ARK_BASE_URL = "https://ark.test/api/v3";
+
+        let warned = false;
+        console.warn = (() => { warned = true; }) as any;
+        globalThis.fetch = (async (url: any, init?: any) => {
+            const method = init?.method || "GET";
+            if (String(url).endsWith("/files") && method === "POST") {
+                return new Response(JSON.stringify({ id: "file_del_fail_1" }), { status: 200 });
+            }
+            if (String(url).endsWith("/files/file_del_fail_1") && method === "GET") {
+                return new Response(JSON.stringify({ id: "file_del_fail_1", state: "active" }), { status: 200 });
+            }
+            if (String(url).endsWith("/responses") && method === "POST") {
+                return new Response(JSON.stringify({ output_text: "text ok" }), { status: 200 });
+            }
+            if (String(url).endsWith("/files/file_del_fail_1") && method === "DELETE") {
+                return new Response("cannot delete", { status: 500 });
+            }
+            return new Response("not found", { status: 404 });
+        }) as any;
+
+        try {
+            const text = await extractTextWithArk(filePath, "delete-fail.pdf");
+            assert.strictEqual(text, "text ok");
+            assert.strictEqual(warned, true);
+        } finally {
+            globalThis.fetch = originalFetch;
+            console.warn = originalWarn;
+            process.env.ARK_API_KEY = originalEnv.ARK_API_KEY;
+            process.env.ARK_BASE_URL = originalEnv.ARK_BASE_URL;
+        }
+    } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test("ArkFile: waitForArkFileReady handles processing/failed/timeout", async () => {
+    const { waitForArkFileReady } = await import("./src/modules/cases/ark-file");
+    const originalFetch = globalThis.fetch;
+    const originalEnv = {
+        ARK_API_KEY: process.env.ARK_API_KEY
+    };
+    process.env.ARK_API_KEY = "ark_test_key";
+
+    try {
+        // processing -> active
+        {
+            let getCount = 0;
+            globalThis.fetch = (async (url: any, init?: any) => {
+                const method = init?.method || "GET";
+                if (method === "GET" && String(url).includes("/files/file_wait_ok")) {
+                    getCount += 1;
+                    if (getCount === 1) {
+                        return new Response(JSON.stringify({ id: "file_wait_ok", state: "processing" }), { status: 200 });
+                    }
+                    return new Response(JSON.stringify({ id: "file_wait_ok", state: "active" }), { status: 200 });
+                }
+                return new Response("not found", { status: 404 });
+            }) as any;
+
+            const info = await waitForArkFileReady("file_wait_ok", { pollMs: 1, timeoutMs: 1000 });
+            assert.strictEqual(info.state, "active");
+            assert.ok(getCount >= 2);
+        }
+
+        // failed immediate
+        {
+            globalThis.fetch = (async () =>
+                new Response(JSON.stringify({ id: "file_wait_failed", state: "failed", message: "bad file" }), { status: 200 })) as any;
+            await assert.rejects(
+                () => waitForArkFileReady("file_wait_failed", { pollMs: 1, timeoutMs: 100 }),
+                /failed state=failed/
+            );
+        }
+
+        // timeout when still processing
+        {
+            globalThis.fetch = (async () =>
+                new Response(JSON.stringify({ id: "file_wait_timeout", state: "processing" }), { status: 200 })) as any;
+            await assert.rejects(
+                () => waitForArkFileReady("file_wait_timeout", { pollMs: 5, timeoutMs: 20 }),
+                /Timeout waiting file/
+            );
+        }
+    } finally {
+        globalThis.fetch = originalFetch;
+        process.env.ARK_API_KEY = originalEnv.ARK_API_KEY;
+    }
+});
+
+test("ArkFile: retries InvalidState then succeeds", async () => {
+    const { extractTextWithArk } = await import("./src/modules/cases/ark-file");
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ark-file-invalid-state-retry-"));
+    try {
+        const filePath = path.join(tmpDir, "retry.pdf");
+        await fs.writeFile(filePath, "pdf-bytes", "utf-8");
+
+        const originalFetch = globalThis.fetch;
+        const originalEnv = {
+            ARK_API_KEY: process.env.ARK_API_KEY
+        };
+        process.env.ARK_API_KEY = "ark_test_key";
+
+        let responseAttempt = 0;
+        globalThis.fetch = (async (url: any, init?: any) => {
+            const method = init?.method || "GET";
+            const urlStr = String(url);
+            if (urlStr.endsWith("/files") && method === "POST") {
+                return new Response(JSON.stringify({ id: "file_retry_1" }), { status: 200 });
+            }
+            if (urlStr.endsWith("/files/file_retry_1") && method === "GET") {
+                return new Response(JSON.stringify({ id: "file_retry_1", state: "active" }), { status: 200 });
+            }
+            if (urlStr.endsWith("/responses") && method === "POST") {
+                responseAttempt += 1;
+                if (responseAttempt < 3) {
+                    return new Response(
+                        JSON.stringify({
+                            error: {
+                                code: "OperationDenied.InvalidState",
+                                message: "file is processing",
+                                type: "Forbidden",
+                                param: "file_id"
+                            }
+                        }),
+                        { status: 403 }
+                    );
+                }
+                return new Response(JSON.stringify({ output_text: "retry success" }), { status: 200 });
+            }
+            if (urlStr.endsWith("/files/file_retry_1") && method === "DELETE") {
+                return new Response("", { status: 200 });
+            }
+            return new Response("not found", { status: 404 });
+        }) as any;
+
+        try {
+            const text = await extractTextWithArk(filePath, "retry.pdf");
+            assert.strictEqual(text, "retry success");
+            assert.strictEqual(responseAttempt, 3);
+        } finally {
+            globalThis.fetch = originalFetch;
+            process.env.ARK_API_KEY = originalEnv.ARK_API_KEY;
+        }
+    } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+});
+
+// ─── 7. DocumentsService OCR routing should use Ark ───────────────────────────
+test("DocumentsService.processDocumentInternal routes PDF/image/doc-fallback OCR to Ark", async (t) => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+
+    const originalFetch = globalThis.fetch;
+    const originalEnv = {
+        ARK_API_KEY: process.env.ARK_API_KEY,
+        ARK_BASE_URL: process.env.ARK_BASE_URL,
+        LITELLM_PROXY_BASE_URL: process.env.LITELLM_PROXY_BASE_URL,
+        LITELLM_MASTER_KEY: process.env.LITELLM_MASTER_KEY,
+        QDRANT_URL: process.env.QDRANT_URL
+    };
+    process.env.ARK_API_KEY = "ark_test_key";
+    process.env.ARK_BASE_URL = "https://ark.test/api/v3";
+    process.env.LITELLM_PROXY_BASE_URL = "https://litellm.test";
+    process.env.LITELLM_MASTER_KEY = "litellm_test_key";
+    process.env.QDRANT_URL = "https://qdrant.test";
+
+    const calls: string[] = [];
+    let uploadCount = 0;
+    globalThis.fetch = (async (url: any, init?: any) => {
+        const method = init?.method || "GET";
+        const urlStr = String(url);
+        calls.push(`${method} ${urlStr}`);
+
+        if (urlStr === "https://ark.cn-beijing.volces.com/api/v3/files" && method === "POST") {
+            uploadCount += 1;
+            return new Response(JSON.stringify({ id: `file_route_${uploadCount}` }), { status: 200 });
+        }
+        if (urlStr.startsWith("https://ark.cn-beijing.volces.com/api/v3/files/file_route_") && method === "GET") {
+            return new Response(JSON.stringify({ state: "active" }), { status: 200 });
+        }
+        if (urlStr === "https://ark.cn-beijing.volces.com/api/v3/responses" && method === "POST") {
+            return new Response(JSON.stringify({ output_text: "ark ocr text" }), { status: 200 });
+        }
+        if (urlStr.startsWith("https://ark.cn-beijing.volces.com/api/v3/files/file_route_") && method === "DELETE") {
+            return new Response("", { status: 200 });
+        }
+        if (urlStr === "https://litellm.test/v1/embeddings" && method === "POST") {
+            return new Response(JSON.stringify({ data: [{ embedding: [0.1, 0.2, 0.3] }] }), { status: 200 });
+        }
+        if (urlStr === "https://qdrant.test/collections/cases_collection/points?wait=true" && method === "PUT") {
+            return new Response(JSON.stringify({ status: "ok" }), { status: 200 });
+        }
+        return new Response("not found", { status: 404 });
+    }) as any;
+
+    const store: any = {
+        documents: {
+            updateOne: async () => ({})
+        }
+    };
+    const agentClientService: any = {
+        extractDocumentIntelligence: async () => ({ ok: true })
+    };
+    const service = new DocumentsService(store, agentClientService, {} as any);
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-route-ark-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+
+    const mammoth = require("mammoth");
+    const originalExtractRawText = mammoth.extractRawText;
+    mammoth.extractRawText = async (...args: any[]) => originalExtractRawText(...args);
+
+    try {
+        const pdfPath = path.join(tmpDir, "sample.pdf");
+        await fs.writeFile(pdfPath, "pdf bytes", "utf-8");
+        await service.processDocumentInternal("doc_pdf", "case_1", pdfPath, "sample.pdf", "translation");
+        assert.ok(calls.includes("POST https://ark.cn-beijing.volces.com/api/v3/responses"), "pdf should call Ark responses");
+
+        const imagePath = path.join(tmpDir, "sample.jpg");
+        await fs.writeFile(imagePath, "image bytes", "utf-8");
+        await service.processDocumentInternal("doc_img", "case_1", imagePath, "sample.jpg", "translation");
+        assert.ok(calls.filter(x => x === "POST https://ark.cn-beijing.volces.com/api/v3/responses").length >= 2, "image should call Ark responses");
+
+        const docPath = path.join(tmpDir, "sample.doc");
+        await fs.writeFile(docPath, Buffer.from("not-a-valid-doc"));
+        mammoth.extractRawText = async () => { throw new Error("forced .doc fallback"); };
+        await service.processDocumentInternal("doc_old", "case_1", docPath, "sample.doc", "translation");
+        assert.ok(calls.filter(x => x === "POST https://ark.cn-beijing.volces.com/api/v3/responses").length >= 3, ".doc fallback should call Ark responses");
+    } finally {
+        mammoth.extractRawText = originalExtractRawText;
+        globalThis.fetch = originalFetch;
+        process.env.ARK_API_KEY = originalEnv.ARK_API_KEY;
+        process.env.ARK_BASE_URL = originalEnv.ARK_BASE_URL;
+        process.env.LITELLM_PROXY_BASE_URL = originalEnv.LITELLM_PROXY_BASE_URL;
+        process.env.LITELLM_MASTER_KEY = originalEnv.LITELLM_MASTER_KEY;
+        process.env.QDRANT_URL = originalEnv.QDRANT_URL;
+    }
+});

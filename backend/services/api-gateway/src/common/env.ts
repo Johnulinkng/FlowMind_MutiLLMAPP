@@ -29,6 +29,7 @@ const schema = z.object({
   AGENT_SERVICE_PORT: z.coerce.number().default(4501),
   LITELLM_PROXY_BASE_URL: z.string().optional(),
   LITELLM_MASTER_KEY: z.string().optional(),
+  ARK_API_KEY: z.string().optional(),
   ALIYUN_ACCESS_KEY_ID: z.string().optional(),
   ALIYUN_ACCESS_KEY_SECRET: z.string().optional(),
   ALIYUN_SMS_SIGN_NAME: z.string().default("深圳流思数字科技"),

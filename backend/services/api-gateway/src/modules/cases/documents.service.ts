@@ -4,7 +4,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { StoreService, type StoredDocument } from "../storage/store.service";
 import { AgentClientService } from "../agent/agent.service";
-import { extractTextWithGemini } from "./gemini-file";
+import { extractTextWithArk } from "./ark-file";
 import * as mammoth from "mammoth";
 import { forwardRef, Inject } from "@nestjs/common";
 import { XMLParser } from "fast-xml-parser";
@@ -219,29 +219,29 @@ export class DocumentsService {
             } else if (ext === ".txt" || ext === ".md") {
                 text = await fs.readFile(filePath, "utf-8");
             } else if (ext === ".docx") {
-                // mammoth: DOCX → plain text (no Gemini quota consumed)
+                // mammoth: DOCX -> plain text (no OCR provider quota consumed)
                 console.log(`[DocumentService] Extracting ${filename} with mammoth...`);
                 const buf = await fs.readFile(filePath);
                 const result = await mammoth.extractRawText({ buffer: buf });
                 text = result.value;
             } else if (ext === ".pdf") {
-                // PDF → Gemini for advanced Markdown extraction and OCR for scanned documents
-                console.log(`[DocumentService] Sending PDF ${filename} to Gemini API for Markdown/OCR extraction...`);
-                text = await extractTextWithGemini(filePath, filename);
+                // PDF -> Ark Responses API for Markdown extraction and OCR
+                console.log(`[DocumentService] Sending PDF ${filename} to Ark API for Markdown/OCR extraction...`);
+                text = await extractTextWithArk(filePath, filename);
             } else if (ext === ".doc") {
-                // Old .doc format: try mammoth (limited support), fallback to Gemini
+                // Old .doc format: try mammoth (limited support), fallback to Ark OCR
                 console.log(`[DocumentService] Extracting ${filename} (.doc) with mammoth fallback...`);
                 try {
                     const buf = await fs.readFile(filePath);
                     const result = await mammoth.extractRawText({ buffer: buf });
                     text = result.value;
                 } catch {
-                    console.log(`[DocumentService] mammoth failed for .doc, falling back to Gemini...`);
-                    text = await extractTextWithGemini(filePath, filename);
+                    console.log(`[DocumentService] mammoth failed for .doc, falling back to Ark OCR...`);
+                    text = await extractTextWithArk(filePath, filename);
                 }
             } else if ([".png", ".jpg", ".jpeg"].includes(ext)) {
-                console.log(`[DocumentService] Sending image ${filename} to Gemini File API for OCR...`);
-                text = await extractTextWithGemini(filePath, filename);
+                console.log(`[DocumentService] Sending image ${filename} to Ark API for OCR...`);
+                text = await extractTextWithArk(filePath, filename);
             } else if (ext === ".xml") {
                 console.log(`[DocumentService] Parsing XML ${filename} natively...`);
                 const buf = await fs.readFile(filePath, "utf-8");
