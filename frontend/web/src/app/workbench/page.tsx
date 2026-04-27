@@ -68,6 +68,10 @@ function inferCanvasIntent(text: string): string {
     : "document_drafting";
 }
 
+function isTranslationIntent(intent: string | null | undefined): boolean {
+  return typeof intent === "string" && intent.toLowerCase().includes("translat");
+}
+
 function CaseDetailPanel({
   caseId, caseTitle, sessions, activeSessionId, onSelectSession, onRenameCase,
 }: {
@@ -365,11 +369,12 @@ export default function WorkbenchPage() {
       if (res.ok) {
         const data: { role: string; content: string }[] = await res.json();
         const documentTextCache = new Map<string, Promise<string>>();
-        const getDocumentText = (docId: string) => {
-          if (!documentTextCache.has(docId)) {
+        const getDocumentText = (docId: string, parseMode: "default" | "exact" = "default") => {
+          const cacheKey = `${docId}:${parseMode}`;
+          if (!documentTextCache.has(cacheKey)) {
             documentTextCache.set(
-              docId,
-              fetch(`/api/v1/internal/documents/${encodeURIComponent(docId)}/text`, { credentials: "include" })
+              cacheKey,
+              fetch(`/api/v1/internal/documents/${encodeURIComponent(docId)}/text?parseMode=${parseMode}`, { credentials: "include" })
                 .then(async (response) => {
                   if (!response.ok) return "";
                   const payload = await response.json() as { text?: string };
@@ -378,7 +383,7 @@ export default function WorkbenchPage() {
                 .catch(() => ""),
             );
           }
-          return documentTextCache.get(docId)!;
+          return documentTextCache.get(cacheKey)!;
         };
 
         const hydratedMessages: ChatMsg[] = [];
@@ -424,8 +429,10 @@ export default function WorkbenchPage() {
             const previousUserText = embeddedDocId ? "" : ([...data.slice(0, i)]
               .reverse()
               .find((entry) => entry.role === "user")?.content ?? "");
+            const canvasIntent = embeddedIntent ?? inferCanvasIntent(previousUserText);
             const docId = embeddedDocId ?? extractStorageDocId(previousUserText);
-            const sourceDocText = docId ? await getDocumentText(docId) : "";
+            const sourceParseMode: "default" | "exact" = isTranslationIntent(canvasIntent) ? "exact" : "default";
+            const sourceDocText = docId ? await getDocumentText(docId, sourceParseMode) : "";
 
             if (plainReply) {
               hydratedMessages.push({
@@ -440,7 +447,7 @@ export default function WorkbenchPage() {
               role: "assistant",
               text: "__DRAFT_READY__",
               canvasContent: {
-                intent: embeddedIntent ?? inferCanvasIntent(previousUserText),
+                intent: canvasIntent,
                 draft,
                 sourceDocText,
               },

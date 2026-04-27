@@ -16,6 +16,7 @@ type DocumentTextErrorPayload = {
 
 const FILE_PREVIEW_RETRY_INTERVAL_MS = 1500;
 const FILE_PREVIEW_MAX_RETRIES = 40;
+const TRANSLATION_KEYWORDS = ["翻译", "translate", "translation", "双语", "bilingual"];
 
 type ChatColumnText = {
   stepSupervisor: string;
@@ -112,6 +113,11 @@ function buildSteps(statusEvents: AgentStatusEvent[], stepLabels: Record<string,
   return Array.from(stepsMap.values());
 }
 
+function inferPreviewParseMode(text: string): "default" | "exact" {
+  const normalized = text.toLowerCase();
+  return TRANSLATION_KEYWORDS.some((kw) => normalized.includes(kw)) ? "exact" : "default";
+}
+
 export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, text }: ChatColumnProps) {
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
@@ -154,6 +160,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
       docId = m?.[1] ?? null;
     }
     if (!docId) return;
+    const parseMode = inferPreviewParseMode(msgText);
     clearFilePreviewTimer();
     const requestId = filePreviewRequestRef.current + 1;
     filePreviewRequestRef.current = requestId;
@@ -163,7 +170,10 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
 
     const fetchPreview = async (attempt: number) => {
       try {
-        const res = await fetch(`/api/v1/internal/documents/${encodeURIComponent(docId!)}/text`, { credentials: "include" });
+        const res = await fetch(
+          `/api/v1/internal/documents/${encodeURIComponent(docId!)}/text?parseMode=${parseMode}`,
+          { credentials: "include" }
+        );
         if (filePreviewRequestRef.current !== requestId) return;
 
         let successPayload: { text?: string } | null = null;
