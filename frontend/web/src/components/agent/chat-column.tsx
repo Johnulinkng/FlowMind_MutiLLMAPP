@@ -7,6 +7,16 @@ import type { AgentStatusEvent, AgentStatus, ToolEvent } from "@/hooks/useAgentS
 
 interface Suggestion { label: string; body: string; }
 
+type FilePreviewStatus = "idle" | "processing" | "success" | "failed" | "load_error";
+
+type DocumentTextErrorPayload = {
+  code?: string;
+  message?: string;
+};
+
+const FILE_PREVIEW_RETRY_INTERVAL_MS = 1500;
+const FILE_PREVIEW_MAX_RETRIES = 40;
+
 type ChatColumnText = {
   stepSupervisor: string;
   stepResearcher: string;
@@ -112,6 +122,25 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
   // File preview floating window state
   const [filePreview, setFilePreview] = useState<{ filename: string; text: string } | null>(null);
   const [filePreviewLoading, setFilePreviewLoading] = useState(false);
+  const [filePreviewStatus, setFilePreviewStatus] = useState<FilePreviewStatus>("idle");
+  const filePreviewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const filePreviewRequestRef = useRef(0);
+
+  function clearFilePreviewTimer() {
+    if (filePreviewTimerRef.current) {
+      clearTimeout(filePreviewTimerRef.current);
+      filePreviewTimerRef.current = null;
+    }
+  }
+
+  function closeFilePreview() {
+    clearFilePreviewTimer();
+    // Invalidate in-flight fetches so stale results cannot overwrite latest preview.
+    filePreviewRequestRef.current += 1;
+    setFilePreview(null);
+    setFilePreviewLoading(false);
+    setFilePreviewStatus("idle");
+  }
 
   async function openFilePreview(filename: string, msgText: string, storageUris?: string[], fileIndex?: number) {
     let docId: string | null = null;
@@ -125,21 +154,70 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
       docId = m?.[1] ?? null;
     }
     if (!docId) return;
+    clearFilePreviewTimer();
+    const requestId = filePreviewRequestRef.current + 1;
+    filePreviewRequestRef.current = requestId;
     setFilePreviewLoading(true);
+    setFilePreviewStatus("idle");
     setFilePreview({ filename, text: "" });
-    try {
-      const res = await fetch(`/api/v1/internal/documents/${encodeURIComponent(docId)}/text`, { credentials: "include" });
-      if (res.ok) {
-        const payload = await res.json() as { text?: string };
-        setFilePreview({ filename, text: payload.text ?? "（无法读取文档内容）" });
-      } else {
-        setFilePreview({ filename, text: "（文档内容暂不可用）" });
+
+    const fetchPreview = async (attempt: number) => {
+      try {
+        const res = await fetch(`/api/v1/internal/documents/${encodeURIComponent(docId!)}/text`, { credentials: "include" });
+        if (filePreviewRequestRef.current !== requestId) return;
+
+        let successPayload: { text?: string } | null = null;
+        let errorPayload: DocumentTextErrorPayload | null = null;
+        try {
+          const body = await res.json() as { text?: string; code?: string; message?: string };
+          successPayload = body;
+          errorPayload = body;
+        } catch {
+          successPayload = null;
+          errorPayload = null;
+        }
+        if (filePreviewRequestRef.current !== requestId) return;
+
+        if (res.status === 202 || errorPayload?.code === "TEXT_NOT_READY") {
+          setFilePreviewStatus("processing");
+          setFilePreview({ filename, text: "（文档处理中…）" });
+          setFilePreviewLoading(false);
+          if (attempt < FILE_PREVIEW_MAX_RETRIES) {
+            clearFilePreviewTimer();
+            filePreviewTimerRef.current = setTimeout(() => {
+              void fetchPreview(attempt + 1);
+            }, FILE_PREVIEW_RETRY_INTERVAL_MS);
+          }
+          return;
+        }
+
+        if (res.ok) {
+          setFilePreviewStatus("success");
+          setFilePreview({ filename, text: successPayload?.text ?? "（无法读取文档内容）" });
+          setFilePreviewLoading(false);
+          clearFilePreviewTimer();
+          return;
+        }
+
+        if (errorPayload?.code === "TEXT_EXTRACTION_FAILED" || !!errorPayload?.code) {
+          setFilePreviewStatus("failed");
+          setFilePreview({ filename, text: "（文档处理失败）" });
+        } else {
+          setFilePreviewStatus("load_error");
+          setFilePreview({ filename, text: "（加载失败）" });
+        }
+        setFilePreviewLoading(false);
+        clearFilePreviewTimer();
+      } catch {
+        if (filePreviewRequestRef.current !== requestId) return;
+        setFilePreviewStatus("load_error");
+        setFilePreview({ filename, text: "（加载失败）" });
+        setFilePreviewLoading(false);
+        clearFilePreviewTimer();
       }
-    } catch {
-      setFilePreview({ filename, text: "（加载失败）" });
-    } finally {
-      setFilePreviewLoading(false);
-    }
+    };
+
+    await fetchPreview(0);
   }
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -169,6 +247,11 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
       collapsed: false,
     });
   }, [agentStatus, toolEvents, statusEvents, text]);
+
+  useEffect(() => () => {
+    clearFilePreviewTimer();
+    filePreviewRequestRef.current += 1;
+  }, []);
 
 
   useEffect(() => {
@@ -592,7 +675,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
             background: "rgba(10,10,15,0.65)", display: "flex", alignItems: "center", justifyContent: "center",
             backdropFilter: "blur(4px)",
           }}
-          onClick={() => setFilePreview(null)}
+          onClick={closeFilePreview}
         >
           <div
             style={{
@@ -608,11 +691,11 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
             <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 18px", borderBottom: "1px solid var(--border)", flexShrink: 0, background: "var(--bg-base)" }}>
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--brand)" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
               <span style={{ flex: 1, fontWeight: 600, fontSize: "0.88rem", color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{filePreview.filename}</span>
-              <button onClick={() => setFilePreview(null)} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--ink-faint)", fontSize: "1.1rem", lineHeight: 1, padding: "2px 6px", borderRadius: 4, transition: "color 0.15s" }}>✕</button>
+              <button onClick={closeFilePreview} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--ink-faint)", fontSize: "1.1rem", lineHeight: 1, padding: "2px 6px", borderRadius: 4, transition: "color 0.15s" }}>✕</button>
             </div>
             {/* Content — rendered as markdown for rich documents */}
             <div style={{ overflowY: "auto", padding: "20px 24px", flex: 1, fontSize: "0.85rem", lineHeight: 1.9, color: "var(--ink)" }}>
-              {filePreviewLoading ? (
+              {filePreviewLoading && filePreviewStatus !== "processing" ? (
                 <div style={{ color: "var(--ink-muted)", textAlign: "center", paddingTop: 32, fontSize: "0.82rem" }}><span className="spin">↻</span> 加载中...</div>
               ) : (
                 <div className="doc-markdown" style={{ fontSize: "0.85rem", lineHeight: 1.9 }}>
