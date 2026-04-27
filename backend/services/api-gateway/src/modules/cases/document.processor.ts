@@ -2,6 +2,7 @@ import { Injectable, OnModuleInit, OnModuleDestroy, forwardRef, Inject } from "@
 import { Queue, Worker, Job } from "bullmq";
 import * as Redis from "ioredis";
 import { DocumentsService } from "./documents.service";
+import type { ParseMode } from "./parse-mode";
 
 export interface ProcessDocumentJob {
     docId: string;
@@ -9,6 +10,7 @@ export interface ProcessDocumentJob {
     storagePath: string;
     filename: string;
     docType: string;
+    parseMode: ParseMode;
 }
 
 @Injectable()
@@ -58,33 +60,42 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
     }
 
     async addEmbeddingJob(data: ProcessDocumentJob) {
-        await this.embeddingQueue.add("process-doc", data, { jobId: data.docId });
+        await this.embeddingQueue.add("process-doc", data, {
+            jobId: this.getJobId(data.docId, data.parseMode),
+            removeOnComplete: true,
+            removeOnFail: 100
+        });
     }
 
-    private getCancelKey(docId: string): string {
-        return `${DocumentProcessor.CANCEL_KEY_PREFIX}${docId}`;
+    private getJobId(docId: string, parseMode: ParseMode): string {
+        const raw = `${docId}:${parseMode}`;
+        return `docm_${Buffer.from(raw, "utf8").toString("base64url")}`;
     }
 
-    async requestCancellation(docId: string, reason = "cancelled"): Promise<void> {
+    private getCancelKey(docId: string, parseMode: ParseMode): string {
+        return `${DocumentProcessor.CANCEL_KEY_PREFIX}${docId}:${parseMode}`;
+    }
+
+    async requestCancellation(docId: string, parseMode: ParseMode, reason = "cancelled"): Promise<void> {
         await this.connection.set(
-            this.getCancelKey(docId),
+            this.getCancelKey(docId, parseMode),
             reason,
             "EX",
             DocumentProcessor.OCR_CANCEL_TTL_SECONDS
         );
     }
 
-    async clearCancellation(docId: string): Promise<void> {
-        await this.connection.del(this.getCancelKey(docId));
+    async clearCancellation(docId: string, parseMode: ParseMode): Promise<void> {
+        await this.connection.del(this.getCancelKey(docId, parseMode));
     }
 
-    async isCancellationRequested(docId: string): Promise<boolean> {
-        const exists = await this.connection.exists(this.getCancelKey(docId));
+    async isCancellationRequested(docId: string, parseMode: ParseMode): Promise<boolean> {
+        const exists = await this.connection.exists(this.getCancelKey(docId, parseMode));
         return exists === 1;
     }
 
-    async removeQueuedJob(docId: string): Promise<boolean> {
-        const job = await this.embeddingQueue.getJob(docId);
+    async removeQueuedJob(docId: string, parseMode: ParseMode): Promise<boolean> {
+        const job = await this.embeddingQueue.getJob(this.getJobId(docId, parseMode));
         if (!job) return false;
         const state = await job.getState();
         const removableStates = new Set(["waiting", "delayed", "paused", "prioritized"]);
@@ -94,13 +105,13 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
     }
 
     async handleProcessJob(data: ProcessDocumentJob, jobId = "manual") {
-        const { docId, caseId, storagePath, filename, docType } = data;
-        if (await this.isCancellationRequested(docId)) {
+        const { docId, caseId, storagePath, filename, docType, parseMode } = data;
+        if (await this.isCancellationRequested(docId, parseMode)) {
             console.log(`[DocumentProcessor] Skip job ${jobId} for ${filename}: cancel requested for ${docId}`);
             return;
         }
 
-        const lockKey = `doc:ocr:lock:${docId}`;
+        const lockKey = `doc:ocr:lock:${docId}:${parseMode}`;
         const lockToken = `${jobId}:${Date.now()}:${Math.random().toString(36).slice(2)}`;
         const lockAcquired = await this.connection.set(
             lockKey,
@@ -116,13 +127,13 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
         }
 
         try {
-            if (await this.isCancellationRequested(docId)) {
+            if (await this.isCancellationRequested(docId, parseMode)) {
                 console.log(`[DocumentProcessor] Cancelled job ${jobId} for ${filename} before processing`);
                 return;
             }
             console.log(`[DocumentProcessor] Starting job ${jobId} for ${filename}`);
             // @ts-ignore
-            await this.documentsService.processDocumentInternal(docId, caseId, storagePath, filename, docType);
+            await this.documentsService.processDocumentInternal(docId, caseId, storagePath, filename, docType, parseMode);
         } finally {
             const releaseScript = `
                 if redis.call("GET", KEYS[1]) == ARGV[1] then
@@ -139,7 +150,7 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
             }
 
             try {
-                await this.clearCancellation(docId);
+                await this.clearCancellation(docId, parseMode);
             } catch (err: any) {
                 console.warn(
                     `[DocumentProcessor] Failed to clear cancellation flag for ${docId} in job ${jobId}: ${err?.message || err}`

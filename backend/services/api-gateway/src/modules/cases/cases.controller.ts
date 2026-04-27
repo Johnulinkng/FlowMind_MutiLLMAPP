@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Put, Delete, Patch, Body, Param, Req, Res, ForbiddenException } from "@nestjs/common";
+import { Controller, Get, Post, Put, Delete, Patch, Body, Param, Query, Req, Res, ForbiddenException } from "@nestjs/common";
 import type { FastifyRequest, FastifyReply } from "fastify";
 import { AuthService } from "../auth/auth.service";
 import { CasesService } from "./cases.service";
@@ -92,10 +92,16 @@ export class CasesController {
     async uploadDocument(
         @Req() request: FastifyRequest,
         @Param("caseId") caseId: string,
-        @Body() body: { filename: string; base64Content: string }
+        @Body() body: { filename: string; base64Content: string; intent?: "vectorize" | "agent_read" }
     ) {
         const user = await this.authService.requireAuth(request);
-        return this.documentsService.uploadDocumentBase64(caseId, user.id, body.filename, body.base64Content);
+        return this.documentsService.uploadDocumentBase64(
+            caseId,
+            user.id,
+            body.filename,
+            body.base64Content,
+            body.intent ?? "agent_read"
+        );
     }
 
     @Get("cases/:caseId/documents")
@@ -200,10 +206,9 @@ export class CasesController {
 
     // INTERNAL endpoint for the AI Agent Orchestrator to fetch documents attached in context
     @Get("internal/documents/:docId/text")
-    async getDocumentText(@Param("docId") docId: string) {
+    async getDocumentText(@Param("docId") docId: string, @Query("parseMode") parseMode?: "default" | "exact") {
         // Simple security check can be added if needed, but since it's internal we just return text
-        const text = await this.documentsService.getDocumentText(docId);
+        const text = await this.documentsService.getDocumentText(docId, parseMode === "exact" ? "exact" : "default");
         return { text };
     }
 }
-

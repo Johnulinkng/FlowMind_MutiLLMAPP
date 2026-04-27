@@ -199,3 +199,55 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         assert.ok(prompt.includes("translate_document"), "Prompt must describe translate_document tool");
     });
 });
+
+test("Intent classifier: model success + keyword fallback", async () => {
+    const originalFetch = globalThis.fetch;
+    const originalLitellm = process.env.LITELLM_PROXY_BASE_URL;
+    const originalKey = process.env.LITELLM_MASTER_KEY;
+
+    process.env.LITELLM_PROXY_BASE_URL = "https://litellm.test";
+    process.env.LITELLM_MASTER_KEY = "test_key";
+    const { classifyLegalIntent } = await import("./planning/intent-classifier");
+
+    try {
+        globalThis.fetch = (async (url: any) => {
+            assert.ok(String(url).endsWith("/v1/chat/completions"));
+            return new Response(
+                JSON.stringify({
+                    id: "resp_1",
+                    choices: [
+                        {
+                            message: {
+                                role: "assistant",
+                                content: '{"intent":"translation","isTranslation":true,"confidence":0.93}'
+                            },
+                            finish_reason: "stop"
+                        }
+                    ]
+                }),
+                { status: 200 }
+            );
+        }) as any;
+
+        const result = await classifyLegalIntent("请把附件翻译成英文");
+        assert.strictEqual(result.intent, "translation");
+        assert.strictEqual(result.isTranslation, true);
+        assert.ok(result.confidence >= 0.5);
+
+        globalThis.fetch = (async () => {
+            throw new Error("timeout");
+        }) as any;
+
+        const fallbackTranslation = await classifyLegalIntent("请翻译附件");
+        assert.strictEqual(fallbackTranslation.isTranslation, true);
+        assert.strictEqual(fallbackTranslation.intent, "translation");
+
+        const fallbackOther = await classifyLegalIntent("请分析该专利的新颖性");
+        assert.strictEqual(fallbackOther.isTranslation, false);
+        assert.strictEqual(fallbackOther.intent, "other");
+    } finally {
+        globalThis.fetch = originalFetch;
+        process.env.LITELLM_PROXY_BASE_URL = originalLitellm;
+        process.env.LITELLM_MASTER_KEY = originalKey;
+    }
+});

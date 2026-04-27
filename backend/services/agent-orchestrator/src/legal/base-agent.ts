@@ -213,7 +213,7 @@ export class DeepAgent {
                             console.log(`[BaseAgent] Extracting text for translation from docId: ${foundDocId}`);
                             const API_GATEWAY_URL = process.env.API_GATEWAY_URL || "http://api-gateway:4300";
                             try {
-                                const res = await fetch(`${API_GATEWAY_URL}/api/v1/internal/documents/${foundDocId}/text`);
+                                const res = await fetch(`${API_GATEWAY_URL}/api/v1/internal/documents/${foundDocId}/text?parseMode=exact`);
                                 if (res.ok) {
                                     const data = await res.json();
                                     if (data?.text) {
@@ -354,7 +354,7 @@ export class DeepAgent {
                                             if (docId) {
                                                 try {
                                                     const API_GATEWAY_URL = process.env.API_GATEWAY_URL || "http://api-gateway:4300";
-                                                    const docRes = await fetch(`${API_GATEWAY_URL}/api/v1/internal/documents/${docId}/text`);
+                                                    const docRes = await fetch(`${API_GATEWAY_URL}/api/v1/internal/documents/${docId}/text?parseMode=exact`);
                                                     if (docRes.ok) {
                                                         const docData = await docRes.json() as any;
                                                         if (docData.text && docData.text.trim().length > 50) {

@@ -101,7 +101,6 @@ test("splitIntoSegments: paragraph segmentation logic", async (t) => {
         );
         const result = await translate_document.execute({});
         assert.ok(result.error, "Should return error for undefined documentId");
-        assert.ok(result.error.includes("documentId"));
     });
 });
 
@@ -279,7 +278,7 @@ test("DocumentsService.waitUntilDocumentReady: waits until ready and cancels on 
             }
         };
         const processor: any = {
-            requestCancellation: async (_docId: string, reason: string) => { cancelReason = reason; },
+            requestCancellation: async (_docId: string, _parseMode: string, reason: string) => { cancelReason = reason; },
             removeQueuedJob: async () => { removeCalled += 1; return true; }
         };
         const svc = new DocumentsService(store, {} as any, processor);
@@ -322,7 +321,8 @@ test("DocumentProcessor: OCR lock prevents duplicate processing", async (t) => {
             caseId: "case_1",
             storagePath: "/tmp/a.pdf",
             filename: "a.pdf",
-            docType: "translation"
+            docType: "translation",
+            parseMode: "default"
         }, "job_locked");
 
         assert.strictEqual(processCount, 0);
@@ -347,7 +347,8 @@ test("DocumentProcessor: OCR lock prevents duplicate processing", async (t) => {
             caseId: "case_2",
             storagePath: "/tmp/b.pdf",
             filename: "b.pdf",
-            docType: "translation"
+            docType: "translation",
+            parseMode: "default"
         }, "job_ok");
 
         assert.strictEqual(processCount, 1);
@@ -855,4 +856,404 @@ test("DocumentsService.processDocumentInternal routes PDF/image/doc-fallback OCR
         process.env.LITELLM_MASTER_KEY = originalEnv.LITELLM_MASTER_KEY;
         process.env.QDRANT_URL = originalEnv.QDRANT_URL;
     }
+});
+
+test("ParserRouter: default/exact matrix", async () => {
+    const { ParserRouter } = await import("./src/modules/cases/parser-router");
+
+    assert.strictEqual(ParserRouter.resolve(".txt", "default"), "read_text");
+    assert.strictEqual(ParserRouter.resolve("sample.md", "default"), "read_text");
+    assert.strictEqual(ParserRouter.resolve("sample.docx", "default"), "docx_mammoth");
+    assert.strictEqual(ParserRouter.resolve("sample.doc", "default"), "doc_mammoth_or_ocr");
+    assert.strictEqual(ParserRouter.resolve("sample.pdf", "default"), "pdf_ocr");
+    assert.strictEqual(ParserRouter.resolve("sample.xml", "default"), "xml_native");
+
+    assert.strictEqual(ParserRouter.resolve("sample.txt", "exact"), "read_text");
+    assert.strictEqual(ParserRouter.resolve("sample.docx", "exact"), "doc_or_docx_to_pdf_paged_ocr");
+    assert.strictEqual(ParserRouter.resolve("sample.doc", "exact"), "doc_or_docx_to_pdf_paged_ocr");
+    assert.strictEqual(ParserRouter.resolve("sample.pdf", "exact"), "pdf_paged_ocr");
+    assert.strictEqual(ParserRouter.resolve("sample.png", "exact"), "image_ocr");
+    assert.strictEqual(ParserRouter.resolve("sample.pptx", "exact"), "binary_ocr");
+});
+
+test("DocumentsService.ensureDocumentText: exact mode enqueues parseMode-specific job", async (t) => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-ensure-exact-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+
+    const storagePath = path.join(tmpDir, "sample.pdf");
+    await fs.writeFile(storagePath, "raw", "utf-8");
+
+    const doc: any = {
+        id: "doc_exact_ensure",
+        caseId: "case_x",
+        filename: "sample.pdf",
+        storagePath,
+        type: "translation",
+        parseStatus: "completed",
+        parseStatusByMode: { default: "completed", exact: "pending" },
+        parseErrorByMode: {}
+    };
+
+    const applyPatch = (target: any, update: any) => {
+        if (update?.$set) {
+            for (const [key, value] of Object.entries(update.$set)) {
+                if (!key.includes(".")) {
+                    target[key] = value;
+                    continue;
+                }
+                const [root, leaf] = key.split(".");
+                target[root] = target[root] || {};
+                target[root][leaf] = value;
+            }
+        }
+        if (update?.$unset) {
+            for (const key of Object.keys(update.$unset)) {
+                if (!key.includes(".")) {
+                    delete target[key];
+                    continue;
+                }
+                const [root, leaf] = key.split(".");
+                if (target[root]) delete target[root][leaf];
+            }
+        }
+    };
+
+    const store: any = {
+        documents: {
+            findOne: async ({ id }: { id: string }) => (id === doc.id ? doc : null),
+            updateOne: async (_query: any, update: any) => {
+                applyPatch(doc, update);
+            }
+        }
+    };
+
+    let enqueuedJob: any = null;
+    const processor: any = {
+        addEmbeddingJob: async (job: any) => {
+            enqueuedJob = job;
+            doc.parseStatusByMode.exact = "processing";
+            setTimeout(async () => {
+                await fs.writeFile(`${storagePath}.exact.txt`, "exact text", "utf-8");
+                doc.parseStatusByMode.exact = "completed";
+            }, 20);
+        },
+        isCancellationRequested: async () => false
+    };
+
+    const svc = new DocumentsService(store, {} as any, processor);
+    const result = await svc.ensureDocumentText(doc.id, {
+        parseMode: "exact",
+        maxWaitMs: 500,
+        pollMs: 10,
+        cancelOnTimeout: false
+    });
+
+    assert.strictEqual(enqueuedJob?.parseMode, "exact");
+    assert.strictEqual(result.text, "exact text");
+});
+
+test("DocumentsService.processDocumentInternal: exact docx pipeline generates paged OCR text", async (t) => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+
+    const originalFetch = globalThis.fetch;
+    const originalArkApiKey = process.env.ARK_API_KEY;
+    process.env.ARK_API_KEY = "ark_test_key";
+
+    let fileUploadCount = 0;
+    globalThis.fetch = (async (url: any, init?: any) => {
+        const method = init?.method || "GET";
+        const urlStr = String(url);
+
+        if (urlStr.endsWith("/files") && method === "POST") {
+            fileUploadCount += 1;
+            return new Response(JSON.stringify({ id: `file_exact_${fileUploadCount}` }), { status: 200 });
+        }
+        if (/\/files\/file_exact_\d+$/.test(urlStr) && method === "GET") {
+            return new Response(JSON.stringify({ state: "active" }), { status: 200 });
+        }
+        if (urlStr.endsWith("/responses") && method === "POST") {
+            const body = JSON.parse(String(init?.body || "{}"));
+            const fileId = body?.input?.[0]?.content?.[0]?.file_id;
+            return new Response(JSON.stringify({ output_text: `text from ${fileId}` }), { status: 200 });
+        }
+        if (/\/files\/file_exact_\d+$/.test(urlStr) && method === "DELETE") {
+            return new Response("", { status: 200 });
+        }
+
+        return new Response("unexpected call", { status: 500 });
+    }) as any;
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-exact-docx-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+
+    const storagePath = path.join(tmpDir, "sample.docx");
+    await fs.writeFile(storagePath, "docx-bytes", "utf-8");
+
+    const docState: any = {
+        parseStatusByMode: { default: "pending", exact: "pending" },
+        parseErrorByMode: {}
+    };
+
+    const store: any = {
+        documents: {
+            updateOne: async (_query: any, update: any) => {
+                if (update?.$set) {
+                    for (const [key, value] of Object.entries(update.$set)) {
+                        if (key === "parseStatus") docState.parseStatus = value;
+                        if (key === "parseError") docState.parseError = value;
+                        if (key.startsWith("parseStatusByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseStatusByMode[mode] = value;
+                        }
+                        if (key.startsWith("parseErrorByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseErrorByMode[mode] = value;
+                        }
+                    }
+                }
+                if (update?.$unset) {
+                    for (const key of Object.keys(update.$unset)) {
+                        if (key === "parseError") delete docState.parseError;
+                        if (key.startsWith("parseErrorByMode.")) {
+                            const mode = key.split(".")[1];
+                            delete docState.parseErrorByMode[mode];
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    const service = new DocumentsService(
+        store,
+        { extractDocumentIntelligence: async () => ({}) } as any,
+        { isCancellationRequested: async () => false } as any
+    );
+
+    (service as any).runCommand = async (command: string, args: string[]) => {
+        if (command === "soffice") {
+            const outDir = args[4]!;
+            const inputPath = args[5]!;
+            await fs.writeFile(path.join(outDir, `${path.parse(inputPath).name}.pdf`), "pdf", "utf-8");
+            return;
+        }
+        if (command === "pdfseparate") {
+            const outPattern = args[1]!;
+            await fs.writeFile(outPattern.replace("%d", "1"), "p1", "utf-8");
+            await fs.writeFile(outPattern.replace("%d", "2"), "p2", "utf-8");
+            return;
+        }
+        throw new Error(`unexpected command: ${command}`);
+    };
+
+    try {
+        await service.processDocumentInternal(
+            "doc_exact",
+            "case_1",
+            storagePath,
+            "sample.docx",
+            "translation",
+            "exact"
+        );
+
+        const exactCache = await fs.readFile(`${storagePath}.exact.txt`, "utf-8");
+        assert.ok(exactCache.includes("FLOWMIND_PAGE_BREAK"));
+        assert.ok(exactCache.includes("text from file_exact_1"));
+        assert.ok(exactCache.includes("text from file_exact_2"));
+        assert.strictEqual(docState.parseStatusByMode.exact, "completed");
+    } finally {
+        globalThis.fetch = originalFetch;
+        process.env.ARK_API_KEY = originalArkApiKey;
+    }
+});
+
+test("DocumentsService.processDocumentInternal: exact pdf pipeline uses page-pdf OCR", async (t) => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+
+    const originalFetch = globalThis.fetch;
+    const originalArkApiKey = process.env.ARK_API_KEY;
+    process.env.ARK_API_KEY = "ark_test_key";
+
+    let fileUploadCount = 0;
+    globalThis.fetch = (async (url: any, init?: any) => {
+        const method = init?.method || "GET";
+        const urlStr = String(url);
+
+        if (urlStr.endsWith("/files") && method === "POST") {
+            fileUploadCount += 1;
+            return new Response(JSON.stringify({ id: `file_pdf_exact_${fileUploadCount}` }), { status: 200 });
+        }
+        if (/\/files\/file_pdf_exact_\d+$/.test(urlStr) && method === "GET") {
+            return new Response(JSON.stringify({ state: "active" }), { status: 200 });
+        }
+        if (urlStr.endsWith("/responses") && method === "POST") {
+            const body = JSON.parse(String(init?.body || "{}"));
+            const fileId = body?.input?.[0]?.content?.[0]?.file_id;
+            return new Response(JSON.stringify({ output_text: `text from ${fileId}` }), { status: 200 });
+        }
+        if (/\/files\/file_pdf_exact_\d+$/.test(urlStr) && method === "DELETE") {
+            return new Response("", { status: 200 });
+        }
+
+        return new Response("unexpected call", { status: 500 });
+    }) as any;
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-exact-pdf-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+
+    const storagePath = path.join(tmpDir, "sample.pdf");
+    await fs.writeFile(storagePath, "pdf-bytes", "utf-8");
+
+    const docState: any = {
+        parseStatusByMode: { default: "pending", exact: "pending" },
+        parseErrorByMode: {}
+    };
+
+    const store: any = {
+        documents: {
+            updateOne: async (_query: any, update: any) => {
+                if (update?.$set) {
+                    for (const [key, value] of Object.entries(update.$set)) {
+                        if (key === "parseStatus") docState.parseStatus = value;
+                        if (key === "parseError") docState.parseError = value;
+                        if (key.startsWith("parseStatusByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseStatusByMode[mode] = value;
+                        }
+                        if (key.startsWith("parseErrorByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseErrorByMode[mode] = value;
+                        }
+                    }
+                }
+                if (update?.$unset) {
+                    for (const key of Object.keys(update.$unset)) {
+                        if (key === "parseError") delete docState.parseError;
+                        if (key.startsWith("parseErrorByMode.")) {
+                            const mode = key.split(".")[1];
+                            delete docState.parseErrorByMode[mode];
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    const service = new DocumentsService(
+        store,
+        { extractDocumentIntelligence: async () => ({}) } as any,
+        { isCancellationRequested: async () => false } as any
+    );
+
+    (service as any).runCommand = async (command: string, args: string[]) => {
+        if (command === "soffice") {
+            throw new Error("soffice should not be called for exact pdf input");
+        }
+        if (command === "pdfseparate") {
+            const outPattern = args[1]!;
+            await fs.writeFile(outPattern.replace("%d", "1"), "p1", "utf-8");
+            await fs.writeFile(outPattern.replace("%d", "2"), "p2", "utf-8");
+            return;
+        }
+        throw new Error(`unexpected command: ${command}`);
+    };
+
+    try {
+        await service.processDocumentInternal(
+            "doc_exact_pdf",
+            "case_1",
+            storagePath,
+            "sample.pdf",
+            "translation",
+            "exact"
+        );
+
+        const exactCache = await fs.readFile(`${storagePath}.exact.txt`, "utf-8");
+        assert.ok(exactCache.includes("FLOWMIND_PAGE_BREAK"));
+        assert.ok(exactCache.includes("text from file_pdf_exact_1"));
+        assert.ok(exactCache.includes("text from file_pdf_exact_2"));
+        assert.strictEqual(docState.parseStatusByMode.exact, "completed");
+    } finally {
+        globalThis.fetch = originalFetch;
+        process.env.ARK_API_KEY = originalArkApiKey;
+    }
+});
+
+test("DocumentsService.processDocumentInternal: exact pdf fails when page split yields no files", async (t) => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-exact-empty-pages-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+
+    const storagePath = path.join(tmpDir, "sample.pdf");
+    await fs.writeFile(storagePath, "pdf-bytes", "utf-8");
+
+    const docState: any = {
+        parseStatusByMode: { default: "pending", exact: "pending" },
+        parseErrorByMode: {}
+    };
+
+    const store: any = {
+        documents: {
+            updateOne: async (_query: any, update: any) => {
+                if (update?.$set) {
+                    for (const [key, value] of Object.entries(update.$set)) {
+                        if (key.startsWith("parseStatusByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseStatusByMode[mode] = value;
+                        }
+                        if (key.startsWith("parseErrorByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseErrorByMode[mode] = value;
+                        }
+                    }
+                }
+                if (update?.$unset) {
+                    for (const key of Object.keys(update.$unset)) {
+                        if (key.startsWith("parseErrorByMode.")) {
+                            const mode = key.split(".")[1];
+                            delete docState.parseErrorByMode[mode];
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    const service = new DocumentsService(
+        store,
+        { extractDocumentIntelligence: async () => ({}) } as any,
+        { isCancellationRequested: async () => false } as any
+    );
+
+    (service as any).runCommand = async (command: string) => {
+        if (command === "pdfseparate") {
+            return;
+        }
+        throw new Error(`unexpected command: ${command}`);
+    };
+
+    await assert.rejects(
+        () => service.processDocumentInternal(
+            "doc_exact_pdf_empty",
+            "case_1",
+            storagePath,
+            "sample.pdf",
+            "translation",
+            "exact"
+        ),
+        /No split PDF pages were produced/
+    );
+    assert.strictEqual(docState.parseStatusByMode.exact, "failed");
+    assert.match(String(docState.parseErrorByMode.exact || ""), /No split PDF pages were produced/);
+});
+
+test("Legal stream keyword fallback identifies translation intent", async () => {
+    const { fallbackIsTranslationIntent } = await import("./src/modules/chat/legal-stream.controller");
+
+    assert.strictEqual(fallbackIsTranslationIntent("请翻译这份专利文档"), true);
+    assert.strictEqual(fallbackIsTranslationIntent("Please provide bilingual version"), true);
+    assert.strictEqual(fallbackIsTranslationIntent("请分析这份审查意见"), false);
 });

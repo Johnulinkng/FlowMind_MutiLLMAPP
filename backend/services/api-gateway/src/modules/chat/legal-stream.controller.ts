@@ -10,6 +10,14 @@ import { createBus, destroyBus } from "../../stream/agent-bus";
 import { AgentClientService } from "../agent/agent.service";
 import { DocumentsService } from "../cases/documents.service";
 import { uploadToGemini, deleteGeminiFile } from "../cases/gemini-file";
+import type { ParseMode } from "../cases/parse-mode";
+
+const TRANSLATION_KEYWORDS = ["翻译", "translate", "translation", "双语", "bilingual"];
+
+export function fallbackIsTranslationIntent(query: string): boolean {
+    const lower = query.toLowerCase();
+    return TRANSLATION_KEYWORDS.some(keyword => lower.includes(keyword.toLowerCase()));
+}
 
 /**
  * Legal Agent SSE Controller
@@ -79,6 +87,8 @@ export class LegalStreamController {
         //   Images: base64 data URIs for vision.
         // ---------------------------------------------------------------
         let expandedQuery = query.trim();
+        let parseMode: ParseMode = "default";
+        let isTranslationIntent = false;
         const docRegex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
         let match;
         const imageBase64Uris: string[] = [];
@@ -131,10 +141,28 @@ export class LegalStreamController {
                 write({ type: "session_created", data: { sessionId: currentSessionId } });
             }
 
+            try {
+                const intent = await this.agentClientService.classifyLegalIntent(query.trim());
+                isTranslationIntent = Boolean(intent?.isTranslation);
+            } catch {
+                isTranslationIntent = fallbackIsTranslationIntent(query.trim());
+            }
+            parseMode = isTranslationIntent ? "exact" : "default";
+
+            // Emit parse mode decision so frontend can deterministically know which pipeline is used.
+            write({
+                type: "document_parse_mode",
+                data: {
+                    parseMode,
+                    intent: isTranslationIntent ? "translation" : "other"
+                }
+            });
+
             while ((match = docRegex.exec(query.trim())) !== null) {
                 const docId = match[2];
                 if (!docId) continue;
-                const { filename, text } = await this.documentsService.waitUntilDocumentReady(docId, {
+                const { filename, text } = await this.documentsService.ensureDocumentText(docId, {
+                    parseMode,
                     maxWaitMs: 300_000,
                     pollMs: 1_000,
                     cancelOnTimeout: true
@@ -183,10 +211,7 @@ export class LegalStreamController {
             let finalMsgToSave = finalReplyBuffer.trim();
 
             if (generatedDraft) {
-                const queryLower = query.trim().toLowerCase();
-                const canvasIntent = (queryLower.includes("翻译") || queryLower.includes("translate") || queryLower.includes("双语"))
-                    ? "translation"
-                    : "document_drafting";
+                const canvasIntent = isTranslationIntent ? "translation" : "document_drafting";
                 const metaLines = resolvedDocId
                     ? `__DOC_ID__:${resolvedDocId}\n__INTENT__:${canvasIntent}\n`
                     : `__INTENT__:${canvasIntent}\n`;
@@ -219,11 +244,11 @@ export class LegalStreamController {
             if (code === "DOCUMENT_PROCESSING_TIMEOUT") {
                 write({
                     type: "document_processing_timeout",
-                    data: { code, message, waitSeconds: 300 }
+                    data: { code, message, waitSeconds: 300, parseMode }
                 });
             }
 
-            write({ type: "agent_status", data: { agent: "system", status: "error", code, message } });
+            write({ type: "agent_status", data: { agent: "system", status: "error", code, message, parseMode } });
             write({ type: "done", data: {} });
         } finally {
             bus.removeAllListeners();
