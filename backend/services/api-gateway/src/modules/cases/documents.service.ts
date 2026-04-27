@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { Injectable, NotFoundException } from "@nestjs/common";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
@@ -26,7 +26,6 @@ async function parsePdfBuffer(buf: Buffer): Promise<{ text: string; numpages: nu
 @Injectable()
 export class DocumentsService {
     private readonly uploadDir = path.join(process.cwd(), "uploads");
-    private readonly textExtractionFlights = new Map<string, Promise<string>>();
 
     constructor(
         private readonly store: StoreService,
@@ -136,14 +135,7 @@ export class DocumentsService {
     }
 
     async processDocumentInternal(docId: string, caseId: string, filePath: string, filename: string, docType: string) {
-        const processingUpdate = await this.store.documents.updateOne(
-            { id: docId, parseStatus: { $ne: "processing" } },
-            { $set: { parseStatus: "processing" } }
-        );
-        if (processingUpdate.matchedCount === 0) {
-            console.log(`[DocumentService] Skip processing for ${docId}: already processing or missing.`);
-            return;
-        }
+        await this.store.documents.updateOne({ id: docId }, { $set: { parseStatus: "processing" } });
 
         let text = "";
         const ext = path.extname(filename).toLowerCase();
@@ -402,17 +394,6 @@ export class DocumentsService {
     }
 
     async getDocumentText(docId: string): Promise<string> {
-        const existingFlight = this.textExtractionFlights.get(docId);
-        if (existingFlight) return existingFlight;
-
-        const flight = this.getDocumentTextInternal(docId).finally(() => {
-            this.textExtractionFlights.delete(docId);
-        });
-        this.textExtractionFlights.set(docId, flight);
-        return flight;
-    }
-
-    private async getDocumentTextInternal(docId: string): Promise<string> {
         const doc = await this.store.documents.findOne({ id: docId });
         if (!doc) throw new NotFoundException("Document not found");
 
@@ -428,11 +409,6 @@ export class DocumentsService {
                 // not ready yet
             }
             if (attempt < 3) await new Promise(r => setTimeout(r, 2000));
-        }
-
-        const latest = await this.store.documents.findOne({ id: docId }, { projection: { parseStatus: 1 } });
-        if (latest?.parseStatus === "processing") {
-            throw new ConflictException("Document text is still processing, please retry shortly");
         }
 
         // Synchronous fallback parse — mirrors processDocument routing (mammoth/pdf-parse first, Gemini for images)

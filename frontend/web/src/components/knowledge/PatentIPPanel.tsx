@@ -82,10 +82,7 @@ export default function PatentIPPanel() {
         const data = await res.json();
         setPreviewText(data.text || "（无文本内容）");
       } else {
-        if (res.status === 401) setPreviewText("请先登录后再查看文档。");
-        else if (res.status === 403) setPreviewText("无权限查看该文档。");
-        else if (res.status === 409) setPreviewText("文档正在处理中，请稍后重试。");
-        else setPreviewText("获取预览失败");
+        setPreviewText("获取预览失败");
       }
     } catch {
       setPreviewText("网络错误");

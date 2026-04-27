@@ -234,7 +234,7 @@ function groupSessionsByDate(sessions: Session[], labels: { today: string; yeste
 }
 
 export default function WorkbenchPage() {
-  const { state, run, runTranslationJob, abort, reset } = useAgentStream();
+  const { state, run, abort, reset } = useAgentStream();
   const { messages } = useI18n();
   const text = messages.workbench;
 
@@ -371,12 +371,7 @@ export default function WorkbenchPage() {
               docId,
               fetch(`/api/v1/internal/documents/${encodeURIComponent(docId)}/text`, { credentials: "include" })
                 .then(async (response) => {
-                  if (!response.ok) {
-                    if (response.status === 401) return "请先登录后再查看文档内容。";
-                    if (response.status === 403) return "无权限查看该文档内容。";
-                    if (response.status === 409) return "文档正在处理中，请稍后重试。";
-                    return "";
-                  }
+                  if (!response.ok) return "";
                   const payload = await response.json() as { text?: string };
                   return payload.text ?? "";
                 })
@@ -903,11 +898,6 @@ export default function WorkbenchPage() {
                   messages={chatMessages}
                   setMessages={setChatMessages}
                   onSubmit={handleSubmit}
-                  onStartTranslationJob={(caseId, docId, options) => {
-                    setCanvasDismissed(false);
-                    setActiveCanvasMsgId(null);
-                    void runTranslationJob(caseId, docId, options);
-                  }}
                   onAbort={abort}
                   onToggleCanvas={() => setCanvasDismissed(v => !v)}
                   onViewCanvas={(msgId) => {

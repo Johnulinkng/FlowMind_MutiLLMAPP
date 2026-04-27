@@ -55,7 +55,6 @@ interface ChatColumnProps {
   messages: ChatMsg[];
   setMessages: React.Dispatch<React.SetStateAction<ChatMsg[]>>;
   onSubmit: (query: string, caseId?: string) => void;
-  onStartTranslationJob?: (caseId: string, docId: string, options?: { sourceLang?: "auto" | "zh" | "en"; targetLang?: "zh" | "en" }) => void;
   onAbort?: () => void;
   onToggleCanvas?: () => void;
   /** View canvas for a specific historical message */
@@ -87,11 +86,6 @@ type AgentThought = {
   collapsed: boolean;
 };
 
-function uploadedUrlsFromQuery(query: string): string[] {
-  const matches = query.match(/storage:\/\/[^\s\n]+/g);
-  return matches ?? [];
-}
-
 function buildSteps(statusEvents: AgentStatusEvent[], stepLabels: Record<string, string>, fallbackLabel: string) {
   const stepsMap = new Map<string, { label: string; state: "pending" | "active" | "done" | "error" }>();
   for (const s of statusEvents) {
@@ -108,14 +102,7 @@ function buildSteps(statusEvents: AgentStatusEvent[], stepLabels: Record<string,
   return Array.from(stepsMap.values());
 }
 
-function mapDocTextError(status: number): string {
-  if (status === 401) return "（请先登录后再查看文档）";
-  if (status === 403) return "（无权限查看该文档）";
-  if (status === 409) return "（文档正在处理中，请稍后重试）";
-  return "（文档内容暂不可用）";
-}
-
-export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onStartTranslationJob, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, text }: ChatColumnProps) {
+export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, text }: ChatColumnProps) {
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
@@ -146,7 +133,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
         const payload = await res.json() as { text?: string };
         setFilePreview({ filename, text: payload.text ?? "（无法读取文档内容）" });
       } else {
-        setFilePreview({ filename, text: mapDocTextError(res.status) });
+        setFilePreview({ filename, text: "（文档内容暂不可用）" });
       }
     } catch {
       setFilePreview({ filename, text: "（加载失败）" });
@@ -267,10 +254,6 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
   }, []);
   const handleDragOver = useCallback((e: React.DragEvent) => { e.preventDefault(); }, []);
   const handleDrop = useCallback((e: React.DragEvent) => {
-    if (e.defaultPrevented) {
-      setIsDragging(false);
-      return;
-    }
     e.preventDefault();
     setIsDragging(false);
     const dropped = Array.from(e.dataTransfer.files).filter((f) =>
@@ -383,16 +366,6 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
       }
     } finally {
       setIsUploading(false);
-    }
-
-    if (onStartTranslationJob && usedCaseId) {
-      const firstUri = uploadedUrlsFromQuery(queryWithContext)[0];
-      const docIdMatch = firstUri?.match(/storage:\/\/[^/]+\/([^\s\n]+)/);
-      const docId = docIdMatch?.[1];
-      if (docId) {
-        onStartTranslationJob(usedCaseId, docId, { sourceLang: "auto" });
-        return;
-      }
     }
 
     onSubmit(queryWithContext, usedCaseId);
@@ -660,7 +633,6 @@ function EmptyState({ suggestions, onSuggest, text, onFileDrop, onTranslationDro
   function handleDragOver(e: React.DragEvent) { e.preventDefault(); setDropActive(true); }
   function handleDragLeave(e: React.DragEvent) { e.preventDefault(); setDropActive(false); }
   function handleTranslationDropEvent(e: React.DragEvent) {
-    e.stopPropagation();
     e.preventDefault();
     setDropActive(false);
     const dropped = Array.from(e.dataTransfer.files).filter((f) =>

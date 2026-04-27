@@ -58,19 +58,6 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
     }
 
     async addEmbeddingJob(data: ProcessDocumentJob) {
-        try {
-            await this.embeddingQueue.add("process-doc", data, {
-                jobId: data.docId,
-                removeOnComplete: true,
-                removeOnFail: 100,
-            });
-        } catch (err: any) {
-            const msg = String(err?.message ?? "");
-            if (msg.includes("already exists") || msg.includes("Job is already waiting")) {
-                console.log(`[DocumentProcessor] Job already queued/active for doc ${data.docId}, skipping duplicate enqueue.`);
-                return;
-            }
-            throw err;
-        }
+        await this.embeddingQueue.add("process-doc", data);
     }
 }

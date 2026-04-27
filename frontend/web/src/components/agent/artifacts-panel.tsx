@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import dynamic from "next/dynamic";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -48,10 +48,6 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     // Ref to the source-text pane (left) and translation pane (right) for bidirectional scroll
     const sourcePaneRef = useRef<HTMLDivElement>(null);
     const transPaneRef = useRef<HTMLDivElement>(null);
-    const [sourceScrollTop, setSourceScrollTop] = useState(0);
-    const [sourceViewportHeight, setSourceViewportHeight] = useState(720);
-    const [transScrollTop, setTransScrollTop] = useState(0);
-    const [transViewportHeight, setTransViewportHeight] = useState(720);
 
     // Translation dual-pane state — chunked by paragraphs
     const [translatedParas, setTranslatedParas] = useState<string[]>([]);
@@ -155,183 +151,6 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             .map(p => p.trim())
             .filter(Boolean);
     }, [sourceDocText, segmentedMode, orderedSegments]);
-
-    // Variable-height virtualization for long translation documents.
-    // We measure real row heights and compute prefix sums to avoid scroll drift.
-    const ENABLE_TRANSLATION_VIRTUALIZATION = false;
-    const ENABLE_SOURCE_VIRTUALIZATION = false;
-    const VIRTUAL_THRESHOLD = 220;
-    const VIRTUAL_ROW_ESTIMATE = 120;
-    const VIRTUAL_OVERSCAN_PX = 960;
-
-    const sourceHeightsRef = useRef<Map<number, number>>(new Map());
-    const transHeightsRef = useRef<Map<number, number>>(new Map());
-    const sourceObserversRef = useRef<Map<number, ResizeObserver>>(new Map());
-    const transObserversRef = useRef<Map<number, ResizeObserver>>(new Map());
-    const [sourceMeasureVersion, setSourceMeasureVersion] = useState(0);
-    const [transMeasureVersion, setTransMeasureVersion] = useState(0);
-
-    const getOuterHeight = useCallback((node: HTMLElement) => {
-        const style = window.getComputedStyle(node);
-        const mt = Number.parseFloat(style.marginTop || "0") || 0;
-        const mb = Number.parseFloat(style.marginBottom || "0") || 0;
-        return node.offsetHeight + mt + mb;
-    }, []);
-
-    const makeMeasureRef = useCallback((
-        idx: number,
-        heightsRef: { current: Map<number, number> },
-        observersRef: { current: Map<number, ResizeObserver> },
-        bump: (updater: (prev: number) => number) => void,
-    ) => {
-        return (node: HTMLDivElement | null) => {
-            const prev = observersRef.current.get(idx);
-            if (prev) {
-                prev.disconnect();
-                observersRef.current.delete(idx);
-            }
-            if (!node) return;
-
-            const measure = () => {
-                const next = getOuterHeight(node);
-                const prevHeight = heightsRef.current.get(idx);
-                if (prevHeight === undefined || Math.abs(prevHeight - next) > 1) {
-                    heightsRef.current.set(idx, next);
-                    bump(v => v + 1);
-                }
-            };
-
-            measure();
-            const ro = new ResizeObserver(() => measure());
-            ro.observe(node);
-            observersRef.current.set(idx, ro);
-        };
-    }, [getOuterHeight]);
-
-    const sourceItemRef = useCallback((idx: number) => {
-        return makeMeasureRef(idx, sourceHeightsRef, sourceObserversRef, setSourceMeasureVersion);
-    }, [makeMeasureRef]);
-
-    const transItemRef = useCallback((idx: number) => {
-        return makeMeasureRef(idx, transHeightsRef, transObserversRef, setTransMeasureVersion);
-    }, [makeMeasureRef]);
-
-    useEffect(() => {
-        return () => {
-            sourceObserversRef.current.forEach((ro) => ro.disconnect());
-            transObserversRef.current.forEach((ro) => ro.disconnect());
-            sourceObserversRef.current.clear();
-            transObserversRef.current.clear();
-        };
-    }, []);
-
-    // Prune stale measured entries when list lengths shrink.
-    useEffect(() => {
-        const max = sourceParagraphs.length;
-        for (const k of sourceHeightsRef.current.keys()) {
-            if (k >= max) sourceHeightsRef.current.delete(k);
-        }
-    }, [sourceParagraphs.length]);
-
-    useEffect(() => {
-        const max = translatedParas.length;
-        for (const k of transHeightsRef.current.keys()) {
-            if (k >= max) transHeightsRef.current.delete(k);
-        }
-    }, [translatedParas.length]);
-
-    const sourcePrefix = useMemo(() => {
-        const len = sourceParagraphs.length;
-        const prefix = new Array<number>(len + 1);
-        prefix[0] = 0;
-        for (let i = 0; i < len; i++) {
-            const current = prefix[i] ?? 0;
-            prefix[i + 1] = current + (sourceHeightsRef.current.get(i) ?? VIRTUAL_ROW_ESTIMATE);
-        }
-        return prefix;
-    }, [sourceParagraphs.length, sourceMeasureVersion]);
-
-    const transPrefix = useMemo(() => {
-        const len = translatedParas.length;
-        const prefix = new Array<number>(len + 1);
-        prefix[0] = 0;
-        for (let i = 0; i < len; i++) {
-            const current = prefix[i] ?? 0;
-            prefix[i + 1] = current + (transHeightsRef.current.get(i) ?? VIRTUAL_ROW_ESTIMATE);
-        }
-        return prefix;
-    }, [translatedParas.length, transMeasureVersion]);
-
-    const locateIndexByOffset = useCallback((prefix: number[], offset: number) => {
-        let lo = 0;
-        let hi = Math.max(0, prefix.length - 1);
-        while (lo < hi) {
-            const mid = Math.floor((lo + hi + 1) / 2);
-            if ((prefix[mid] ?? Number.POSITIVE_INFINITY) <= offset) lo = mid;
-            else hi = mid - 1;
-        }
-        return lo;
-    }, []);
-
-    const sourceWindow = useMemo(() => {
-        if (!ENABLE_TRANSLATION_VIRTUALIZATION || !ENABLE_SOURCE_VIRTUALIZATION) {
-            return {
-                start: 0,
-                end: sourceParagraphs.length,
-                topPad: 0,
-                bottomPad: 0,
-            };
-        }
-        if (sourceParagraphs.length < VIRTUAL_THRESHOLD) {
-            return {
-                start: 0,
-                end: sourceParagraphs.length,
-                topPad: 0,
-                bottomPad: 0,
-            };
-        }
-        const startOffset = Math.max(0, sourceScrollTop - VIRTUAL_OVERSCAN_PX);
-        const endOffset = sourceScrollTop + sourceViewportHeight + VIRTUAL_OVERSCAN_PX;
-        const start = Math.max(0, locateIndexByOffset(sourcePrefix, startOffset) - 1);
-        const end = Math.min(sourceParagraphs.length, locateIndexByOffset(sourcePrefix, endOffset) + 2);
-        const total = sourcePrefix[sourcePrefix.length - 1] ?? 0;
-        return {
-            start,
-            end,
-            topPad: sourcePrefix[start] ?? 0,
-            bottomPad: Math.max(0, total - (sourcePrefix[end] ?? 0)),
-        };
-    }, [sourceParagraphs.length, sourcePrefix, sourceViewportHeight, sourceScrollTop, locateIndexByOffset]);
-
-    const transWindow = useMemo(() => {
-        if (!ENABLE_TRANSLATION_VIRTUALIZATION) {
-            return {
-                start: 0,
-                end: translatedParas.length,
-                topPad: 0,
-                bottomPad: 0,
-            };
-        }
-        if (translatedParas.length < VIRTUAL_THRESHOLD) {
-            return {
-                start: 0,
-                end: translatedParas.length,
-                topPad: 0,
-                bottomPad: 0,
-            };
-        }
-        const startOffset = Math.max(0, transScrollTop - VIRTUAL_OVERSCAN_PX);
-        const endOffset = transScrollTop + transViewportHeight + VIRTUAL_OVERSCAN_PX;
-        const start = Math.max(0, locateIndexByOffset(transPrefix, startOffset) - 1);
-        const end = Math.min(translatedParas.length, locateIndexByOffset(transPrefix, endOffset) + 2);
-        const total = transPrefix[transPrefix.length - 1] ?? 0;
-        return {
-            start,
-            end,
-            topPad: transPrefix[start] ?? 0,
-            bottomPad: Math.max(0, total - (transPrefix[end] ?? 0)),
-        };
-    }, [translatedParas.length, transPrefix, transViewportHeight, transScrollTop, locateIndexByOffset]);
 
     function tokenizeForMapping(text: string): string[] {
         const lower = text.toLowerCase();
@@ -566,11 +385,6 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                             flexDirection: "column",
                             background: "#faf7f0"
                         }}
-                        onScroll={(e) => {
-                            const node = e.currentTarget;
-                            setSourceScrollTop(node.scrollTop);
-                            setSourceViewportHeight(node.clientHeight);
-                        }}
                     >
                         <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "var(--ink-faint)", marginBottom: "20px", textTransform: "uppercase", letterSpacing: "1.5px", flexShrink: 0, display: "flex", alignItems: "center", gap: 6 }}>
                             <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "var(--ink-faint)" }} />
@@ -578,14 +392,10 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         </div>
                         {sourceDocText ? (
                             <div style={{ flex: 1, overflowX: "hidden" }}>
-                                {sourceWindow.topPad > 0 && <div style={{ height: sourceWindow.topPad }} />}
-                                {sourceParagraphs.slice(sourceWindow.start, sourceWindow.end).map((para, localIdx) => {
-                                    const idx = sourceWindow.start + localIdx;
-                                    return (
+                                {sourceParagraphs.map((para, idx) => (
                                     <div
                                         key={idx}
                                         data-para-idx={idx}
-                                        ref={sourceItemRef(idx)}
                                         onClick={() => {
                                             setActiveSourceIndex(idx);
                                             const mappedTransIdx = srcToTransMap[idx] ?? -1;
@@ -611,8 +421,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                     >
                                         <ReactMarkdown remarkPlugins={[remarkGfm]}>{para}</ReactMarkdown>
                                     </div>
-                                )})}
-                                {sourceWindow.bottomPad > 0 && <div style={{ height: sourceWindow.bottomPad }} />}
+                                ))}
                             </div>
                         ) : (
                             <span style={{ color: "var(--ink-faint)", fontStyle: "italic", fontSize: "0.82rem" }}>（暂无原文）</span>
@@ -620,15 +429,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     </div>
                 )}
                 
-                <div
-                    ref={transPaneRef}
-                    style={{ display: "flex", flexDirection: "column", flex: 1, overflowY: "auto", padding: "24px 20px", position: "relative", background: "#fffdf8" }}
-                    onScroll={(e) => {
-                        const node = e.currentTarget;
-                        setTransScrollTop(node.scrollTop);
-                        setTransViewportHeight(node.clientHeight);
-                    }}
-                >
+                <div ref={transPaneRef} style={{ display: "flex", flexDirection: "column", flex: 1, overflowY: "auto", padding: "24px 20px", position: "relative", background: "#fffdf8" }}>
                     {isExpanded && (
                         <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "var(--brand)", marginBottom: "20px", textTransform: "uppercase", letterSpacing: "1.5px", flexShrink: 0, display: "flex", alignItems: "center", gap: 6 }}>
                             <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "var(--brand)" }} />
@@ -642,14 +443,10 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     )}
                     {draft ? (
                         <div className="doc-markdown" style={{ fontSize: "0.88rem", lineHeight: 1.85, color: "var(--ink)" }}>
-                            {transWindow.topPad > 0 && <div style={{ height: transWindow.topPad }} />}
-                            {translatedParas.slice(transWindow.start, transWindow.end).map((para, localIdx) => {
-                                const idx = transWindow.start + localIdx;
-                                return (
+                            {translatedParas.map((para, idx) => (
                                 <div 
                                     key={idx}
                                     data-trans-idx={idx}
-                                    ref={transItemRef(idx)}
                                     style={{
                                         position: "relative",
                                         marginBottom: "14px",
@@ -739,8 +536,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         </div>
                                     )}
                                 </div>
-                            )})}
-                            {transWindow.bottomPad > 0 && <div style={{ height: transWindow.bottomPad }} />}
+                            ))}
                         </div>
                     ) : (
                         <div style={{ padding: "24px 0", color: "var(--ink-faint)", fontSize: "0.82rem", fontStyle: "italic" }}>
@@ -961,11 +757,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             )}
 
             {/* Body */}
-            <div
-                className="artifacts-body"
-                ref={previewRef}
-                style={isTranslation && activeTab === "document" ? { overflow: "hidden" } : undefined}
-            >
+            <div className="artifacts-body" ref={previewRef}>
                 {activeTab === "document" ? (
                     isTranslation ? (
                         renderContent()
