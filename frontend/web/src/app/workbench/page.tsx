@@ -371,7 +371,12 @@ export default function WorkbenchPage() {
               docId,
               fetch(`/api/v1/internal/documents/${encodeURIComponent(docId)}/text`, { credentials: "include" })
                 .then(async (response) => {
-                  if (!response.ok) return "";
+                  if (!response.ok) {
+                    if (response.status === 401) return "请先登录后再查看文档内容。";
+                    if (response.status === 403) return "无权限查看该文档内容。";
+                    if (response.status === 409) return "文档正在处理中，请稍后重试。";
+                    return "";
+                  }
                   const payload = await response.json() as { text?: string };
                   return payload.text ?? "";
                 })

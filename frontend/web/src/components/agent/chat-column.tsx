@@ -108,6 +108,13 @@ function buildSteps(statusEvents: AgentStatusEvent[], stepLabels: Record<string,
   return Array.from(stepsMap.values());
 }
 
+function mapDocTextError(status: number): string {
+  if (status === 401) return "（请先登录后再查看文档）";
+  if (status === 403) return "（无权限查看该文档）";
+  if (status === 409) return "（文档正在处理中，请稍后重试）";
+  return "（文档内容暂不可用）";
+}
+
 export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onStartTranslationJob, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, text }: ChatColumnProps) {
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
@@ -139,7 +146,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
         const payload = await res.json() as { text?: string };
         setFilePreview({ filename, text: payload.text ?? "（无法读取文档内容）" });
       } else {
-        setFilePreview({ filename, text: "（文档内容暂不可用）" });
+        setFilePreview({ filename, text: mapDocTextError(res.status) });
       }
     } catch {
       setFilePreview({ filename, text: "（加载失败）" });
@@ -260,6 +267,10 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
   }, []);
   const handleDragOver = useCallback((e: React.DragEvent) => { e.preventDefault(); }, []);
   const handleDrop = useCallback((e: React.DragEvent) => {
+    if (e.defaultPrevented) {
+      setIsDragging(false);
+      return;
+    }
     e.preventDefault();
     setIsDragging(false);
     const dropped = Array.from(e.dataTransfer.files).filter((f) =>
@@ -649,6 +660,7 @@ function EmptyState({ suggestions, onSuggest, text, onFileDrop, onTranslationDro
   function handleDragOver(e: React.DragEvent) { e.preventDefault(); setDropActive(true); }
   function handleDragLeave(e: React.DragEvent) { e.preventDefault(); setDropActive(false); }
   function handleTranslationDropEvent(e: React.DragEvent) {
+    e.stopPropagation();
     e.preventDefault();
     setDropActive(false);
     const dropped = Array.from(e.dataTransfer.files).filter((f) =>

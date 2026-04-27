@@ -295,8 +295,12 @@ export class CasesController {
 
     // INTERNAL endpoint for the AI Agent Orchestrator to fetch documents attached in context
     @Get("internal/documents/:docId/text")
-    async getDocumentText(@Param("docId") docId: string) {
-        // Simple security check can be added if needed, but since it's internal we just return text
+    async getDocumentText(@Req() request: FastifyRequest, @Param("docId") docId: string) {
+        const user = await this.authService.requireAuth(request);
+        const doc = await this.documentsService.getDocumentRecord(docId);
+        if (doc.lawyerId !== user.id) {
+            throw new ForbiddenException("You do not have access to this document");
+        }
         const text = await this.documentsService.getDocumentText(docId);
         return { text };
     }
