@@ -658,7 +658,7 @@ export default function WorkbenchPage() {
     <div className="app-shell">
       <aside className="sidebar">
         <div className="sidebar-logo">
-          <img src="/logo.png" alt="FlowMind" style={{ width: 40, height: 40, objectFit: "contain", flexShrink: 0 }} />
+          <div className="logo-mark">FM</div>
           <span className="logo-text">FlowMind</span>
           <span className="logo-badge">{text.logoBadge}</span>
         </div>
