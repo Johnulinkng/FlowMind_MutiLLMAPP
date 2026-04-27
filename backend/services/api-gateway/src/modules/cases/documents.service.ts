@@ -4,7 +4,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { StoreService, type StoredDocument } from "../storage/store.service";
 import { AgentClientService } from "../agent/agent.service";
-import { extractTextWithArk } from "./ark-file";
+import { DocumentProcessingCancelledError, extractTextWithArk } from "./ark-file";
 import * as mammoth from "mammoth";
 import { forwardRef, Inject } from "@nestjs/common";
 import { XMLParser } from "fast-xml-parser";
@@ -13,6 +13,12 @@ import { DocumentProcessor } from "./document.processor";
 // pdf-parse v2: class-based API wrapping pdfjs-dist
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { PDFParse } = require("pdf-parse");
+const DOCUMENT_READY_TIMEOUT_MS = 300_000;
+const DOCUMENT_READY_POLL_MS = 1_000;
+
+function sleep(ms: number): Promise<void> {
+    return new Promise(resolve => setTimeout(resolve, ms));
+}
 
 /** Wrapper: PDFParse v2 class API → simple async { text, numpages } */
 async function parsePdfBuffer(buf: Buffer): Promise<{ text: string; numpages: number }> {
@@ -202,7 +208,102 @@ export class DocumentsService {
         }
     }
 
+    private async isCancellationRequested(docId: string): Promise<boolean> {
+        if (typeof this.documentProcessor?.isCancellationRequested !== "function") {
+            return false;
+        }
+        try {
+            return await this.documentProcessor.isCancellationRequested(docId);
+        } catch {
+            return false;
+        }
+    }
+
+    private async throwIfCancelled(docId: string): Promise<void> {
+        if (await this.isCancellationRequested(docId)) {
+            throw new DocumentProcessingCancelledError("Document processing cancelled");
+        }
+    }
+
+    async cancelDocumentProcessing(docId: string, reason: string): Promise<void> {
+        const doc = await this.store.documents.findOne({ id: docId });
+        if (!doc) throw new NotFoundException("Document not found");
+        if (doc.parseStatus === "completed") return;
+
+        await this.store.documents.updateOne(
+            { id: docId },
+            { $set: { parseStatus: "failed", parseError: reason } }
+        );
+
+        if (typeof this.documentProcessor?.requestCancellation === "function") {
+            await this.documentProcessor.requestCancellation(docId, reason);
+        }
+        if (typeof this.documentProcessor?.removeQueuedJob === "function") {
+            try {
+                await this.documentProcessor.removeQueuedJob(docId);
+            } catch (err: any) {
+                console.warn(`[DocumentService] Failed removing queued job for ${docId}: ${err?.message || err}`);
+            }
+        }
+    }
+
+    async waitUntilDocumentReady(
+        docId: string,
+        options?: { maxWaitMs?: number; pollMs?: number; cancelOnTimeout?: boolean }
+    ): Promise<{ filename: string; text: string }> {
+        const maxWaitMs = options?.maxWaitMs ?? DOCUMENT_READY_TIMEOUT_MS;
+        const pollMs = options?.pollMs ?? DOCUMENT_READY_POLL_MS;
+        const deadline = Date.now() + maxWaitMs;
+        const waitSeconds = Math.max(1, Math.ceil(maxWaitMs / 1000));
+
+        while (Date.now() < deadline) {
+            const doc = await this.store.documents.findOne({ id: docId });
+            if (!doc) throw new NotFoundException("Document not found");
+
+            const text = await this.readCachedText(`${doc.storagePath}.txt`);
+            if (text) {
+                return { filename: doc.filename, text };
+            }
+
+            if (doc.parseStatus === "failed") {
+                throw new HttpException(
+                    {
+                        code: "TEXT_EXTRACTION_FAILED",
+                        message: doc.parseError || "Document text extraction failed"
+                    },
+                    HttpStatus.UNPROCESSABLE_ENTITY
+                );
+            }
+
+            if (doc.parseStatus === "completed") {
+                throw new HttpException(
+                    {
+                        code: "TEXT_EXTRACTION_FAILED",
+                        message: doc.parseError || "Document text cache is missing after completion"
+                    },
+                    HttpStatus.UNPROCESSABLE_ENTITY
+                );
+            }
+
+            await sleep(pollMs);
+        }
+
+        const reason = `Cancelled by chat timeout (${waitSeconds}s)`;
+        if (options?.cancelOnTimeout) {
+            await this.cancelDocumentProcessing(docId, reason);
+        }
+
+        throw new HttpException(
+            {
+                code: "DOCUMENT_PROCESSING_TIMEOUT",
+                message: `Document text is still processing after waiting ${waitSeconds} seconds`
+            },
+            HttpStatus.REQUEST_TIMEOUT
+        );
+    }
+
     async processDocumentInternal(docId: string, caseId: string, filePath: string, filename: string, docType: string) {
+        await this.throwIfCancelled(docId);
         await this.store.documents.updateOne(
             { id: docId },
             { $set: { parseStatus: "processing" }, $unset: { parseError: "" } }
@@ -227,7 +328,9 @@ export class DocumentsService {
             } else if (ext === ".pdf") {
                 // PDF -> Ark Responses API for Markdown extraction and OCR
                 console.log(`[DocumentService] Sending PDF ${filename} to Ark API for Markdown/OCR extraction...`);
-                text = await extractTextWithArk(filePath, filename);
+                text = await extractTextWithArk(filePath, filename, undefined, {
+                    cancellationCheck: async () => this.isCancellationRequested(docId)
+                });
             } else if (ext === ".doc") {
                 // Old .doc format: try mammoth (limited support), fallback to Ark OCR
                 console.log(`[DocumentService] Extracting ${filename} (.doc) with mammoth fallback...`);
@@ -237,11 +340,15 @@ export class DocumentsService {
                     text = result.value;
                 } catch {
                     console.log(`[DocumentService] mammoth failed for .doc, falling back to Ark OCR...`);
-                    text = await extractTextWithArk(filePath, filename);
+                    text = await extractTextWithArk(filePath, filename, undefined, {
+                        cancellationCheck: async () => this.isCancellationRequested(docId)
+                    });
                 }
             } else if ([".png", ".jpg", ".jpeg"].includes(ext)) {
                 console.log(`[DocumentService] Sending image ${filename} to Ark API for OCR...`);
-                text = await extractTextWithArk(filePath, filename);
+                text = await extractTextWithArk(filePath, filename, undefined, {
+                    cancellationCheck: async () => this.isCancellationRequested(docId)
+                });
             } else if (ext === ".xml") {
                 console.log(`[DocumentService] Parsing XML ${filename} natively...`);
                 const buf = await fs.readFile(filePath, "utf-8");
@@ -270,6 +377,7 @@ export class DocumentsService {
                 throw new Error("Extracted text is empty");
             }
 
+            await this.throwIfCancelled(docId);
             if (!await this.readCachedText(txtPath)) {
                 await fs.writeFile(txtPath, text, "utf-8");
             }
@@ -285,6 +393,7 @@ export class DocumentsService {
             throw err;
         }
 
+        await this.throwIfCancelled(docId);
         // 2. Chunking (naive 500 chars overlapping windows)
         const chunks: string[] = [];
         const CHUNK_SIZE = 500;
@@ -302,6 +411,7 @@ export class DocumentsService {
         const LITELLM_KEY_EMBED = process.env.LITELLM_MASTER_KEY || "change-this-litellm-master-key";
 
         try {
+            await this.throwIfCancelled(docId);
             const embeddingStart = Date.now();
             // Route through LiteLLM proxy using the configured dashscope/text-embedding-v3 model
             const response = await fetch(`${LITELLM_PROXY_EMBED}/v1/embeddings`, {
@@ -360,6 +470,7 @@ export class DocumentsService {
 
         // 5. Intelligent Extraction via LiteLLM
         try {
+            await this.throwIfCancelled(docId);
             await this.extractDocumentIntelligence(docId, caseId, text, docType);
             await this.store.documents.updateOne(
                 { id: docId },

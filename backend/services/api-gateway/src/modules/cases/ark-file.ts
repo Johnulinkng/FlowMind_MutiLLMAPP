@@ -70,6 +70,15 @@ type ArkFileStatusInfo = {
     message: string;
 };
 
+export type ArkCancellationCheck = () => Promise<boolean>;
+
+export class DocumentProcessingCancelledError extends Error {
+    constructor(message = "[ArkFile] Document processing cancelled") {
+        super(message);
+        this.name = "DocumentProcessingCancelledError";
+    }
+}
+
 function normalizeState(payload: any): string {
     const stateCandidate =
         payload?.state ??
@@ -112,6 +121,13 @@ function extractTextFromResponse(payload: any): string {
     }
 
     return pieces.join("\n\n").trim();
+}
+
+async function throwIfCancelled(cancellationCheck?: ArkCancellationCheck): Promise<void> {
+    if (!cancellationCheck) return;
+    if (await cancellationCheck()) {
+        throw new DocumentProcessingCancelledError();
+    }
 }
 
 export async function uploadToArkFiles(localPath: string, filename: string): Promise<string> {
@@ -176,7 +192,7 @@ export async function getArkFile(fileId: string): Promise<ArkFileStatusInfo> {
 
 export async function waitForArkFileReady(
     fileId: string,
-    options?: { timeoutMs?: number; pollMs?: number }
+    options?: { timeoutMs?: number; pollMs?: number; cancellationCheck?: ArkCancellationCheck }
 ): Promise<ArkFileStatusInfo> {
     const timeoutMs = options?.timeoutMs ?? FILE_READY_TIMEOUT_MS;
     const pollMs = options?.pollMs ?? FILE_READY_POLL_MS;
@@ -187,6 +203,7 @@ export async function waitForArkFileReady(
     const failedStates = new Set(["failed", "error", "cancelled", "expired"]);
 
     while (Date.now() < deadline) {
+        await throwIfCancelled(options?.cancellationCheck);
         const info = await getArkFile(fileId);
         const state = info.state || "unknown";
 
@@ -205,6 +222,7 @@ export async function waitForArkFileReady(
             console.log(`[ArkFile] Waiting file ${fileId}, unrecognized state=${state}`);
         }
 
+        await throwIfCancelled(options?.cancellationCheck);
         await sleep(pollMs);
     }
 
@@ -238,7 +256,8 @@ export async function deleteArkFile(fileId: string): Promise<void> {
 export async function extractTextWithArk(
     localPath: string,
     filename: string,
-    prompt = DEFAULT_ARK_PROMPT
+    prompt = DEFAULT_ARK_PROMPT,
+    options?: { cancellationCheck?: ArkCancellationCheck }
 ): Promise<string> {
     const apiKey = getArkApiKey();
     const baseUrl = getArkBaseUrl();
@@ -246,11 +265,13 @@ export async function extractTextWithArk(
     let fileId = "";
 
     try {
+        await throwIfCancelled(options?.cancellationCheck);
         fileId = await uploadToArkFiles(localPath, filename);
-        await waitForArkFileReady(fileId);
+        await waitForArkFileReady(fileId, { cancellationCheck: options?.cancellationCheck });
 
         let responseText = "";
         for (let attempt = 0; attempt <= INVALID_STATE_RETRY_DELAYS_MS.length; attempt += 1) {
+            await throwIfCancelled(options?.cancellationCheck);
             const response = await fetch(`${baseUrl}/responses`, {
                 method: "POST",
                 headers: {
@@ -290,6 +311,7 @@ export async function extractTextWithArk(
             if (isInvalidState && attempt < INVALID_STATE_RETRY_DELAYS_MS.length) {
                 const delay = INVALID_STATE_RETRY_DELAYS_MS[attempt]!;
                 console.log(`[ArkFile] Responses got InvalidState for ${fileId}, retry in ${delay}ms`);
+                await throwIfCancelled(options?.cancellationCheck);
                 await sleep(delay);
                 continue;
             }
@@ -299,6 +321,7 @@ export async function extractTextWithArk(
 
         const json = safeJson(responseText);
         const text = extractTextFromResponse(json);
+        await throwIfCancelled(options?.cancellationCheck);
         if (!text) {
             throw new Error(`[ArkFile] Empty OCR text from responses payload: ${sanitizeErrorBody(responseText)}`);
         }

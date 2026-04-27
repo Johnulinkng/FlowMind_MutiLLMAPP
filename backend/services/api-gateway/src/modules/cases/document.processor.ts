@@ -14,6 +14,8 @@ export interface ProcessDocumentJob {
 @Injectable()
 export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
     private static readonly OCR_LOCK_TTL_SECONDS = 1800;
+    private static readonly OCR_CANCEL_TTL_SECONDS = 3600;
+    private static readonly CANCEL_KEY_PREFIX = "doc:ocr:cancel:";
     private embeddingQueue: Queue;
     private worker!: Worker;
     private connection: Redis.Redis;
@@ -56,11 +58,48 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
     }
 
     async addEmbeddingJob(data: ProcessDocumentJob) {
-        await this.embeddingQueue.add("process-doc", data);
+        await this.embeddingQueue.add("process-doc", data, { jobId: data.docId });
+    }
+
+    private getCancelKey(docId: string): string {
+        return `${DocumentProcessor.CANCEL_KEY_PREFIX}${docId}`;
+    }
+
+    async requestCancellation(docId: string, reason = "cancelled"): Promise<void> {
+        await this.connection.set(
+            this.getCancelKey(docId),
+            reason,
+            "EX",
+            DocumentProcessor.OCR_CANCEL_TTL_SECONDS
+        );
+    }
+
+    async clearCancellation(docId: string): Promise<void> {
+        await this.connection.del(this.getCancelKey(docId));
+    }
+
+    async isCancellationRequested(docId: string): Promise<boolean> {
+        const exists = await this.connection.exists(this.getCancelKey(docId));
+        return exists === 1;
+    }
+
+    async removeQueuedJob(docId: string): Promise<boolean> {
+        const job = await this.embeddingQueue.getJob(docId);
+        if (!job) return false;
+        const state = await job.getState();
+        const removableStates = new Set(["waiting", "delayed", "paused", "prioritized"]);
+        if (!removableStates.has(state)) return false;
+        await job.remove();
+        return true;
     }
 
     async handleProcessJob(data: ProcessDocumentJob, jobId = "manual") {
         const { docId, caseId, storagePath, filename, docType } = data;
+        if (await this.isCancellationRequested(docId)) {
+            console.log(`[DocumentProcessor] Skip job ${jobId} for ${filename}: cancel requested for ${docId}`);
+            return;
+        }
+
         const lockKey = `doc:ocr:lock:${docId}`;
         const lockToken = `${jobId}:${Date.now()}:${Math.random().toString(36).slice(2)}`;
         const lockAcquired = await this.connection.set(
@@ -77,6 +116,10 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
         }
 
         try {
+            if (await this.isCancellationRequested(docId)) {
+                console.log(`[DocumentProcessor] Cancelled job ${jobId} for ${filename} before processing`);
+                return;
+            }
             console.log(`[DocumentProcessor] Starting job ${jobId} for ${filename}`);
             // @ts-ignore
             await this.documentsService.processDocumentInternal(docId, caseId, storagePath, filename, docType);
@@ -92,6 +135,14 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
             } catch (err: any) {
                 console.warn(
                     `[DocumentProcessor] Failed to release OCR lock ${lockKey} for job ${jobId}: ${err?.message || err}`
+                );
+            }
+
+            try {
+                await this.clearCancellation(docId);
+            } catch (err: any) {
+                console.warn(
+                    `[DocumentProcessor] Failed to clear cancellation flag for ${docId} in job ${jobId}: ${err?.message || err}`
                 );
             }
         }

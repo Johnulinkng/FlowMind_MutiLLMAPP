@@ -84,38 +84,8 @@ export class LegalStreamController {
         const imageBase64Uris: string[] = [];
         const geminiFileRefs: { uri: string; name: string; mimeType: string; displayName: string }[] = [];
         const textDocBlocks: string[] = [];
-        const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif']);
-        const PLAIN_TEXT_EXTS = new Set(['.txt', '.md']);
         // Track the first resolved docId for canvas metadata persistence
         let resolvedDocId: string | null = null;
-
-        while ((match = docRegex.exec(query.trim())) !== null) {
-            const docId = match[2];
-            if (!docId) continue;
-            try {
-                const doc = await this.documentsService.getDocumentRecord(docId);
-                if (!resolvedDocId) resolvedDocId = docId;
-                // Uniformly retrieve the text content that was asynchronously extracted by the OCR/Mammoth pipeline 
-                // in documents.service.ts and inject it inline. 
-                // This circumvents the LiteLLM proxy bug where File API references (passed as image_url)
-                // for non-image documents like DOCX are discarded, which caused the LLM to hallucinate templates
-                // because it couldn't see the document content at all.
-                const { text } = await this.documentsService.getDocumentInfo(docId);
-                if (text && text.trim().length > 0) {
-                   textDocBlocks.push(`[附件文档: ${doc.filename}]\n${text.trim().substring(0, 400000)}`);
-                }
-            } catch (e: any) {
-                console.error(`[LegalStream] Failed to process doc ${docId}:`, e.message);
-                textDocBlocks.push(`[附件文档 ${docId}: 处理失败 — ${e.message}]`);
-            }
-        }
-
-        // Strip storage:// URI block from query — content is now inline above
-        expandedQuery = expandedQuery.replace(/\n\n\[Attached documents\]:[\s\S]*/m, '').trim();
-
-        if (textDocBlocks.length > 0) {
-            expandedQuery += `\n\n${textDocBlocks.join('\n\n')}`;
-        }
 
 
         // SSE headers
@@ -159,6 +129,26 @@ export class LegalStreamController {
             // Emit the session creation early as a stream fallback in case reverse proxies strip custom headers
             if (!sessionId && currentSessionId) {
                 write({ type: "session_created", data: { sessionId: currentSessionId } });
+            }
+
+            while ((match = docRegex.exec(query.trim())) !== null) {
+                const docId = match[2];
+                if (!docId) continue;
+                const { filename, text } = await this.documentsService.waitUntilDocumentReady(docId, {
+                    maxWaitMs: 300_000,
+                    pollMs: 1_000,
+                    cancelOnTimeout: true
+                });
+                if (!resolvedDocId) resolvedDocId = docId;
+                if (text && text.trim().length > 0) {
+                    textDocBlocks.push(`[附件文档: ${filename}]\n${text.trim().substring(0, 400000)}`);
+                }
+            }
+
+            // Strip storage:// URI block from query — content is now inline above
+            expandedQuery = expandedQuery.replace(/\n\n\[Attached documents\]:[\s\S]*/m, "").trim();
+            if (textDocBlocks.length > 0) {
+                expandedQuery += `\n\n${textDocBlocks.join("\n\n")}`;
             }
 
             // Build history string
@@ -215,7 +205,25 @@ export class LegalStreamController {
             this.memoryService.extractUserPreferences(user.id, currentSessionId).catch(() => { });
 
         } catch (err: any) {
-            write({ type: "agent_status", data: { agent: "system", status: "error", message: err.message } });
+            const responseBody = typeof err?.getResponse === "function" ? err.getResponse() : null;
+            const responseMessage =
+                typeof responseBody === "string"
+                    ? responseBody
+                    : responseBody?.message;
+            const code =
+                (typeof responseBody === "object" && responseBody?.code) ||
+                err?.code ||
+                "LEGAL_STREAM_ERROR";
+            const message = responseMessage || err?.message || "Legal stream failed";
+
+            if (code === "DOCUMENT_PROCESSING_TIMEOUT") {
+                write({
+                    type: "document_processing_timeout",
+                    data: { code, message, waitSeconds: 300 }
+                });
+            }
+
+            write({ type: "agent_status", data: { agent: "system", status: "error", code, message } });
             write({ type: "done", data: {} });
         } finally {
             bus.removeAllListeners();

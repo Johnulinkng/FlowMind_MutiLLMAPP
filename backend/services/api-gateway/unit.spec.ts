@@ -205,6 +205,101 @@ test("DocumentsService.getDocumentText: cache-only + tri-state response", async 
     });
 });
 
+test("DocumentsService.waitUntilDocumentReady: waits until ready and cancels on timeout", async (t) => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+
+    await t.test("returns text once cache is written while processing", async () => {
+        const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-ready-success-"));
+        t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+        const storagePath = path.join(tmpDir, "doc.pdf");
+        await fs.writeFile(storagePath, "raw", "utf-8");
+
+        const doc = {
+            id: "doc_ready_ok",
+            filename: "doc.pdf",
+            storagePath,
+            parseStatus: "processing"
+        };
+        let findCount = 0;
+        const store: any = {
+            documents: {
+                findOne: async ({ id }: { id: string }) => {
+                    if (id !== doc.id) return null;
+                    findCount += 1;
+                    if (findCount === 3) {
+                        await fs.writeFile(`${storagePath}.txt`, "ready text", "utf-8");
+                        doc.parseStatus = "completed";
+                    }
+                    return doc;
+                },
+                updateOne: async () => ({})
+            }
+        };
+        const processor: any = {
+            requestCancellation: async () => { throw new Error("should not cancel on success"); },
+            removeQueuedJob: async () => false
+        };
+        const svc = new DocumentsService(store, {} as any, processor);
+
+        const result = await svc.waitUntilDocumentReady(doc.id, {
+            maxWaitMs: 200,
+            pollMs: 10,
+            cancelOnTimeout: true
+        });
+        assert.strictEqual(result.filename, "doc.pdf");
+        assert.strictEqual(result.text, "ready text");
+    });
+
+    await t.test("times out and cancels processing", async () => {
+        const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-ready-timeout-"));
+        t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+        const storagePath = path.join(tmpDir, "doc.pdf");
+        await fs.writeFile(storagePath, "raw", "utf-8");
+
+        const doc: any = {
+            id: "doc_ready_timeout",
+            filename: "doc.pdf",
+            storagePath,
+            parseStatus: "processing",
+            parseError: ""
+        };
+        let cancelReason = "";
+        let removeCalled = 0;
+        const store: any = {
+            documents: {
+                findOne: async ({ id }: { id: string }) => (id === doc.id ? doc : null),
+                updateOne: async (_query: any, update: any) => {
+                    if (update?.$set) Object.assign(doc, update.$set);
+                    if (update?.$unset) {
+                        for (const key of Object.keys(update.$unset)) {
+                            delete doc[key];
+                        }
+                    }
+                }
+            }
+        };
+        const processor: any = {
+            requestCancellation: async (_docId: string, reason: string) => { cancelReason = reason; },
+            removeQueuedJob: async () => { removeCalled += 1; return true; }
+        };
+        const svc = new DocumentsService(store, {} as any, processor);
+
+        await assert.rejects(
+            () => svc.waitUntilDocumentReady(doc.id, { maxWaitMs: 30, pollMs: 5, cancelOnTimeout: true }),
+            (err: any) => {
+                assert.strictEqual(err.getStatus(), 408);
+                const body = err.getResponse();
+                assert.strictEqual(body.code, "DOCUMENT_PROCESSING_TIMEOUT");
+                return true;
+            }
+        );
+
+        assert.strictEqual(doc.parseStatus, "failed");
+        assert.strictEqual(cancelReason, "Cancelled by chat timeout (1s)");
+        assert.strictEqual(removeCalled, 1);
+    });
+});
+
 // ─── 4. DocumentProcessor lock behavior ─────────────────────────────────────
 test("DocumentProcessor: OCR lock prevents duplicate processing", async (t) => {
     const { DocumentProcessor } = await import("./src/modules/cases/document.processor");
@@ -217,7 +312,9 @@ test("DocumentProcessor: OCR lock prevents duplicate processing", async (t) => {
         };
         processor.connection = {
             set: async () => null,
-            eval: async () => 0
+            eval: async () => 0,
+            exists: async () => 0,
+            del: async () => 1
         };
 
         await processor.handleProcessJob({
@@ -240,7 +337,9 @@ test("DocumentProcessor: OCR lock prevents duplicate processing", async (t) => {
         };
         processor.connection = {
             set: async () => "OK",
-            eval: async () => { releaseCount += 1; return 1; }
+            eval: async () => { releaseCount += 1; return 1; },
+            exists: async () => 0,
+            del: async () => 1
         };
 
         await processor.handleProcessJob({
@@ -559,6 +658,52 @@ test("ArkFile: waitForArkFileReady handles processing/failed/timeout", async () 
     } finally {
         globalThis.fetch = originalFetch;
         process.env.ARK_API_KEY = originalEnv.ARK_API_KEY;
+    }
+});
+
+test("ArkFile: cancellation check aborts extraction and still deletes remote file", async () => {
+    const { DocumentProcessingCancelledError, extractTextWithArk } = await import("./src/modules/cases/ark-file");
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ark-file-cancel-"));
+    try {
+        const filePath = path.join(tmpDir, "cancel.pdf");
+        await fs.writeFile(filePath, "pdf-bytes", "utf-8");
+
+        const originalFetch = globalThis.fetch;
+        const originalEnv = { ARK_API_KEY: process.env.ARK_API_KEY };
+        process.env.ARK_API_KEY = "ark_test_key";
+
+        let deleteCalled = false;
+        globalThis.fetch = (async (url: any, init?: any) => {
+            const method = init?.method || "GET";
+            const urlStr = String(url);
+            if (urlStr.endsWith("/files") && method === "POST") {
+                return new Response(JSON.stringify({ id: "file_cancel_1" }), { status: 200 });
+            }
+            if (urlStr.endsWith("/files/file_cancel_1") && method === "DELETE") {
+                deleteCalled = true;
+                return new Response("", { status: 200 });
+            }
+            return new Response(JSON.stringify({ id: "file_cancel_1", state: "processing" }), { status: 200 });
+        }) as any;
+
+        let checks = 0;
+        try {
+            await assert.rejects(
+                () => extractTextWithArk(filePath, "cancel.pdf", undefined, {
+                    cancellationCheck: async () => {
+                        checks += 1;
+                        return checks >= 2;
+                    }
+                }),
+                (err: any) => err instanceof DocumentProcessingCancelledError
+            );
+            assert.strictEqual(deleteCalled, true);
+        } finally {
+            globalThis.fetch = originalFetch;
+            process.env.ARK_API_KEY = originalEnv.ARK_API_KEY;
+        }
+    } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
     }
 });
 
