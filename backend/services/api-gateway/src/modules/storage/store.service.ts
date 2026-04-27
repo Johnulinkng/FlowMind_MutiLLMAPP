@@ -97,6 +97,7 @@ export interface StoredDocument {
   chainRole?: "root" | "node" | "leaf";  // Structural indicator
   type?: "patent_app" | "oa_notice" | "oa_reply" | "translation" | string;
   parseStatus?: "pending" | "processing" | "completed" | "failed";
+  parseError?: string;
   reviewStatus?: "pending" | "approved" | "rejected";
   filename: string;
   mimeType: string;

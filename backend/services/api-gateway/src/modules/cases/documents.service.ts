@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { HttpException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
@@ -75,12 +75,19 @@ export class DocumentsService {
         const ext = path.extname(filename);
         const diskFilename = `${id}${ext}`;
         const storagePath = path.join(this.uploadDir, diskFilename);
+        const txtPath = `${storagePath}.txt`;
 
         if (!isDuplicate) {
             await fs.writeFile(storagePath, buffer);
         }
 
         const docType = this.inferTypeFromFilename(filename);
+        const hasCachedText = (await this.readCachedText(txtPath)).length > 0;
+        const initialStatus: StoredDocument["parseStatus"] =
+            intent === "vectorize"
+                ? (hasCachedText ? "completed" : "pending")
+                : "failed";
+        const initialParseError = intent === "vectorize" ? undefined : "Text extraction not requested for this upload intent";
 
         const doc: StoredDocument = {
             id,
@@ -88,7 +95,8 @@ export class DocumentsService {
             lawyerId,
             filename,
             type: docType,
-            parseStatus: isDuplicate ? "completed" : "pending",
+            parseStatus: initialStatus,
+            parseError: initialParseError,
             mimeType: "application/octet-stream", // simplify MIME
             storagePath: storagePath,
             sizeBytes: buffer.length,
@@ -98,6 +106,21 @@ export class DocumentsService {
         const existingDoc = await this.store.documents.findOne({ id, caseId });
         if (!existingDoc) {
              await this.store.documents.insertOne(doc);
+        } else {
+            await this.store.documents.updateOne(
+                { id, caseId },
+                {
+                    $set: {
+                        filename,
+                        type: docType,
+                        sizeBytes: buffer.length,
+                        storagePath,
+                        parseStatus: initialStatus,
+                        ...(initialParseError ? { parseError: initialParseError } : {})
+                    },
+                    ...(initialParseError ? {} : { $unset: { parseError: "" } })
+                }
+            );
         }
 
         if (!isDuplicate) {
@@ -108,18 +131,47 @@ export class DocumentsService {
                  rag_namespace: caseId
              });
 
-            if (intent === "vectorize") {
-                this.documentProcessor.addEmbeddingJob({
-                    docId: doc.id, caseId, storagePath, filename, docType
-                }).catch((err: any) => {
-                    console.error(`Failed to process document ${doc.id}`, err);
-                    this.store.documents.updateOne({ id: doc.id }, { $set: { parseStatus: "failed" } });
-                });
-            } else {
-                 await this.store.documents.updateOne({ id: doc.id }, { $set: { parseStatus: "completed" } });
-            }
         }
 
+        const latestDoc = await this.store.documents.findOne({ id, caseId });
+        const latestStatus = latestDoc?.parseStatus;
+        const shouldQueue =
+            intent === "vectorize" &&
+            !hasCachedText &&
+            latestStatus !== "processing";
+
+        if (shouldQueue) {
+            await this.store.documents.updateOne(
+                { id, caseId },
+                { $set: { parseStatus: "pending" }, $unset: { parseError: "" } }
+            );
+
+            this.documentProcessor.addEmbeddingJob({
+                docId: id, caseId, storagePath, filename, docType
+            }).catch((err: any) => {
+                console.error(`Failed to process document ${id}`, err);
+                this.store.documents.updateOne({
+                    id
+                }, {
+                    $set: {
+                        parseStatus: "failed",
+                        parseError: err?.message || "Failed to enqueue document processing job"
+                    }
+                });
+            });
+        } else if (intent !== "vectorize") {
+            await this.store.documents.updateOne({
+                id
+            }, {
+                $set: {
+                    parseStatus: "failed",
+                    parseError: "Text extraction not requested for this upload intent"
+                }
+            });
+        }
+
+        const finalDoc = await this.store.documents.findOne({ id, caseId });
+        if (finalDoc) return finalDoc;
         return doc;
     }
 
@@ -134,18 +186,37 @@ export class DocumentsService {
         return "translation";
     }
 
+    private async markParseFailed(docId: string, reason: string) {
+        await this.store.documents.updateOne(
+            { id: docId },
+            { $set: { parseStatus: "failed", parseError: reason } }
+        );
+    }
+
+    private async readCachedText(txtPath: string): Promise<string> {
+        try {
+            const cached = await fs.readFile(txtPath, "utf-8");
+            return cached?.trim() ? cached : "";
+        } catch {
+            return "";
+        }
+    }
+
     async processDocumentInternal(docId: string, caseId: string, filePath: string, filename: string, docType: string) {
-        await this.store.documents.updateOne({ id: docId }, { $set: { parseStatus: "processing" } });
+        await this.store.documents.updateOne(
+            { id: docId },
+            { $set: { parseStatus: "processing" }, $unset: { parseError: "" } }
+        );
 
         let text = "";
         const ext = path.extname(filename).toLowerCase();
         const txtPath = `${filePath}.txt`;
 
         try {
-            text = await fs.readFile(txtPath, "utf-8");
-            console.log(`[DocumentService] Using cached text for ${filename}`);
-        } catch (e) {
-            if (ext === ".txt" || ext === ".md") {
+            text = await this.readCachedText(txtPath);
+            if (text) {
+                console.log(`[DocumentService] Using cached text for ${filename}`);
+            } else if (ext === ".txt" || ext === ".md") {
                 text = await fs.readFile(filePath, "utf-8");
             } else if (ext === ".docx") {
                 // mammoth: DOCX → plain text (no Gemini quota consumed)
@@ -172,36 +243,47 @@ export class DocumentsService {
                 console.log(`[DocumentService] Sending image ${filename} to Gemini File API for OCR...`);
                 text = await extractTextWithGemini(filePath, filename);
             } else if (ext === ".xml") {
-                 console.log(`[DocumentService] Parsing XML ${filename} natively...`);
-                 const buf = await fs.readFile(filePath, "utf-8");
-                 const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "@_" });
-                 try {
-                      const parsed = parser.parse(buf);
-                      text = JSON.stringify(parsed); // Serialize flat for general text split if no schema
-                      // Try to extract claims and desc safely
-                      let claims = "";
-                      let desc = "";
-                      if (parsed["patent-data"]) {
-                          claims = JSON.stringify(parsed["patent-data"].claims || "") + JSON.stringify(parsed["patent-data"]["ep-patent-document"]?.claims || "");
-                          desc = JSON.stringify(parsed["patent-data"].description || "") + JSON.stringify(parsed["patent-data"]["ep-patent-document"]?.description || "");
-                      }
-                      if (claims.length > 50 || desc.length > 50) {
-                           text = "CLAIMS:\n" + claims + "\n\nDESCRIPTION:\n" + desc;
-                      }
-                 } catch(err) {
-                      text = buf;
-                 }
+                console.log(`[DocumentService] Parsing XML ${filename} natively...`);
+                const buf = await fs.readFile(filePath, "utf-8");
+                const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "@_" });
+                try {
+                    const parsed = parser.parse(buf);
+                    text = JSON.stringify(parsed); // Serialize flat for general text split if no schema
+                    // Try to extract claims and desc safely
+                    let claims = "";
+                    let desc = "";
+                    if (parsed["patent-data"]) {
+                        claims = JSON.stringify(parsed["patent-data"].claims || "") + JSON.stringify(parsed["patent-data"]["ep-patent-document"]?.claims || "");
+                        desc = JSON.stringify(parsed["patent-data"].description || "") + JSON.stringify(parsed["patent-data"]["ep-patent-document"]?.description || "");
+                    }
+                    if (claims.length > 50 || desc.length > 50) {
+                        text = "CLAIMS:\n" + claims + "\n\nDESCRIPTION:\n" + desc;
+                    }
+                } catch {
+                    text = buf;
+                }
             } else {
-                console.log(`[DocumentService] Unsupported file type, skipping: ${filename}`);
-                return;
+                throw new Error(`Unsupported file type: ${ext || "unknown"}`);
             }
 
-            if (text && text.trim().length > 0) {
-                await fs.writeFile(txtPath, text, "utf-8").catch(err => console.error("Cache write failed:", err));
+            if (!text || text.trim().length === 0) {
+                throw new Error("Extracted text is empty");
             }
+
+            if (!await this.readCachedText(txtPath)) {
+                await fs.writeFile(txtPath, text, "utf-8");
+            }
+
+            const persisted = await this.readCachedText(txtPath);
+            if (!persisted) {
+                throw new Error("Failed to persist non-empty text cache");
+            }
+            text = persisted;
+        } catch (err: any) {
+            const reason = err?.message || "Document text extraction failed";
+            await this.markParseFailed(docId, reason);
+            throw err;
         }
-
-        if (!text || text.trim().length === 0) return;
 
         // 2. Chunking (naive 500 chars overlapping windows)
         const chunks: string[] = [];
@@ -279,10 +361,14 @@ export class DocumentsService {
         // 5. Intelligent Extraction via LiteLLM
         try {
             await this.extractDocumentIntelligence(docId, caseId, text, docType);
-            await this.store.documents.updateOne({ id: docId }, { $set: { parseStatus: "completed" } });
-        } catch (err) {
+            await this.store.documents.updateOne(
+                { id: docId },
+                { $set: { parseStatus: "completed" }, $unset: { parseError: "" } }
+            );
+        } catch (err: any) {
             console.error(`[DocumentService] Intelligent Extraction failed for ${filename}`, err);
-            await this.store.documents.updateOne({ id: docId }, { $set: { parseStatus: "failed" } });
+            await this.markParseFailed(docId, err?.message || "Document intelligence extraction failed");
+            throw err;
         }
     }
 
@@ -397,51 +483,37 @@ export class DocumentsService {
         const doc = await this.store.documents.findOne({ id: docId });
         if (!doc) throw new NotFoundException("Document not found");
 
-        const ext = path.extname(doc.filename).toLowerCase();
         const txtPath = `${doc.storagePath}.txt`;
+        const cached = await this.readCachedText(txtPath);
+        if (cached) return cached;
 
-        // Poll for cached text up to 8s (background processDocument may still be running)
-        for (let attempt = 0; attempt < 4; attempt++) {
-            try {
-                const cached = await fs.readFile(txtPath, "utf-8");
-                if (cached && cached.trim().length > 0) return cached;
-            } catch {
-                // not ready yet
-            }
-            if (attempt < 3) await new Promise(r => setTimeout(r, 2000));
+        if (doc.parseStatus === "failed") {
+            throw new HttpException(
+                {
+                    code: "TEXT_EXTRACTION_FAILED",
+                    message: doc.parseError || "Document text extraction failed"
+                },
+                HttpStatus.UNPROCESSABLE_ENTITY
+            );
         }
 
-        // Synchronous fallback parse — mirrors processDocument routing (mammoth/pdf-parse first, Gemini for images)
-        let text = "";
-        try {
-            if (ext === ".txt" || ext === ".md") {
-                text = await fs.readFile(doc.storagePath, "utf-8");
-            } else if (ext === ".docx") {
-                const buf = await fs.readFile(doc.storagePath);
-                const result = await mammoth.extractRawText({ buffer: buf });
-                text = result.value;
-            } else if (ext === ".pdf") {
-                text = await extractTextWithGemini(doc.storagePath, doc.filename);
-            } else if (ext === ".doc") {
-                try {
-                    const buf = await fs.readFile(doc.storagePath);
-                    const result = await mammoth.extractRawText({ buffer: buf });
-                    text = result.value;
-                } catch {
-                    text = await extractTextWithGemini(doc.storagePath, doc.filename);
-                }
-            } else if ([".png", ".jpg", ".jpeg"].includes(ext)) {
-                text = await extractTextWithGemini(doc.storagePath, doc.filename);
-            }
-
-            if (text && text.trim().length > 0) {
-                await fs.writeFile(txtPath, text, "utf-8").catch(err => console.error("Cache write failed:", err));
-            }
-        } catch (err) {
-            console.error(`[DocumentService] getDocumentText fallback failed for ${docId}:`, err);
+        if (doc.parseStatus === "pending" || doc.parseStatus === "processing" || !doc.parseStatus) {
+            throw new HttpException(
+                {
+                    code: "TEXT_NOT_READY",
+                    message: "Document text is processing"
+                },
+                HttpStatus.ACCEPTED
+            );
         }
 
-        return text || "";
+        throw new HttpException(
+            {
+                code: "TEXT_EXTRACTION_FAILED",
+                message: doc.parseError || "Document text cache is missing after completion"
+            },
+            HttpStatus.UNPROCESSABLE_ENTITY
+        );
     }
 
     /** Returns both filename and parsed text — used by the stream controller for inline injection. */

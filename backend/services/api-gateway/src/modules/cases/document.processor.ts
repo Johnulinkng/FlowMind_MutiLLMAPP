@@ -13,6 +13,7 @@ export interface ProcessDocumentJob {
 
 @Injectable()
 export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
+    private static readonly OCR_LOCK_TTL_SECONDS = 1800;
     private embeddingQueue: Queue;
     private worker!: Worker;
     private connection: Redis.Redis;
@@ -31,10 +32,7 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
         this.worker = new Worker(
             "embeddingQueue",
             async (job: Job<ProcessDocumentJob>) => {
-                const { docId, caseId, storagePath, filename, docType } = job.data;
-                console.log(`[DocumentProcessor] Starting job ${job.id} for ${filename}`);
-                // @ts-ignore
-                await this.documentsService.processDocumentInternal(docId, caseId, storagePath, filename, docType);
+                await this.handleProcessJob(job.data, String(job.id));
             },
             {
                 connection: this.connection,
@@ -59,5 +57,43 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
 
     async addEmbeddingJob(data: ProcessDocumentJob) {
         await this.embeddingQueue.add("process-doc", data);
+    }
+
+    async handleProcessJob(data: ProcessDocumentJob, jobId = "manual") {
+        const { docId, caseId, storagePath, filename, docType } = data;
+        const lockKey = `doc:ocr:lock:${docId}`;
+        const lockToken = `${jobId}:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+        const lockAcquired = await this.connection.set(
+            lockKey,
+            lockToken,
+            "EX",
+            DocumentProcessor.OCR_LOCK_TTL_SECONDS,
+            "NX"
+        );
+
+        if (lockAcquired !== "OK") {
+            console.log(`[DocumentProcessor] Skip job ${jobId} for ${filename}: OCR lock already held for ${docId}`);
+            return;
+        }
+
+        try {
+            console.log(`[DocumentProcessor] Starting job ${jobId} for ${filename}`);
+            // @ts-ignore
+            await this.documentsService.processDocumentInternal(docId, caseId, storagePath, filename, docType);
+        } finally {
+            const releaseScript = `
+                if redis.call("GET", KEYS[1]) == ARGV[1] then
+                    return redis.call("DEL", KEYS[1])
+                end
+                return 0
+            `;
+            try {
+                await this.connection.eval(releaseScript, 1, lockKey, lockToken);
+            } catch (err: any) {
+                console.warn(
+                    `[DocumentProcessor] Failed to release OCR lock ${lockKey} for job ${jobId}: ${err?.message || err}`
+                );
+            }
+        }
     }
 }
