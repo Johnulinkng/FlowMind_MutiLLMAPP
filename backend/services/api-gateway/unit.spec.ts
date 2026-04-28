@@ -773,12 +773,14 @@ test("DocumentsService.processDocumentInternal routes PDF/image/doc-fallback OCR
 
     const originalFetch = globalThis.fetch;
     const originalEnv = {
+        DOCUMENT_OCR_PROVIDER: process.env.DOCUMENT_OCR_PROVIDER,
         ARK_API_KEY: process.env.ARK_API_KEY,
         ARK_BASE_URL: process.env.ARK_BASE_URL,
         LITELLM_PROXY_BASE_URL: process.env.LITELLM_PROXY_BASE_URL,
         LITELLM_MASTER_KEY: process.env.LITELLM_MASTER_KEY,
         QDRANT_URL: process.env.QDRANT_URL
     };
+    process.env.DOCUMENT_OCR_PROVIDER = "ark";
     process.env.ARK_API_KEY = "ark_test_key";
     process.env.ARK_BASE_URL = "https://ark.test/api/v3";
     process.env.LITELLM_PROXY_BASE_URL = "https://litellm.test";
@@ -850,11 +852,73 @@ test("DocumentsService.processDocumentInternal routes PDF/image/doc-fallback OCR
     } finally {
         mammoth.extractRawText = originalExtractRawText;
         globalThis.fetch = originalFetch;
+        process.env.DOCUMENT_OCR_PROVIDER = originalEnv.DOCUMENT_OCR_PROVIDER;
         process.env.ARK_API_KEY = originalEnv.ARK_API_KEY;
         process.env.ARK_BASE_URL = originalEnv.ARK_BASE_URL;
         process.env.LITELLM_PROXY_BASE_URL = originalEnv.LITELLM_PROXY_BASE_URL;
         process.env.LITELLM_MASTER_KEY = originalEnv.LITELLM_MASTER_KEY;
         process.env.QDRANT_URL = originalEnv.QDRANT_URL;
+    }
+});
+
+test("DocumentsService.processDocumentInternal routes OCR to Gemini when provider=gemini", async (t) => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+    const geminiModule = await import("./src/modules/cases/gemini-file");
+
+    const originalProvider = process.env.DOCUMENT_OCR_PROVIDER;
+    const originalGemini = (geminiModule as any).extractTextWithGemini;
+    const originalFetch = globalThis.fetch;
+    const originalLiteLLM = process.env.LITELLM_PROXY_BASE_URL;
+    const originalLiteLLMKey = process.env.LITELLM_MASTER_KEY;
+    const originalQdrant = process.env.QDRANT_URL;
+
+    process.env.DOCUMENT_OCR_PROVIDER = "gemini";
+    process.env.LITELLM_PROXY_BASE_URL = "https://litellm.test";
+    process.env.LITELLM_MASTER_KEY = "litellm_test_key";
+    process.env.QDRANT_URL = "https://qdrant.test";
+
+    let geminiCalls = 0;
+    (geminiModule as any).extractTextWithGemini = async () => {
+        geminiCalls += 1;
+        return "gemini ocr text";
+    };
+
+    globalThis.fetch = (async (url: any, init?: any) => {
+        const method = init?.method || "GET";
+        const urlStr = String(url);
+        if (urlStr === "https://litellm.test/v1/embeddings" && method === "POST") {
+            return new Response(JSON.stringify({ data: [{ embedding: [0.1, 0.2, 0.3] }] }), { status: 200 });
+        }
+        if (urlStr === "https://qdrant.test/collections/cases_collection/points?wait=true" && method === "PUT") {
+            return new Response(JSON.stringify({ status: "ok" }), { status: 200 });
+        }
+        return new Response("not found", { status: 404 });
+    }) as any;
+
+    const store: any = {
+        documents: { updateOne: async () => ({}) }
+    };
+    const service = new DocumentsService(
+        store,
+        { extractDocumentIntelligence: async () => ({ ok: true }) } as any,
+        { isCancellationRequested: async () => false } as any
+    );
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-route-gemini-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+    const pdfPath = path.join(tmpDir, "sample.pdf");
+    await fs.writeFile(pdfPath, "pdf bytes", "utf-8");
+
+    try {
+        await service.processDocumentInternal("doc_pdf_gem", "case_1", pdfPath, "sample.pdf", "translation");
+        assert.strictEqual(geminiCalls, 1);
+    } finally {
+        (geminiModule as any).extractTextWithGemini = originalGemini;
+        globalThis.fetch = originalFetch;
+        process.env.DOCUMENT_OCR_PROVIDER = originalProvider;
+        process.env.LITELLM_PROXY_BASE_URL = originalLiteLLM;
+        process.env.LITELLM_MASTER_KEY = originalLiteLLMKey;
+        process.env.QDRANT_URL = originalQdrant;
     }
 });
 
@@ -874,6 +938,124 @@ test("ParserRouter: default/exact matrix", async () => {
     assert.strictEqual(ParserRouter.resolve("sample.pdf", "exact"), "pdf_paged_ocr");
     assert.strictEqual(ParserRouter.resolve("sample.png", "exact"), "image_ocr");
     assert.strictEqual(ParserRouter.resolve("sample.pptx", "exact"), "binary_ocr");
+});
+
+test("Document OCR provider: default/explicit/invalid resolution", async () => {
+    const { resolveDocumentOcrProvider } = await import("./src/modules/cases/ocr-provider");
+
+    assert.strictEqual(resolveDocumentOcrProvider(undefined), "gemini");
+    assert.strictEqual(resolveDocumentOcrProvider("gemini"), "gemini");
+    assert.strictEqual(resolveDocumentOcrProvider("ark"), "ark");
+    assert.strictEqual(resolveDocumentOcrProvider("invalid-provider"), "gemini");
+});
+
+test("Document OCR provider: routes to gemini by default and supports ark switch", async () => {
+    const providerModule = await import("./src/modules/cases/ocr-provider");
+    const arkModule = await import("./src/modules/cases/ark-file");
+    const geminiModule = await import("./src/modules/cases/gemini-file");
+
+    const originalProvider = process.env.DOCUMENT_OCR_PROVIDER;
+    const originalArk = (arkModule as any).extractTextWithArk;
+    const originalGemini = (geminiModule as any).extractTextWithGemini;
+
+    let arkCalls = 0;
+    let geminiCalls = 0;
+    (arkModule as any).extractTextWithArk = async () => {
+        arkCalls += 1;
+        return "ark-provider-text";
+    };
+    (geminiModule as any).extractTextWithGemini = async () => {
+        geminiCalls += 1;
+        return "gemini-provider-text";
+    };
+
+    try {
+        delete process.env.DOCUMENT_OCR_PROVIDER;
+        const defaultText = await providerModule.extractTextWithDocumentOcr("/tmp/a.pdf", "a.pdf");
+        assert.strictEqual(defaultText, "gemini-provider-text");
+
+        process.env.DOCUMENT_OCR_PROVIDER = "ark";
+        const arkText = await providerModule.extractTextWithDocumentOcr("/tmp/b.pdf", "b.pdf");
+        assert.strictEqual(arkText, "ark-provider-text");
+
+        process.env.DOCUMENT_OCR_PROVIDER = "not-supported";
+        const invalidText = await providerModule.extractTextWithDocumentOcr("/tmp/c.pdf", "c.pdf");
+        assert.strictEqual(invalidText, "gemini-provider-text");
+
+        assert.strictEqual(geminiCalls, 2);
+        assert.strictEqual(arkCalls, 1);
+    } finally {
+        (arkModule as any).extractTextWithArk = originalArk;
+        (geminiModule as any).extractTextWithGemini = originalGemini;
+        process.env.DOCUMENT_OCR_PROVIDER = originalProvider;
+    }
+});
+
+test("DocumentsService passes cancellation checks into gemini OCR provider", async (t) => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+    const { DocumentProcessingCancelledError } = await import("./src/modules/cases/ark-file");
+    const geminiModule = await import("./src/modules/cases/gemini-file");
+
+    const originalProvider = process.env.DOCUMENT_OCR_PROVIDER;
+    const originalGemini = (geminiModule as any).extractTextWithGemini;
+    process.env.DOCUMENT_OCR_PROVIDER = "gemini";
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-gemini-cancel-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+    const storagePath = path.join(tmpDir, "sample.pdf");
+    await fs.writeFile(storagePath, "pdf-bytes", "utf-8");
+
+    const docState: any = {
+        parseStatusByMode: { default: "pending", exact: "pending" },
+        parseErrorByMode: {}
+    };
+    const store: any = {
+        documents: {
+            updateOne: async (_query: any, update: any) => {
+                if (update?.$set) {
+                    for (const [key, value] of Object.entries(update.$set)) {
+                        if (key.startsWith("parseStatusByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseStatusByMode[mode] = value;
+                        }
+                        if (key.startsWith("parseErrorByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseErrorByMode[mode] = value;
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    (geminiModule as any).extractTextWithGemini = async (
+        _filePath: string,
+        _filename: string,
+        _prompt?: string,
+        options?: { cancellationCheck?: () => Promise<boolean> }
+    ) => {
+        const cancelled = await options?.cancellationCheck?.();
+        assert.strictEqual(cancelled, true);
+        throw new DocumentProcessingCancelledError("cancelled in gemini");
+    };
+
+    const service = new DocumentsService(
+        store,
+        { extractDocumentIntelligence: async () => ({}) } as any,
+        { isCancellationRequested: async () => true } as any
+    );
+
+    try {
+        await assert.rejects(
+            () => service.processDocumentInternal("doc_cancel", "case_1", storagePath, "sample.pdf", "translation", "default"),
+            (err: any) => err instanceof DocumentProcessingCancelledError
+        );
+        assert.strictEqual(docState.parseStatusByMode.default, "failed");
+        assert.match(String(docState.parseErrorByMode.default || ""), /cancel/i);
+    } finally {
+        (geminiModule as any).extractTextWithGemini = originalGemini;
+        process.env.DOCUMENT_OCR_PROVIDER = originalProvider;
+    }
 });
 
 test("DocumentsService.ensureDocumentText: exact mode enqueues parseMode-specific job", async (t) => {
@@ -959,6 +1141,8 @@ test("DocumentsService.processDocumentInternal: exact docx pipeline generates pa
 
     const originalFetch = globalThis.fetch;
     const originalArkApiKey = process.env.ARK_API_KEY;
+    const originalProvider = process.env.DOCUMENT_OCR_PROVIDER;
+    process.env.DOCUMENT_OCR_PROVIDER = "ark";
     process.env.ARK_API_KEY = "ark_test_key";
 
     let fileUploadCount = 0;
@@ -1066,6 +1250,7 @@ test("DocumentsService.processDocumentInternal: exact docx pipeline generates pa
     } finally {
         globalThis.fetch = originalFetch;
         process.env.ARK_API_KEY = originalArkApiKey;
+        process.env.DOCUMENT_OCR_PROVIDER = originalProvider;
     }
 });
 
@@ -1074,6 +1259,8 @@ test("DocumentsService.processDocumentInternal: exact pdf pipeline uses page-pdf
 
     const originalFetch = globalThis.fetch;
     const originalArkApiKey = process.env.ARK_API_KEY;
+    const originalProvider = process.env.DOCUMENT_OCR_PROVIDER;
+    process.env.DOCUMENT_OCR_PROVIDER = "ark";
     process.env.ARK_API_KEY = "ark_test_key";
 
     let fileUploadCount = 0;
@@ -1178,6 +1365,7 @@ test("DocumentsService.processDocumentInternal: exact pdf pipeline uses page-pdf
     } finally {
         globalThis.fetch = originalFetch;
         process.env.ARK_API_KEY = originalArkApiKey;
+        process.env.DOCUMENT_OCR_PROVIDER = originalProvider;
     }
 });
 
@@ -1186,6 +1374,8 @@ test("DocumentsService.processDocumentInternal: exact pdf keeps page order under
 
     const originalFetch = globalThis.fetch;
     const originalArkApiKey = process.env.ARK_API_KEY;
+    const originalProvider = process.env.DOCUMENT_OCR_PROVIDER;
+    process.env.DOCUMENT_OCR_PROVIDER = "ark";
     process.env.ARK_API_KEY = "ark_test_key";
 
     let fileUploadCount = 0;
@@ -1289,6 +1479,7 @@ test("DocumentsService.processDocumentInternal: exact pdf keeps page order under
     } finally {
         globalThis.fetch = originalFetch;
         process.env.ARK_API_KEY = originalArkApiKey;
+        process.env.DOCUMENT_OCR_PROVIDER = originalProvider;
     }
 });
 
@@ -1297,6 +1488,8 @@ test("DocumentsService.processDocumentInternal: exact pdf tolerates partial page
 
     const originalFetch = globalThis.fetch;
     const originalArkApiKey = process.env.ARK_API_KEY;
+    const originalProvider = process.env.DOCUMENT_OCR_PROVIDER;
+    process.env.DOCUMENT_OCR_PROVIDER = "ark";
     process.env.ARK_API_KEY = "ark_test_key";
 
     let fileUploadCount = 0;
@@ -1398,6 +1591,7 @@ test("DocumentsService.processDocumentInternal: exact pdf tolerates partial page
     } finally {
         globalThis.fetch = originalFetch;
         process.env.ARK_API_KEY = originalArkApiKey;
+        process.env.DOCUMENT_OCR_PROVIDER = originalProvider;
     }
 });
 

@@ -7,11 +7,12 @@ import * as path from "node:path";
 import { promisify } from "node:util";
 import { StoreService, type StoredDocument } from "../storage/store.service";
 import { AgentClientService } from "../agent/agent.service";
-import { DocumentProcessingCancelledError, extractTextWithArk } from "./ark-file";
+import { DocumentProcessingCancelledError } from "./ark-file";
 import * as mammoth from "mammoth";
 import { forwardRef, Inject } from "@nestjs/common";
 import { XMLParser } from "fast-xml-parser";
 import { DocumentProcessor } from "./document.processor";
+import { extractTextWithDocumentOcr, getDocumentOcrProvider } from "./ocr-provider";
 import { ParserRouter, type ParseStrategy } from "./parser-router";
 import type { ParseErrorByMode, ParseMode, ParseStatus, ParseStatusByMode } from "./parse-mode";
 const DOCUMENT_READY_TIMEOUT_MS = 300_000;
@@ -492,7 +493,7 @@ export class DocumentsService {
                     const pageNo = currentIndex + 1;
                     const pagePdf = pagePdfs[currentIndex]!;
                     try {
-                        const pageText = await extractTextWithArk(pagePdf, path.basename(pagePdf), undefined, {
+                        const pageText = await extractTextWithDocumentOcr(pagePdf, path.basename(pagePdf), undefined, {
                             cancellationCheck: async () => this.isCancellationRequested(docId, parseMode)
                         });
                         const normalized = pageText.trim() || EXACT_PAGE_FAILED_PLACEHOLDER;
@@ -510,7 +511,7 @@ export class DocumentsService {
             await Promise.all(workers);
 
             console.log(
-                `[DocumentService] Exact paged OCR finished docId=${docId} totalPages=${pagePdfs.length} failedPages=${failedPageCount} elapsedMs=${Date.now() - startedAt}`
+                `[DocumentService] Exact paged OCR finished docId=${docId} provider=${getDocumentOcrProvider()} totalPages=${pagePdfs.length} failedPages=${failedPageCount} elapsedMs=${Date.now() - startedAt}`
             );
 
             return pageTexts.join("\n\n");
@@ -562,16 +563,16 @@ export class DocumentsService {
                 const result = await mammoth.extractRawText({ buffer: buf });
                 return result.value;
             } catch {
-                console.log(`[DocumentService] mammoth failed for .doc, falling back to Ark OCR...`);
-                return extractTextWithArk(filePath, filename, undefined, {
+                console.log(`[DocumentService] mammoth failed for .doc, falling back to ${getDocumentOcrProvider()} OCR...`);
+                return extractTextWithDocumentOcr(filePath, filename, undefined, {
                     cancellationCheck: async () => this.isCancellationRequested(docId, parseMode)
                 });
             }
         }
 
         if (strategy === "pdf_ocr" || strategy === "image_ocr" || strategy === "binary_ocr") {
-            console.log(`[DocumentService] Sending ${filename} to Ark API for OCR...`);
-            return extractTextWithArk(filePath, filename, undefined, {
+            console.log(`[DocumentService] Sending ${filename} to ${getDocumentOcrProvider()} API for OCR...`);
+            return extractTextWithDocumentOcr(filePath, filename, undefined, {
                 cancellationCheck: async () => this.isCancellationRequested(docId, parseMode)
             });
         }
