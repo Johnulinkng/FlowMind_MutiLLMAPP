@@ -17,6 +17,7 @@ import type { ParseErrorByMode, ParseMode, ParseStatus, ParseStatusByMode } from
 const DOCUMENT_READY_TIMEOUT_MS = 300_000;
 const DOCUMENT_READY_POLL_MS = 1_000;
 const PAGE_SEPARATOR_PREFIX = "----- FLOWMIND_PAGE_BREAK -----";
+const TOFU_CHAR_PATTERN = /[■□▢▣▤▥▦▧▨▩▪▫◼◻◾◽█▓▒]+/g;
 
 const execFileAsync = promisify(execFile);
 
@@ -523,10 +524,7 @@ export class DocumentsService {
         }
 
         if (strategy === "docx_mammoth") {
-            console.log(`[DocumentService] Extracting ${filename} with mammoth...`);
-            const buf = await fs.readFile(filePath);
-            const result = await mammoth.extractRawText({ buffer: buf });
-            return result.value;
+            return this.extractDocxRawText(filePath, filename);
         }
 
         if (strategy === "doc_mammoth_or_ocr") {
@@ -564,13 +562,40 @@ export class DocumentsService {
             const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), `flowmind-office-${docId}-`));
             try {
                 const pdfPath = await this.convertOfficeToPdf(filePath, tempDir);
-                return this.extractPdfByPagedOcr(docId, pdfPath, parseMode);
+                const ocrText = await this.extractPdfByPagedOcr(docId, pdfPath, parseMode);
+                if (path.extname(filename).toLowerCase() === ".docx" && this.isLikelyTofuCorruption(ocrText)) {
+                    console.warn(`[DocumentService] OCR output for ${filename} appears corrupted (tofu blocks). Falling back to mammoth text.`);
+                    const fallbackText = await this.extractDocxRawText(filePath, filename);
+                    if (fallbackText.trim()) return fallbackText;
+                }
+                return ocrText;
             } finally {
                 await fs.rm(tempDir, { recursive: true, force: true });
             }
         }
 
         throw new Error(`Unsupported file type for parsing strategy: ${strategy}`);
+    }
+
+    private async extractDocxRawText(filePath: string, filename: string): Promise<string> {
+        console.log(`[DocumentService] Extracting ${filename} with mammoth...`);
+        const buf = await fs.readFile(filePath);
+        const result = await mammoth.extractRawText({ buffer: buf });
+        return result.value || "";
+    }
+
+    private isLikelyTofuCorruption(text: string): boolean {
+        const sample = (text || "").slice(0, 200_000);
+        const visibleChars = sample.replace(/\s+/g, "");
+        if (visibleChars.length < 80) return false;
+
+        const tofuChars = (sample.match(TOFU_CHAR_PATTERN) || []).join("").length;
+        const replacementChars = (sample.match(/\uFFFD/g) || []).length;
+        const suspiciousChars = tofuChars + replacementChars;
+        const suspiciousRatio = suspiciousChars / Math.max(visibleChars.length, 1);
+        const hasLongTofuRun = /[■□█▓▒]{20,}/.test(sample);
+
+        return hasLongTofuRun || suspiciousRatio >= 0.08;
     }
 
     async processDocumentInternal(

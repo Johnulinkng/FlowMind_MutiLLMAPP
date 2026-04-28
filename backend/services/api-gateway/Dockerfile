@@ -24,7 +24,14 @@ WORKDIR /app
 ENV NODE_ENV=production
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libreoffice poppler-utils \
+    && apt-get install -y --no-install-recommends \
+        libreoffice \
+        poppler-utils \
+        fontconfig \
+        fonts-noto-cjk \
+        fonts-wqy-zenhei \
+        fonts-wqy-microhei \
+    && fc-cache -f \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /app/package.json /app/package-lock.json /app/tsconfig.base.json ./
