@@ -69,7 +69,7 @@ services:
       test:
         [
           "CMD-SHELL",
-          "python -c \"import http.client; conn = http.client.HTTPConnection('127.0.0.1', 4000, timeout=3); conn.request('GET', '/health'); res = conn.getresponse(); conn.close(); raise SystemExit(0 if res.status in (200, 401) else 1)\" || exit 1"
+          "python -c \"import http.client, os; conn = http.client.HTTPConnection('127.0.0.1', 4000, timeout=3); conn.request('GET', '/health', headers={'Authorization': 'Bearer ' + os.environ.get('LITELLM_MASTER_KEY', '')}); res = conn.getresponse(); conn.close(); raise SystemExit(0 if res.status == 200 else 1)\" || exit 1"
         ]
       interval: 15s
       timeout: 10s

@@ -104,53 +104,6 @@ export const internalModelCatalog: InternalModelCatalogEntry[] = [
       requestMode: "responses",
       maxTokens: 0
     }
-  },
-  {
-    id: "internlm-law-7b",
-    label: "InternLM-Law (7B)",
-    provider: "HuggingFace",
-    litellmModel: "internlm-law-7b",
-    description:
-      "Legal small model for formatting alignment and legal-language polishing. Strategy-decoupled by default.",
-    supportsImage: false,
-    supportsSearch: false,
-    gateway: {
-      endpoint: "/v1/chat/completions",
-      requestMode: "chat",
-      temperature: 0.2,
-      maxTokens: 8192
-    }
-  },
-  {
-    id: "unilaw-r1-7b",
-    label: "Unilaw-R1 (7B)",
-    provider: "HuggingFace",
-    litellmModel: "unilaw-r1-7b",
-    description:
-      "Legal small model for coherent dispute narrative refinement. Strategy-decoupled by default.",
-    supportsImage: false,
-    supportsSearch: false,
-    gateway: {
-      endpoint: "/v1/chat/completions",
-      requestMode: "chat",
-      temperature: 0.2,
-      maxTokens: 8192
-    }
-  },
-  {
-    id: "qwen-hf-7b",
-    label: "Qwen HF (7B Instruct)",
-    provider: "HuggingFace",
-    litellmModel: "qwen-hf-7b",
-    description: "HF Router chat-compatible baseline small model for integration verification.",
-    supportsImage: false,
-    supportsSearch: false,
-    gateway: {
-      endpoint: "/v1/chat/completions",
-      requestMode: "chat",
-      temperature: 0.2,
-      maxTokens: 8192
-    }
   }
 ];
 
