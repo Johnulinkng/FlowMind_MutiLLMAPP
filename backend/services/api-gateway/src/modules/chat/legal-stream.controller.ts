@@ -11,6 +11,14 @@ import { createBus, destroyBus } from "../../stream/agent-bus";
 import { AgentClientService } from "../agent/agent.service";
 import { DocumentsService } from "../cases/documents.service";
 import { uploadToGemini, deleteGeminiFile } from "../cases/gemini-file";
+import type { ParseMode } from "../cases/parse-mode";
+
+const TRANSLATION_KEYWORDS = ["翻译", "translate", "translation", "双语", "bilingual"];
+
+export function fallbackIsTranslationIntent(query: string): boolean {
+    const lower = query.toLowerCase();
+    return TRANSLATION_KEYWORDS.some(keyword => lower.includes(keyword.toLowerCase()));
+}
 
 const ARTIFACT_VFS_PATHS = new Set(["draft.txt", "opinion_response.txt", "claims_amendment.txt"]);
 const CANVAS_PERSISTED_VFS_PATHS = new Set([
@@ -26,66 +34,6 @@ function encodeCanvasFiles(files: Record<string, string>) {
     return Buffer.from(JSON.stringify(files), "utf8").toString("base64");
 }
 
-/**
- * Legal Agent SSE Controller
- *
- * GET /api/v1/legal/stream?q=<user query>
- *
- * Opens a Server-Sent Events stream and runs the full Agent chain:
- *   Supervisor -> Researcher -> Drafter
- *
- * Event types:
- *   agent_status | tool_execution | vfs_update | content_chunk | done
- */
-@Controller("api/v1/legal")
-export class LegalStreamController {
-    constructor(
-        private readonly authService: AuthService,
-        private readonly casesService: CasesService,
-        private readonly documentsService: DocumentsService,
-        private readonly memoryService: MemoryService,
-        private readonly termsService: TermsService,
-        private readonly agentClientService: AgentClientService
-    ) { }
-
-    @Get("stream")
-    async stream(
-        @Req() request: FastifyRequest,
-        @Res() reply: FastifyReply,
-        @Query("q") query: string,
-        @Query("sessionId") sessionId?: string,
-        @Query("caseId") caseId?: string
-    ) {
-        const user = await this.authService.requireUser(request);
-
-        if (!query?.trim()) {
-            return reply.status(400).send({ error: "Query parameter 'q' is required." });
-        }
-
-        const threadId = `thread_${crypto.randomUUID().replace(/-/g, "")}`;
-
-        let currentSessionId = sessionId;
-
-        try {
-            // Auto-create case and session if missing, so chat can proceed simply
-            if (!currentSessionId) {
-                // Generate a short, meaningful title from the user's first message
-                const rawTitle = query.trim()
-                    .replace(/^(请|帮我|帮|你好|您好|麻烦|可以|能否|能|请问|我想|我要|我需要|我想要|我希望)\s*/u, "")
-                    .replace(/[？?。！!，,、\n\r]+.*/s, "")
-                    .trim()
-                    .substring(0, 12);
-                const caseTitle = rawTitle || "新案件";
-                const targetCaseId = caseId ?? (await this.casesService.createCase(user.orgId, user.id, caseTitle)).id;
- *
- * GET /api/v1/legal/stream?q=<user query>
- *
- * Opens a Server-Sent Events stream and runs the full Agent chain:
- *   Supervisor -> Researcher -> Drafter
- *
- * Event types:
- *   agent_status | tool_execution | vfs_update | content_chunk | done
- */
 @Controller("api/v1/legal")
 export class LegalStreamController {
     constructor(
@@ -203,6 +151,8 @@ export class LegalStreamController {
         //     display and vector indexing, not as the primary reasoning path.
         // ---------------------------------------------------------------
         let expandedQuery = query.trim();
+        let parseMode: ParseMode = "default";
+        let isTranslationIntent = false;
         const docRegex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
         let match;
         const imageBase64Uris: string[] = [];
@@ -279,6 +229,44 @@ export class LegalStreamController {
                 }
             }
 
+            try {
+                const intent = await this.agentClientService.classifyLegalIntent(query.trim());
+                isTranslationIntent = Boolean(intent?.isTranslation);
+            } catch {
+                isTranslationIntent = fallbackIsTranslationIntent(query.trim());
+            }
+            parseMode = isTranslationIntent ? "exact" : "default";
+
+            // Emit parse mode decision so frontend can deterministically know which pipeline is used.
+            write({
+                type: "document_parse_mode",
+                data: {
+                    parseMode,
+                    intent: isTranslationIntent ? "translation" : "other"
+                }
+            });
+
+            while ((match = docRegex.exec(query.trim())) !== null) {
+                const docId = match[2];
+                if (!docId) continue;
+                const { filename, text } = await this.documentsService.ensureDocumentText(docId, {
+                    parseMode,
+                    maxWaitMs: 300_000,
+                    pollMs: 1_000,
+                    cancelOnTimeout: true
+                });
+                if (!resolvedDocId) resolvedDocId = docId;
+                if (text && text.trim().length > 0) {
+                    textDocBlocks.push(`[附件文档: ${filename}]\n${text.trim().substring(0, 400000)}`);
+                }
+            }
+
+            // Strip storage:// URI block from query — content is now inline above
+            expandedQuery = expandedQuery.replace(/\n\n\[Attached documents\]:[\s\S]*/m, "").trim();
+            if (textDocBlocks.length > 0) {
+                expandedQuery += `\n\n${textDocBlocks.join("\n\n")}`;
+            }
+
             // Build history string
             const msgs = await this.casesService.getMessages(currentSessionId);
             conversationHistory = msgs.map(m => `[${m.role.toUpperCase()}]: ${m.content}`).join("\n\n");
@@ -351,7 +339,25 @@ export class LegalStreamController {
             this.memoryService.extractUserPreferences(user.id, currentSessionId).catch(() => { });
 
         } catch (err: any) {
-            write({ type: "agent_status", data: { agent: "system", status: "error", message: err.message } });
+            const responseBody = typeof err?.getResponse === "function" ? err.getResponse() : null;
+            const responseMessage =
+                typeof responseBody === "string"
+                    ? responseBody
+                    : responseBody?.message;
+            const code =
+                (typeof responseBody === "object" && responseBody?.code) ||
+                err?.code ||
+                "LEGAL_STREAM_ERROR";
+            const message = responseMessage || err?.message || "Legal stream failed";
+
+            if (code === "DOCUMENT_PROCESSING_TIMEOUT") {
+                write({
+                    type: "document_processing_timeout",
+                    data: { code, message, waitSeconds: 300, parseMode }
+                });
+            }
+
+            write({ type: "agent_status", data: { agent: "system", status: "error", code, message, parseMode } });
             write({ type: "done", data: {} });
         } finally {
             bus.removeAllListeners();

@@ -1,6 +1,7 @@
 import { GoogleGenAI } from "@google/genai";
 import * as fsSync from "fs";
 import * as path from "path";
+import { DocumentProcessingCancelledError } from "./ark-file";
 
 /** Model used for all Gemini File API operations */
 const GEMINI_FILE_MODEL = "gemini-3.1-pro-preview";
@@ -16,6 +17,15 @@ const MIME_MAP: Record<string, string> = {
     ".md":   "text/plain",
 };
 
+export type GeminiCancellationCheck = () => Promise<boolean>;
+
+async function throwIfCancelled(cancellationCheck?: GeminiCancellationCheck): Promise<void> {
+    if (!cancellationCheck) return;
+    if (await cancellationCheck()) {
+        throw new DocumentProcessingCancelledError("[GeminiFile] Document processing cancelled");
+    }
+}
+
 export function getMimeType(filename: string): string {
     const ext = path.extname(filename).toLowerCase();
     return MIME_MAP[ext] ?? "application/octet-stream";
@@ -25,7 +35,14 @@ export function getMimeType(filename: string): string {
  * Upload a local file to Gemini File API and wait until ACTIVE.
  * Returns the active file object (with .uri and .name).
  */
-async function uploadAndWait(ai: GoogleGenAI, localPath: string, mimeType: string, displayName: string) {
+async function uploadAndWait(
+    ai: GoogleGenAI,
+    localPath: string,
+    mimeType: string,
+    displayName: string,
+    options?: { cancellationCheck?: GeminiCancellationCheck }
+) {
+    await throwIfCancelled(options?.cancellationCheck);
     const fileBuffer = fsSync.readFileSync(localPath);
 
     const uploaded = await ai.files.upload({
@@ -41,6 +58,7 @@ async function uploadAndWait(ai: GoogleGenAI, localPath: string, mimeType: strin
     const start = Date.now();
 
     while (Date.now() - start < MAX_WAIT_MS) {
+        await throwIfCancelled(options?.cancellationCheck);
         const file = await ai.files.get({ name: uploaded.name! });
         if (file.state === "ACTIVE") return file;
         if (file.state === "FAILED") throw new Error(`[GeminiFile] File processing FAILED: ${uploaded.name}`);
@@ -57,7 +75,8 @@ async function uploadAndWait(ai: GoogleGenAI, localPath: string, mimeType: strin
 export async function extractTextWithGemini(
     localPath: string,
     filename: string,
-    prompt = "你是一个精英级文档数据提取器。请精确提取该文档的所有原版文字内容、图表信息、排版结构。请务必使用 Markdown 格式（例如标题层级、列表、加粗等）完美还原文档的版式。不要做任何总结、省略或改变原意，仅仅输出格式化后的原始正文与数据即可。"
+    prompt = "你是一个精英级文档数据提取器。请精确提取该文档的所有原版文字内容、图表信息、排版结构。请务必使用 Markdown 格式（例如标题层级、列表、加粗等）完美还原文档的版式。不要做任何总结、省略或改变原意，仅仅输出格式化后的原始正文与数据即可。",
+    options?: { cancellationCheck?: GeminiCancellationCheck }
 ): Promise<string> {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) throw new Error("[GeminiFile] GEMINI_API_KEY not configured");
@@ -65,9 +84,10 @@ export async function extractTextWithGemini(
     const ai = new GoogleGenAI({ apiKey });
     const mimeType = getMimeType(filename);
 
-    const activeFile = await uploadAndWait(ai, localPath, mimeType, filename);
+    const activeFile = await uploadAndWait(ai, localPath, mimeType, filename, options);
 
     try {
+        await throwIfCancelled(options?.cancellationCheck);
         const response = await ai.models.generateContent({
             model: GEMINI_FILE_MODEL,
             contents: [
@@ -80,15 +100,17 @@ export async function extractTextWithGemini(
                 },
             ],
         });
+        await throwIfCancelled(options?.cancellationCheck);
 
         const text = response.text ?? "";
         console.log(`[GeminiFile] Extracted ${text.length} chars from ${filename}`);
         return text;
     } finally {
-        // Clean up — fire and forget, don't block the caller
-        ai.files.delete({ name: activeFile.name! }).catch(err =>
-            console.warn(`[GeminiFile] Failed to delete remote file ${activeFile.name}:`, err)
-        );
+        try {
+            await ai.files.delete({ name: activeFile.name! });
+        } catch (err) {
+            console.warn(`[GeminiFile] Failed to delete remote file ${activeFile.name}:`, err);
+        }
     }
 }
 

@@ -5,6 +5,12 @@ import { firstValueFrom, timeout } from "rxjs";
 
 import { env } from "../../common/env";
 
+export interface LegalIntentClassification {
+  intent: string;
+  isTranslation: boolean;
+  confidence: number;
+}
+
 @Injectable()
 export class AgentClientService implements OnModuleDestroy {
   private readonly client: ClientProxy = ClientProxyFactory.create({
@@ -124,6 +130,12 @@ export class AgentClientService implements OnModuleDestroy {
       console.error("[AgentClientService] Memory analysis failed:", err);
       return "";
     }
+  }
+
+  async classifyLegalIntent(query: string): Promise<LegalIntentClassification> {
+    return firstValueFrom(
+      this.client.send<LegalIntentClassification>("agent.legal.intent", { query }).pipe(timeout(5000))
+    );
   }
 
   async onModuleDestroy() {
