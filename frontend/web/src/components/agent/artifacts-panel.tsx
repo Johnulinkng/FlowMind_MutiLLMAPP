@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
+import { parsePageBreakAnnotatedText, type ParsedPageBreak } from "@/lib/page-breaks";
 import { ChevronDown, ChevronUp, Download, EyeOff } from "lucide-react";
 
 const MonacoEditor = dynamic(() => import('@monaco-editor/react').then(mod => mod.Editor), {
@@ -39,6 +40,10 @@ interface ArtifactsPanelProps {
 }
 
 export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose }: ArtifactsPanelProps) {
+    type ParagraphBlock = { kind: "paragraph"; paragraphIndex: number; text: string };
+    type PageBreakBlock = { kind: "page_break"; pageNumber: number | null; position: number };
+    type RenderBlock = ParagraphBlock | PageBreakBlock;
+
     const [activeTab, setActiveTab] = useState<"document" | "sources">("document");
     const [editorMode, setEditorMode] = useState<"preview" | "monaco" | "diff">("preview");
     const [editedDraft, setEditedDraft] = useState<string>("");
@@ -51,6 +56,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
     // Translation dual-pane state — chunked by paragraphs
     const [translatedParas, setTranslatedParas] = useState<string[]>([]);
+    const [translatedBreaks, setTranslatedBreaks] = useState<ParsedPageBreak[]>([]);
     
     // Separate active states for bidirectional proportional highlight
     const [activeSourceIndex, setActiveSourceIndex] = useState<number | null>(null);
@@ -125,6 +131,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 return draftSegments?.[seg.id]?.target ?? "";
             });
             setTranslatedParas(translated);
+            setTranslatedBreaks([]);
             return;
         }
 
@@ -133,8 +140,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             // Strip any hallucinated line numbers from AI (e.g. "  5    " or "12: ") to keep UI clean
             let cleanedDraft = draft.replace(/^(?:\s*\d+[\s:\|]+)(.*)/gm, "$1").replace(/^(?:\s*\d+\s+)(.*)/gm, "$1");
             cleanedDraft = normalizeSpacing(cleanedDraft);
-            const draftParas = cleanedDraft.split(/\n{2,}/).map(p => p.trim()).filter(Boolean);
-            setTranslatedParas(draftParas);
+            const parsed = parsePageBreakAnnotatedText(cleanedDraft);
+            setTranslatedParas(parsed.paragraphs);
+            setTranslatedBreaks(parsed.breaks);
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [draft, draftSegments, isTranslation, editingParagraph, segmentedMode, orderedSegments]);
@@ -146,11 +154,57 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         }
         if (!sourceDocText) return [];
         const normalized = normalizeSpacing(sourceDocText);
-        return normalized
-            .split(/\n{2,}/)
-            .map(p => p.trim())
-            .filter(Boolean);
+        return parsePageBreakAnnotatedText(normalized).paragraphs;
     }, [sourceDocText, segmentedMode, orderedSegments]);
+
+    const sourceBreaks = useMemo((): ParsedPageBreak[] => {
+        if (segmentedMode || !sourceDocText) return [];
+        const normalized = normalizeSpacing(sourceDocText);
+        return parsePageBreakAnnotatedText(normalized).breaks;
+    }, [sourceDocText, segmentedMode]);
+
+    function buildRenderBlocks(paragraphs: string[], breaks: ParsedPageBreak[]): RenderBlock[] {
+        if (paragraphs.length === 0 && breaks.length === 0) return [];
+        const blocks: RenderBlock[] = [];
+        const breaksByIndex = new Map<number, ParsedPageBreak[]>();
+        for (const br of breaks) {
+            const arr = breaksByIndex.get(br.index) ?? [];
+            arr.push(br);
+            breaksByIndex.set(br.index, arr);
+        }
+        for (let idx = 0; idx <= paragraphs.length; idx++) {
+            const hit = breaksByIndex.get(idx) ?? [];
+            for (const br of hit) {
+                blocks.push({ kind: "page_break", pageNumber: br.pageNumber, position: idx });
+            }
+            if (idx < paragraphs.length) {
+                blocks.push({ kind: "paragraph", paragraphIndex: idx, text: paragraphs[idx] ?? "" });
+            }
+        }
+        return blocks;
+    }
+
+    function PageBreakCard({ pageNumber }: { pageNumber: number | null }) {
+        return (
+            <div
+                style={{
+                    margin: "16px 0 18px",
+                    padding: "10px 14px",
+                    borderRadius: "10px",
+                    border: "1px solid rgba(180, 140, 80, 0.28)",
+                    background: "linear-gradient(180deg, #fdf7ea 0%, #f7efe0 100%)",
+                    color: "var(--ink-muted)",
+                    fontSize: "0.76rem",
+                    fontWeight: 700,
+                    letterSpacing: "0.06em",
+                    textTransform: "uppercase",
+                    boxShadow: "0 1px 0 rgba(120, 90, 40, 0.06)",
+                }}
+            >
+                {pageNumber ? `Page ${pageNumber}` : "Page Break"}
+            </div>
+        );
+    }
 
     function tokenizeForMapping(text: string): string[] {
         const lower = text.toLowerCase();
@@ -370,6 +424,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     }
 
     function renderTranslationView() {
+        const sourceRenderBlocks = buildRenderBlocks(sourceParagraphs, sourceBreaks);
+        const translatedRenderBlocks = buildRenderBlocks(translatedParas, translatedBreaks);
         return (
             <div style={{ display: "flex", flexDirection: "row", flex: 1, overflow: "hidden", minHeight: 0 }}>
                 {isExpanded && (
@@ -392,36 +448,43 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         </div>
                         {sourceDocText ? (
                             <div style={{ flex: 1, overflowX: "hidden" }}>
-                                {sourceParagraphs.map((para, idx) => (
-                                    <div
-                                        key={idx}
-                                        data-para-idx={idx}
-                                        onClick={() => {
-                                            setActiveSourceIndex(idx);
-                                            const mappedTransIdx = srcToTransMap[idx] ?? -1;
-                                            setActiveTransIndex(mappedTransIdx >= 0 ? mappedTransIdx : null);
-                                        }}
-                                        style={{
-                                            fontSize: "0.87rem",
-                                            lineHeight: 1.8,
-                                            wordBreak: "break-word",
-                                            marginBottom: "12px",
-                                            padding: "8px 12px",
-                                            borderRadius: "8px",
-                                            cursor: "pointer",
-                                            transition: "background 0.2s, border-left 0.2s",
-                                            borderLeft: activeSourceIndex === idx
-                                                ? "3px solid var(--brand)"
-                                                : "3px solid transparent",
-                                            background: activeSourceIndex === idx
-                                                ? "var(--brand-soft)"
-                                                : "transparent",
-                                            color: "var(--ink)",
-                                        }}
-                                    >
-                                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{para}</ReactMarkdown>
-                                    </div>
-                                ))}
+                                {sourceRenderBlocks.map((block, blockIndex) => {
+                                    if (block.kind === "page_break") {
+                                        return <PageBreakCard key={`source-break-${blockIndex}-${block.position}`} pageNumber={block.pageNumber} />;
+                                    }
+                                    const para = block.text;
+                                    const idx = block.paragraphIndex;
+                                    return (
+                                        <div
+                                            key={`source-para-${idx}`}
+                                            data-para-idx={idx}
+                                            onClick={() => {
+                                                setActiveSourceIndex(idx);
+                                                const mappedTransIdx = srcToTransMap[idx] ?? -1;
+                                                setActiveTransIndex(mappedTransIdx >= 0 ? mappedTransIdx : null);
+                                            }}
+                                            style={{
+                                                fontSize: "0.87rem",
+                                                lineHeight: 1.8,
+                                                wordBreak: "break-word",
+                                                marginBottom: "12px",
+                                                padding: "8px 12px",
+                                                borderRadius: "8px",
+                                                cursor: "pointer",
+                                                transition: "background 0.2s, border-left 0.2s",
+                                                borderLeft: activeSourceIndex === idx
+                                                    ? "3px solid var(--brand)"
+                                                    : "3px solid transparent",
+                                                background: activeSourceIndex === idx
+                                                    ? "var(--brand-soft)"
+                                                    : "transparent",
+                                                color: "var(--ink)",
+                                            }}
+                                        >
+                                            <ReactMarkdown remarkPlugins={[remarkGfm]}>{para}</ReactMarkdown>
+                                        </div>
+                                    );
+                                })}
                             </div>
                         ) : (
                             <span style={{ color: "var(--ink-faint)", fontStyle: "italic", fontSize: "0.82rem" }}>（暂无原文）</span>
@@ -443,9 +506,15 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     )}
                     {draft ? (
                         <div className="doc-markdown" style={{ fontSize: "0.88rem", lineHeight: 1.85, color: "var(--ink)" }}>
-                            {translatedParas.map((para, idx) => (
+                            {translatedRenderBlocks.map((block, blockIndex) => {
+                                if (block.kind === "page_break") {
+                                    return <PageBreakCard key={`trans-break-${blockIndex}-${block.position}`} pageNumber={block.pageNumber} />;
+                                }
+                                const para = block.text;
+                                const idx = block.paragraphIndex;
+                                return (
                                 <div 
-                                    key={idx}
+                                    key={`trans-para-${idx}`}
                                     data-trans-idx={idx}
                                     style={{
                                         position: "relative",
@@ -536,7 +605,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         </div>
                                     )}
                                 </div>
-                            ))}
+                            )})}
                         </div>
                     ) : (
                         <div style={{ padding: "24px 0", color: "var(--ink-faint)", fontSize: "0.82rem", fontStyle: "italic" }}>
