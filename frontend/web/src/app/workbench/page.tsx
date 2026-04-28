@@ -544,9 +544,10 @@ export default function WorkbenchPage() {
    *     event) over state.draft (chunk-assembled) to avoid truncation bugs.
    */
   useEffect(() => {
-    if (state.agentStatus === "done" && !state.isStreaming && (state.draft || state.vfsFiles["draft.txt"])) {
+    const hasDraft = state.draft || state.vfsFiles["draft.txt"] || state.vfsFiles["opinion_response.txt"] || state.vfsFiles["claims_amendment.txt"];
+    if (state.agentStatus === "done" && !state.isStreaming && hasDraft) {
       // Use VFS full content as authoritative source; fall back to chunks
-      const fullDraft = state.vfsFiles["draft.txt"] || state.draft;
+      const fullDraft = state.vfsFiles["draft.txt"] || state.draft || "(OA Mode - content in VFS)";
       const intent = state.canvasIntent ?? "";
       const srcDocText = state.vfsFiles["source.txt"] ?? "";
       const segments = state.segments ?? [];
