@@ -63,10 +63,6 @@ export class DeepAgent {
             } else if (t.name === "write_todos") {
                 properties.todos = { type: "array", items: { type: "string" }, description: "TODO list items." };
                 required.push("todos");
-            } else if (t.name === "generate_oa_reply") {
-                properties.caseId = { type: "string", description: "The case ID." };
-                properties.strategy = { type: "string", description: "The rebuttal strategy." };
-                required.push("caseId", "strategy");
             } else {
                 properties.query = { type: "string", description: "Generic query." };
                 properties.path = { type: "string", description: "Generic path." };
@@ -301,7 +297,15 @@ export class DeepAgent {
                             // Emit VFS update so frontend can access all written files
                             if (toolFnName === "write_file") {
                                 bus?.emit_vfs(args.path, args.content);
-                                // Only stream chunk events for draft.txt
+
+                                // OA dual-document detection — opinion_response.txt / claims_amendment.txt
+                                const isOaFile = args.path === "opinion_response.txt" || args.path === "claims_amendment.txt";
+                                if (isOaFile) {
+                                    bus?.emit_canvas_intent("oa_drafting");
+                                    drewDraftFile = true;
+                                }
+
+                                // Standard draft.txt canvas trigger
                                 if (args.path === "draft.txt") {
                                     // Use the flag set when translate_document was called OR fallback to user query keyword detection.
                                     let isTranslation = isTranslationMode;

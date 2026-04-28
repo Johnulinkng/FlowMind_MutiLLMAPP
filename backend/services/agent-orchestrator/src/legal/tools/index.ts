@@ -7,7 +7,7 @@ export interface Tool {
     execute: (args: Record<string, any>) => Promise<any>;
 }
 
-export { generate_oa_reply } from "./generate_oa_reply";
+
 export { translate_document } from "./translate_document";
 
 // ---------------------------------------------------------------------------

@@ -142,6 +142,10 @@ export class LegalStreamController {
                     if (event.data.path === "draft.txt" && event.data.content) {
                         finalDraftBuffer = event.data.content;
                     }
+                    // OA files also count as draft content for persistence
+                    if ((event.data.path === "opinion_response.txt" || event.data.path === "claims_amendment.txt") && event.data.content) {
+                        finalDraftBuffer = event.data.content;
+                    }
                 } else if (event.type === "content_chunk") {
                     generatedDraft = true;
                 }
@@ -194,9 +198,12 @@ export class LegalStreamController {
 
             if (generatedDraft) {
                 const queryLower = query.trim().toLowerCase();
-                const canvasIntent = (queryLower.includes("翻译") || queryLower.includes("translate") || queryLower.includes("双语"))
-                    ? "translation"
-                    : "document_drafting";
+                const isOa = queryLower.includes("oa") || queryLower.includes("审查意见") || queryLower.includes("答复策略") || queryLower.includes("office action") || queryLower.includes("权利要求修改");
+                const canvasIntent = isOa
+                    ? "oa_drafting"
+                    : (queryLower.includes("翻译") || queryLower.includes("translate") || queryLower.includes("双语"))
+                        ? "translation"
+                        : "document_drafting";
                 const metaLines = resolvedDocId
                     ? `__DOC_ID__:${resolvedDocId}\n__INTENT__:${canvasIntent}\n`
                     : `__INTENT__:${canvasIntent}\n`;
