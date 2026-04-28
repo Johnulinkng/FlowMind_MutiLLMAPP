@@ -77,6 +77,55 @@ export class LegalStreamController {
                     .substring(0, 12);
                 const caseTitle = rawTitle || "新案件";
                 const targetCaseId = caseId ?? (await this.casesService.createCase(user.orgId, user.id, caseTitle)).id;
+ *
+ * GET /api/v1/legal/stream?q=<user query>
+ *
+ * Opens a Server-Sent Events stream and runs the full Agent chain:
+ *   Supervisor -> Researcher -> Drafter
+ *
+ * Event types:
+ *   agent_status | tool_execution | vfs_update | content_chunk | done
+ */
+@Controller("api/v1/legal")
+export class LegalStreamController {
+    constructor(
+        private readonly authService: AuthService,
+        private readonly casesService: CasesService,
+        private readonly documentsService: DocumentsService,
+        private readonly memoryService: MemoryService,
+        private readonly termsService: TermsService,
+        private readonly agentClientService: AgentClientService
+    ) { }
+
+    @Get("stream")
+    async stream(
+        @Req() request: FastifyRequest,
+        @Res() reply: FastifyReply,
+        @Query("q") query: string,
+        @Query("sessionId") sessionId?: string,
+        @Query("caseId") caseId?: string
+    ) {
+        const user = await this.authService.requireUser(request);
+
+        if (!query?.trim()) {
+            return reply.status(400).send({ error: "Query parameter 'q' is required." });
+        }
+
+        const threadId = `thread_${crypto.randomUUID().replace(/-/g, "")}`;
+
+        let currentSessionId = sessionId;
+
+        try {
+            // Auto-create case and session if missing, so chat can proceed simply
+            if (!currentSessionId) {
+                // Generate a short, meaningful title from the user's first message
+                const rawTitle = query.trim()
+                    .replace(/^(请|帮我|帮|你好|您好|麻烦|可以|能否|能|请问|我想|我要|我需要|我想要|我希望)\s*/u, "")
+                    .replace(/[？?。！!，,、\n\r]+.*/s, "")
+                    .trim()
+                    .substring(0, 12);
+                const caseTitle = rawTitle || "新案件";
+                const targetCaseId = caseId ?? (await this.casesService.createCase(user.orgId, user.id, caseTitle)).id;
                 currentSessionId = (await this.casesService.createSession(targetCaseId, user.id, rawTitle || "新对话")).id;
             }
 
@@ -87,74 +136,10 @@ export class LegalStreamController {
         }
 
         // ---------------------------------------------------------------
-        // Dual-track document resolution:
-        //   Real-time track: upload case files to Gemini File API so the model
-        //     reads them natively in its long-context/multimodal window.
-        //   Async persistence track: extracted text is used for canvas source
-        //     display and vector indexing, not as the primary reasoning path.
+        // Prepare SSE Connection Early
+        // Flush headers immediately so the client doesn't time out or wait
+        // during long document processing / Gemini uploads.
         // ---------------------------------------------------------------
-        let expandedQuery = query.trim();
-        const docRegex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
-        let match;
-        const imageBase64Uris: string[] = [];
-        const geminiFileRefs: { uri: string; name: string; mimeType: string; displayName: string }[] = [];
-        const textDocBlocks: string[] = [];
-        const sourceDocBlocks: string[] = [];
-        const PLAIN_TEXT_EXTS = new Set(['.txt', '.md']);
-        // Track the first resolved docId for canvas metadata persistence
-        let resolvedDocId: string | null = null;
-
-        while ((match = docRegex.exec(query.trim())) !== null) {
-            const docId = match[2];
-            if (!docId) continue;
-            try {
-                const doc = await this.documentsService.getDocumentRecord(docId);
-                if (!resolvedDocId) resolvedDocId = docId;
-                const ext = path.extname(doc.filename).toLowerCase();
-                let extractedText = "";
-
-                try {
-                    const info = await this.documentsService.getDocumentInfo(docId);
-                    extractedText = info.text?.trim() ?? "";
-                    if (extractedText) {
-                        sourceDocBlocks.push(`[附件文档: ${doc.filename}]\n${extractedText.substring(0, 400000)}`);
-                    }
-                } catch (textErr: any) {
-                    console.warn(`[LegalStream] Source text unavailable for ${docId}:`, textErr.message);
-                }
-
-                if (PLAIN_TEXT_EXTS.has(ext)) {
-                    if (extractedText) {
-                        textDocBlocks.push(`[附件文档: ${doc.filename}]\n${extractedText.substring(0, 400000)}`);
-                    }
-                    continue;
-                }
-
-                try {
-                    const ref = await uploadToGemini(doc.storagePath, doc.filename);
-                    geminiFileRefs.push({ ...ref, displayName: doc.filename });
-                } catch (uploadErr: any) {
-                    console.warn(`[LegalStream] Gemini File API upload failed for ${docId}; falling back to extracted text:`, uploadErr.message);
-                    if (extractedText) {
-                        textDocBlocks.push(`[附件文档: ${doc.filename}]\n${extractedText.substring(0, 400000)}`);
-                    }
-                }
-            } catch (e: any) {
-                console.error(`[LegalStream] Failed to process doc ${docId}:`, e.message);
-                textDocBlocks.push(`[附件文档 ${docId}: 处理失败 - ${e.message}]`);
-            }
-        }
-
-        // Strip storage:// URI blocks after resolving them into native file refs
-        // or plain-text fallback blocks.
-        expandedQuery = expandedQuery.replace(/\n\n\[(?:Attached documents|附加文档)\]:[\s\S]*/m, '').trim();
-
-        if (textDocBlocks.length > 0) {
-            expandedQuery += `\n\n${textDocBlocks.join('\n\n')}`;
-        }
-
-
-        // SSE headers
         reply.raw.setHeader("Content-Type", "text/event-stream");
         reply.raw.setHeader("Cache-Control", "no-cache");
         reply.raw.setHeader("Connection", "keep-alive");
@@ -205,16 +190,85 @@ export class LegalStreamController {
             }
         };
 
+        // Emit the session creation early as a stream fallback in case reverse proxies strip custom headers
+        if (!sessionId && currentSessionId) {
+            write({ type: "session_created", data: { sessionId: currentSessionId } });
+        }
+
+        // ---------------------------------------------------------------
+        // Dual-track document resolution:
+        //   Real-time track: upload case files to Gemini File API so the model
+        //     reads them natively in its long-context/multimodal window.
+        //   Async persistence track: extracted text is used for canvas source
+        //     display and vector indexing, not as the primary reasoning path.
+        // ---------------------------------------------------------------
+        let expandedQuery = query.trim();
+        const docRegex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
+        let match;
+        const imageBase64Uris: string[] = [];
+        const geminiFileRefs: { uri: string; name: string; mimeType: string; displayName: string }[] = [];
+        const textDocBlocks: string[] = [];
+        const sourceDocBlocks: string[] = [];
+        const PLAIN_TEXT_EXTS = new Set(['.txt', '.md']);
+        // Track the first resolved docId for canvas metadata persistence
+        let resolvedDocId: string | null = null;
+
+        while ((match = docRegex.exec(query.trim())) !== null) {
+            const docId = match[2];
+            if (!docId) continue;
+            try {
+                const doc = await this.documentsService.getDocumentRecord(docId);
+                if (!resolvedDocId) resolvedDocId = docId;
+                const ext = path.extname(doc.filename).toLowerCase();
+                let extractedText = "";
+
+                write({ type: "agent_status", data: { agent: "system", status: "processing", message: `正在加载附件: ${doc.filename}...` } });
+
+                try {
+                    const info = await this.documentsService.getDocumentInfo(docId);
+                    extractedText = info.text?.trim() ?? "";
+                    if (extractedText) {
+                        sourceDocBlocks.push(`[附件文档: ${doc.filename}]\n${extractedText.substring(0, 400000)}`);
+                    }
+                } catch (textErr: any) {
+                    console.warn(`[LegalStream] Source text unavailable for ${docId}:`, textErr.message);
+                }
+
+                if (PLAIN_TEXT_EXTS.has(ext)) {
+                    if (extractedText) {
+                        textDocBlocks.push(`[附件文档: ${doc.filename}]\n${extractedText.substring(0, 400000)}`);
+                    }
+                    continue;
+                }
+
+                try {
+                    const ref = await uploadToGemini(doc.storagePath, doc.filename);
+                    geminiFileRefs.push({ ...ref, displayName: doc.filename });
+                } catch (uploadErr: any) {
+                    console.warn(`[LegalStream] Gemini File API upload failed for ${docId}; falling back to extracted text:`, uploadErr.message);
+                    if (extractedText) {
+                        textDocBlocks.push(`[附件文档: ${doc.filename}]\n${extractedText.substring(0, 400000)}`);
+                    }
+                }
+            } catch (e: any) {
+                console.error(`[LegalStream] Failed to process doc ${docId}:`, e.message);
+                textDocBlocks.push(`[附件文档 ${docId}: 处理失败 - ${e.message}]`);
+            }
+        }
+
+        // Strip storage:// URI blocks after resolving them into native file refs
+        // or plain-text fallback blocks.
+        expandedQuery = expandedQuery.replace(/\n\n\[(?:Attached documents|附加文档)\]:[\s\S]*/m, '').trim();
+
+        if (textDocBlocks.length > 0) {
+            expandedQuery += `\n\n${textDocBlocks.join('\n\n')}`;
+        }
+
         // Create and subscribe to the bus BEFORE runLegalStream so events are captured
         const bus = createBus(threadId);
         bus.on("event", write);
 
         try {
-            // Emit the session creation early as a stream fallback in case reverse proxies strip custom headers
-            if (!sessionId && currentSessionId) {
-                write({ type: "session_created", data: { sessionId: currentSessionId } });
-            }
-
             if (sourceDocBlocks.length > 0) {
                 const sourceForCanvas = sourceDocBlocks
                     .map((block) => block.replace(/^\[附件文档:[^\]]*\]\n/, "").trim())
