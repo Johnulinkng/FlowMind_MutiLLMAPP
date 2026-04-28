@@ -1181,6 +1181,226 @@ test("DocumentsService.processDocumentInternal: exact pdf pipeline uses page-pdf
     }
 });
 
+test("DocumentsService.processDocumentInternal: exact pdf keeps page order under parallel OCR", async (t) => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+
+    const originalFetch = globalThis.fetch;
+    const originalArkApiKey = process.env.ARK_API_KEY;
+    process.env.ARK_API_KEY = "ark_test_key";
+
+    let fileUploadCount = 0;
+    globalThis.fetch = (async (url: any, init?: any) => {
+        const method = init?.method || "GET";
+        const urlStr = String(url);
+
+        if (urlStr.endsWith("/files") && method === "POST") {
+            fileUploadCount += 1;
+            return new Response(JSON.stringify({ id: `file_parallel_${fileUploadCount}` }), { status: 200 });
+        }
+        if (/\/files\/file_parallel_\d+$/.test(urlStr) && method === "GET") {
+            return new Response(JSON.stringify({ state: "active" }), { status: 200 });
+        }
+        if (urlStr.endsWith("/responses") && method === "POST") {
+            const body = JSON.parse(String(init?.body || "{}"));
+            const fileId = body?.input?.[0]?.content?.[0]?.file_id as string;
+            const idx = Number.parseInt(fileId.split("_").pop() || "0", 10);
+            const delayMs = idx === 1 ? 50 : idx === 2 ? 25 : 0;
+            await new Promise(resolve => setTimeout(resolve, delayMs));
+            return new Response(JSON.stringify({ output_text: `text from ${fileId}` }), { status: 200 });
+        }
+        if (/\/files\/file_parallel_\d+$/.test(urlStr) && method === "DELETE") {
+            return new Response("", { status: 200 });
+        }
+
+        return new Response("unexpected call", { status: 500 });
+    }) as any;
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-exact-parallel-order-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+
+    const storagePath = path.join(tmpDir, "sample.pdf");
+    await fs.writeFile(storagePath, "pdf-bytes", "utf-8");
+
+    const docState: any = {
+        parseStatusByMode: { default: "pending", exact: "pending" },
+        parseErrorByMode: {}
+    };
+
+    const store: any = {
+        documents: {
+            updateOne: async (_query: any, update: any) => {
+                if (update?.$set) {
+                    for (const [key, value] of Object.entries(update.$set)) {
+                        if (key.startsWith("parseStatusByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseStatusByMode[mode] = value;
+                        }
+                        if (key.startsWith("parseErrorByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseErrorByMode[mode] = value;
+                        }
+                    }
+                }
+                if (update?.$unset) {
+                    for (const key of Object.keys(update.$unset)) {
+                        if (key.startsWith("parseErrorByMode.")) {
+                            const mode = key.split(".")[1];
+                            delete docState.parseErrorByMode[mode];
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    const service = new DocumentsService(
+        store,
+        { extractDocumentIntelligence: async () => ({}) } as any,
+        { isCancellationRequested: async () => false } as any
+    );
+
+    (service as any).runCommand = async (command: string, args: string[]) => {
+        if (command !== "pdfseparate") {
+            throw new Error(`unexpected command: ${command}`);
+        }
+        const outPattern = args[1]!;
+        await fs.writeFile(outPattern.replace("%d", "1"), "p1", "utf-8");
+        await fs.writeFile(outPattern.replace("%d", "2"), "p2", "utf-8");
+        await fs.writeFile(outPattern.replace("%d", "3"), "p3", "utf-8");
+    };
+
+    try {
+        await service.processDocumentInternal(
+            "doc_exact_parallel_order",
+            "case_1",
+            storagePath,
+            "sample.pdf",
+            "translation",
+            "exact"
+        );
+
+        const exactCache = await fs.readFile(`${storagePath}.exact.txt`, "utf-8");
+        const page1Pos = exactCache.indexOf("[Page 1]");
+        const page2Pos = exactCache.indexOf("[Page 2]");
+        const page3Pos = exactCache.indexOf("[Page 3]");
+        assert.ok(page1Pos >= 0 && page2Pos >= 0 && page3Pos >= 0);
+        assert.ok(page1Pos < page2Pos && page2Pos < page3Pos, "page ordering should be stable");
+        assert.strictEqual(docState.parseStatusByMode.exact, "completed");
+    } finally {
+        globalThis.fetch = originalFetch;
+        process.env.ARK_API_KEY = originalArkApiKey;
+    }
+});
+
+test("DocumentsService.processDocumentInternal: exact pdf tolerates partial page OCR failures", async (t) => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+
+    const originalFetch = globalThis.fetch;
+    const originalArkApiKey = process.env.ARK_API_KEY;
+    process.env.ARK_API_KEY = "ark_test_key";
+
+    let fileUploadCount = 0;
+    globalThis.fetch = (async (url: any, init?: any) => {
+        const method = init?.method || "GET";
+        const urlStr = String(url);
+
+        if (urlStr.endsWith("/files") && method === "POST") {
+            fileUploadCount += 1;
+            return new Response(JSON.stringify({ id: `file_partial_${fileUploadCount}` }), { status: 200 });
+        }
+        if (/\/files\/file_partial_\d+$/.test(urlStr) && method === "GET") {
+            return new Response(JSON.stringify({ state: "active" }), { status: 200 });
+        }
+        if (urlStr.endsWith("/responses") && method === "POST") {
+            const body = JSON.parse(String(init?.body || "{}"));
+            const fileId = body?.input?.[0]?.content?.[0]?.file_id as string;
+            if (fileId.endsWith("_2")) {
+                return new Response(JSON.stringify({ error: { message: "mock page failure" } }), { status: 500 });
+            }
+            return new Response(JSON.stringify({ output_text: `text from ${fileId}` }), { status: 200 });
+        }
+        if (/\/files\/file_partial_\d+$/.test(urlStr) && method === "DELETE") {
+            return new Response("", { status: 200 });
+        }
+
+        return new Response("unexpected call", { status: 500 });
+    }) as any;
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-exact-partial-failure-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+
+    const storagePath = path.join(tmpDir, "sample.pdf");
+    await fs.writeFile(storagePath, "pdf-bytes", "utf-8");
+
+    const docState: any = {
+        parseStatusByMode: { default: "pending", exact: "pending" },
+        parseErrorByMode: {}
+    };
+
+    const store: any = {
+        documents: {
+            updateOne: async (_query: any, update: any) => {
+                if (update?.$set) {
+                    for (const [key, value] of Object.entries(update.$set)) {
+                        if (key.startsWith("parseStatusByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseStatusByMode[mode] = value;
+                        }
+                        if (key.startsWith("parseErrorByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseErrorByMode[mode] = value;
+                        }
+                    }
+                }
+                if (update?.$unset) {
+                    for (const key of Object.keys(update.$unset)) {
+                        if (key.startsWith("parseErrorByMode.")) {
+                            const mode = key.split(".")[1];
+                            delete docState.parseErrorByMode[mode];
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    const service = new DocumentsService(
+        store,
+        { extractDocumentIntelligence: async () => ({}) } as any,
+        { isCancellationRequested: async () => false } as any
+    );
+
+    (service as any).runCommand = async (command: string, args: string[]) => {
+        if (command !== "pdfseparate") {
+            throw new Error(`unexpected command: ${command}`);
+        }
+        const outPattern = args[1]!;
+        await fs.writeFile(outPattern.replace("%d", "1"), "p1", "utf-8");
+        await fs.writeFile(outPattern.replace("%d", "2"), "p2", "utf-8");
+        await fs.writeFile(outPattern.replace("%d", "3"), "p3", "utf-8");
+    };
+
+    try {
+        await service.processDocumentInternal(
+            "doc_exact_partial_failure",
+            "case_1",
+            storagePath,
+            "sample.pdf",
+            "translation",
+            "exact"
+        );
+
+        const exactCache = await fs.readFile(`${storagePath}.exact.txt`, "utf-8");
+        assert.ok(exactCache.includes("[Page 2]"));
+        assert.ok(exactCache.includes("[PAGE_OCR_FAILED]"));
+        assert.strictEqual(docState.parseStatusByMode.exact, "completed");
+        assert.strictEqual(docState.parseErrorByMode.exact, undefined);
+    } finally {
+        globalThis.fetch = originalFetch;
+        process.env.ARK_API_KEY = originalArkApiKey;
+    }
+});
+
 test("DocumentsService.processDocumentInternal: exact pdf fails when page split yields no files", async (t) => {
     const { DocumentsService } = await import("./src/modules/cases/documents.service");
 

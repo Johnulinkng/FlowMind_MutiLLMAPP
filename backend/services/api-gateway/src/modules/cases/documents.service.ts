@@ -17,6 +17,8 @@ import type { ParseErrorByMode, ParseMode, ParseStatus, ParseStatusByMode } from
 const DOCUMENT_READY_TIMEOUT_MS = 300_000;
 const DOCUMENT_READY_POLL_MS = 1_000;
 const PAGE_SEPARATOR_PREFIX = "----- FLOWMIND_PAGE_BREAK -----";
+const EXACT_PAGED_OCR_CONCURRENCY = 8;
+const EXACT_PAGE_FAILED_PLACEHOLDER = "[PAGE_OCR_FAILED]";
 const TOFU_CHAR_PATTERN = /[■□▢▣▤▥▦▧▨▩▪▫◼◻◾◽█▓▒]+/g;
 
 const execFileAsync = promisify(execFile);
@@ -473,17 +475,43 @@ export class DocumentsService {
             const pagePrefix = path.join(tempDir, "page");
             const pagePdfs = await this.splitPdfToPagePdfs(pdfPath, pagePrefix);
 
-            const pageTexts: string[] = [];
-            for (let index = 0; index < pagePdfs.length; index += 1) {
-                await this.throwIfCancelled(docId, parseMode);
-                const pageNo = index + 1;
-                const pagePdf = pagePdfs[index]!;
-                const pageText = await extractTextWithArk(pagePdf, path.basename(pagePdf), undefined, {
-                    cancellationCheck: async () => this.isCancellationRequested(docId, parseMode)
-                });
-                const normalized = pageText.trim();
-                pageTexts.push(`${PAGE_SEPARATOR_PREFIX} [Page ${pageNo}]\n${normalized}`);
-            }
+            const pageTexts: string[] = new Array(pagePdfs.length);
+            let nextIndex = 0;
+            let failedPageCount = 0;
+            const startedAt = Date.now();
+            const workerCount = Math.max(1, Math.min(EXACT_PAGED_OCR_CONCURRENCY, pagePdfs.length));
+            const workers = Array.from({ length: workerCount }, async () => {
+                while (true) {
+                    await this.throwIfCancelled(docId, parseMode);
+                    const currentIndex = nextIndex;
+                    nextIndex += 1;
+                    if (currentIndex >= pagePdfs.length) {
+                        return;
+                    }
+
+                    const pageNo = currentIndex + 1;
+                    const pagePdf = pagePdfs[currentIndex]!;
+                    try {
+                        const pageText = await extractTextWithArk(pagePdf, path.basename(pagePdf), undefined, {
+                            cancellationCheck: async () => this.isCancellationRequested(docId, parseMode)
+                        });
+                        const normalized = pageText.trim() || EXACT_PAGE_FAILED_PLACEHOLDER;
+                        pageTexts[currentIndex] = `${PAGE_SEPARATOR_PREFIX} [Page ${pageNo}]\n${normalized}`;
+                    } catch (err: any) {
+                        failedPageCount += 1;
+                        pageTexts[currentIndex] = `${PAGE_SEPARATOR_PREFIX} [Page ${pageNo}]\n${EXACT_PAGE_FAILED_PLACEHOLDER}`;
+                        console.warn(
+                            `[DocumentService] Exact paged OCR failed at page ${pageNo} for doc ${docId}: ${err?.message || err}`
+                        );
+                    }
+                }
+            });
+
+            await Promise.all(workers);
+
+            console.log(
+                `[DocumentService] Exact paged OCR finished docId=${docId} totalPages=${pagePdfs.length} failedPages=${failedPageCount} elapsedMs=${Date.now() - startedAt}`
+            );
 
             return pageTexts.join("\n\n");
         } finally {
