@@ -1243,7 +1243,7 @@ test("DocumentsService.processDocumentInternal: exact docx pipeline generates pa
         );
 
         const exactCache = await fs.readFile(`${storagePath}.exact.txt`, "utf-8");
-        assert.ok(exactCache.includes("FLOWMIND_PAGE_BREAK"));
+        assert.ok(exactCache.includes("<§§FM_PAGE:1§§>"));
         assert.ok(exactCache.includes("text from file_exact_1"));
         assert.ok(exactCache.includes("text from file_exact_2"));
         assert.strictEqual(docState.parseStatusByMode.exact, "completed");
@@ -1358,7 +1358,7 @@ test("DocumentsService.processDocumentInternal: exact pdf pipeline uses page-pdf
         );
 
         const exactCache = await fs.readFile(`${storagePath}.exact.txt`, "utf-8");
-        assert.ok(exactCache.includes("FLOWMIND_PAGE_BREAK"));
+        assert.ok(exactCache.includes("<§§FM_PAGE:1§§>"));
         assert.ok(exactCache.includes("text from file_pdf_exact_1"));
         assert.ok(exactCache.includes("text from file_pdf_exact_2"));
         assert.strictEqual(docState.parseStatusByMode.exact, "completed");
@@ -1470,9 +1470,9 @@ test("DocumentsService.processDocumentInternal: exact pdf keeps page order under
         );
 
         const exactCache = await fs.readFile(`${storagePath}.exact.txt`, "utf-8");
-        const page1Pos = exactCache.indexOf("[Page 1]");
-        const page2Pos = exactCache.indexOf("[Page 2]");
-        const page3Pos = exactCache.indexOf("[Page 3]");
+        const page1Pos = exactCache.indexOf("<§§FM_PAGE:1§§>");
+        const page2Pos = exactCache.indexOf("<§§FM_PAGE:2§§>");
+        const page3Pos = exactCache.indexOf("<§§FM_PAGE:3§§>");
         assert.ok(page1Pos >= 0 && page2Pos >= 0 && page3Pos >= 0);
         assert.ok(page1Pos < page2Pos && page2Pos < page3Pos, "page ordering should be stable");
         assert.strictEqual(docState.parseStatusByMode.exact, "completed");
@@ -1584,7 +1584,7 @@ test("DocumentsService.processDocumentInternal: exact pdf tolerates partial page
         );
 
         const exactCache = await fs.readFile(`${storagePath}.exact.txt`, "utf-8");
-        assert.ok(exactCache.includes("[Page 2]"));
+        assert.ok(exactCache.includes("<§§FM_PAGE:2§§>"));
         assert.ok(exactCache.includes("[PAGE_OCR_FAILED]"));
         assert.strictEqual(docState.parseStatusByMode.exact, "completed");
         assert.strictEqual(docState.parseErrorByMode.exact, undefined);

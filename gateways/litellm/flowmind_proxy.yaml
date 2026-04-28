@@ -41,20 +41,6 @@ model_list:
       model: gemini/gemini-3.1-flash-lite-preview
       api_key: os.environ/GEMINI_API_KEY
 
-  # ── Hugging Face small legal models (registered, strategy-decoupled by default) ──
-  # Keep these aliases out of default fallback chains until routing strategy is enabled.
-  - model_name: internlm-law-7b
-    litellm_params:
-      model: internlm/internlm-7b
-      api_base: os.environ/HUGGINGFACE_API_BASE
-      api_key: os.environ/HUGGINGFACE_API_KEY
-
-  - model_name: unilaw-r1-7b
-    litellm_params:
-      model: UNKNOWN/unilaw-r1-7b
-      api_base: os.environ/HUGGINGFACE_API_BASE
-      api_key: os.environ/HUGGINGFACE_API_KEY
-
   - model_name: qwen-hf-7b
     litellm_params:
       model: openai/Qwen/Qwen2.5-7B-Instruct

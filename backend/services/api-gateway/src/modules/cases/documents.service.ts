@@ -17,7 +17,7 @@ import { ParserRouter, type ParseStrategy } from "./parser-router";
 import type { ParseErrorByMode, ParseMode, ParseStatus, ParseStatusByMode } from "./parse-mode";
 const DOCUMENT_READY_TIMEOUT_MS = 300_000;
 const DOCUMENT_READY_POLL_MS = 1_000;
-const PAGE_SEPARATOR_PREFIX = "----- FLOWMIND_PAGE_BREAK -----";
+const PAGE_SEPARATOR_PREFIX = "<§§FM_PAGE";
 const EXACT_PAGED_OCR_CONCURRENCY = 8;
 const EXACT_PAGE_FAILED_PLACEHOLDER = "[PAGE_OCR_FAILED]";
 const TOFU_CHAR_PATTERN = /[■□▢▣▤▥▦▧▨▩▪▫◼◻◾◽█▓▒]+/g;
@@ -497,10 +497,10 @@ export class DocumentsService {
                             cancellationCheck: async () => this.isCancellationRequested(docId, parseMode)
                         });
                         const normalized = pageText.trim() || EXACT_PAGE_FAILED_PLACEHOLDER;
-                        pageTexts[currentIndex] = `${PAGE_SEPARATOR_PREFIX} [Page ${pageNo}]\n${normalized}`;
+                        pageTexts[currentIndex] = `${PAGE_SEPARATOR_PREFIX}:${pageNo}§§>\n${normalized}`;
                     } catch (err: any) {
                         failedPageCount += 1;
-                        pageTexts[currentIndex] = `${PAGE_SEPARATOR_PREFIX} [Page ${pageNo}]\n${EXACT_PAGE_FAILED_PLACEHOLDER}`;
+                        pageTexts[currentIndex] = `${PAGE_SEPARATOR_PREFIX}:${pageNo}§§>\n${EXACT_PAGE_FAILED_PLACEHOLDER}`;
                         console.warn(
                             `[DocumentService] Exact paged OCR failed at page ${pageNo} for doc ${docId}: ${err?.message || err}`
                         );

@@ -8,7 +8,8 @@ export interface ParsedPageBreakText {
   breaks: ParsedPageBreak[];
 }
 
-const FLOWMIND_PAGE_BREAK_RE = /^\s*-{2,}\s*FLOWMIND_PAGE_BREAK\s*-{2,}(?:\s*\[Page\s*(\d+)\])?\s*$/i;
+const NEW_PAGE_BREAK_RE = /<§§FM_PAGE:(\d+)§§>/gi;
+const LEGACY_PAGE_BREAK_RE = /-{2,}\s*FLOWMIND_PAGE_BREAK\s*-{2,}(?:\s*\[Page\s*(\d+)\])?/gi;
 
 function splitParagraphs(text: string): string[] {
   return text
@@ -34,17 +35,40 @@ export function parsePageBreakAnnotatedText(text: string): ParsedPageBreakText {
   };
 
   for (const line of lines) {
-    const match = line.match(FLOWMIND_PAGE_BREAK_RE);
-    if (match) {
+    let cursor = 0;
+    while (cursor < line.length) {
+      NEW_PAGE_BREAK_RE.lastIndex = cursor;
+      LEGACY_PAGE_BREAK_RE.lastIndex = cursor;
+      const nextNew = NEW_PAGE_BREAK_RE.exec(line);
+      const nextLegacy = LEGACY_PAGE_BREAK_RE.exec(line);
+      const next =
+        !nextNew ? nextLegacy :
+        !nextLegacy ? nextNew :
+        nextNew.index <= nextLegacy.index ? nextNew : nextLegacy;
+
+      if (!next) break;
+
+      const before = line.slice(cursor, next.index);
+      if (before) {
+        buffer.push(before);
+      }
+
       flushBuffer();
-      const parsed = match[1] ? Number.parseInt(match[1], 10) : NaN;
+      const pageRaw = next[1];
+      const parsed = pageRaw ? Number.parseInt(pageRaw, 10) : NaN;
       breaks.push({
         index: paragraphs.length,
         pageNumber: Number.isFinite(parsed) ? parsed : null,
       });
-      continue;
+
+      cursor = next.index + next[0].length;
     }
-    buffer.push(line);
+
+    if (cursor < line.length) {
+      buffer.push(line.slice(cursor));
+    } else if (cursor === 0) {
+      buffer.push(line);
+    }
   }
 
   flushBuffer();
