@@ -932,7 +932,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             {/* Body */}
             <div className="artifacts-body" ref={previewRef}>
                 {activeTab === "document" ? (
-                    isTranslation ? (
+                    (isTranslation || isOaDrafting) ? (
                         renderContent()
                     ) : (
                     <div className="doc-preview" style={editorMode !== "preview" ? { padding: 0, height: "100%", display: "flex", flexDirection: "column" } : undefined}>
