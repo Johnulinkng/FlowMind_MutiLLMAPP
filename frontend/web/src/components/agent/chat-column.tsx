@@ -4,6 +4,7 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { AgentStatusEvent, AgentStatus, ToolEvent } from "@/hooks/useAgentStream";
+import { stripPageBreakMarkers } from "@/lib/page-breaks";
 
 interface Suggestion { label: string; body: string; }
 
@@ -203,7 +204,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
 
         if (res.ok) {
           setFilePreviewStatus("success");
-          setFilePreview({ filename, text: successPayload?.text ?? "（无法读取文档内容）" });
+          setFilePreview({ filename, text: stripPageBreakMarkers(successPayload?.text ?? "（无法读取文档内容）") });
           setFilePreviewLoading(false);
           clearFilePreviewTimer();
           return;
@@ -709,7 +710,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                 <div style={{ color: "var(--ink-muted)", textAlign: "center", paddingTop: 32, fontSize: "0.82rem" }}><span className="spin">↻</span> 加载中...</div>
               ) : (
                 <div className="doc-markdown" style={{ fontSize: "0.85rem", lineHeight: 1.9 }}>
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{filePreview.text}</ReactMarkdown>
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{stripPageBreakMarkers(filePreview.text)}</ReactMarkdown>
                 </div>
               )}
             </div>

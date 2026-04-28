@@ -10,6 +10,7 @@ import TerminologyPanel from "@/components/knowledge/TerminologyPanel";
 import CasePrecedentsPanel from "@/components/knowledge/CasePrecedentsPanel";
 import PatentIPPanel from "@/components/knowledge/PatentIPPanel";
 import RAGHealthPanel from "@/components/knowledge/RAGHealthPanel";
+import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { BookOpen as BookOpenKb, Scale, FileText as FileTextKb, Activity as ActivityKb } from "lucide-react";
 import { useI18n } from "@/components/providers/i18n-provider";
 import {
@@ -70,6 +71,10 @@ function inferCanvasIntent(text: string): string {
 
 function isTranslationIntent(intent: string | null | undefined): boolean {
   return typeof intent === "string" && intent.toLowerCase().includes("translat");
+}
+
+function normalizeCanvasText(text: string | null | undefined): string {
+  return stripPageBreakMarkers(String(text ?? ""));
 }
 
 function CaseDetailPanel({
@@ -378,7 +383,7 @@ export default function WorkbenchPage() {
                 .then(async (response) => {
                   if (!response.ok) return "";
                   const payload = await response.json() as { text?: string };
-                  return payload.text ?? "";
+                  return normalizeCanvasText(payload.text ?? "");
                 })
                 .catch(() => ""),
             );
@@ -423,7 +428,7 @@ export default function WorkbenchPage() {
                 break;
               }
             }
-            const draft = lines.slice(draftStartIdx).join("\n").trim();
+            const draft = normalizeCanvasText(lines.slice(draftStartIdx).join("\n").trim());
 
             // Resolve docId: prefer embedded, fall back to scanning previous user message
             const previousUserText = embeddedDocId ? "" : ([...data.slice(0, i)]
@@ -519,7 +524,7 @@ export default function WorkbenchPage() {
     return chatMessages.find(m => m.id === activeCanvasMsgId)?.canvasContent ?? null;
   }, [activeCanvasMsgId, chatMessages]);
 
-  const effectiveDraft = state.vfsFiles["draft.txt"] || state.draft;
+  const effectiveDraft = normalizeCanvasText(state.vfsFiles["draft.txt"] || state.draft);
   const hasHistoryCanvas = chatMessages.some((m) => !!m.canvasContent);
   const hasStreamingCanvasSignal = state.isStreaming && (
     !!state.canvasIntent || !!effectiveDraft || state.agentStatus === "drafter"
@@ -531,7 +536,7 @@ export default function WorkbenchPage() {
   const showCanvas = !canvasDismissed && hasCanvasAvailable;
   const sourcesContent = state.vfsFiles["facts.txt"] ?? "";
   // Source document text for translation left pane (emitted by backend when doing translation)
-  const sourceDocText = state.vfsFiles["source.txt"] ?? "";
+  const sourceDocText = normalizeCanvasText(state.vfsFiles["source.txt"] ?? "");
 
   const handleCloseCanvas = useCallback(() => {
     setCanvasDismissed(true);
@@ -552,9 +557,9 @@ export default function WorkbenchPage() {
   useEffect(() => {
     if (state.agentStatus === "done" && !state.isStreaming && (state.draft || state.vfsFiles["draft.txt"])) {
       // Use VFS full content as authoritative source; fall back to chunks
-      const fullDraft = state.vfsFiles["draft.txt"] || state.draft;
+      const fullDraft = normalizeCanvasText(state.vfsFiles["draft.txt"] || state.draft);
       const intent = state.canvasIntent ?? "";
-      const srcDocText = state.vfsFiles["source.txt"] ?? "";
+      const srcDocText = normalizeCanvasText(state.vfsFiles["source.txt"] ?? "");
       const segments = state.segments ?? [];
       const draftSegments = state.draftSegments ?? {};
 

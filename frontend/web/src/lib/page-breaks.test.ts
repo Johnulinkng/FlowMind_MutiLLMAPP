@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parsePageBreakAnnotatedText } from "./page-breaks";
+import { parsePageBreakAnnotatedText, stripPageBreakMarkers } from "./page-breaks";
 
 test("parsePageBreakAnnotatedText parses new marker format", () => {
   const input = [
@@ -30,4 +30,25 @@ test("parsePageBreakAnnotatedText splits inline marker and trailing text", () =>
   const parsed = parsePageBreakAnnotatedText(input);
   assert.deepEqual(parsed.breaks.map((b) => b.pageNumber), [12]);
   assert.deepEqual(parsed.paragraphs, ["根据提供的文档内容，以下是该页面的详细数据提取："]);
+});
+
+test("parsePageBreakAnnotatedText handles mixed markers and blank lines", () => {
+  const input = [
+    "<§§FM_PAGE:1§§> first",
+    "",
+    "second",
+    "",
+    "----- FLOWMIND_PAGE_BREAK ----- [Page 2] third",
+    "",
+    "<§§FM_PAGE:3§§>",
+    "fourth",
+  ].join("\n");
+  const parsed = parsePageBreakAnnotatedText(input);
+  assert.deepEqual(parsed.breaks.map((b) => b.pageNumber), [1, 2, 3]);
+  assert.deepEqual(parsed.paragraphs, ["first", "second", "third", "fourth"]);
+});
+
+test("stripPageBreakMarkers removes new and legacy markers while keeping content", () => {
+  const input = "<§§FM_PAGE:8§§> alpha\n----- FLOWMIND_PAGE_BREAK ----- [Page 9]\nbeta";
+  assert.equal(stripPageBreakMarkers(input), "alpha\n\nbeta");
 });

@@ -10,6 +10,8 @@ export interface ParsedPageBreakText {
 
 const NEW_PAGE_BREAK_RE = /<§§FM_PAGE:(\d+)§§>/gi;
 const LEGACY_PAGE_BREAK_RE = /-{2,}\s*FLOWMIND_PAGE_BREAK\s*-{2,}(?:\s*\[Page\s*(\d+)\])?/gi;
+const NEW_PAGE_BREAK_STRIP_RE = /<§§FM_PAGE:\d+§§>/gi;
+const LEGACY_PAGE_BREAK_STRIP_RE = /-{2,}\s*FLOWMIND_PAGE_BREAK\s*-{2,}(?:\s*\[Page\s*\d+\])?/gi;
 
 function splitParagraphs(text: string): string[] {
   return text
@@ -73,4 +75,13 @@ export function parsePageBreakAnnotatedText(text: string): ParsedPageBreakText {
 
   flushBuffer();
   return { paragraphs, breaks };
+}
+
+export function stripPageBreakMarkers(text: string): string {
+  if (!text) return "";
+  return text
+    .replace(NEW_PAGE_BREAK_STRIP_RE, "")
+    .replace(LEGACY_PAGE_BREAK_STRIP_RE, "")
+    .replace(/[ \t]+\n/g, "\n")
+    .trim();
 }

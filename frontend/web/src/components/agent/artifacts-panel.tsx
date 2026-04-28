@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
-import { parsePageBreakAnnotatedText, type ParsedPageBreak } from "@/lib/page-breaks";
+import { parsePageBreakAnnotatedText, stripPageBreakMarkers, type ParsedPageBreak } from "@/lib/page-breaks";
 import { ChevronDown, ChevronUp, Download, EyeOff } from "lucide-react";
 
 const MonacoEditor = dynamic(() => import('@monaco-editor/react').then(mod => mod.Editor), {
@@ -120,32 +120,43 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         return t;
     };
 
-    // Sync editable translation text whenever draft updates during streaming
-    const prevDraftRef = useRef(draft);
+    function cleanTranslationText(text: string): string {
+        if (!text) return "";
+        const withoutLineNumbers = text.replace(/^(?:\s*\d+[\s:\|]+)(.*)/gm, "$1").replace(/^(?:\s*\d+\s+)(.*)/gm, "$1");
+        return normalizeSpacing(withoutLineNumbers);
+    }
+
+    function sameStringArray(a: string[], b: string[]): boolean {
+        if (a === b) return true;
+        if (a.length !== b.length) return false;
+        for (let i = 0; i < a.length; i++) {
+            if (a[i] !== b[i]) return false;
+        }
+        return true;
+    }
+
+    const parsedDraft = useMemo(() => {
+        const cleanedDraft = cleanTranslationText(draft);
+        return parsePageBreakAnnotatedText(cleanedDraft);
+    }, [draft]);
+
+    // Sync editable translation text state; render path uses parsedDraft/displayParagraphs.
     useEffect(() => {
         if (!isTranslation) return;
         if (editingParagraph !== null) return; // Pause sync while editing
 
         if (segmentedMode) {
             const translated = orderedSegments.map((seg) => {
-                return draftSegments?.[seg.id]?.target ?? "";
+                return stripPageBreakMarkers(cleanTranslationText(draftSegments?.[seg.id]?.target ?? ""));
             });
-            setTranslatedParas(translated);
+            setTranslatedParas((prev) => sameStringArray(prev, translated) ? prev : translated);
             setTranslatedBreaks([]);
             return;
         }
 
-        if (draft && !(draft === prevDraftRef.current && translatedParas.length > 0)) {
-            prevDraftRef.current = draft;
-            // Strip any hallucinated line numbers from AI (e.g. "  5    " or "12: ") to keep UI clean
-            let cleanedDraft = draft.replace(/^(?:\s*\d+[\s:\|]+)(.*)/gm, "$1").replace(/^(?:\s*\d+\s+)(.*)/gm, "$1");
-            cleanedDraft = normalizeSpacing(cleanedDraft);
-            const parsed = parsePageBreakAnnotatedText(cleanedDraft);
-            setTranslatedParas(parsed.paragraphs);
-            setTranslatedBreaks(parsed.breaks);
-        }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [draft, draftSegments, isTranslation, editingParagraph, segmentedMode, orderedSegments]);
+        setTranslatedParas((prev) => sameStringArray(prev, parsedDraft.paragraphs) ? prev : parsedDraft.paragraphs);
+        setTranslatedBreaks(parsedDraft.breaks);
+    }, [draftSegments, isTranslation, editingParagraph, segmentedMode, orderedSegments, parsedDraft]);
 
     // Split source doc into paragraphs (by blank line or heading boundary)
     const sourceParagraphs = useMemo((): string[] => {
@@ -162,6 +173,19 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         const normalized = normalizeSpacing(sourceDocText);
         return parsePageBreakAnnotatedText(normalized).breaks;
     }, [sourceDocText, segmentedMode]);
+
+    const displayParagraphs = useMemo((): string[] => {
+        if (segmentedMode || editingParagraph !== null) {
+            return translatedParas.map((p) => stripPageBreakMarkers(p));
+        }
+        return parsedDraft.paragraphs.map((p) => stripPageBreakMarkers(p));
+    }, [segmentedMode, editingParagraph, translatedParas, parsedDraft]);
+
+    const displayBreaks = useMemo((): ParsedPageBreak[] => {
+        if (segmentedMode) return [];
+        if (editingParagraph !== null) return translatedBreaks;
+        return parsedDraft.breaks;
+    }, [segmentedMode, editingParagraph, translatedBreaks, parsedDraft]);
 
     function buildRenderBlocks(paragraphs: string[], breaks: ParsedPageBreak[]): RenderBlock[] {
         if (paragraphs.length === 0 && breaks.length === 0) return [];
@@ -265,23 +289,23 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
     useEffect(() => {
         const srcToTrans = segmentedMode
-            ? sourceParagraphs.map((_, idx) => (translatedParas.length > idx ? idx : -1))
-            : buildParagraphMap(sourceParagraphs, translatedParas);
+            ? sourceParagraphs.map((_, idx) => (displayParagraphs.length > idx ? idx : -1))
+            : buildParagraphMap(sourceParagraphs, displayParagraphs);
         const transToSrc = segmentedMode
-            ? translatedParas.map((_, idx) => (sourceParagraphs.length > idx ? idx : -1))
-            : buildParagraphMap(translatedParas, sourceParagraphs);
+            ? displayParagraphs.map((_, idx) => (sourceParagraphs.length > idx ? idx : -1))
+            : buildParagraphMap(displayParagraphs, sourceParagraphs);
         setSrcToTransMap(srcToTrans);
         setTransToSrcMap(transToSrc);
-    }, [sourceParagraphs, translatedParas, segmentedMode]);
+    }, [sourceParagraphs, displayParagraphs, segmentedMode]);
 
     useEffect(() => {
         if (activeSourceIndex !== null && activeSourceIndex >= sourceParagraphs.length) {
             setActiveSourceIndex(null);
         }
-        if (activeTransIndex !== null && activeTransIndex >= translatedParas.length) {
+        if (activeTransIndex !== null && activeTransIndex >= displayParagraphs.length) {
             setActiveTransIndex(null);
         }
-    }, [activeSourceIndex, activeTransIndex, sourceParagraphs.length, translatedParas.length]);
+    }, [activeSourceIndex, activeTransIndex, sourceParagraphs.length, displayParagraphs.length]);
 
     useEffect(() => {
         if (activeSourceIndex !== null) {
@@ -292,11 +316,11 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
     useEffect(() => {
         if (activeTransIndex !== null) {
-            const safeTransIdx = Math.min(activeTransIndex, Math.max(0, translatedParas.length - 1));
+            const safeTransIdx = Math.min(activeTransIndex, Math.max(0, displayParagraphs.length - 1));
             const transEl = transPaneRef.current?.querySelector<HTMLElement>(`[data-trans-idx="${safeTransIdx}"]`);
             transEl?.scrollIntoView({ behavior: "smooth", block: "center" });
         }
-    }, [activeTransIndex, translatedParas.length]);
+    }, [activeTransIndex, displayParagraphs.length]);
 
     // Handle text selection in translation area → show floating menu
     function handleTranslationMouseUp(e: React.MouseEvent) {
@@ -420,12 +444,13 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 // If parsing fails mid-stream or it's just invalid JSON, fall back to string
             }
         }
-        return <div className="doc-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown></div>;
+        const safeText = stripPageBreakMarkers(text);
+        return <div className="doc-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{safeText}</ReactMarkdown></div>;
     }
 
     function renderTranslationView() {
         const sourceRenderBlocks = buildRenderBlocks(sourceParagraphs, sourceBreaks);
-        const translatedRenderBlocks = buildRenderBlocks(translatedParas, translatedBreaks);
+        const translatedRenderBlocks = buildRenderBlocks(displayParagraphs, displayBreaks);
         return (
             <div style={{ display: "flex", flexDirection: "row", flex: 1, overflow: "hidden", minHeight: 0 }}>
                 {isExpanded && (
@@ -481,7 +506,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                 color: "var(--ink)",
                                             }}
                                         >
-                                            <ReactMarkdown remarkPlugins={[remarkGfm]}>{para}</ReactMarkdown>
+                                            <ReactMarkdown remarkPlugins={[remarkGfm]}>{stripPageBreakMarkers(para)}</ReactMarkdown>
                                         </div>
                                     );
                                 })}
@@ -504,7 +529,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                             )}
                         </div>
                     )}
-                    {draft ? (
+                    {(draft || displayParagraphs.length > 0 || displayBreaks.length > 0) ? (
                         <div className="doc-markdown" style={{ fontSize: "0.88rem", lineHeight: 1.85, color: "var(--ink)" }}>
                             {translatedRenderBlocks.map((block, blockIndex) => {
                                 if (block.kind === "page_break") {
@@ -561,7 +586,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                 boxShadow: "0 0 0 2px rgba(99,102,241,0.15)"
                                             }}
                                             onChange={(e) => {
-                                                const newParas = [...translatedParas];
+                                                const newParas = [...displayParagraphs];
                                                 newParas[idx] = e.target.value;
                                                 setTranslatedParas(newParas);
                                             }}
@@ -601,7 +626,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             }}
                                             style={{ cursor: "text" }}
                                         >
-                                            <ReactMarkdown remarkPlugins={[remarkGfm]}>{para}</ReactMarkdown>
+                                            <ReactMarkdown remarkPlugins={[remarkGfm]}>{stripPageBreakMarkers(para)}</ReactMarkdown>
                                         </div>
                                     )}
                                 </div>
@@ -629,7 +654,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         }
         return (
             <div className="doc-content" style={{ display: "flex", flexDirection: "column", height: "100%", position: "relative" }}>
-                {renderDraftContent(isTranslation ? translatedParas.join("\n\n") : (draft || editedDraft))}
+                {renderDraftContent(isTranslation ? displayParagraphs.join("\n\n") : (draft || editedDraft))}
                 {isGenerating && (
                     <div className="doc-generating-overlay">
                         <span className="spin" style={{ fontSize: "0.85rem" }}>↻</span>
@@ -764,7 +789,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             method: 'POST',
                                             headers: { 'Content-Type': 'application/json' },
                                             credentials: 'include',
-                                            body: JSON.stringify({ draftContent: isTranslation ? translatedParas.join('\n\n') : (editedDraft || draft) })
+                                            body: JSON.stringify({ draftContent: isTranslation ? displayParagraphs.join('\n\n') : (editedDraft || draft) })
                                         });
                                         if (!res.ok) throw new Error("Export failed");
                                         const blob = await res.blob();
@@ -796,7 +821,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             method: 'POST',
                                             headers: { 'Content-Type': 'application/json' },
                                             credentials: 'include',
-                                            body: JSON.stringify({ draftContent: isTranslation ? translatedParas.join('\n\n') : (editedDraft || draft) })
+                                            body: JSON.stringify({ draftContent: isTranslation ? displayParagraphs.join('\n\n') : (editedDraft || draft) })
                                         });
                                         if (!res.ok) throw new Error("Export failed");
                                         const blob = await res.blob();
@@ -920,7 +945,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                             </div>
                         ) : (
                             <div className="source-markdown-body">
-                                <ReactMarkdown remarkPlugins={[remarkGfm]}>{sources}</ReactMarkdown>
+                                <ReactMarkdown remarkPlugins={[remarkGfm]}>{stripPageBreakMarkers(sources)}</ReactMarkdown>
                             </div>
                         )}
                     </div>
