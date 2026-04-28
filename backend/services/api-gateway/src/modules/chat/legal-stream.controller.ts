@@ -1,6 +1,7 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { Controller, Get, Query, Req, Res } from "@nestjs/common";
 import * as crypto from "node:crypto";
+import * as path from "node:path";
 
 import { AuthService } from "../auth/auth.service";
 import { CasesService } from "../cases/cases.service";
@@ -10,6 +11,20 @@ import { createBus, destroyBus } from "../../stream/agent-bus";
 import { AgentClientService } from "../agent/agent.service";
 import { DocumentsService } from "../cases/documents.service";
 import { uploadToGemini, deleteGeminiFile } from "../cases/gemini-file";
+
+const ARTIFACT_VFS_PATHS = new Set(["draft.txt", "opinion_response.txt", "claims_amendment.txt"]);
+const CANVAS_PERSISTED_VFS_PATHS = new Set([
+    "draft.txt",
+    "opinion_response.txt",
+    "claims_amendment.txt",
+    "source.txt",
+    "facts.txt",
+    "draft_segments.json"
+]);
+
+function encodeCanvasFiles(files: Record<string, string>) {
+    return Buffer.from(JSON.stringify(files), "utf8").toString("base64");
+}
 
 /**
  * Legal Agent SSE Controller
@@ -73,10 +88,10 @@ export class LegalStreamController {
 
         // ---------------------------------------------------------------
         // Dual-track document resolution:
-        //   Real-time track: Upload file to Gemini File API → model reads
-        //     the file natively via fileData reference (no text extraction).
-        //   Plain text (.txt/.md): inject inline as before.
-        //   Images: base64 data URIs for vision.
+        //   Real-time track: upload case files to Gemini File API so the model
+        //     reads them natively in its long-context/multimodal window.
+        //   Async persistence track: extracted text is used for canvas source
+        //     display and vector indexing, not as the primary reasoning path.
         // ---------------------------------------------------------------
         let expandedQuery = query.trim();
         const docRegex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
@@ -84,7 +99,7 @@ export class LegalStreamController {
         const imageBase64Uris: string[] = [];
         const geminiFileRefs: { uri: string; name: string; mimeType: string; displayName: string }[] = [];
         const textDocBlocks: string[] = [];
-        const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif']);
+        const sourceDocBlocks: string[] = [];
         const PLAIN_TEXT_EXTS = new Set(['.txt', '.md']);
         // Track the first resolved docId for canvas metadata persistence
         let resolvedDocId: string | null = null;
@@ -95,23 +110,44 @@ export class LegalStreamController {
             try {
                 const doc = await this.documentsService.getDocumentRecord(docId);
                 if (!resolvedDocId) resolvedDocId = docId;
-                // Uniformly retrieve the text content that was asynchronously extracted by the OCR/Mammoth pipeline 
-                // in documents.service.ts and inject it inline. 
-                // This circumvents the LiteLLM proxy bug where File API references (passed as image_url)
-                // for non-image documents like DOCX are discarded, which caused the LLM to hallucinate templates
-                // because it couldn't see the document content at all.
-                const { text } = await this.documentsService.getDocumentInfo(docId);
-                if (text && text.trim().length > 0) {
-                   textDocBlocks.push(`[附件文档: ${doc.filename}]\n${text.trim().substring(0, 400000)}`);
+                const ext = path.extname(doc.filename).toLowerCase();
+                let extractedText = "";
+
+                try {
+                    const info = await this.documentsService.getDocumentInfo(docId);
+                    extractedText = info.text?.trim() ?? "";
+                    if (extractedText) {
+                        sourceDocBlocks.push(`[附件文档: ${doc.filename}]\n${extractedText.substring(0, 400000)}`);
+                    }
+                } catch (textErr: any) {
+                    console.warn(`[LegalStream] Source text unavailable for ${docId}:`, textErr.message);
+                }
+
+                if (PLAIN_TEXT_EXTS.has(ext)) {
+                    if (extractedText) {
+                        textDocBlocks.push(`[附件文档: ${doc.filename}]\n${extractedText.substring(0, 400000)}`);
+                    }
+                    continue;
+                }
+
+                try {
+                    const ref = await uploadToGemini(doc.storagePath, doc.filename);
+                    geminiFileRefs.push({ ...ref, displayName: doc.filename });
+                } catch (uploadErr: any) {
+                    console.warn(`[LegalStream] Gemini File API upload failed for ${docId}; falling back to extracted text:`, uploadErr.message);
+                    if (extractedText) {
+                        textDocBlocks.push(`[附件文档: ${doc.filename}]\n${extractedText.substring(0, 400000)}`);
+                    }
                 }
             } catch (e: any) {
                 console.error(`[LegalStream] Failed to process doc ${docId}:`, e.message);
-                textDocBlocks.push(`[附件文档 ${docId}: 处理失败 — ${e.message}]`);
+                textDocBlocks.push(`[附件文档 ${docId}: 处理失败 - ${e.message}]`);
             }
         }
 
-        // Strip storage:// URI block from query — content is now inline above
-        expandedQuery = expandedQuery.replace(/\n\n\[Attached documents\]:[\s\S]*/m, '').trim();
+        // Strip storage:// URI blocks after resolving them into native file refs
+        // or plain-text fallback blocks.
+        expandedQuery = expandedQuery.replace(/\n\n\[(?:Attached documents|附加文档)\]:[\s\S]*/m, '').trim();
 
         if (textDocBlocks.length > 0) {
             expandedQuery += `\n\n${textDocBlocks.join('\n\n')}`;
@@ -131,23 +167,37 @@ export class LegalStreamController {
         let conversationHistory = "";
         let finalReplyBuffer = "";
         let finalDraftBuffer = "";
+        let finalCanvasIntent: string | null = null;
+        const finalVfsFiles: Record<string, string> = {};
         let generatedDraft = false;
 
         const write = (event: { type: string; data: any }) => {
             try {
                 if (event.type === "reply_chunk" && event.data?.text) {
                     finalReplyBuffer += event.data.text;
+                } else if (event.type === "canvas_intent" && event.data?.intent) {
+                    finalCanvasIntent = String(event.data.intent).trim().toLowerCase();
                 } else if (event.type === "vfs_update") {
-                    generatedDraft = true;
-                    if (event.data.path === "draft.txt" && event.data.content) {
-                        finalDraftBuffer = event.data.content;
+                    const path = String(event.data?.path || "");
+                    const content = typeof event.data?.content === "string" ? event.data.content : "";
+                    if (path && CANVAS_PERSISTED_VFS_PATHS.has(path)) {
+                        finalVfsFiles[path] = content;
                     }
-                    // OA files also count as draft content for persistence
-                    if ((event.data.path === "opinion_response.txt" || event.data.path === "claims_amendment.txt") && event.data.content) {
-                        finalDraftBuffer = event.data.content;
+                    if (ARTIFACT_VFS_PATHS.has(path)) {
+                        generatedDraft = true;
+                        if (path === "draft.txt" && content) {
+                            finalDraftBuffer = content;
+                        }
                     }
                 } else if (event.type === "content_chunk") {
                     generatedDraft = true;
+                    if (event.data?.text) {
+                        finalDraftBuffer += event.data.text;
+                    }
+                } else if (event.type === "draft_snapshot" && typeof event.data?.text === "string") {
+                    generatedDraft = true;
+                    finalDraftBuffer = event.data.text;
+                    finalVfsFiles["draft.txt"] = event.data.text;
                 }
                 reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
             } catch {
@@ -163,6 +213,16 @@ export class LegalStreamController {
             // Emit the session creation early as a stream fallback in case reverse proxies strip custom headers
             if (!sessionId && currentSessionId) {
                 write({ type: "session_created", data: { sessionId: currentSessionId } });
+            }
+
+            if (sourceDocBlocks.length > 0) {
+                const sourceForCanvas = sourceDocBlocks
+                    .map((block) => block.replace(/^\[附件文档:[^\]]*\]\n/, "").trim())
+                    .filter(Boolean)
+                    .join("\n\n");
+                if (sourceForCanvas) {
+                    write({ type: "vfs_update", data: { path: "source.txt", content: sourceForCanvas, ts: Date.now() } });
+                }
             }
 
             // Build history string
@@ -199,16 +259,31 @@ export class LegalStreamController {
             if (generatedDraft) {
                 const queryLower = query.trim().toLowerCase();
                 const isOa = queryLower.includes("oa") || queryLower.includes("审查意见") || queryLower.includes("答复策略") || queryLower.includes("office action") || queryLower.includes("权利要求修改");
-                const canvasIntent = isOa
+                const canvasIntent = finalCanvasIntent ?? (isOa
                     ? "oa_drafting"
                     : (queryLower.includes("翻译") || queryLower.includes("translate") || queryLower.includes("双语"))
                         ? "translation"
-                        : "document_drafting";
+                        : "document_drafting");
+                const persistedCanvasFiles = Object.fromEntries(
+                    Object.entries(finalVfsFiles).filter(([path, content]) =>
+                        CANVAS_PERSISTED_VFS_PATHS.has(path) &&
+                        typeof content === "string" &&
+                        !(path === "source.txt" && resolvedDocId && sourceDocBlocks.length <= 1)
+                    )
+                );
+                const filesMeta = Object.keys(persistedCanvasFiles).length > 0
+                    ? `__VFS_FILES__:${encodeCanvasFiles(persistedCanvasFiles)}\n`
+                    : "";
                 const metaLines = resolvedDocId
-                    ? `__DOC_ID__:${resolvedDocId}\n__INTENT__:${canvasIntent}\n`
-                    : `__INTENT__:${canvasIntent}\n`;
-                const draftPart = finalDraftBuffer.trim()
-                    ? `\n\n__DRAFT_READY__\n${metaLines}\n${finalDraftBuffer.trim()}`
+                    ? `__DOC_ID__:${resolvedDocId}\n__INTENT__:${canvasIntent}\n${filesMeta}`
+                    : `__INTENT__:${canvasIntent}\n${filesMeta}`;
+                const primaryDraft =
+                    finalVfsFiles["draft.txt"] ||
+                    finalVfsFiles["opinion_response.txt"] ||
+                    finalVfsFiles["claims_amendment.txt"] ||
+                    finalDraftBuffer;
+                const draftPart = primaryDraft.trim()
+                    ? `\n\n__DRAFT_READY__\n${metaLines}\n${primaryDraft.trim()}`
                     : `\n\n__DRAFT_READY__\n${metaLines}`;
                 
                 finalMsgToSave += draftPart;

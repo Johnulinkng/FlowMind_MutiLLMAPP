@@ -20,6 +20,8 @@ config({ path: "./backend/services/api-gateway/.env" }); // Try to load backend 
 const QDRANT_URL = process.env.QDRANT_URL || "http://localhost:6333";
 const LITELLM_URL = process.env.LITELLM_PROXY_BASE_URL || "http://localhost:4000";
 const LITELLM_KEY = process.env.LITELLM_MASTER_KEY;
+const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
+const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
 const COLLECTION_NAME = "laws_collection";
 const BATCH_SIZE = 50;
 
@@ -30,6 +32,30 @@ if (!LITELLM_KEY) {
 
 const client = new QdrantClient({ url: QDRANT_URL });
 
+function readVectorSize(vectors: unknown): number | null {
+    if (!vectors || typeof vectors !== "object") return null;
+    const direct = (vectors as { size?: unknown }).size;
+    if (typeof direct === "number") return direct;
+    const first = Object.values(vectors as Record<string, any>)[0];
+    return typeof first?.size === "number" ? first.size : null;
+}
+
+async function createLawsCollection() {
+    await client.createCollection(COLLECTION_NAME, {
+        vectors: {
+            size: EMBEDDING_DIMENSIONS,
+            distance: "Cosine",
+            on_disk: true
+        },
+        hnsw_config: {
+            on_disk: true
+        },
+        optimizers_config: {
+            default_segment_number: 2
+        }
+    });
+}
+
 async function getEmbeddings(texts: string[]): Promise<number[][]> {
     const res = await fetch(`${LITELLM_URL}/v1/embeddings`, {
         method: "POST",
@@ -38,8 +64,10 @@ async function getEmbeddings(texts: string[]): Promise<number[][]> {
             "Authorization": `Bearer ${LITELLM_KEY}`
         },
         body: JSON.stringify({
-            model: "dashscope/text-embedding-v3",
-            input: texts
+            model: EMBEDDING_MODEL,
+            input: texts,
+            dimensions: EMBEDDING_DIMENSIONS,
+            drop_params: true
         })
     });
 
@@ -50,6 +78,10 @@ async function getEmbeddings(texts: string[]): Promise<number[][]> {
     const json = await res.json();
     // Reorder just in case
     json.data.sort((a: any, b: any) => a.index - b.index);
+    const firstDim = Array.isArray(json.data?.[0]?.embedding) ? json.data[0].embedding.length : 0;
+    if (firstDim !== EMBEDDING_DIMENSIONS) {
+        throw new Error(`Embedding dimension mismatch: expected ${EMBEDDING_DIMENSIONS}, got ${firstDim}`);
+    }
     return json.data.map((d: any) => d.embedding);
 }
 
@@ -59,20 +91,21 @@ async function ingest(filePath: string) {
     // Ensure Collection exists
     const exists = await client.getCollections();
     if (!exists.collections.find(c => c.name === COLLECTION_NAME)) {
-        console.log(`📦 Creating collection ${COLLECTION_NAME}...`);
-        await client.createCollection(COLLECTION_NAME, {
-            vectors: {
-                size: 768, // DashScope text-embedding-v3 dimension
-                distance: "Cosine",
-                on_disk: true
-            },
-            hnsw_config: {
-                on_disk: true
-            },
-            optimizers_config: {
-                default_segment_number: 2
+        console.log(`📦 Creating collection ${COLLECTION_NAME} (${EMBEDDING_DIMENSIONS} dims)...`);
+        await createLawsCollection();
+    } else {
+        const info: any = await client.getCollection(COLLECTION_NAME);
+        const currentDim = readVectorSize(info?.config?.params?.vectors);
+        const pointsCount = Number(info?.points_count ?? 0);
+        if (currentDim !== EMBEDDING_DIMENSIONS) {
+            if (pointsCount === 0) {
+                console.log(`♻️ Resetting empty ${COLLECTION_NAME}: ${currentDim} -> ${EMBEDDING_DIMENSIONS} dims`);
+                await client.deleteCollection(COLLECTION_NAME);
+                await createLawsCollection();
+            } else {
+                throw new Error(`Collection ${COLLECTION_NAME} has ${currentDim} dims with ${pointsCount} points; reindex into a 1536-dim collection before ingesting.`);
             }
-        });
+        }
     }
 
     const fileStream = fs.createReadStream(filePath);

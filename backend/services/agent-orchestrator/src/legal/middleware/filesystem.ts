@@ -1,9 +1,11 @@
 import { EventEmitter } from "node:events";
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { Middleware, AgentContext } from "./index";
 import { getBus } from "../stream/agent-bus";
 
 export class VirtualFileSystem {
-    private files: Map<string, string> = new Map();
+    private filesByThread: Map<string, Map<string, string>> = new Map();
+    private readonly threadScope = new AsyncLocalStorage<string>();
     private emitter?: EventEmitter;
     private threadId?: string;
 
@@ -13,22 +15,55 @@ export class VirtualFileSystem {
     attachThread(threadId: string) {
         this.threadId = threadId;
         this.emitter = getBus(threadId);
+        this.filesForThread(threadId);
+    }
+
+    runWithThread<T>(threadId: string, fn: () => Promise<T>): Promise<T> {
+        this.attachThread(threadId);
+        return this.threadScope.run(threadId, fn);
     }
 
     read(path: string): string | null {
-        return this.files.get(path) ?? null;
+        return this.filesForCurrentThread().get(path) ?? null;
     }
 
     write(path: string, content: string): void {
-        this.files.set(path, content);
+        const threadId = this.currentThreadId();
+        this.filesForThread(threadId).set(path, content);
         // Emit SSE event so frontend panels update in real-time
-        if (this.threadId) {
-            getBus(this.threadId)?.emit_vfs(path, content);
+        if (threadId) {
+            getBus(threadId)?.emit_vfs(path, content);
         }
     }
 
+    clear(threadId?: string): void {
+        const targetThread = threadId ?? this.currentThreadId();
+        if (targetThread) {
+            this.filesByThread.delete(targetThread);
+            return;
+        }
+        this.filesByThread.clear();
+    }
+
     list(): string[] {
-        return Array.from(this.files.keys());
+        return Array.from(this.filesForCurrentThread().keys());
+    }
+
+    private currentThreadId(): string {
+        return this.threadScope.getStore() ?? this.threadId ?? "default";
+    }
+
+    private filesForCurrentThread(): Map<string, string> {
+        return this.filesForThread(this.currentThreadId());
+    }
+
+    private filesForThread(threadId: string): Map<string, string> {
+        let files = this.filesByThread.get(threadId);
+        if (!files) {
+            files = new Map();
+            this.filesByThread.set(threadId, files);
+        }
+        return files;
     }
 }
 

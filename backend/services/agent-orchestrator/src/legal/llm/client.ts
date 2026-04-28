@@ -114,7 +114,7 @@ export async function chatCompletionStream(
     options?: { geminiFileRefs?: any[] }
 ): Promise<LLMResponse> {
     if (model.startsWith("gemini/") && options?.geminiFileRefs && options.geminiFileRefs.length > 0) {
-        return handleGeminiNativeStream(model, messages, tools, options.geminiFileRefs, onChunk);
+        return handleGeminiNativeStream(model, messages, tools, options.geminiFileRefs, maxTokens, onChunk);
     }
 
     const { url, headers, body } = buildRequestParams(model, messages, tools, maxTokens);
@@ -234,6 +234,7 @@ async function handleGeminiNativeStream(
     messages: LLMMessage[],
     tools: LLMTool[] | undefined,
     geminiFileRefs: any[],
+    maxTokens: number,
     onChunk?: (text: string) => void
 ): Promise<LLMResponse> {
     const apiKey = process.env.GEMINI_API_KEY;
@@ -242,8 +243,11 @@ async function handleGeminiNativeStream(
     const realModelName = model.replace("gemini/", "");
     const contents: any[] = [];
     let systemInstruction: any = undefined;
+    const fileRefsUserIndex = geminiFileRefs.length > 0
+        ? messages.findIndex((msg) => msg.role === "user")
+        : -1;
 
-    for (const msg of messages) {
+    for (const [index, msg] of messages.entries()) {
         if (msg.role === "system") {
             systemInstruction = { parts: [{ text: msg.content }] };
             continue;
@@ -256,8 +260,10 @@ async function handleGeminiNativeStream(
             parts.push({ text: typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content) });
         }
 
-        // Attach files to the latest user message
-        if (msg.role === "user" && msg === messages[messages.length - 1] && geminiFileRefs.length > 0) {
+        // Attach Gemini File API references to the original user request. Tool
+        // turns append messages later, but the file context should stay with
+        // the user's case materials across the whole agent loop.
+        if (msg.role === "user" && index === fileRefsUserIndex) {
             for (const ref of geminiFileRefs) {
                 parts.push({ fileData: { fileUri: ref.uri, mimeType: ref.mimeType } });
             }
@@ -296,7 +302,7 @@ async function handleGeminiNativeStream(
         contents.push({ role, parts });
     }
 
-    const payload: any = { contents, generationConfig: { temperature: 0.3 } };
+    const payload: any = { contents, generationConfig: { temperature: 0.3, maxOutputTokens: maxTokens } };
     if (systemInstruction) {
         payload.systemInstruction = systemInstruction;
     }
@@ -364,7 +370,7 @@ async function parseGeminiSSEChunk(res: Response, onChunk?: (text: string) => vo
                             type: "function",
                             function: {
                                 name: part.functionCall.name,
-                                arguments: JSON.stringify(part.functionCall.args)
+                                arguments: JSON.stringify(part.functionCall.args ?? {})
                             }
                         });
                     }

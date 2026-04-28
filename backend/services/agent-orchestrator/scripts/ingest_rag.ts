@@ -1,4 +1,4 @@
-import { qdrant, getEmbedding } from "../src/legal/rag/qdrant.service";
+import { qdrant, getEmbedding, ensureVectorCollection, EMBEDDING_DIMENSIONS } from "../src/legal/rag/qdrant.service";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -20,21 +20,13 @@ async function ingest() {
         process.exit(1);
     }
 
-    console.log(`Ensuring collection ${collectionName} exists...`);
+    console.log(`Ensuring collection ${collectionName} exists (${EMBEDDING_DIMENSIONS} dims)...`);
     try {
-        await qdrant.createCollection(collectionName, {
-            vectors: {
-                size: 1024, // Dashscope text-embedding-v3 is exactly 1024 dims
-                distance: "Cosine"
-            }
-        });
-        console.log(`Collection ${collectionName} created.`);
+        const ensured = await ensureVectorCollection(collectionName, { recreateIfEmpty: true });
+        console.log(`Collection ${collectionName} ready. dim=${ensured.dimension}, points=${ensured.pointsCount}${ensured.recreated ? " (recreated)" : ""}`);
     } catch (e: any) {
-        if (e.message?.includes("already exists") || e.status === 409) {
-            console.log(`Collection ${collectionName} already exists.`);
-        } else {
-            console.warn("Collection creation warning:", e.message);
-        }
+        console.error("Collection preflight failed:", e.message);
+        process.exit(1);
     }
 
     console.log(`Reading dataset lines from ${absolutePath}...`);

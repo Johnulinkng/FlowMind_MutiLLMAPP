@@ -27,7 +27,7 @@ export const write_todos: Tool = {
 
 export const read_file: Tool = {
     name: "read_file",
-    description: "Reads a document or a file. Provide virtual filesystem paths (e.g. 'draft.txt') or storage URIs (e.g., 'storage://case_id/doc_id'). ALWAYS use this tool to inspect user-uploaded documents.",
+    description: "Reads a virtual workspace file such as facts.txt, draft.txt, opinion_response.txt, or claims_amendment.txt. Uploaded case documents are already available in the model context.",
     execute: async (args) => {
         const path: string = args.path ?? "";
         if (!path) return { error: "path is required" };

@@ -3,7 +3,7 @@ import * as fsSync from "fs";
 import * as path from "path";
 
 /** Model used for all Gemini File API operations */
-const GEMINI_FILE_MODEL = "gemini-3.1-flash-lite-preview";
+const GEMINI_FILE_MODEL = "gemini-3.1-pro-preview";
 
 const MIME_MAP: Record<string, string> = {
     ".pdf":  "application/pdf",

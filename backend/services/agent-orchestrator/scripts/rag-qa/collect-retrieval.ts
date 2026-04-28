@@ -15,13 +15,11 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { search_laws, search_cases, search_patents } from "../../src/legal/tools/index";
-import { searchKnowledgeBase } from "../../src/legal/rag/qdrant.service";
+import { EMBEDDING_MODEL, searchKnowledgeBase } from "../../src/legal/rag/qdrant.service";
 
 const ORCHESTRATOR_ROOT = path.resolve(__dirname, "../..");
 const REPO_ROOT = path.resolve(ORCHESTRATOR_ROOT, "../../..");
 const DEFAULT_GOLDEN = path.join(REPO_ROOT, "rag_qa", "prompts", "golden.jsonl");
-
-const EMBEDDING_MODEL = "dashscope/text-embedding-v3";
 
 type CollectionKey = "laws" | "cases" | "patents";
 

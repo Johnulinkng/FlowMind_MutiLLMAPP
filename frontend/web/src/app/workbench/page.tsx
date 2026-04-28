@@ -51,6 +51,7 @@ type ChatMsg = {
     intent: string;
     draft: string;
     sourceDocText?: string;
+    vfsFiles?: Record<string, string>;
     segments?: { id: string; order: number; type: "heading" | "paragraph" | "list_item" | "table_row"; source?: string }[];
     draftSegments?: Record<string, { id: string; order: number; target: string; batchId: string }>;
   };
@@ -60,6 +61,30 @@ type SidebarView = "sessions" | "runlog" | "knowledge" | "cases" | "dashboard";
 function extractStorageDocId(text: string): string | null {
   const match = text.match(/storage:\/\/[^/\s]+\/([^\s\n]+)/);
   return match?.[1] ?? null;
+}
+
+function normalizeCanvasIntent(intent?: string | null): string {
+  const normalized = (intent ?? "").trim().toLowerCase();
+  if (!normalized) return "document_drafting";
+  if (normalized.includes("translat") || normalized.includes("翻译") || normalized.includes("双语")) return "translation";
+  if (normalized.includes("oa") || normalized.includes("审查意见") || normalized.includes("权利要求")) return "oa_drafting";
+  return normalized;
+}
+
+function decodeCanvasFiles(encoded: string): Record<string, string> {
+  try {
+    const normalized = encoded.trim().replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized.padEnd(normalized.length + ((4 - (normalized.length % 4)) % 4), "=");
+    const binary = window.atob(padded);
+    const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+    const parsed = JSON.parse(new TextDecoder().decode(bytes));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return Object.fromEntries(
+      Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string")
+    );
+  } catch {
+    return {};
+  }
 }
 
 function inferCanvasIntent(text: string): string {
@@ -401,6 +426,7 @@ export default function WorkbenchPage() {
             // Legacy format: __DRAFT_READY__\n\n<draft>
             let embeddedDocId: string | null = null;
             let embeddedIntent: string | null = null;
+            let embeddedVfsFiles: Record<string, string> = {};
             let draftStartIdx = 1; // default: content starts after first line
             for (let li = 1; li < lines.length; li++) {
               const line = lines[li] ?? "";
@@ -409,6 +435,9 @@ export default function WorkbenchPage() {
                 draftStartIdx = li + 1;
               } else if (line.startsWith("__INTENT__:")) {
                 embeddedIntent = line.slice("__INTENT__:".length).trim();
+                draftStartIdx = li + 1;
+              } else if (line.startsWith("__VFS_FILES__:")) {
+                embeddedVfsFiles = decodeCanvasFiles(line.slice("__VFS_FILES__:".length).trim());
                 draftStartIdx = li + 1;
               } else if (line.trim() === "") {
                 draftStartIdx = li + 1;
@@ -419,14 +448,19 @@ export default function WorkbenchPage() {
                 break;
               }
             }
-            const draft = lines.slice(draftStartIdx).join("\n").trim();
+            const fallbackDraft = lines.slice(draftStartIdx).join("\n").trim();
+            const draft =
+              embeddedVfsFiles["draft.txt"] ||
+              embeddedVfsFiles["opinion_response.txt"] ||
+              embeddedVfsFiles["claims_amendment.txt"] ||
+              fallbackDraft;
 
             // Resolve docId: prefer embedded, fall back to scanning previous user message
-            const previousUserText = embeddedDocId ? "" : ([...data.slice(0, i)]
+            const previousUserText = ([...data.slice(0, i)]
               .reverse()
               .find((entry) => entry.role === "user")?.content ?? "");
             const docId = embeddedDocId ?? extractStorageDocId(previousUserText);
-            const sourceDocText = docId ? await getDocumentText(docId) : "";
+            const sourceDocText = embeddedVfsFiles["source.txt"] || (docId ? await getDocumentText(docId) : "");
 
             if (plainReply) {
               hydratedMessages.push({
@@ -441,9 +475,10 @@ export default function WorkbenchPage() {
               role: "assistant",
               text: "__DRAFT_READY__",
               canvasContent: {
-                intent: embeddedIntent ?? inferCanvasIntent(previousUserText),
+                intent: normalizeCanvasIntent(embeddedIntent ?? inferCanvasIntent(previousUserText)),
                 draft,
                 sourceDocText,
+                vfsFiles: embeddedVfsFiles,
               },
             });
             continue;
@@ -547,11 +582,12 @@ export default function WorkbenchPage() {
     const hasDraft = state.draft || state.vfsFiles["draft.txt"] || state.vfsFiles["opinion_response.txt"] || state.vfsFiles["claims_amendment.txt"];
     if (state.agentStatus === "done" && !state.isStreaming && hasDraft) {
       // Use VFS full content as authoritative source; fall back to chunks
-      const fullDraft = state.vfsFiles["draft.txt"] || state.draft || "(OA Mode - content in VFS)";
-      const intent = state.canvasIntent ?? "";
+      const fullDraft = state.vfsFiles["draft.txt"] || state.draft || state.vfsFiles["opinion_response.txt"] || state.vfsFiles["claims_amendment.txt"] || "";
+      const intent = normalizeCanvasIntent(state.canvasIntent ?? "");
       const srcDocText = state.vfsFiles["source.txt"] ?? "";
       const segments = state.segments ?? [];
       const draftSegments = state.draftSegments ?? {};
+      const vfsFiles = state.vfsFiles ?? {};
 
       setChatMessages(prev => {
         // Find the last __DRAFT_READY__ message that has not yet been bound
@@ -566,7 +602,7 @@ export default function WorkbenchPage() {
         if (targetIdx === -1) return prev; // nothing to bind
         return prev.map((m, i) =>
           i === targetIdx
-            ? { ...m, canvasContent: { intent, draft: fullDraft, sourceDocText: srcDocText, segments, draftSegments } }
+            ? { ...m, canvasContent: { intent, draft: fullDraft, sourceDocText: srcDocText, vfsFiles, segments, draftSegments } }
             : m,
         );
       });
@@ -936,9 +972,9 @@ export default function WorkbenchPage() {
                   translationProgress={state.translationProgress}
                   isGenerating={state.isStreaming}
                   syncHeight={chatHeight}
-                  canvasIntent={activeCanvasContent?.intent ?? state.canvasIntent}
+                  canvasIntent={normalizeCanvasIntent(activeCanvasContent?.intent ?? state.canvasIntent)}
                   onClose={handleCloseCanvas}
-                  vfsFiles={state.vfsFiles}
+                  vfsFiles={activeCanvasContent?.vfsFiles ?? state.vfsFiles}
                 />
               )}
             </div>

@@ -76,6 +76,7 @@ type ChatMsg = {
     intent: string;
     draft: string;
     sourceDocText?: string;
+    vfsFiles?: Record<string, string>;
     segments?: { id: string; order: number; type: "heading" | "paragraph" | "list_item" | "table_row"; source?: string }[];
     draftSegments?: Record<string, { id: string; order: number; target: string; batchId: string }>;
   };
@@ -118,12 +119,19 @@ function extractOaOptions(text: string): { cleanText: string; options: OaOptions
   return { cleanText: text, options: null };
 }
 
+function stripInternalDraftBlock(text: string): string {
+  const markerIdx = text.indexOf("__DRAFT_READY__");
+  if (markerIdx < 0) return text;
+  return text.slice(0, markerIdx).trim();
+}
+
 export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, text }: ChatColumnProps) {
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [thought, setThought] = useState<AgentThought | null>(null);
+  const visibleDirectReply = stripInternalDraftBlock(directReply);
 
   // File preview floating window state
   const [filePreview, setFilePreview] = useState<{ filename: string; text: string } | null>(null);
@@ -203,15 +211,15 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     // Only commit directReply to persistent messages AFTER streaming is fully done.
     // While isStreaming=true the reply_chunk bubble (below) handles the live display,
     // preventing a duplicate from appearing in the messages list simultaneously.
-    if (agentStatus === "done" && !isStreaming && directReply) {
+    if (agentStatus === "done" && !isStreaming && visibleDirectReply) {
       setMessages((prev) => {
         const replyId = currentReplyRef.current ? `${currentReplyRef.current}_reply` : `reply_${Date.now()}`;
         const already = prev.some((m) => m.id === replyId);
-        if (already) return prev.map((m) => (m.id === replyId ? { ...m, text: directReply } : m));
-        return [...prev, { id: replyId, role: "assistant", text: directReply }];
+        if (already) return prev.map((m) => (m.id === replyId ? { ...m, text: visibleDirectReply } : m));
+        return [...prev, { id: replyId, role: "assistant", text: visibleDirectReply }];
       });
     }
-  }, [agentStatus, isStreaming, directReply, setMessages]);
+  }, [agentStatus, isStreaming, visibleDirectReply, setMessages]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -415,7 +423,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                       ))}
                     </div>
                   )}
-                  {msg.text === "__DRAFT_READY__" ? (
+                  {msg.text === "__DRAFT_READY__" || (msg.role === "assistant" && msg.text.includes("__DRAFT_READY__") && !stripInternalDraftBlock(msg.text)) ? (
                     <div 
                       className="msg-bubble draft-ready-bubble" 
                       onClick={() => onViewCanvas && onViewCanvas(msg.id)}
@@ -447,7 +455,8 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                   ) : (
                     <div style={{ position: "relative", width: "fit-content", maxWidth: msg.role === "assistant" ? "100%" : "75%", display: "flex", flexDirection: "column", alignItems: msg.role === "assistant" ? "flex-start" : "flex-end" }}>
                       {(() => {
-                        const { cleanText, options: inlineOaOpts } = msg.role === "assistant" ? extractOaOptions(msg.text) : { cleanText: msg.text, options: null };
+                        const safeMsgText = msg.role === "assistant" ? stripInternalDraftBlock(msg.text) : msg.text;
+                        const { cleanText, options: inlineOaOpts } = msg.role === "assistant" ? extractOaOptions(safeMsgText) : { cleanText: safeMsgText, options: null };
                         return (
                           <>
                           <div className="msg-bubble msg-markdown" style={{ maxWidth: "100%" }}>
@@ -531,11 +540,11 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
               </div>
             )}
 
-            {isStreaming && directReply && (
+            {isStreaming && visibleDirectReply && (
               <div className="msg-row assistant">
                 <div className="msg-inner">
                   <div className="msg-bubble msg-markdown">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{directReply}</ReactMarkdown>
+                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{visibleDirectReply}</ReactMarkdown>
                     <span className="typewriter-caret" />
                   </div>
                 </div>

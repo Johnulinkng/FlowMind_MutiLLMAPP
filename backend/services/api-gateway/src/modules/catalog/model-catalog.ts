@@ -94,8 +94,8 @@ export const internalModelCatalog: InternalModelCatalogEntry[] = [
   {
     id: "legal-embedding",
     label: "Legal Embedding",
-    provider: "AliCloud",
-    litellmModel: "dashscope/text-embedding-v3",
+    provider: "OpenAI",
+    litellmModel: "openai-embedding",
     description: "Embedding model for laws, cases, and patent documents.",
     supportsImage: false,
     supportsSearch: false,

@@ -107,6 +107,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     const opinionDoc = vfsFiles?.["opinion_response.txt"] ?? "";
     const claimsDoc = vfsFiles?.["claims_amendment.txt"] ?? "";
     const currentOaDoc = oaActiveDoc === "opinion" ? opinionDoc : claimsDoc;
+    const hasOaDocs = Boolean(opinionDoc || claimsDoc);
     const orderedSegments = useMemo(() => {
         if (!segments || segments.length === 0) return [];
         return [...segments].sort((a, b) => a.order - b.order);
@@ -323,8 +324,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
     const estimatedHeight = draft && isGenerating ? getHeight("draft") : undefined;
 
-    const sourceBlocks = sources
-        ? sources.split("\n\n").filter(Boolean)
+    const referenceContent = sources || sourceDocText || vfsFiles?.["source.txt"] || "";
+    const sourceBlocks = referenceContent
+        ? referenceContent.split("\n\n").filter(Boolean)
         : [];
 
     // Naive type detector from text prefix
@@ -458,7 +460,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
     /** Render OA dual-document view with tabs */
     function renderOaView() {
-        const docText = currentOaDoc || draft;
+        const docText = currentOaDoc || (!hasOaDocs && oaActiveDoc === "opinion" ? draft : "");
         const paragraphs = docText.split(/\n{2,}/).filter(Boolean);
         const isClaimsTab = oaActiveDoc === "claims";
 
@@ -792,7 +794,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         {isTranslation ? "全屏译文" : "文档明细"}
                     </button>
                     <button className={`art-tab${activeTab === "sources" ? " active" : ""}`} onClick={() => setActiveTab("sources")}>
-                        参考内容 {sourceBlocks.length > 0 && `(${sourceBlocks.length})`}
+                        {isTranslation ? "原文内容" : "参考内容"} {sourceBlocks.length > 0 && `(${sourceBlocks.length})`}
                     </button>
                 </div>
                 
@@ -1018,13 +1020,13 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     )
                 ) : (
                     <div className="sources-body">
-                        {!sources ? (
+                        {!referenceContent ? (
                             <div className="sources-empty">
-                                {isGenerating ? "研究代理正在检索中..." : "暂无引用来源。"}
+                                {isGenerating ? "正在整理参考内容..." : "暂无参考内容。"}
                             </div>
                         ) : (
                             <div className="source-markdown-body">
-                                <ReactMarkdown remarkPlugins={[remarkGfm]}>{sources}</ReactMarkdown>
+                                <ReactMarkdown remarkPlugins={[remarkGfm]}>{referenceContent}</ReactMarkdown>
                             </div>
                         )}
                     </div>

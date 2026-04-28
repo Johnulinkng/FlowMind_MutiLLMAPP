@@ -14,6 +14,74 @@ import { DocumentProcessor } from "./document.processor";
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { PDFParse } = require("pdf-parse");
 
+const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
+const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
+const CASES_COLLECTION = "cases_collection";
+
+function readVectorSize(vectors: unknown): number | null {
+    if (!vectors || typeof vectors !== "object") return null;
+    const direct = (vectors as { size?: unknown }).size;
+    if (typeof direct === "number") return direct;
+
+    const first = Object.values(vectors as Record<string, any>)[0];
+    return typeof first?.size === "number" ? first.size : null;
+}
+
+async function qdrantRequest(url: string, init?: RequestInit) {
+    const response = await fetch(url, init);
+    const text = await response.text();
+    let json: any = null;
+    try {
+        json = text ? JSON.parse(text) : null;
+    } catch {
+        // keep raw text for error reporting
+    }
+    return { response, text, json };
+}
+
+async function ensureQdrantCollection(qdrantUrl: string, collectionName: string) {
+    const collectionUrl = `${qdrantUrl}/collections/${collectionName}`;
+    const info = await qdrantRequest(collectionUrl);
+
+    if (info.response.status === 404) {
+        await createQdrantCollection(collectionUrl);
+        return;
+    }
+
+    if (!info.response.ok) {
+        throw new Error(`Qdrant collection check failed: ${info.response.status} ${info.text}`);
+    }
+
+    const result = info.json?.result;
+    const currentDim = readVectorSize(result?.config?.params?.vectors);
+    const pointsCount = Number(result?.points_count ?? 0);
+    if (currentDim === EMBEDDING_DIMENSIONS) return;
+
+    if (pointsCount === 0) {
+        const deleted = await qdrantRequest(collectionUrl, { method: "DELETE" });
+        if (!deleted.response.ok) {
+            throw new Error(`Qdrant collection reset failed: ${deleted.response.status} ${deleted.text}`);
+        }
+        await createQdrantCollection(collectionUrl);
+        return;
+    }
+
+    throw new Error(`Qdrant collection ${collectionName} dimension mismatch: expected ${EMBEDDING_DIMENSIONS}, got ${currentDim ?? "unknown"}`);
+}
+
+async function createQdrantCollection(collectionUrl: string) {
+    const created = await qdrantRequest(collectionUrl, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+            vectors: { size: EMBEDDING_DIMENSIONS, distance: "Cosine" },
+        }),
+    });
+    if (!created.response.ok) {
+        throw new Error(`Qdrant collection creation failed: ${created.response.status} ${created.text}`);
+    }
+}
+
 /** Wrapper: PDFParse v2 class API → simple async { text, numpages } */
 async function parsePdfBuffer(buf: Buffer): Promise<{ text: string; numpages: number }> {
     const parser = new PDFParse({ data: buf, verbosity: 0 });
@@ -221,7 +289,7 @@ export class DocumentsService {
 
         try {
             const embeddingStart = Date.now();
-            // Route through LiteLLM proxy using the configured dashscope/text-embedding-v3 model
+            // Route through LiteLLM proxy using the platform embedding model.
             const response = await fetch(`${LITELLM_PROXY_EMBED}/v1/embeddings`, {
                 method: "POST",
                 headers: {
@@ -229,8 +297,9 @@ export class DocumentsService {
                     "Authorization": `Bearer ${LITELLM_KEY_EMBED}`
                 },
                 body: JSON.stringify({
-                    model: "dashscope/text-embedding-v3",
+                    model: EMBEDDING_MODEL,
                     input: chunks.slice(0, 10), // Limit to 10 chunks to avoid timeout/rate limits
+                    dimensions: EMBEDDING_DIMENSIONS,
                     drop_params: true
                 })
             });
@@ -247,6 +316,12 @@ export class DocumentsService {
             // 4. Write embeddings to Qdrant
             const QDRANT_URL = process.env.QDRANT_URL || "http://qdrant:6333";
             if (vecCount > 0 && embs.data) {
+                const firstDim = Array.isArray(embs.data[0]?.embedding) ? embs.data[0].embedding.length : 0;
+                if (firstDim !== EMBEDDING_DIMENSIONS) {
+                    throw new Error(`Embedding dimension mismatch: expected ${EMBEDDING_DIMENSIONS}, got ${firstDim}`);
+                }
+                await ensureQdrantCollection(QDRANT_URL, CASES_COLLECTION);
+
                 const points = embs.data.map((embObj: any, idx: number) => ({
                     id: require("crypto").randomUUID(),
                     vector: embObj.embedding,
@@ -259,7 +334,7 @@ export class DocumentsService {
                     }
                 }));
 
-                const qdrantRes = await fetch(`${QDRANT_URL}/collections/cases_collection/points?wait=true`, {
+                const qdrantRes = await fetch(`${QDRANT_URL}/collections/${CASES_COLLECTION}/points?wait=true`, {
                     method: "PUT",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ points })
@@ -268,7 +343,7 @@ export class DocumentsService {
                 if (!qdrantRes.ok) {
                     console.warn(`[DocumentService] Failed to index vectors: ${await qdrantRes.text()}`);
                 } else {
-                    console.log(`[DocumentService] Successfully indexed ${vecCount} points to RAG cases_collection!`);
+                    console.log(`[DocumentService] Successfully indexed ${vecCount} points to RAG ${CASES_COLLECTION}!`);
                 }
             }
             

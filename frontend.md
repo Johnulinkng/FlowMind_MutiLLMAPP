@@ -327,11 +327,13 @@ type VfsUpdateEvent = {
 
 | `path` | UI target |
 |---|---|
-| `facts.txt` | SourcesPanel - render as structured law/case citations |
+| `facts.txt` | Sources/Reference tab - render as structured law/case citations |
+| `source.txt` | Source/Reference tab - original uploaded document text for translation and OA review |
 | `draft.txt` | DraftPanel/ArtifactsPanel - render as formatted legal text |
+| `opinion_response.txt` | OA canvas tab - 意见陈述书 |
+| `claims_amendment.txt` | OA canvas tab - 权利要求修改稿 |
+| `draft_segments.json` | Translation canvas - persisted segment alignment metadata |
 | `todos.txt` | Task progress indicator |
-| `oa_reply_draft_*.txt` | OA Reply draft output |
-| `translation_*.txt` | Translation output |
 
 ### E. `reply_chunk`
 Streaming text chunks for conversational replies (non-document responses).
@@ -546,13 +548,11 @@ Content-Type: application/json
 | `申`, `app`, `请求` | `patent_app` |
 | *(anything else)* | `translation` |
 
-**Background Processing Pipeline** (async, status tracked via `parseStatus`):
-1. Upload to Gemini File API for cloud persistence (`geminiFileUri`)
-2. Text extraction: PDF (pdf-parse), DOCX (mammoth), TXT (direct read)
-3. OCR fallback via Gemini Vision if text too short (scanned documents)
-4. Intelligent field extraction via LiteLLM (patent number, translation sections, OA opinions)
-5. Text chunking → embedding via LiteLLM proxy (`dashscope/text-embedding-v3` → `text-embedding-3-small`, 768 dims)
-6. Chunk storage in Qdrant vector database (`cases_collection`, 768-dim Cosine)
+**Document Processing Tracks:**
+1. Real-time agent reading: current-case PDFs/DOCX/images are uploaded to Gemini File API and passed to the agent as native file references.
+2. Canvas source text: extracted text is emitted as `source.txt` so translation/OA canvas reference tabs are populated.
+3. Background persistence: Node extracts text with mammoth / Gemini OCR, then performs intelligent extraction (patent number, translation sections, OA opinions).
+4. Long-term retrieval: text chunking → LiteLLM proxy embedding (`openai-embedding` → `text-embedding-3-small`, 1536 dims) → Qdrant (`cases_collection`, 1536-dim Cosine).
 
 **Supported file types:** `.pdf`, `.docx`, `.txt`, `.png`, `.jpg`, `.jpeg`
 
@@ -1044,7 +1044,7 @@ List available AI models. **No auth required.**
     {
       "id": "legal-embedding",
       "label": "Legal Embedding",
-      "provider": "AliCloud",
+      "provider": "OpenAI",
       "description": "Embedding model for laws, cases, and patent documents.",
       "supportsImage": false,
       "supportsSearch": false
@@ -1398,8 +1398,20 @@ Two-tab canvas:
 
 | Tab | Content | Source Data |
 |---|---|---|
-| `Document` | Full draft with typewriter caret, copy + export buttons | `state.draft` (assembled `content_chunk` events) |
-| `Sources (N)` | Citation cards auto-typed law / case / patent | `state.vfsFiles["facts.txt"]` via `vfs_update` event |
+| `Document` | Full draft with typewriter caret, copy + export buttons | `state.draft`, `state.vfsFiles["draft.txt"]`, or OA files |
+| `Sources (N)` / `原文内容` | Reference citations or original uploaded document text | `state.vfsFiles["facts.txt"]`, `sourceDocText`, `state.vfsFiles["source.txt"]` |
+
+OA drafting uses two independent canvas files:
+- `opinion_response.txt` → `意见陈述书`
+- `claims_amendment.txt` → `权利要求修改稿`
+
+Historical canvas restore may include hidden assistant-message metadata:
+- `__DRAFT_READY__`
+- `__DOC_ID__:<id>`
+- `__INTENT__:<translation|oa_drafting|document_drafting>`
+- `__VFS_FILES__:<base64-json>`
+
+These markers are persistence-only and must never be rendered in normal chat text.
 
 **Skeleton loading** renders while `isGenerating && !draft`.
 

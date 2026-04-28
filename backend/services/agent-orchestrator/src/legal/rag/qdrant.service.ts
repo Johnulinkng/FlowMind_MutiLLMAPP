@@ -5,9 +5,57 @@ const LITELLM_PROXY = process.env.LITELLM_PROXY_BASE_URL || "http://127.0.0.1:40
 const MASTER_KEY = process.env.LITELLM_MASTER_KEY || "change-this-litellm-master-key";
 
 export const qdrant = new QdrantClient({ url: QDRANT_URL });
+export const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
+export const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
+
+function readVectorSize(vectors: unknown): number | null {
+    if (!vectors || typeof vectors !== "object") return null;
+    const direct = (vectors as { size?: unknown }).size;
+    if (typeof direct === "number") return direct;
+
+    const first = Object.values(vectors as Record<string, any>)[0];
+    return typeof first?.size === "number" ? first.size : null;
+}
+
+export async function ensureVectorCollection(
+    collectionName: string,
+    options: { recreateIfEmpty?: boolean } = {}
+): Promise<{ dimension: number; pointsCount: number; recreated: boolean }> {
+    try {
+        const info: any = await qdrant.getCollection(collectionName);
+        const currentDim = readVectorSize(info?.config?.params?.vectors);
+        const pointsCount = Number(info?.points_count ?? 0);
+
+        if (currentDim === EMBEDDING_DIMENSIONS) {
+            return { dimension: currentDim, pointsCount, recreated: false };
+        }
+
+        if (options.recreateIfEmpty && pointsCount === 0) {
+            await qdrant.deleteCollection(collectionName);
+            await qdrant.createCollection(collectionName, {
+                vectors: { size: EMBEDDING_DIMENSIONS, distance: "Cosine" },
+            });
+            return { dimension: EMBEDDING_DIMENSIONS, pointsCount: 0, recreated: true };
+        }
+
+        throw new Error(
+            `Qdrant collection ${collectionName} dimension mismatch: expected ${EMBEDDING_DIMENSIONS}, got ${currentDim ?? "unknown"}`
+        );
+    } catch (err: any) {
+        const message = String(err?.message ?? err ?? "");
+        const status = err?.status ?? err?.statusCode;
+        if (status === 404 || message.includes("Not found") || message.includes("doesn't exist")) {
+            await qdrant.createCollection(collectionName, {
+                vectors: { size: EMBEDDING_DIMENSIONS, distance: "Cosine" },
+            });
+            return { dimension: EMBEDDING_DIMENSIONS, pointsCount: 0, recreated: true };
+        }
+        throw err;
+    }
+}
 
 /**
- * Request vector embeddings from our Litellm Proxy (which invokes dashscope/text-embedding-v3)
+ * Request vector embeddings from our LiteLLM proxy using the platform-wide embedding contract.
  */
 export async function getEmbedding(text: string): Promise<number[]> {
     const response = await fetch(`${LITELLM_PROXY}/v1/embeddings`, {
@@ -17,8 +65,10 @@ export async function getEmbedding(text: string): Promise<number[]> {
             "Authorization": `Bearer ${MASTER_KEY}`
         },
         body: JSON.stringify({
-            model: "dashscope/text-embedding-v3",
-            input: text
+            model: EMBEDDING_MODEL,
+            input: text,
+            dimensions: EMBEDDING_DIMENSIONS,
+            drop_params: true
         })
     });
 
@@ -31,6 +81,7 @@ export async function getEmbedding(text: string): Promise<number[]> {
 }
 
 export async function searchKnowledgeBase(collectionName: string, query: string, limit = 5) {
+    await ensureVectorCollection(collectionName, { recreateIfEmpty: true });
     const vector = await getEmbedding(query);
 
     const results = await qdrant.search(collectionName, {

@@ -63,6 +63,8 @@ services:
       QDRANT_URL: http://qdrant:6333
       LITELLM_PROXY_BASE_URL: http://litellm:4000
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-openai-embedding}
+      EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-1536}
       GEMINI_API_KEY: ${GEMINI_API_KEY}
       API_GATEWAY_URL: http://api-gateway:4300
     ports:
@@ -103,6 +105,8 @@ services:
       AGENT_SERVICE_PORT: 4501
       LITELLM_PROXY_BASE_URL: http://litellm:4000
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-openai-embedding}
+      EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-1536}
       GEMINI_API_KEY: ${GEMINI_API_KEY}
     ports:
       - "4300:4300"

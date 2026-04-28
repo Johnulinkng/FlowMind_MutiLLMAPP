@@ -3,7 +3,7 @@ import type { Tool } from "./tools";
 import { chatCompletionStream, type LLMMessage, type LLMTool } from "./llm/client";
 import { getBus } from "./stream/agent-bus";
 import { globalVFS } from "./middleware/filesystem";
-import type { PromptContext } from "./prompts";
+import { buildCanvasReadyReplyPrompt, type PromptContext } from "./prompts";
 
 export interface AgentRunOptions {
     model: string;
@@ -54,7 +54,7 @@ export class DeepAgent {
                 properties.query = { type: "string", description: "The search query to search for." };
                 required.push("query");
             } else if (t.name === "read_file") {
-                properties.path = { type: "string", description: "File path or storage URI (e.g. storage://...) to read." };
+                properties.path = { type: "string", description: "Virtual workspace file path, such as facts.txt or draft.txt." };
                 required.push("path");
             } else if (t.name === "write_file") {
                 properties.path = { type: "string", description: "File path in the virtual filesystem." };
@@ -130,7 +130,9 @@ export class DeepAgent {
                     if (!inToolCallTurn) {
                         bus?.emit_reply_chunk(text);
                     }
-                }
+                },
+                0,
+                { geminiFileRefs: opts.promptContext?.geminiFileRefs }
             );
             const choice = response.choices[0];
             if (!choice) break;
@@ -428,7 +430,7 @@ export class DeepAgent {
                     // conversational summary rather than going silent after the canvas.
                     messages.push({
                         role: "user",
-                        content: "The canvas document is ready. In 1-3 sentences, tell the user what you just created and any key points they should know — speak naturally in the same language they used, keep it concise."
+                        content: buildCanvasReadyReplyPrompt()
                     });
                     try {
                         await chatCompletionStream(
@@ -436,7 +438,9 @@ export class DeepAgent {
                             messages,
                             [], // no tools for summary turn
                             512,
-                            (text) => { bus?.emit_reply_chunk(text); }
+                            (text) => { bus?.emit_reply_chunk(text); },
+                            0,
+                            { geminiFileRefs: opts.promptContext?.geminiFileRefs }
                         );
                     } catch {
                         // Summary is best-effort — don't let it break the main flow
