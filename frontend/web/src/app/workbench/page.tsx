@@ -513,7 +513,7 @@ export default function WorkbenchPage() {
     return chatMessages.find(m => m.id === activeCanvasMsgId)?.canvasContent ?? null;
   }, [activeCanvasMsgId, chatMessages]);
 
-  const effectiveDraft = state.vfsFiles["draft.txt"] || state.draft;
+  const effectiveDraft = state.vfsFiles["draft.txt"] || state.draft || state.vfsFiles["opinion_response.txt"] || state.vfsFiles["claims_amendment.txt"] || "";
   const hasHistoryCanvas = chatMessages.some((m) => !!m.canvasContent);
   const hasStreamingCanvasSignal = state.isStreaming && (
     !!state.canvasIntent || !!effectiveDraft || state.agentStatus === "drafter"
