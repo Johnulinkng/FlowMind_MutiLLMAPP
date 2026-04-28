@@ -60,6 +60,7 @@ export interface StoredCase {
   title: string;
   patentNo?: string;
   status: "draft" | "active" | "open" | "closed" | "archived";
+  deadlineAt?: string;  // OA reply deadline (ISO 8601) — used for sidebar countdown
   createdAt: string;
   updatedAt: string;
 }

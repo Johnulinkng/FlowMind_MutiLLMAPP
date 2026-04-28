@@ -16,6 +16,19 @@ export interface TranslationSegmentEvent {
     batchId: string;
 }
 
+export interface OaOptionItem {
+    id: string;
+    label: string;
+    description: string;
+    risk: string;
+    prompt: string;
+}
+
+export interface OaOptionsEvent {
+    question: string;
+    options: OaOptionItem[];
+}
+
 export interface TranslationProgressEvent {
     done: number;
     total: number;
@@ -62,6 +75,8 @@ export interface AgentStreamState {
     draftSegments: Record<string, TranslationSegmentEvent>;
     translationProgress: TranslationProgressEvent | null;
     translationError: { reason: string; failedSegmentIds: string[] } | null;
+    /** OA interactive strategy options from the LLM */
+    oaOptions: OaOptionsEvent | null;
 }
 
 const INITIAL_STATE: AgentStreamState = {
@@ -81,6 +96,7 @@ const INITIAL_STATE: AgentStreamState = {
     draftSegments: {},
     translationProgress: null,
     translationError: null,
+    oaOptions: null,
 };
 
 /**
@@ -261,6 +277,9 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
         case "reply_chunk": {
             const newChunks = [...prev.replyChunks, event.data.text];
             return { ...prev, replyChunks: newChunks, directReply: newChunks.join("") };
+        }
+        case "oa_options": {
+            return { ...prev, oaOptions: event.data };
         }
         case "done": {
             return { ...prev, isStreaming: false, agentStatus: "done" };

@@ -3,7 +3,7 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { AgentStatusEvent, AgentStatus, ToolEvent } from "@/hooks/useAgentStream";
+import type { AgentStatusEvent, AgentStatus, ToolEvent, OaOptionsEvent, OaOptionItem } from "@/hooks/useAgentStream";
 
 interface Suggestion { label: string; body: string; }
 
@@ -60,6 +60,8 @@ interface ChatColumnProps {
   /** View canvas for a specific historical message */
   onViewCanvas?: (msgId: string) => void;
   canvasDismissed?: boolean;
+  /** OA interactive strategy options from stream */
+  oaOptions?: OaOptionsEvent | null;
   text: ChatColumnText;
 }
 
@@ -102,7 +104,21 @@ function buildSteps(statusEvents: AgentStatusEvent[], stepLabels: Record<string,
   return Array.from(stepsMap.values());
 }
 
-export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, text }: ChatColumnProps) {
+/** Try to extract oa_options JSON block from assistant markdown text */
+function extractOaOptions(text: string): { cleanText: string; options: OaOptionsEvent | null } {
+  const regex = /```json:oa_options\s*\n([\s\S]*?)```/;
+  const match = text.match(regex);
+  if (!match) return { cleanText: text, options: null };
+  try {
+    const parsed = JSON.parse(match[1] ?? "");
+    if (parsed.question && Array.isArray(parsed.options)) {
+      return { cleanText: text.replace(regex, "").trim(), options: parsed };
+    }
+  } catch { /* malformed JSON, skip */ }
+  return { cleanText: text, options: null };
+}
+
+export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, text }: ChatColumnProps) {
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
@@ -430,9 +446,38 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                     </div>
                   ) : (
                     <div style={{ position: "relative", width: "fit-content", maxWidth: msg.role === "assistant" ? "100%" : "75%", display: "flex", flexDirection: "column", alignItems: msg.role === "assistant" ? "flex-start" : "flex-end" }}>
-                      <div className="msg-bubble msg-markdown" style={{ maxWidth: "100%" }}>
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.text}</ReactMarkdown>
-                      </div>
+                      {(() => {
+                        const { cleanText, options: inlineOaOpts } = msg.role === "assistant" ? extractOaOptions(msg.text) : { cleanText: msg.text, options: null };
+                        return (
+                          <>
+                          <div className="msg-bubble msg-markdown" style={{ maxWidth: "100%" }}>
+                            <ReactMarkdown remarkPlugins={[remarkGfm]}>{cleanText}</ReactMarkdown>
+                          </div>
+                          {inlineOaOpts && (
+                            <div className="oa-options-container">
+                              <div className="oa-options-question">{inlineOaOpts.question}</div>
+                              <div className="oa-options-grid">
+                                {inlineOaOpts.options.map((opt: OaOptionItem) => (
+                                  <button
+                                    key={opt.id}
+                                    className="oa-option-card"
+                                    onClick={() => onSubmit(opt.prompt, activeCaseId ?? undefined)}
+                                  >
+                                    <div className="oa-option-label">{opt.label}</div>
+                                    <div className="oa-option-desc">{opt.description}</div>
+                                    <div className="oa-option-risk">
+                                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                                      {opt.risk}
+                                    </div>
+                                    <div className="oa-option-cta">✅ 采用此方案</div>
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                          </>
+                        );
+                      })()}
                       {msg.canvasContent && onViewCanvas && (
                         <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 6, width: "100%" }}>
                           <button
@@ -492,6 +537,34 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                   <div className="msg-bubble msg-markdown">
                     <ReactMarkdown remarkPlugins={[remarkGfm]}>{directReply}</ReactMarkdown>
                     <span className="typewriter-caret" />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* OA interactive strategy options — from SSE event or parsed from reply */}
+            {oaOptions && (
+              <div className="msg-row assistant">
+                <div className="msg-inner">
+                  <div className="oa-options-container">
+                    <div className="oa-options-question">{oaOptions.question}</div>
+                    <div className="oa-options-grid">
+                      {oaOptions.options.map((opt: OaOptionItem) => (
+                        <button
+                          key={opt.id}
+                          className="oa-option-card"
+                          onClick={() => onSubmit(opt.prompt, activeCaseId ?? undefined)}
+                        >
+                          <div className="oa-option-label">{opt.label}</div>
+                          <div className="oa-option-desc">{opt.description}</div>
+                          <div className="oa-option-risk">
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                            {opt.risk}
+                          </div>
+                          <div className="oa-option-cta">✅ 采用此方案</div>
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>

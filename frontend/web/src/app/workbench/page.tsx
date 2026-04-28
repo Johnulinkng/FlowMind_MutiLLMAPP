@@ -38,6 +38,7 @@ interface Case {
   title: string;
   status?: string;
   updatedAt?: string;
+  deadlineAt?: string;  // OA reply deadline (ISO 8601)
 }
 
 type ChatMsg = {
@@ -763,6 +764,19 @@ export default function WorkbenchPage() {
                         >
                           <FolderOpen size={13} />
                           <span className="case-title">{c.title}</span>
+                          {c.deadlineAt && (() => {
+                            const daysLeft = Math.ceil((new Date(c.deadlineAt).getTime() - Date.now()) / 86400000);
+                            const isUrgent = daysLeft <= 30;
+                            return daysLeft > 0 ? (
+                              <span className={`deadline-badge${isUrgent ? " urgent" : ""}`}>
+                                {isUrgent ? "🚨" : "⏰"} {daysLeft}天
+                              </span>
+                            ) : daysLeft === 0 ? (
+                              <span className="deadline-badge urgent">🚨 今天截止</span>
+                            ) : (
+                              <span className="deadline-badge overdue">⚠️ 已逾期</span>
+                            );
+                          })()}
                         </button>
                         {c.id === activeCaseId && (
                           <CaseDetailPanel
@@ -905,6 +919,7 @@ export default function WorkbenchPage() {
                     setCanvasDismissed(false);
                   }}
                   canvasDismissed={canvasDismissed}
+                  oaOptions={state.oaOptions}
                   text={messages.chatColumn}
                 />
               </div>
@@ -922,6 +937,7 @@ export default function WorkbenchPage() {
                   syncHeight={chatHeight}
                   canvasIntent={activeCanvasContent?.intent ?? state.canvasIntent}
                   onClose={handleCloseCanvas}
+                  vfsFiles={state.vfsFiles}
                 />
               )}
             </div>

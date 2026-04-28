@@ -36,15 +36,26 @@ interface ArtifactsPanelProps {
     translationProgress?: { done: number; total: number; percent: number } | null;
     /** Close handler — allows user to dismiss the canvas */
     onClose?: () => void;
+    /** All VFS files — used for OA dual-document tabs (opinion_response.txt / claims_amendment.txt) */
+    vfsFiles?: Record<string, string>;
+    /** Callback when user clicks "Discuss" on a paragraph — sends text to chat input */
+    onDiscuss?: (paragraphText: string) => void;
 }
 
-export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose }: ArtifactsPanelProps) {
+export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose, vfsFiles, onDiscuss }: ArtifactsPanelProps) {
     const [activeTab, setActiveTab] = useState<"document" | "sources">("document");
     const [editorMode, setEditorMode] = useState<"preview" | "monaco" | "diff">("preview");
     const [editedDraft, setEditedDraft] = useState<string>("");
     const [copied, setCopied] = useState(false);
     const [isExpanded, setIsExpanded] = useState(false);
     const previewRef = useRef<HTMLDivElement>(null);
+
+    // OA dual-tab state — for switching between opinion_response.txt and claims_amendment.txt
+    const [oaActiveDoc, setOaActiveDoc] = useState<"opinion" | "claims">("opinion");
+    // Risk dismiss state — tracks dismissed risk markers by key
+    const [dismissedRisks, setDismissedRisks] = useState<Set<string>>(new Set());
+    // Paragraph hover action bar state
+    const [hoveredParaIdx, setHoveredParaIdx] = useState<number | null>(null);
     // Ref to the source-text pane (left) and translation pane (right) for bidirectional scroll
     const sourcePaneRef = useRef<HTMLDivElement>(null);
     const transPaneRef = useRef<HTMLDivElement>(null);
@@ -90,6 +101,12 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
     // Detect translation intent
     const isTranslation = canvasIntent === "translation" || canvasIntent?.includes("translat");
+    // Detect OA drafting intent
+    const isOaDrafting = canvasIntent === "oa_drafting" || canvasIntent?.includes("oa");
+    // Get OA documents from VFS
+    const opinionDoc = vfsFiles?.["opinion_response.txt"] ?? "";
+    const claimsDoc = vfsFiles?.["claims_amendment.txt"] ?? "";
+    const currentOaDoc = oaActiveDoc === "opinion" ? opinionDoc : claimsDoc;
     const orderedSegments = useMemo(() => {
         if (!segments || segments.length === 0) return [];
         return [...segments].sort((a, b) => a.order - b.order);
@@ -369,6 +386,159 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         return <div className="doc-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown></div>;
     }
 
+    /** Parse <mark risk="...">text</mark> into highlighted spans with dismiss buttons */
+    function renderRiskAwareMarkdown(text: string) {
+        // Split by <mark risk="...">...</mark> patterns
+        const parts = text.split(/(<mark risk="(?:safe|warn|danger)">.*?<\/mark>)/g);
+        let riskIdx = 0;
+        const riskCounts = { danger: 0, warn: 0, safe: 0 };
+
+        const rendered = parts.map((part, i) => {
+            const match = part.match(/<mark risk="(safe|warn|danger)">(.*?)<\/mark>/);
+            if (!match) return <ReactMarkdown key={i} remarkPlugins={[remarkGfm]}>{part}</ReactMarkdown>;
+            
+            const [, risk, content] = match;
+            const riskKey = `risk_${riskIdx++}_${content}`;
+            const isDismissed = dismissedRisks.has(riskKey);
+            
+            if (!isDismissed) {
+                if (risk === "danger") riskCounts.danger++;
+                else if (risk === "warn") riskCounts.warn++;
+                else riskCounts.safe++;
+            }
+
+            const bgColor = isDismissed ? "transparent" : 
+                risk === "danger" ? "#fee2e2" : 
+                risk === "warn" ? "#fef08a" : "#dcfce7";
+            const borderColor = isDismissed ? "#ccc" :
+                risk === "danger" ? "#fca5a5" :
+                risk === "warn" ? "#fde047" : "#86efac";
+
+            return (
+                <span
+                    key={i}
+                    className="risk-highlight"
+                    style={{
+                        background: bgColor,
+                        borderBottom: isDismissed ? "1px dashed #ccc" : `2px solid ${borderColor}`,
+                        padding: isDismissed ? "0" : "1px 4px",
+                        borderRadius: isDismissed ? 0 : 3,
+                        position: "relative",
+                        transition: "all 0.3s ease",
+                    }}
+                >
+                    {content}
+                    {!isDismissed && (
+                        <button
+                            className="risk-dismiss-btn"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                setDismissedRisks(prev => new Set(prev).add(riskKey));
+                            }}
+                            title="标记为已确认安全"
+                        >✓</button>
+                    )}
+                </span>
+            );
+        });
+
+        return (
+            <div className="doc-markdown risk-aware-content">
+                {rendered}
+                {riskCounts.danger + riskCounts.warn > 0 && (
+                    <div className="risk-stats-bar">
+                        {riskCounts.danger > 0 && <span className="risk-stat danger">🔴 {riskCounts.danger} 高风险</span>}
+                        {riskCounts.warn > 0 && <span className="risk-stat warn">🟡 {riskCounts.warn} 待确认</span>}
+                        {riskCounts.safe > 0 && <span className="risk-stat safe">🟢 {riskCounts.safe} 已支撑</span>}
+                    </div>
+                )}
+            </div>
+        );
+    }
+
+    /** Render OA dual-document view with tabs */
+    function renderOaView() {
+        const docText = currentOaDoc || draft;
+        const paragraphs = docText.split(/\n{2,}/).filter(Boolean);
+        const isClaimsTab = oaActiveDoc === "claims";
+
+        return (
+            <div style={{ display: "flex", flexDirection: "column", flex: 1, overflow: "hidden" }}>
+                {/* OA Tab bar */}
+                <div className="oa-tab-bar">
+                    <button
+                        className={`oa-tab ${oaActiveDoc === "opinion" ? "active" : ""}`}
+                        onClick={() => setOaActiveDoc("opinion")}
+                    >
+                        📝 意见陈述书
+                        {opinionDoc && <span className="oa-tab-dot" />}
+                    </button>
+                    <button
+                        className={`oa-tab ${oaActiveDoc === "claims" ? "active" : ""}`}
+                        onClick={() => setOaActiveDoc("claims")}
+                    >
+                        📋 权利要求修改稿
+                        {claimsDoc && <span className="oa-tab-dot" />}
+                    </button>
+                </div>
+
+                {/* Document body with paragraph hover actions */}
+                <div style={{ flex: 1, overflowY: "auto", padding: "24px 20px" }}>
+                    {docText ? (
+                        <div className="doc-markdown">
+                            {paragraphs.map((para, idx) => (
+                                <div
+                                    key={idx}
+                                    className="oa-paragraph-block"
+                                    onMouseEnter={() => setHoveredParaIdx(idx)}
+                                    onMouseLeave={() => setHoveredParaIdx(null)}
+                                    style={{ position: "relative" }}
+                                >
+                                    {isClaimsTab ? renderRiskAwareMarkdown(para) : (
+                                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{para}</ReactMarkdown>
+                                    )}
+
+                                    {/* Paragraph hover action bar */}
+                                    {hoveredParaIdx === idx && (
+                                        <div className="para-action-bar">
+                                            <button
+                                                className="para-action-btn"
+                                                onClick={() => onDiscuss?.(para)}
+                                                title="将此段落引用到对话框中讨论"
+                                            >
+                                                💬 探讨
+                                            </button>
+                                            <button
+                                                className="para-action-btn"
+                                                onClick={() => onDiscuss?.(`请帮我改写以下段落，使其论述更有力：\n\n${para}`)}
+                                                title="让AI改写此段落"
+                                            >
+                                                ✏️ 改写
+                                            </button>
+                                            <button
+                                                className="para-action-btn"
+                                                onClick={() => onDiscuss?.(`请重新生成以下段落的内容：\n\n${para}`)}
+                                                title="重新生成此段落"
+                                            >
+                                                🔄 重新生成
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    ) : (
+                        <div style={{ padding: "40px 0", textAlign: "center", color: "var(--ink-faint)", fontSize: "0.85rem" }}>
+                            {isGenerating ? (
+                                <span><span className="spin">↻</span> 正在撰写{oaActiveDoc === "opinion" ? "意见陈述书" : "权利要求修改稿"}...</span>
+                            ) : "该文档尚未生成，请先在对话中选择答复策略。"}
+                        </div>
+                    )}
+                </div>
+            </div>
+        );
+    }
+
     function renderTranslationView() {
         return (
             <div style={{ display: "flex", flexDirection: "row", flex: 1, overflow: "hidden", minHeight: 0 }}>
@@ -555,6 +725,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
     /** Render standard document view for both drafting and translation */
     function renderContent() {
+        if (isOaDrafting) {
+            return renderOaView();
+        }
         if (canvasIntent === "translation" || isTranslation) {
             return renderTranslationView();
         }
@@ -611,7 +784,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         <polyline points="14 2 14 8 20 8" />
                     </svg>
                 </div>
-                <span className="art-name">{isTranslation ? "译文对比" : "文档与草稿"}</span>
+                <span className="art-name">{isOaDrafting ? "OA 答复工作台" : isTranslation ? "译文对比" : "文档与草稿"}</span>
                 <span className={`art-indicator${isGenerating ? " live" : ""}`} title={isGenerating ? "Generating" : "Ready"} />
 
                 <div className="artifacts-tabs">
