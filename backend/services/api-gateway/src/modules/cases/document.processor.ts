@@ -61,7 +61,7 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
     async addEmbeddingJob(data: ProcessDocumentJob) {
         const ext = path.extname(data.filename).toLowerCase();
         const geminiHeavy = [".pdf", ".doc", ".png", ".jpg", ".jpeg"].includes(ext);
-        const defaultDelay = geminiHeavy ? 45_000 : 0;
+        const defaultDelay = geminiHeavy ? 120_000 : 0;
         const configuredDelay = Number(process.env.DOCUMENT_PROCESSING_DELAY_MS ?? defaultDelay);
         const delay = Number.isFinite(configuredDelay) && configuredDelay > 0 ? configuredDelay : 0;
         await this.embeddingQueue.add("process-doc", data, { delay });
