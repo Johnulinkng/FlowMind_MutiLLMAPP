@@ -151,7 +151,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
       docId = m?.[1] ?? null;
     }
     if (!docId) return;
-    if (previewCache[docId]) { setFilePreview({ filename, text: previewCache[docId] }); return; }
+    if (previewCache[docId]) { setFilePreview({ filename, text: previewCache[docId]! }); return; }
     setFilePreviewLoading(true);
     setFilePreview({ filename, text: "" });
     try {
