@@ -220,35 +220,59 @@ export class LegalStreamController {
                 const doc = await this.documentsService.getDocumentRecord(docId);
                 if (!resolvedDocId) resolvedDocId = docId;
                 const ext = path.extname(doc.filename).toLowerCase();
-                let extractedText = "";
-
                 write({ type: "agent_status", data: { agent: "system", status: "processing", message: `正在加载附件: ${doc.filename}...` } });
 
-                try {
-                    const info = await this.documentsService.getDocumentInfo(docId);
-                    extractedText = info.text?.trim() ?? "";
-                    if (extractedText) {
-                        sourceDocBlocks.push(`[附件文档: ${doc.filename}]\n${extractedText.substring(0, 400000)}`);
-                    }
-                } catch (textErr: any) {
-                    console.warn(`[LegalStream] Source text unavailable for ${docId}:`, textErr.message);
-                }
+                let extractedText = "";
 
                 if (PLAIN_TEXT_EXTS.has(ext)) {
-                    if (extractedText) {
-                        textDocBlocks.push(`[附件文档: ${doc.filename}]\n${extractedText.substring(0, 400000)}`);
+                    try {
+                        const info = await this.documentsService.getDocumentInfo(docId);
+                        extractedText = info.text?.trim() ?? "";
+                        if (extractedText) {
+                            textDocBlocks.push(`[附件文档: ${doc.filename}]\n${extractedText.substring(0, 400000)}`);
+                            if (resolvedDocId) {
+                                write({ type: "vfs_update", data: { path: "source.txt", content: extractedText, ts: Date.now() } });
+                            }
+                        }
+                    } catch (textErr: any) {
+                        console.warn(`[LegalStream] Source text unavailable for ${docId}:`, textErr.message);
                     }
                     continue;
                 }
 
+                let geminiUploadSuccess = false;
                 try {
                     const ref = await uploadToGemini(doc.storagePath, doc.filename);
                     geminiFileRefs.push({ ...ref, displayName: doc.filename });
+                    geminiUploadSuccess = true;
                 } catch (uploadErr: any) {
                     console.warn(`[LegalStream] Gemini File API upload failed for ${docId}; falling back to extracted text:`, uploadErr.message);
-                    if (extractedText) {
-                        textDocBlocks.push(`[附件文档: ${doc.filename}]\n${extractedText.substring(0, 400000)}`);
+                }
+
+                if (!geminiUploadSuccess) {
+                    try {
+                        write({ type: "agent_status", data: { agent: "system", status: "processing", message: `正在进行降级文本提取: ${doc.filename}...` } });
+                        const info = await this.documentsService.getDocumentInfo(docId);
+                        extractedText = info.text?.trim() ?? "";
+                        if (extractedText) {
+                            textDocBlocks.push(`[附件文档: ${doc.filename}]\n${extractedText.substring(0, 400000)}`);
+                            if (resolvedDocId) {
+                                write({ type: "vfs_update", data: { path: "source.txt", content: extractedText, ts: Date.now() } });
+                            }
+                        }
+                    } catch (fallbackErr: any) {
+                        console.error(`[LegalStream] Fallback text extraction failed for ${docId}:`, fallbackErr.message);
+                        textDocBlocks.push(`[附件文档: ${doc.filename}] (提取失败)`);
                     }
+                } else if (resolvedDocId) {
+                    // Gemini uploaded successfully. Fetch text for Canvas source view asynchronously without blocking!
+                    this.documentsService.getDocumentInfo(docId)
+                        .then(info => {
+                            if (info.text && info.text.trim()) {
+                                write({ type: "vfs_update", data: { path: "source.txt", content: info.text.trim(), ts: Date.now() } });
+                            }
+                        })
+                        .catch(err => console.warn(`[LegalStream] Async canvas source extraction failed for ${docId}:`, err.message));
                 }
             } catch (e: any) {
                 console.error(`[LegalStream] Failed to process doc ${docId}:`, e.message);
