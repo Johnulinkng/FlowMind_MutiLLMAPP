@@ -240,11 +240,7 @@ async function handleGeminiNativeStream(
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) throw new Error("GEMINI_API_KEY required for native file stream");
 
-    let realModelName = model.replace("gemini/", "");
-    // Map future/fictional model names to actual latest Gemini model to prevent 404s on direct API
-    if (realModelName === "gemini-3.1-pro-preview") {
-        realModelName = "gemini-1.5-pro-latest";
-    }
+    const realModelName = process.env.GEMINI_NATIVE_MODEL || model.replace("gemini/", "");
 
     const contents: any[] = [];
     let systemInstruction: any = undefined;
