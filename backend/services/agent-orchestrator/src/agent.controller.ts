@@ -24,25 +24,37 @@ export class AgentRuntimeController {
 
   @MessagePattern("agent.legal.stream")
   streamLegalRequest(@Payload() payload: { threadId: string; userQuery: string; promptContext?: PromptContext }) {
+    console.log(`[AgentController] Received agent.legal.stream: thread=${payload?.threadId}, query length=${payload?.userQuery?.length ?? 0}`);
     return new Observable((subscriber) => {
       const { threadId, userQuery, promptContext } = payload;
       
       const bus = createBus(threadId);
+      let eventCount = 0;
       
       bus.on("event", (event) => {
+        eventCount++;
+        if (eventCount <= 3 || event.type === "done" || event.type === "agent_status") {
+          console.log(`[AgentController] Bus event #${eventCount}: type=${event.type}`);
+        }
         subscriber.next(event);
         if (event.type === "done" || (event.type === "agent_status" && event.data.status === "error")) {
           if (event.type === "done") {
+             console.log(`[AgentController] Stream done for thread=${threadId}, total events=${eventCount}`);
              setTimeout(() => subscriber.complete(), 50);
           }
         }
       });
       
-      runLegalStream(threadId, userQuery, promptContext).catch(err => {
+      console.log(`[AgentController] Starting runLegalStream for thread=${threadId}`);
+      runLegalStream(threadId, userQuery, promptContext).then(() => {
+         console.log(`[AgentController] runLegalStream resolved for thread=${threadId}`);
+      }).catch(err => {
+         console.error(`[AgentController] runLegalStream error for thread=${threadId}:`, err.message || err);
          subscriber.error(err);
       });
 
       return () => {
+         console.log(`[AgentController] Teardown for thread=${threadId}, total events=${eventCount}`);
          bus.removeAllListeners();
          destroyBus(threadId);
       };

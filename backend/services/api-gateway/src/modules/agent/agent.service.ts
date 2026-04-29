@@ -86,18 +86,29 @@ export class AgentClientService implements OnModuleDestroy {
 
   streamLegalRequest(threadId: string, userQuery: string, promptContext: any, bus: any): Promise<void> {
     return new Promise((resolve, reject) => {
+      console.log(`[AgentClient] Sending agent.legal.stream for thread=${threadId}, query length=${userQuery?.length ?? 0}`);
       const obs = this.client.send("agent.legal.stream", { threadId, userQuery, promptContext });
+      let eventCount = 0;
       
       obs.subscribe({
         next: (event: any) => {
+          eventCount++;
+          if (eventCount <= 3 || event.type === "done" || event.type === "agent_status") {
+            console.log(`[AgentClient] Event #${eventCount}: type=${event.type}`);
+          }
           bus.emit("event", event);
         },
         error: (err: any) => {
+          console.error(`[AgentClient] TCP stream error for thread=${threadId}:`, err.message || err);
           bus.emit_status("system", "error", err.message || "TCP stream error");
           bus.emit_done();
           reject(err);
         },
         complete: () => {
+          console.log(`[AgentClient] TCP stream complete for thread=${threadId}, total events=${eventCount}`);
+          if (eventCount === 0) {
+            console.warn(`[AgentClient] WARNING: Observable completed with ZERO events — orchestrator may not be processing.`);
+          }
           resolve();
         }
       });

@@ -36,6 +36,14 @@ export interface LLMResponse {
     }[];
 }
 
+function hasAssistantPayload(response: LLMResponse): boolean {
+    const message = response.choices[0]?.message;
+    if (!message) return false;
+    const hasText = typeof message.content === "string" && message.content.trim().length > 0;
+    const hasToolCalls = Array.isArray(message.tool_calls) && message.tool_calls.length > 0;
+    return hasText || hasToolCalls;
+}
+
 function buildRequestParams(model: string, messages: LLMMessage[], tools?: LLMTool[], maxTokens = 8192) {
     const body: Record<string, any> = {
         model,
@@ -114,7 +122,22 @@ export async function chatCompletionStream(
     options?: { geminiFileRefs?: any[] }
 ): Promise<LLMResponse> {
     if (model.startsWith("gemini/") && options?.geminiFileRefs && options.geminiFileRefs.length > 0) {
-        return handleGeminiNativeStream(model, messages, tools, options.geminiFileRefs, maxTokens, onChunk);
+        const nativeResponse = await handleGeminiNativeStream(model, messages, tools, options.geminiFileRefs, maxTokens, onChunk);
+        if (hasAssistantPayload(nativeResponse)) {
+            return nativeResponse;
+        }
+
+        const finishReason = nativeResponse.choices[0]?.finish_reason ?? "unknown";
+        console.warn(`[LLM] Gemini native stream returned empty response with finish_reason=${finishReason}; retrying without tools.`);
+
+        if (tools && tools.length > 0) {
+            const directRetry = await handleGeminiNativeStream(model, messages, undefined, options.geminiFileRefs, maxTokens, onChunk);
+            if (hasAssistantPayload(directRetry)) {
+                return directRetry;
+            }
+        }
+
+        throw new Error(`Gemini native stream returned an empty response (${finishReason}).`);
     }
 
     const { url, headers, body } = buildRequestParams(model, messages, tools, maxTokens);
@@ -339,6 +362,7 @@ async function parseGeminiSSEChunk(res: Response, onChunk?: (text: string) => vo
     let buffer = "";
     let fullContent = "";
     const toolCallAccum: any[] = [];
+    let finishReason: any = "stop";
     
     while (true) {
         const { done, value } = await reader.read();
@@ -359,6 +383,9 @@ async function parseGeminiSSEChunk(res: Response, onChunk?: (text: string) => vo
                 const chunk = JSON.parse(dataStr);
                 const candidates = chunk.candidates?.[0];
                 if (!candidates) continue;
+                if (candidates.finishReason) {
+                    finishReason = candidates.finishReason === "STOP" ? "stop" : String(candidates.finishReason).toLowerCase();
+                }
 
                 for (const part of candidates.content?.parts || []) {
                     if (part.text) {
@@ -392,7 +419,7 @@ async function parseGeminiSSEChunk(res: Response, onChunk?: (text: string) => vo
         id: "stream",
         choices: [{
             message: assembledMessage,
-            finish_reason: toolCallAccum.length > 0 ? "tool_calls" : "stop"
+            finish_reason: toolCallAccum.length > 0 ? "tool_calls" : finishReason
         }]
     };
 }
