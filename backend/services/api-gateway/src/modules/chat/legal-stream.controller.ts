@@ -26,66 +26,6 @@ function encodeCanvasFiles(files: Record<string, string>) {
     return Buffer.from(JSON.stringify(files), "utf8").toString("base64");
 }
 
-/**
- * Legal Agent SSE Controller
- *
- * GET /api/v1/legal/stream?q=<user query>
- *
- * Opens a Server-Sent Events stream and runs the full Agent chain:
- *   Supervisor -> Researcher -> Drafter
- *
- * Event types:
- *   agent_status | tool_execution | vfs_update | content_chunk | done
- */
-@Controller("api/v1/legal")
-export class LegalStreamController {
-    constructor(
-        private readonly authService: AuthService,
-        private readonly casesService: CasesService,
-        private readonly documentsService: DocumentsService,
-        private readonly memoryService: MemoryService,
-        private readonly termsService: TermsService,
-        private readonly agentClientService: AgentClientService
-    ) { }
-
-    @Get("stream")
-    async stream(
-        @Req() request: FastifyRequest,
-        @Res() reply: FastifyReply,
-        @Query("q") query: string,
-        @Query("sessionId") sessionId?: string,
-        @Query("caseId") caseId?: string
-    ) {
-        const user = await this.authService.requireUser(request);
-
-        if (!query?.trim()) {
-            return reply.status(400).send({ error: "Query parameter 'q' is required." });
-        }
-
-        const threadId = `thread_${crypto.randomUUID().replace(/-/g, "")}`;
-
-        let currentSessionId = sessionId;
-
-        try {
-            // Auto-create case and session if missing, so chat can proceed simply
-            if (!currentSessionId) {
-                // Generate a short, meaningful title from the user's first message
-                const rawTitle = query.trim()
-                    .replace(/^(请|帮我|帮|你好|您好|麻烦|可以|能否|能|请问|我想|我要|我需要|我想要|我希望)\s*/u, "")
-                    .replace(/[？?。！!，,、\n\r]+.*/s, "")
-                    .trim()
-                    .substring(0, 12);
-                const caseTitle = rawTitle || "新案件";
-                const targetCaseId = caseId ?? (await this.casesService.createCase(user.orgId, user.id, caseTitle)).id;
- *
- * GET /api/v1/legal/stream?q=<user query>
- *
- * Opens a Server-Sent Events stream and runs the full Agent chain:
- *   Supervisor -> Researcher -> Drafter
- *
- * Event types:
- *   agent_status | tool_execution | vfs_update | content_chunk | done
- */
 @Controller("api/v1/legal")
 export class LegalStreamController {
     constructor(
@@ -265,14 +205,14 @@ export class LegalStreamController {
                         textDocBlocks.push(`[附件文档: ${doc.filename}] (提取失败)`);
                     }
                 } else if (resolvedDocId) {
-                    // Gemini uploaded successfully. Fetch text for Canvas source view asynchronously without blocking!
-                    this.documentsService.getDocumentInfo(docId)
+                    // Gemini uploaded successfully. Reuse cached text for Canvas source view without starting duplicate OCR.
+                    this.documentsService.getCachedDocumentInfo(docId)
                         .then(info => {
                             if (info.text && info.text.trim()) {
                                 write({ type: "vfs_update", data: { path: "source.txt", content: info.text.trim(), ts: Date.now() } });
                             }
                         })
-                        .catch(err => console.warn(`[LegalStream] Async canvas source extraction failed for ${docId}:`, err.message));
+                        .catch(err => console.warn(`[LegalStream] Cached canvas source unavailable for ${docId}:`, err.message));
                 }
             } catch (e: any) {
                 console.error(`[LegalStream] Failed to process doc ${docId}:`, e.message);

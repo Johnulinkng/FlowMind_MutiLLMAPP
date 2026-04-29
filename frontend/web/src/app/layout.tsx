@@ -22,6 +22,9 @@ const display = Space_Grotesk({
 export const metadata: Metadata = {
   title: "FlowMind Legal AI",
   description: "AI-powered legal intelligence platform - multi-model orchestration for legal research, document drafting, and case analysis.",
+  icons: {
+    icon: "/favicon.ico",
+  },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {

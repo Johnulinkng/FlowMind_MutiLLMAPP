@@ -1,6 +1,7 @@
 import { Injectable, OnModuleInit, OnModuleDestroy, forwardRef, Inject } from "@nestjs/common";
 import { Queue, Worker, Job } from "bullmq";
 import * as Redis from "ioredis";
+import * as path from "node:path";
 import { DocumentsService } from "./documents.service";
 
 export interface ProcessDocumentJob {
@@ -58,6 +59,14 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
     }
 
     async addEmbeddingJob(data: ProcessDocumentJob) {
-        await this.embeddingQueue.add("process-doc", data);
+        const ext = path.extname(data.filename).toLowerCase();
+        const geminiHeavy = [".pdf", ".doc", ".png", ".jpg", ".jpeg"].includes(ext);
+        const defaultDelay = geminiHeavy ? 45_000 : 0;
+        const configuredDelay = Number(process.env.DOCUMENT_PROCESSING_DELAY_MS ?? defaultDelay);
+        const delay = Number.isFinite(configuredDelay) && configuredDelay > 0 ? configuredDelay : 0;
+        await this.embeddingQueue.add("process-doc", data, { delay });
+        if (delay > 0) {
+            console.log(`[DocumentProcessor] Delayed background parsing for ${data.filename} by ${delay}ms`);
+        }
     }
 }

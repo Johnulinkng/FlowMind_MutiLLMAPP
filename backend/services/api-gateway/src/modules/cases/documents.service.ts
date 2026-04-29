@@ -468,6 +468,33 @@ export class DocumentsService {
         return { status: "saved", updatedCount: sections.length };
     }
 
+    async getCachedDocumentInfo(docId: string): Promise<{ filename: string; text: string; parseStatus?: StoredDocument["parseStatus"] }> {
+        const doc = await this.store.documents.findOne({ id: docId });
+        if (!doc) throw new NotFoundException("Document not found");
+
+        const ext = path.extname(doc.filename).toLowerCase();
+        const txtPath = `${doc.storagePath}.txt`;
+        let text = "";
+
+        if (ext === ".txt" || ext === ".md") {
+            try {
+                text = await fs.readFile(doc.storagePath, "utf-8");
+            } catch {
+                text = "";
+            }
+        }
+
+        if (!text) {
+            try {
+                text = await fs.readFile(txtPath, "utf-8");
+            } catch {
+                text = "";
+            }
+        }
+
+        return { filename: doc.filename, text, parseStatus: doc.parseStatus };
+    }
+
     async getDocumentText(docId: string): Promise<string> {
         const doc = await this.store.documents.findOne({ id: docId });
         if (!doc) throw new NotFoundException("Document not found");

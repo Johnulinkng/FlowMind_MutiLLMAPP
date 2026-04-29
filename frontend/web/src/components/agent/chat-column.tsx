@@ -154,7 +154,11 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     try {
       const res = await fetch(`/api/v1/internal/documents/${encodeURIComponent(docId)}/text`, { credentials: "include" });
       if (res.ok) {
-        const payload = await res.json() as { text?: string };
+        const payload = await res.json() as { text?: string; ready?: boolean; parseStatus?: string };
+        if (payload.ready === false) {
+          setFilePreview({ filename, text: "Document text is still processing. Please try again shortly." });
+          return;
+        }
         setFilePreview({ filename, text: payload.text ?? "（无法读取文档内容）" });
       } else {
         setFilePreview({ filename, text: "（文档内容暂不可用）" });

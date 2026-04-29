@@ -550,8 +550,8 @@ Content-Type: application/json
 
 **Document Processing Tracks:**
 1. Real-time agent reading: current-case PDFs/DOCX/images are uploaded to Gemini File API and passed to the agent as native file references.
-2. Canvas source text: extracted text is emitted as `source.txt` so translation/OA canvas reference tabs are populated.
-3. Background persistence: Node extracts text with mammoth / Gemini OCR, then performs intelligent extraction (patent number, translation sections, OA opinions).
+2. Canvas source text: cached extracted text is emitted as `source.txt` when available; preview/history requests must not trigger duplicate OCR.
+3. Background persistence: Node extracts text with mammoth / Gemini OCR after a short delay for Gemini-heavy files, then performs intelligent extraction (patent number, translation sections, OA opinions).
 4. Long-term retrieval: text chunking → LiteLLM proxy embedding (`openai-embedding` → `text-embedding-3-small`, 1536 dims) → Qdrant (`cases_collection`, 1536-dim Cosine).
 
 **Supported file types:** `.pdf`, `.docx`, `.txt`, `.png`, `.jpg`, `.jpeg`
@@ -598,6 +598,19 @@ Update document review status (human review workflow).
 
 // Response 200
 { "status": "updated", "reviewStatus": "approved" }
+```
+
+### GET /api/v1/internal/documents/:docId/text
+Lightweight cached-text endpoint used by file previews, history hydration, and agent helpers. This endpoint does not start PDF/OCR parsing. If background parsing is still running, the response is fast and `ready` is `false`.
+
+```typescript
+// Response 200
+{
+  "filename": "office-action.pdf",
+  "text": "",
+  "parseStatus": "processing", // "pending" | "processing" | "completed" | "failed"
+  "ready": false
+}
 ```
 
 ### GET /api/v1/cases/:caseId/translations
@@ -1503,7 +1516,7 @@ When `canvasIntent === "translation"`, the translation dual-pane view supports t
 | `GET` | `/api/v1/cases/:caseId/translations` | Yes | List translations |
 | `PUT` | `/api/v1/cases/:caseId/translations` | Yes | Save translation edits |
 | `POST` | `/api/v1/cases/:caseId/export/docx` | Yes | Export DOCX |
-| `GET` | `/api/v1/internal/documents/:docId/text` | No | Get document text (agent use) |
+| `GET` | `/api/v1/internal/documents/:docId/text` | No | Get cached document text and parse readiness |
 | `GET` | `/api/v1/terminology` | Yes | List terms |
 | `POST` | `/api/v1/terminology` | Yes | Add term |
 | `POST` | `/api/v1/terminology/import` | Yes | Import Excel terms |
