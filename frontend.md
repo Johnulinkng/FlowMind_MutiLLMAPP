@@ -667,7 +667,7 @@ The backend resolves the URI, fetches document content, and injects it into the 
 ## 8. Document Export API
 
 ### POST /api/v1/cases/:caseId/export/docx
-Export draft content as a Word document (.docx). Uses `docxtemplater` with a server-side template.
+Export the active canvas document as a Word document (.docx). Uses the `docx` library and server-side Markdown/risk-marker cleanup before writing paragraphs.
 
 ```typescript
 // Request
@@ -686,19 +686,30 @@ Content-Type: application/json
 
 **Frontend implementation:**
 ```typescript
+const exportContent = isTranslation
+  ? translatedParas.join("\n\n")
+  : isOaDrafting
+    ? currentOaDoc
+    : (editedDraft || draft);
+
 const response = await fetch(`/api/v1/cases/${caseId}/export/docx`, {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   credentials: "include",
-  body: JSON.stringify({ draftContent: state.draft })
+  body: JSON.stringify({ draftContent: exportContent })
 });
 const blob = await response.blob();
-const url = URL.createObjectURL(blob);
-const a = document.createElement("a");
-a.href = url;
-a.download = `flowmind_export_${Date.now()}.docx`;
-a.click();
-URL.revokeObjectURL(url);
+```
+
+### POST /api/v1/cases/:caseId/export/pdf
+Export the active canvas document as a PDF. The API gateway uses `pdfkit` with a CJK-capable font (`FLOWMIND_PDF_FONT_PATH` override, Docker installs `fonts-droid-fallback`) so Chinese OA text does not fall back to Helvetica mojibake.
+
+Request body is identical to DOCX:
+
+```typescript
+{
+  "draftContent": string;
+}
 ```
 
 ---
@@ -1418,6 +1429,12 @@ OA drafting uses two independent canvas files:
 - `opinion_response.txt` → `意见陈述书`
 - `claims_amendment.txt` → `权利要求修改稿`
 
+OA paragraph actions are click-activated, not hover-activated:
+- Clicking a paragraph sets it as the active paragraph and shows the small action bar.
+- The action bar contains `探讨` and `星标` only.
+- `探讨` sends the selected paragraph back through `onDiscuss`, and `WorkbenchPage` submits a scoped follow-up question to `/api/v1/legal/stream`.
+- `星标` is local UI state for the current canvas session and does not call the agent.
+
 Historical canvas restore may include hidden assistant-message metadata:
 - `__DRAFT_READY__`
 - `__DOC_ID__:<id>`
@@ -1429,8 +1446,9 @@ These markers are persistence-only and must never be rendered in normal chat tex
 **Skeleton loading** renders while `isGenerating && !draft`.
 
 **Export** options:
-- Download as `.md` via `Blob` + `URL.createObjectURL`
-- Download as `.docx` via `POST /api/v1/cases/:caseId/export/docx`
+- Download active canvas content as `.docx` via `POST /api/v1/cases/:caseId/export/docx`
+- Download active canvas content as `.pdf` via `POST /api/v1/cases/:caseId/export/pdf`
+- For OA, the exported content is the currently selected OA tab, not the fallback `draft`.
 
 ### Login Screen (`components/screens/login-screen.tsx`)
 
@@ -1516,6 +1534,7 @@ When `canvasIntent === "translation"`, the translation dual-pane view supports t
 | `GET` | `/api/v1/cases/:caseId/translations` | Yes | List translations |
 | `PUT` | `/api/v1/cases/:caseId/translations` | Yes | Save translation edits |
 | `POST` | `/api/v1/cases/:caseId/export/docx` | Yes | Export DOCX |
+| `POST` | `/api/v1/cases/:caseId/export/pdf` | Yes | Export PDF |
 | `GET` | `/api/v1/internal/documents/:docId/text` | No | Get cached document text and parse readiness |
 | `GET` | `/api/v1/terminology` | Yes | List terms |
 | `POST` | `/api/v1/terminology` | Yes | Add term |

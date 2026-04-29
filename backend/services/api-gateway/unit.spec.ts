@@ -92,12 +92,12 @@ test("splitIntoSegments: paragraph segmentation logic", async (t) => {
         assert.ok(result.error, "Should return error for empty documentId");
     });
 
-    await t.test("undefined documentId returns error immediately", async () => {
+    await t.test("undefined request context returns error immediately", async () => {
         const { translate_document } = await import(
             "../agent-orchestrator/src/legal/tools/translate_document"
         );
         const result = await translate_document.execute({});
-        assert.ok(result.error, "Should return error for undefined documentId");
-        assert.ok(result.error.includes("documentId"));
+        assert.ok(result.error, "Should return error for undefined request context");
+        assert.ok(result.error.includes("threadId"));
     });
 });

@@ -3318,24 +3318,48 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 }
 
 /* ===================================================================
- * PARAGRAPH HOVER ACTION BAR
+ * PARAGRAPH CLICK ACTION BAR
  * Subtle left-border highlight + floating pill menu
  * =================================================================== */
 .oa-paragraph-block {
   margin-bottom: 12px;
   padding: 10px 16px;
-  border-radius: 12px;
+  border-radius: 8px;
   border-left: 3px solid transparent;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: background var(--t-fast), border-color var(--t-fast), box-shadow var(--t-fast);
   line-height: 1.75;
   font-size: 0.88rem;
   color: var(--paper-ink);
+  cursor: pointer;
+  outline: none;
 }
 
-.oa-paragraph-block:hover {
+.oa-paragraph-block.active {
   background: rgba(245, 238, 228, 0.45);
   border-left-color: var(--paper-accent);
   box-shadow: inset 0 0 0 1px rgba(240, 146, 45, 0.05);
+  animation: paragraph-click-settle 0.16s ease both;
+}
+
+.oa-paragraph-block:focus-visible {
+  box-shadow: inset 0 0 0 1px rgba(240, 146, 45, 0.18), 0 0 0 2px rgba(240, 146, 45, 0.15);
+}
+
+.oa-paragraph-block.starred {
+  border-left-color: #f2b84b;
+}
+
+@keyframes paragraph-click-settle {
+  from { transform: translateY(-1px); }
+  to   { transform: translateY(0); }
+}
+
+.para-star-indicator {
+  position: absolute;
+  right: 12px;
+  top: 10px;
+  display: inline-flex;
+  color: #d99a1f;
 }
 
 .para-action-bar {
@@ -3360,10 +3384,13 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 }
 
 .para-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   padding: 5px 10px;
   background: none;
   border: none;
-  border-radius: 8px;
+  border-radius: 6px;
   cursor: pointer;
   font-size: 0.73rem;
   font-weight: 500;
@@ -3377,6 +3404,11 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   background: linear-gradient(135deg, rgba(245, 194, 135, 0.16), rgba(240, 146, 45, 0.08));
   color: var(--paper-accent);
   transform: translateY(-1px);
+}
+
+.para-action-btn.active {
+  color: #b77910;
+  background: rgba(242, 184, 75, 0.14);
 }
 
 .para-action-btn:active { transform: translateY(0); }

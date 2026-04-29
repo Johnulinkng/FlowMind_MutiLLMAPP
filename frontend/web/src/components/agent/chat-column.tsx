@@ -174,6 +174,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const currentReplyRef = useRef<string>("");
+  const wasStreamingRef = useRef(false);
 
   // Store uploaded URIs right away
   const [uploadedFiles, setUploadedFiles] = useState<{file: File, uri?: string, error?: boolean}[]>([]);
@@ -187,6 +188,13 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     done: text.stepDone,
     error: text.stepError,
   };
+
+  useEffect(() => {
+    if (isStreaming && !wasStreamingRef.current) {
+      currentReplyRef.current = `reply_${Date.now()}`;
+    }
+    wasStreamingRef.current = isStreaming;
+  }, [isStreaming]);
 
   useEffect(() => {
     if (agentStatus === "idle") return;

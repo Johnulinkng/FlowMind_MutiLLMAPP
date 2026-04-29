@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
-import { ChevronDown, ChevronUp, Download, EyeOff } from "lucide-react";
+import { ChevronDown, Download, MessageSquare, Star } from "lucide-react";
 
 const MonacoEditor = dynamic(() => import('@monaco-editor/react').then(mod => mod.Editor), {
     ssr: false,
@@ -54,8 +54,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     const [oaActiveDoc, setOaActiveDoc] = useState<"opinion" | "claims">("opinion");
     // Risk dismiss state — tracks dismissed risk markers by key
     const [dismissedRisks, setDismissedRisks] = useState<Set<string>>(new Set());
-    // Paragraph hover action bar state
-    const [hoveredParaIdx, setHoveredParaIdx] = useState<number | null>(null);
+    // Paragraph click action bar state
+    const [activeParaIdx, setActiveParaIdx] = useState<number | null>(null);
+    const [starredParaKeys, setStarredParaKeys] = useState<Set<string>>(new Set());
     // Ref to the source-text pane (left) and translation pane (right) for bidirectional scroll
     const sourcePaneRef = useRef<HTMLDivElement>(null);
     const transPaneRef = useRef<HTMLDivElement>(null);
@@ -108,6 +109,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     const claimsDoc = vfsFiles?.["claims_amendment.txt"] ?? "";
     const currentOaDoc = oaActiveDoc === "opinion" ? opinionDoc : claimsDoc;
     const hasOaDocs = Boolean(opinionDoc || claimsDoc);
+    useEffect(() => {
+        setActiveParaIdx(null);
+    }, [oaActiveDoc, currentOaDoc]);
     const orderedSegments = useMemo(() => {
         if (!segments || segments.length === 0) return [];
         return [...segments].sort((a, b) => a.order - b.order);
@@ -328,6 +332,24 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     const sourceBlocks = referenceContent
         ? referenceContent.split("\n\n").filter(Boolean)
         : [];
+    const exportContent = isTranslation
+        ? translatedParas.join("\n\n")
+        : isOaDrafting
+            ? (currentOaDoc || (!hasOaDocs && oaActiveDoc === "opinion" ? draft : "") || editedDraft)
+            : (editedDraft || draft);
+
+    function getParagraphKey(idx: number, para: string) {
+        return `${oaActiveDoc}:${idx}:${para.slice(0, 80)}`;
+    }
+
+    function toggleParagraphStar(key: string) {
+        setStarredParaKeys(prev => {
+            const next = new Set(prev);
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            return next;
+        });
+    }
 
     // Naive type detector from text prefix
     function detectSourceType(text: string): "law" | "case" | "patent" {
@@ -489,44 +511,59 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     {docText ? (
                         <div className="doc-markdown">
                             {paragraphs.map((para, idx) => (
-                                <div
-                                    key={idx}
-                                    className="oa-paragraph-block"
-                                    onMouseEnter={() => setHoveredParaIdx(idx)}
-                                    onMouseLeave={() => setHoveredParaIdx(null)}
-                                    style={{ position: "relative" }}
-                                >
-                                    {isClaimsTab ? renderRiskAwareMarkdown(para) : (
-                                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{para}</ReactMarkdown>
-                                    )}
+                                (() => {
+                                    const paraKey = getParagraphKey(idx, para);
+                                    const isActive = activeParaIdx === idx;
+                                    const isStarred = starredParaKeys.has(paraKey);
 
-                                    {/* Paragraph hover action bar */}
-                                    {hoveredParaIdx === idx && (
-                                        <div className="para-action-bar">
-                                            <button
-                                                className="para-action-btn"
-                                                onClick={() => onDiscuss?.(para)}
-                                                title="将此段落引用到对话框中讨论"
-                                            >
-                                                💬 探讨
-                                            </button>
-                                            <button
-                                                className="para-action-btn"
-                                                onClick={() => onDiscuss?.(`请帮我改写以下段落，使其论述更有力：\n\n${para}`)}
-                                                title="让AI改写此段落"
-                                            >
-                                                ✏️ 改写
-                                            </button>
-                                            <button
-                                                className="para-action-btn"
-                                                onClick={() => onDiscuss?.(`请重新生成以下段落的内容：\n\n${para}`)}
-                                                title="重新生成此段落"
-                                            >
-                                                🔄 重新生成
-                                            </button>
+                                    return (
+                                        <div
+                                            key={paraKey}
+                                            className={`oa-paragraph-block${isActive ? " active" : ""}${isStarred ? " starred" : ""}`}
+                                            onClick={() => setActiveParaIdx(prev => prev === idx ? null : idx)}
+                                            onKeyDown={(e) => {
+                                                if (e.key === "Enter" || e.key === " ") {
+                                                    e.preventDefault();
+                                                    setActiveParaIdx(prev => prev === idx ? null : idx);
+                                                }
+                                            }}
+                                            tabIndex={0}
+                                            style={{ position: "relative" }}
+                                        >
+                                            {isClaimsTab ? renderRiskAwareMarkdown(para) : (
+                                                <ReactMarkdown remarkPlugins={[remarkGfm]}>{para}</ReactMarkdown>
+                                            )}
+
+                                            {isStarred && (
+                                                <span className="para-star-indicator" title="已标记星号">
+                                                    <Star size={13} fill="currentColor" />
+                                                </span>
+                                            )}
+
+                                            {/* Paragraph click action bar */}
+                                            {isActive && (
+                                                <div className="para-action-bar" onClick={(e) => e.stopPropagation()}>
+                                                    <button
+                                                        className="para-action-btn"
+                                                        onClick={() => onDiscuss?.(para)}
+                                                        title="围绕这一段继续探讨"
+                                                    >
+                                                        <MessageSquare size={13} />
+                                                        探讨
+                                                    </button>
+                                                    <button
+                                                        className={`para-action-btn${isStarred ? " active" : ""}`}
+                                                        onClick={() => toggleParagraphStar(paraKey)}
+                                                        title={isStarred ? "取消星标" : "标记星号"}
+                                                    >
+                                                        <Star size={13} fill={isStarred ? "currentColor" : "none"} />
+                                                        {isStarred ? "已星标" : "星标"}
+                                                    </button>
+                                                </div>
+                                            )}
                                         </div>
-                                    )}
-                                </div>
+                                    );
+                                })()
                             ))}
                         </div>
                     ) : (
@@ -845,7 +882,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     <div style={{ position: "relative" }}>
                         <button 
                             className="art-tool-btn" 
-                            disabled={!draft || isGenerating} 
+                            disabled={!exportContent || isGenerating}
                             onClick={() => setExportFormatMenuOpen(!exportFormatMenuOpen)}
                             onBlur={() => setTimeout(() => setExportFormatMenuOpen(false), 200)}
                         >
@@ -870,7 +907,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             method: 'POST',
                                             headers: { 'Content-Type': 'application/json' },
                                             credentials: 'include',
-                                            body: JSON.stringify({ draftContent: isTranslation ? translatedParas.join('\n\n') : (editedDraft || draft) })
+                                            body: JSON.stringify({ draftContent: exportContent })
                                         });
                                         if (!res.ok) throw new Error("Export failed");
                                         const blob = await res.blob();
@@ -902,7 +939,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             method: 'POST',
                                             headers: { 'Content-Type': 'application/json' },
                                             credentials: 'include',
-                                            body: JSON.stringify({ draftContent: isTranslation ? translatedParas.join('\n\n') : (editedDraft || draft) })
+                                            body: JSON.stringify({ draftContent: exportContent })
                                         });
                                         if (!res.ok) throw new Error("Export failed");
                                         const blob = await res.blob();

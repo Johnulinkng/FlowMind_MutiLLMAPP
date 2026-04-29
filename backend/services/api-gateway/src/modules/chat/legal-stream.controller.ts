@@ -205,14 +205,14 @@ export class LegalStreamController {
                         textDocBlocks.push(`[附件文档: ${doc.filename}] (提取失败)`);
                     }
                 } else if (resolvedDocId) {
-                    // Gemini uploaded successfully. Reuse cached text for Canvas source view without starting duplicate OCR.
-                    this.documentsService.getCachedDocumentInfo(docId)
+                    // Gemini owns live reasoning; this background text hydration only feeds the canvas reference tab.
+                    this.documentsService.getDocumentInfo(docId)
                         .then(info => {
                             if (info.text && info.text.trim()) {
                                 write({ type: "vfs_update", data: { path: "source.txt", content: info.text.trim(), ts: Date.now() } });
                             }
                         })
-                        .catch(err => console.warn(`[LegalStream] Cached canvas source unavailable for ${docId}:`, err.message));
+                        .catch(err => console.warn(`[LegalStream] Canvas source hydration unavailable for ${docId}:`, err.message));
                 }
             } catch (e: any) {
                 console.error(`[LegalStream] Failed to process doc ${docId}:`, e.message);

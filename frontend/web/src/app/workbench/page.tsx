@@ -368,6 +368,24 @@ export default function WorkbenchPage() {
     void run(query, activeSessionId ?? undefined, caseId ?? activeCaseId ?? undefined);
   }, [run, activeSessionId, activeCaseId]);
 
+  const handleCanvasDiscuss = useCallback((paragraphText: string) => {
+    const paragraph = paragraphText.trim();
+    if (!paragraph) return;
+
+    const query = `我们只讨论画布里的这一段：\n\n${paragraph}\n\n请先说说这段在 OA 答复里的作用、风险和可优化方向。`;
+    setCanvasDismissed(false);
+    setActiveCanvasMsgId(null);
+    setChatMessages(prev => [
+      ...prev,
+      {
+        id: `user_canvas_${Date.now()}`,
+        role: "user",
+        text: query,
+      },
+    ]);
+    void run(query, activeSessionId ?? undefined, activeCaseId ?? undefined);
+  }, [run, activeSessionId, activeCaseId]);
+
   const handleNewChat = useCallback(() => {
     abort();
     reset();
@@ -975,6 +993,7 @@ export default function WorkbenchPage() {
                   canvasIntent={normalizeCanvasIntent(activeCanvasContent?.intent ?? state.canvasIntent)}
                   onClose={handleCloseCanvas}
                   vfsFiles={activeCanvasContent?.vfsFiles ?? state.vfsFiles}
+                  onDiscuss={handleCanvasDiscuss}
                 />
               )}
             </div>

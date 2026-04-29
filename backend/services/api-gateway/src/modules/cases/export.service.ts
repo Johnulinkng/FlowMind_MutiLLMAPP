@@ -1,5 +1,24 @@
 import { Injectable, InternalServerErrorException } from "@nestjs/common";
 import { Document, Packer, Paragraph, TextRun } from "docx";
+import PDFDocument = require("pdfkit");
+import * as fs from "node:fs";
+
+type ExportLine = {
+    text: string;
+    level: 0 | 1 | 2 | 3;
+    bullet: boolean;
+};
+
+const PDF_FONT_CANDIDATES = [
+    process.env.FLOWMIND_PDF_FONT_PATH,
+    "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+    "/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "C:/Windows/Fonts/Deng.ttf",
+    "C:/Windows/Fonts/simhei.ttf",
+    "C:/Windows/Fonts/simsunb.ttf",
+    "/System/Library/Fonts/PingFang.ttc",
+].filter(Boolean) as string[];
 
 @Injectable()
 export class ExportService {
@@ -7,26 +26,26 @@ export class ExportService {
 
     async exportDocx(caseId: string, draftContent: string): Promise<Buffer> {
         try {
-            const lines = draftContent
-                .replace(/```markdown/g, "")
-                .replace(/```/g, "")
-                .split("\n");
+            const lines = this.toExportLines(draftContent);
 
-            const paragraphs = lines.map(line => {
-                const isH1 = line.startsWith("# ");
-                const isH2 = line.startsWith("## ");
-                const isH3 = line.startsWith("### ");
-                const cleanLine = line.replace(/^#+\s*/, "").trim();
+            const paragraphs = lines.length > 0
+                ? lines.map(line => {
+                    const prefix = line.bullet ? "• " : "";
 
-                return new Paragraph({
-                    children: [new TextRun({
-                        text: cleanLine,
-                        size: isH1 ? 36 : isH2 ? 30 : isH3 ? 26 : 24,
-                        bold: isH1 || isH2 || isH3
-                    })],
-                    spacing: { after: 200 }
-                });
-            });
+                    return new Paragraph({
+                        children: [new TextRun({
+                            text: `${prefix}${line.text}`,
+                            size: line.level === 1 ? 36 : line.level === 2 ? 30 : line.level === 3 ? 26 : 24,
+                            bold: line.level > 0
+                        })],
+                        spacing: { after: line.level > 0 ? 240 : 180 }
+                    });
+                })
+                : [
+                    new Paragraph({
+                        children: [new TextRun({ text: "无可导出的内容", size: 24 })],
+                    }),
+                ];
 
             const doc = new Document({
                 sections: [{ properties: {}, children: paragraphs }],
@@ -42,83 +61,128 @@ export class ExportService {
 
     async exportPdf(caseId: string, draftContent: string): Promise<Buffer> {
         try {
-            // Generate a minimal valid PDF from markdown text without external deps
-            const cleaned = draftContent
-                .replace(/```[a-z]*/g, "")
-                .replace(/```/g, "")
-                .replace(/\*\*(.+?)\*\*/g, "$1")
-                .replace(/\*(.+?)\*/g, "$1")
-                .replace(/#{1,6}\s+/g, "")
-                .trim();
+            const lines = this.toExportLines(draftContent);
 
-            const lines = cleaned.split("\n").filter((l: string) => l.trim().length > 0);
+            return await new Promise<Buffer>((resolve, reject) => {
+                const doc = new PDFDocument({
+                    size: "A4",
+                    margin: 54,
+                    autoFirstPage: true,
+                    info: {
+                        Title: `FlowMind Export ${caseId}`,
+                        Producer: "FlowMind",
+                    },
+                });
+                const chunks: Buffer[] = [];
+                doc.on("data", chunk => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+                doc.on("error", reject);
+                doc.on("end", () => resolve(Buffer.concat(chunks)));
 
-            const maxCharsPerLine = 90;
-            const lineH = 16;
-            const margin = 50;
-            const startY = 800;
-            const pageWidth = 595;
-
-            // Build content lines
-            const contentLines: string[] = [];
-            for (const rawLine of lines) {
-                for (let i = 0; i < rawLine.length; i += maxCharsPerLine) {
-                    const segment = rawLine.slice(i, i + maxCharsPerLine)
-                        .replace(/\\/g, "\\\\")
-                        .replace(/\(/g, "\\(")
-                        .replace(/\)/g, "\\)");
-                    contentLines.push(segment);
+                const fontPath = this.resolvePdfFontPath();
+                if (fontPath) {
+                    doc.registerFont("FlowMindBody", fontPath);
+                    doc.font("FlowMindBody");
+                } else {
+                    console.warn("[ExportService] No CJK PDF font found; falling back to Helvetica.");
+                    doc.font("Helvetica");
                 }
-                contentLines.push("");
-            }
 
-            let streamStr = `BT\n/F1 11 Tf\n${lineH} TL\n${margin} ${startY} Td\n`;
-            for (const cl of contentLines) {
-                streamStr += cl === "" ? "T*\n" : `(${cl}) Tj T*\n`;
-            }
-            streamStr += "ET\n";
+                doc.fillColor("#1f2937");
 
-            // Assemble PDF
-            const parts: Buffer[] = [];
-            const objOffsets: number[] = [];
-            let pos = 0;
+                if (lines.length === 0) {
+                    doc.fontSize(12).text("无可导出的内容", { lineGap: 4 });
+                }
 
-            const push = (s: string) => {
-                const buf = Buffer.from(s, "binary");
-                parts.push(buf);
-                pos += buf.length;
-            };
+                for (const line of lines) {
+                    if (!line.text.trim()) {
+                        doc.moveDown(0.45);
+                        continue;
+                    }
 
-            push("%PDF-1.4\n");
-            objOffsets[1] = pos;
-            push("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
-            objOffsets[2] = pos;
-            push("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
-            objOffsets[5] = pos;
-            push("5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n");
+                    const fontSize = line.level === 1 ? 18 : line.level === 2 ? 15 : line.level === 3 ? 13 : 11;
+                    const paragraphGap = line.level > 0 ? 8 : 5;
+                    const text = line.bullet ? `• ${line.text}` : line.text;
 
-            const streamBuf = Buffer.from(streamStr, "binary");
-            objOffsets[4] = pos;
-            push(`4 0 obj\n<< /Length ${streamBuf.length} >>\nstream\n`);
-            parts.push(streamBuf);
-            pos += streamBuf.length;
-            push("\nendstream\nendobj\n");
+                    doc
+                        .fontSize(fontSize)
+                        .text(text, {
+                            width: doc.page.width - doc.page.margins.left - doc.page.margins.right,
+                            lineGap: line.level > 0 ? 6 : 4,
+                            paragraphGap,
+                        });
+                }
 
-            objOffsets[3] = pos;
-            push(`3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth} 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n`);
-
-            const xrefPos = pos;
-            push("xref\n0 6\n");
-            push("0000000000 65535 f \n");
-            for (let i = 1; i <= 5; i++) {
-                push(String(objOffsets[i] ?? 0).padStart(10, "0") + " 00000 n \n");
-            }
-            push(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`);
-
-            return Buffer.concat(parts);
+                doc.end();
+            });
         } catch (error) {
             console.error("[ExportService] Failed to generate PDF:", error);
             throw new InternalServerErrorException("Failed to generate PDF");
         }
+    }
+
+    private resolvePdfFontPath(): string | null {
+        return PDF_FONT_CANDIDATES.find(candidate => {
+            try {
+                return fs.existsSync(candidate);
+            } catch {
+                return false;
+            }
+        }) ?? null;
+    }
+
+    private toExportLines(content: string): ExportLine[] {
+        const cleaned = this.cleanExportContent(content);
+        return cleaned
+            .split("\n")
+            .map(raw => this.parseExportLine(raw))
+            .filter(line => line.text.trim().length > 0);
+    }
+
+    private parseExportLine(rawLine: string): ExportLine {
+        const trimmed = rawLine.trim();
+        const heading = trimmed.match(/^(#{1,3})\s+(.+)$/);
+        if (heading) {
+            return {
+                text: this.cleanInlineMarkdown(heading[2] ?? ""),
+                level: heading[1]?.length as 1 | 2 | 3,
+                bullet: false,
+            };
+        }
+
+        const bullet = trimmed.match(/^[-*+]\s+(.+)$/);
+        if (bullet) {
+            return {
+                text: this.cleanInlineMarkdown(bullet[1] ?? ""),
+                level: 0,
+                bullet: true,
+            };
+        }
+
+        return {
+            text: this.cleanInlineMarkdown(trimmed),
+            level: 0,
+            bullet: false,
+        };
+    }
+
+    private cleanExportContent(content: string): string {
+        return (content ?? "")
+            .replace(/\r\n/g, "\n")
+            .replace(/^```[a-zA-Z0-9_-]*\s*\n/gm, "")
+            .replace(/^```\s*$/gm, "")
+            .replace(/^__DRAFT_READY__.*$/gm, "")
+            .replace(/^__DOC_ID__:.*$/gm, "")
+            .replace(/^__INTENT__:.*$/gm, "")
+            .replace(/^__VFS_FILES__:.*$/gm, "")
+            .replace(/<mark\s+risk="(?:safe|warn|danger)">([\s\S]*?)<\/mark>/g, "$1")
+            .trim();
+    }
+
+    private cleanInlineMarkdown(text: string): string {
+        return text
+            .replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1 ($2)")
+            .replace(/[`*_~]/g, "")
+            .replace(/<[^>]+>/g, "")
+            .trim();
     }
 }
