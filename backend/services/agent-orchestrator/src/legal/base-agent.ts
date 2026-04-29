@@ -122,6 +122,7 @@ export class DeepAgent {
             // Reset per-turn flag: allow reply_chunk for the final "stop" turn even after draft
             inToolCallTurn = false;
 
+            console.log(`[DeepAgent] Iteration ${iterations}: model=${opts.model}, messages=${messages.length}, tools=${toolSchemas.length}, hasGeminiRefs=${!!(opts.promptContext?.geminiFileRefs?.length)}`);
             const response = await chatCompletionStream(
                 opts.model, messages, toolSchemas, 8192,
                 (text) => {
