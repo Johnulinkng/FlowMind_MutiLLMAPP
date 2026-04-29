@@ -181,19 +181,34 @@ export class LegalStreamController {
                 }
 
                 let geminiUploadSuccess = false;
-                try {
-                    const ref = await uploadToGemini(doc.storagePath, doc.filename);
-                    geminiFileRefs.push({ ...ref, displayName: doc.filename });
-                    geminiUploadSuccess = true;
-                } catch (uploadErr: any) {
-                    console.warn(`[LegalStream] Gemini File API upload failed for ${docId}; falling back to extracted text:`, uploadErr.message);
+                // Only use Gemini Native File API for supported extensions. 
+                // .docx/.doc are NOT supported by streamGenerateContent.
+                const GEMINI_NATIVE_FILE_EXTS = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.webp']);
+                
+                if (GEMINI_NATIVE_FILE_EXTS.has(ext)) {
+                    try {
+                        const ref = await uploadToGemini(doc.storagePath, doc.filename);
+                        geminiFileRefs.push({ ...ref, displayName: doc.filename });
+                        geminiUploadSuccess = true;
+                    } catch (uploadErr: any) {
+                        console.warn(`[LegalStream] Gemini File API upload failed for ${docId}; falling back to extracted text:`, uploadErr.message);
+                    }
+                } else {
+                    console.log(`[LegalStream] ${ext} is not natively supported by Gemini generateContent; forcing text extraction fallback for ${doc.filename}`);
                 }
 
                 if (!geminiUploadSuccess) {
                     try {
                         write({ type: "agent_status", data: { agent: "system", status: "processing", message: `正在进行降级文本提取: ${doc.filename}...` } });
-                        const info = await this.documentsService.getDocumentInfo(docId);
+                        // For .docx/.doc, try Gemini text extraction first if the native document service hasn't extracted it
+                        let info = await this.documentsService.getDocumentInfo(docId);
                         extractedText = info.text?.trim() ?? "";
+                        
+                        if (!extractedText && (ext === '.docx' || ext === '.doc')) {
+                             const { extractTextWithGemini } = await import("../cases/gemini-file");
+                             extractedText = await extractTextWithGemini(doc.storagePath, doc.filename);
+                        }
+
                         if (extractedText) {
                             textDocBlocks.push(`[附件文档: ${doc.filename}]\n${extractedText.substring(0, 400000)}`);
                             if (resolvedDocId) {
