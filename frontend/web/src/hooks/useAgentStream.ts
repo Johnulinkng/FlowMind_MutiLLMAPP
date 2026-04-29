@@ -119,18 +119,17 @@ export function useAgentStream() {
 
         setState({ ...INITIAL_STATE, isStreaming: true, agentStatus: "supervisor", sessionId: sessionId || null });
 
-        let url = `/api/v1/legal/stream?q=${encodeURIComponent(query)}`;
-        if (sessionId) {
-            url += `&sessionId=${encodeURIComponent(sessionId)}`;
-        }
-        if (caseId) {
-            url += `&caseId=${encodeURIComponent(caseId)}`;
-        }
+        const url = `/api/v1/legal/stream`;
+        const bodyParams = { q: query, sessionId, caseId };
 
         try {
             const response = await fetch(url, {
-                method: "GET",
-                headers: { Accept: "text/event-stream" },
+                method: "POST",
+                headers: { 
+                    Accept: "text/event-stream",
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify(bodyParams),
                 credentials: "include",   // send session cookie so gateway auth passes
                 signal: controller.signal,
                 cache: "no-store",

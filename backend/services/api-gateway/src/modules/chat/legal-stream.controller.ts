@@ -1,5 +1,5 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { Controller, Get, Query, Req, Res } from "@nestjs/common";
+import { Controller, Post, Get, Query, Req, Res } from "@nestjs/common";
 import * as crypto from "node:crypto";
 import * as path from "node:path";
 
@@ -37,14 +37,16 @@ export class LegalStreamController {
         private readonly agentClientService: AgentClientService
     ) { }
 
-    @Get("stream")
+    @Post("stream")
     async stream(
         @Req() request: FastifyRequest,
-        @Res() reply: FastifyReply,
-        @Query("q") query: string,
-        @Query("sessionId") sessionId?: string,
-        @Query("caseId") caseId?: string
+        @Res() reply: FastifyReply
     ) {
+        const body = request.body as any;
+        const query = body?.q;
+        const sessionId = body?.sessionId;
+        const caseId = body?.caseId;
+
         const user = await this.authService.requireUser(request);
 
         if (!query?.trim()) {

@@ -136,6 +136,8 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
   // File preview floating window state
   const [filePreview, setFilePreview] = useState<{ filename: string; text: string } | null>(null);
   const [filePreviewLoading, setFilePreviewLoading] = useState(false);
+  const [previewCache, setPreviewCache] = useState<Record<string, string>>({});
+  const [selectedOptions, setSelectedOptions] = useState<Record<string, string>>({});
 
   async function openFilePreview(filename: string, msgText: string, storageUris?: string[], fileIndex?: number) {
     let docId: string | null = null;
@@ -149,6 +151,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
       docId = m?.[1] ?? null;
     }
     if (!docId) return;
+    if (previewCache[docId]) { setFilePreview({ filename, text: previewCache[docId] }); return; }
     setFilePreviewLoading(true);
     setFilePreview({ filename, text: "" });
     try {
@@ -159,7 +162,9 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
           setFilePreview({ filename, text: "Document text is still processing. Please try again shortly." });
           return;
         }
-        setFilePreview({ filename, text: payload.text ?? "（无法读取文档内容）" });
+        const textToDisplay = payload.text ?? "（无法读取文档内容）";
+        setPreviewCache(prev => ({ ...prev, [docId!]: textToDisplay }));
+        setFilePreview({ filename, text: textToDisplay });
       } else {
         setFilePreview({ filename, text: "（文档内容暂不可用）" });
       }
@@ -477,12 +482,12 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                           {inlineOaOpts && (
                             <div className="oa-options-container">
                               <div className="oa-options-question">{inlineOaOpts.question}</div>
-                              <div className="oa-options-grid">
-                                {inlineOaOpts.options.map((opt: OaOptionItem) => (
+                              {selectedOptions[msg.id] ? (<div className="oa-option-selected" style={{ padding: "12px", background: "var(--brand-soft)", borderRadius: "var(--r-md)", border: "1px solid var(--brand)", color: "var(--brand)", fontSize: "0.85rem", display: "flex", alignItems: "center", gap: "8px" }}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>已选择策略: {inlineOaOpts.options.find((o: any) => o.id === selectedOptions[msg.id])?.label}</div>) : (<div className="oa-options-grid">
+                                {inlineOaOpts.options.map((opt: any) => (
                                   <button
                                     key={opt.id}
                                     className="oa-option-card"
-                                    onClick={() => onSubmit(opt.prompt, activeCaseId ?? undefined)}
+                                    onClick={() => { setSelectedOptions(prev => ({ ...prev, [msg.id]: opt.id })); onSubmit(opt.prompt, activeCaseId ?? undefined); }}
                                   >
                                     <div className="oa-option-label">{opt.label}</div>
                                     <div className="oa-option-desc">{opt.description}</div>
@@ -494,6 +499,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                                   </button>
                                 ))}
                               </div>
+                              )}
                             </div>
                           )}
                           </>
@@ -564,7 +570,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
             )}
 
             {/* OA interactive strategy options — from SSE event or parsed from reply */}
-            {oaOptions && (
+            {oaOptions && !selectedOptions["stream"] && (
               <div className="msg-row assistant">
                 <div className="msg-inner">
                   <div className="oa-options-container">
