@@ -550,7 +550,7 @@ Content-Type: application/json
 
 **Document Processing Tracks:**
 1. Real-time agent reading: current-case PDFs/images are uploaded to Gemini File API as native file references; DOC/DOCX are inlined with Node/mammoth because Gemini native `generateContent` does not reliably accept Office binaries.
-2. Chat startup must not block on `parseMode=exact` OCR. The stream may emit cached or mammoth text as `source.txt`, while heavier PDF/image OCR continues in the background.
+2. Chat startup must not block on `parseMode=exact` OCR. The stream may emit cached or mammoth text as `source.txt`, while heavier PDF/image OCR continues in the background. Translation requests may wait briefly for default PDF/image OCR so the segmented translation tool has real source text.
 3. Canvas source text: `source.txt` is persisted in `__VFS_FILES__` when available so live and historical translation/OA canvases keep original and generated content separated. Background persistence still runs mammoth / Gemini OCR and intelligent extraction after upload.
 4. Long-term retrieval: text chunking → LiteLLM proxy embedding (`openai-embedding` → `text-embedding-3-small`, 1536 dims) → Qdrant (`cases_collection`, 1536-dim Cosine).
 
@@ -1425,9 +1425,10 @@ Two-tab canvas:
 | `Document` | Full draft with typewriter caret, copy + export buttons | `state.draft`, `state.vfsFiles["draft.txt"]`, or OA files |
 | `Sources (N)` / `原文内容` | Original uploaded document text for translation/OA, otherwise reference citations | `sourceDocText`, `state.vfsFiles["source.txt"]`, then `state.vfsFiles["facts.txt"]` |
 
-OA drafting uses two independent canvas files:
+OA drafting uses a single backend tool contract that writes two independent canvas files together:
 - `opinion_response.txt` → `意见陈述书`
 - `claims_amendment.txt` → `权利要求修改稿`
+Only true OA / Office Action reply workflows should use the OA two-tab canvas. General patent Q&A, claim explanation, prior-art search, summaries, and ordinary drafting remain normal document canvases unless the backend emits `oa_drafting`.
 
 OA paragraph actions are click-activated, not hover-activated:
 - Clicking a paragraph sets it as the active paragraph and shows the small action bar.

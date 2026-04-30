@@ -79,7 +79,7 @@ test("Segmented translation: segmentation and batching", async (t) => {
 
 // ─── 2. VFS Tools ────────────────────────────────────────────────────────────
 test("VFS Tools: write_file / read_file / write_todos", async (t) => {
-    const { write_file, read_file, write_todos } = await import("./tools");
+    const { write_file, write_oa_response, read_file, write_todos } = await import("./tools");
 
     await t.test("write_file stores content in VFS", async () => {
         const result = await write_file.execute({ path: "draft.txt", content: "Legal draft content" });
@@ -102,6 +102,23 @@ test("VFS Tools: write_file / read_file / write_todos", async (t) => {
     await t.test("write_file requires path", async () => {
         const result = await write_file.execute({ path: "", content: "x" });
         assert.ok(result.error, "Should return error when path is empty");
+    });
+
+    await t.test("write_oa_response stores both OA artifacts", async () => {
+        const result = await write_oa_response.execute({
+            opinionResponse: "Opinion response body",
+            claimsAmendment: "Amended claims body",
+        });
+        assert.strictEqual(result.status, "written");
+        const opinion = await read_file.execute({ path: "opinion_response.txt" });
+        const claims = await read_file.execute({ path: "claims_amendment.txt" });
+        assert.strictEqual(opinion.content, "Opinion response body");
+        assert.strictEqual(claims.content, "Amended claims body");
+    });
+
+    await t.test("write_oa_response requires both artifacts", async () => {
+        const result = await write_oa_response.execute({ opinionResponse: "Only one side" });
+        assert.ok(result.error, "Should reject incomplete OA packages");
     });
 
     await t.test("write_todos formats numbered list", async () => {
@@ -197,6 +214,11 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
     await t.test("contains translate_document tool description", () => {
         const prompt = buildUnifiedAgentPrompt();
         assert.ok(prompt.includes("translate_document"), "Prompt must describe translate_document tool");
+    });
+
+    await t.test("contains write_oa_response tool guidance", () => {
+        const prompt = buildUnifiedAgentPrompt();
+        assert.ok(prompt.includes("write_oa_response"), "Prompt must describe OA package writer");
     });
 });
 

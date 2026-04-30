@@ -66,6 +66,36 @@ export const write_file: Tool = {
     },
 };
 
+export const write_oa_response: Tool = {
+    name: "write_oa_response",
+    description: "Writes a complete patent OA reply package with an opinion response and a claims amendment draft.",
+    execute: async (args) => {
+        const opinionResponse = String(args.opinionResponse ?? "").trim();
+        const claimsAmendment = String(args.claimsAmendment ?? "").trim();
+
+        if (!opinionResponse || !claimsAmendment) {
+            return {
+                error: "Both opinionResponse and claimsAmendment are required for an OA reply package.",
+                missing: {
+                    opinionResponse: !opinionResponse,
+                    claimsAmendment: !claimsAmendment,
+                },
+            };
+        }
+
+        globalVFS.write("opinion_response.txt", opinionResponse);
+        globalVFS.write("claims_amendment.txt", claimsAmendment);
+
+        return {
+            status: "written",
+            files: {
+                "opinion_response.txt": opinionResponse.length,
+                "claims_amendment.txt": claimsAmendment.length,
+            },
+        };
+    },
+};
+
 export const list_files: Tool = {
     name: "ls",
     description: "Lists all files currently in the virtual filesystem.",

@@ -60,6 +60,10 @@ export class DeepAgent {
                 properties.path = { type: "string", description: "File path in the virtual filesystem." };
                 properties.content = { type: "string", description: "File content to write." };
                 required.push("path", "content");
+            } else if (t.name === "write_oa_response") {
+                properties.opinionResponse = { type: "string", description: "The full office-action opinion response document." };
+                properties.claimsAmendment = { type: "string", description: "The full amended claims draft." };
+                required.push("opinionResponse", "claimsAmendment");
             } else if (t.name === "write_todos") {
                 properties.todos = { type: "array", items: { type: "string" }, description: "TODO list items." };
                 required.push("todos");
@@ -295,6 +299,17 @@ export class DeepAgent {
                             ) {
                                 drewDraftFile = true;
                                 bus?.emit_canvas_intent("translation");
+                            }
+
+                            if (toolFnName === "write_oa_response" && !toolResult?.error) {
+                                const opinionResponse = String(args.opinionResponse ?? "").trim();
+                                const claimsAmendment = String(args.claimsAmendment ?? "").trim();
+                                if (opinionResponse && claimsAmendment) {
+                                    bus?.emit_canvas_intent("oa_drafting");
+                                    bus?.emit_vfs("opinion_response.txt", opinionResponse);
+                                    bus?.emit_vfs("claims_amendment.txt", claimsAmendment);
+                                    drewDraftFile = true;
+                                }
                             }
 
                             // Emit VFS update so frontend can access all written files

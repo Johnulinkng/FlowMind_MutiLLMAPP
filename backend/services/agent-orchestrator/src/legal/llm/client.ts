@@ -139,7 +139,15 @@ export async function chatCompletionStream(
         }
 
         const finishReason = nativeResponse.choices[0]?.finish_reason ?? "unknown";
-        console.warn(`[LLM] Gemini native stream returned empty response with finish_reason=${finishReason}; retrying without tools.`);
+        console.warn(`[LLM] Gemini native stream returned empty response with finish_reason=${finishReason}; retrying with a safer fallback.`);
+
+        if (String(finishReason).toLowerCase().includes("max") || String(finishReason).toLowerCase().includes("length")) {
+            const expandedBudget = Math.max(maxTokens * 2, 32768);
+            const expandedRetry = await handleGeminiNativeStream(model, messages, tools, options!.geminiFileRefs!, expandedBudget, onChunk);
+            if (hasAssistantPayload(expandedRetry)) {
+                return expandedRetry;
+            }
+        }
 
         if (tools && tools.length > 0) {
             const directRetry = await handleGeminiNativeStream(model, messages, undefined, options!.geminiFileRefs!, maxTokens, onChunk);

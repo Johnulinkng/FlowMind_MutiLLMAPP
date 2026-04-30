@@ -68,7 +68,12 @@ function normalizeCanvasIntent(intent?: string | null): string {
   const normalized = (intent ?? "").trim().toLowerCase();
   if (!normalized) return "document_drafting";
   if (normalized.includes("translat") || normalized.includes("翻译") || normalized.includes("双语")) return "translation";
-  if (normalized.includes("oa") || normalized.includes("审查意见") || normalized.includes("权利要求")) return "oa_drafting";
+  if (
+    normalized.includes("oa_drafting") ||
+    normalized.includes("office action") ||
+    normalized.includes("审查意见") ||
+    normalized === "oa"
+  ) return "oa_drafting";
   return normalized;
 }
 

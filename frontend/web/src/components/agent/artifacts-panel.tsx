@@ -57,8 +57,6 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
     // OA dual-tab state — for switching between opinion_response.txt and claims_amendment.txt
     const [oaActiveDoc, setOaActiveDoc] = useState<"opinion" | "claims">("opinion");
-    // Risk dismiss state — tracks dismissed risk markers by key
-    const [dismissedRisks, setDismissedRisks] = useState<Set<string>>(new Set());
     // Paragraph click action bar state
     const [activeParaIdx, setActiveParaIdx] = useState<number | null>(null);
     const [starredParaKeys, setStarredParaKeys] = useState<Set<string>>(new Set());
@@ -492,11 +490,10 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         return <div className="doc-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{safeText}</ReactMarkdown></div>;
     }
 
-    /** Parse <mark risk="...">text</mark> into highlighted spans with dismiss buttons */
+    /** Parse <mark risk="...">text</mark> into highlighted spans */
     function renderRiskAwareMarkdown(text: string) {
         // Split by <mark risk="...">...</mark> patterns
         const parts = text.split(/(<mark risk="(?:safe|warn|danger)">.*?<\/mark>)/g);
-        let riskIdx = 0;
         const riskCounts = { danger: 0, warn: 0, safe: 0 };
 
         const rendered = parts.map((part, i) => {
@@ -504,20 +501,13 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             if (!match) return <ReactMarkdown key={i} remarkPlugins={[remarkGfm]}>{part}</ReactMarkdown>;
             
             const [, risk, content] = match;
-            const riskKey = `risk_${riskIdx++}_${content}`;
-            const isDismissed = dismissedRisks.has(riskKey);
-            
-            if (!isDismissed) {
-                if (risk === "danger") riskCounts.danger++;
-                else if (risk === "warn") riskCounts.warn++;
-                else riskCounts.safe++;
-            }
+            if (risk === "danger") riskCounts.danger++;
+            else if (risk === "warn") riskCounts.warn++;
+            else riskCounts.safe++;
 
-            const bgColor = isDismissed ? "transparent" : 
-                risk === "danger" ? "#fee2e2" : 
+            const bgColor = risk === "danger" ? "#fee2e2" :
                 risk === "warn" ? "#fef08a" : "#dcfce7";
-            const borderColor = isDismissed ? "#ccc" :
-                risk === "danger" ? "#fca5a5" :
+            const borderColor = risk === "danger" ? "#fca5a5" :
                 risk === "warn" ? "#fde047" : "#86efac";
 
             return (
@@ -526,24 +516,14 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     className="risk-highlight"
                     style={{
                         background: bgColor,
-                        borderBottom: isDismissed ? "1px dashed #ccc" : `2px solid ${borderColor}`,
-                        padding: isDismissed ? "0" : "1px 4px",
-                        borderRadius: isDismissed ? 0 : 3,
+                        borderBottom: `2px solid ${borderColor}`,
+                        padding: "1px 4px",
+                        borderRadius: 3,
                         position: "relative",
                         transition: "all 0.3s ease",
                     }}
                 >
                     {content}
-                    {!isDismissed && (
-                        <button
-                            className="risk-dismiss-btn"
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                setDismissedRisks(prev => new Set(prev).add(riskKey));
-                            }}
-                            title="标记为已确认安全"
-                        >✓</button>
-                    )}
                 </span>
             );
         });

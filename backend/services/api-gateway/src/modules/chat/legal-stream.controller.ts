@@ -30,6 +30,7 @@ const CANVAS_PERSISTED_VFS_PATHS = new Set([
     "draft_segments.json"
 ]);
 const MAX_INLINE_DOCUMENT_CHARS = 400_000;
+const TRANSLATION_SOURCE_READY_WAIT_MS = 30_000;
 
 function encodeCanvasFiles(files: Record<string, string>) {
     return Buffer.from(JSON.stringify(files), "utf8").toString("base64");
@@ -155,6 +156,7 @@ export class LegalStreamController {
         let expandedQuery = query.trim();
         let parseMode: ParseMode = "default";
         let isTranslationIntent = false;
+        const likelyTranslationIntent = fallbackIsTranslationIntent(query.trim());
         const docRegex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
         let match;
         const imageBase64Uris: string[] = [];
@@ -239,20 +241,38 @@ export class LegalStreamController {
                     }
                 } else if (resolvedDocId) {
                     // Gemini owns live reasoning; this background text hydration only feeds the canvas reference tab.
-                    this.documentsService.getCachedDocumentInfo(docId)
-                        .then(info => {
-                            if (info.text && info.text.trim()) {
-                                write({
-                                    type: "vfs_update",
-                                    data: {
-                                        path: "source.txt",
-                                        content: info.text.trim().substring(0, MAX_INLINE_DOCUMENT_CHARS),
-                                        ts: Date.now()
-                                    }
-                                });
+                    const hydrateCanvasSource = (text: string) => {
+                        const inlineText = text.trim().substring(0, MAX_INLINE_DOCUMENT_CHARS);
+                        if (!inlineText) return;
+                        write({
+                            type: "vfs_update",
+                            data: {
+                                path: "source.txt",
+                                content: inlineText,
+                                ts: Date.now()
                             }
-                        })
-                        .catch(err => console.warn(`[LegalStream] Canvas source hydration unavailable for ${docId}:`, err.message));
+                        });
+                        if (likelyTranslationIntent) {
+                            textDocBlocks.push(`[附件文档: ${doc.filename}]\n${inlineText}`);
+                        }
+                    };
+
+                    if (likelyTranslationIntent) {
+                        try {
+                            const info = await this.documentsService.ensureDocumentText(docId, {
+                                parseMode: "default",
+                                maxWaitMs: TRANSLATION_SOURCE_READY_WAIT_MS,
+                                pollMs: 1000
+                            });
+                            hydrateCanvasSource(info.text);
+                        } catch (err: any) {
+                            console.warn(`[LegalStream] Translation source text not ready for ${docId}; continuing with Gemini file ref:`, err.message);
+                        }
+                    } else {
+                        this.documentsService.getCachedDocumentInfo(docId)
+                            .then(info => hydrateCanvasSource(info.text))
+                            .catch(err => console.warn(`[LegalStream] Canvas source hydration unavailable for ${docId}:`, err.message));
+                    }
                 }
             } catch (e: any) {
                 console.error(`[LegalStream] Failed to process doc ${docId}:`, e.message);
