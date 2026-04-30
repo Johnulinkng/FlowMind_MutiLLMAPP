@@ -762,62 +762,70 @@ export class DocumentsService {
 
         try {
             await this.throwIfCancelled(docId, "default");
-            const embeddingStart = Date.now();
-            const response = await fetch(`${LITELLM_PROXY_EMBED}/v1/embeddings`, {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "Authorization": `Bearer ${LITELLM_KEY_EMBED}`
-                },
-                body: JSON.stringify({
-                    model: EMBEDDING_MODEL,
-                    input: chunks.slice(0, 10), // Limit to 10 chunks to avoid timeout/rate limits
-                    dimensions: EMBEDDING_DIMENSIONS,
-                    drop_params: true
-                })
-            });
-
-            if (!response.ok) {
-                const err = await response.text();
-                throw new Error(`LiteLLM Embedding API error: ${err}`);
-            }
-
-            const embs = await response.json();
-            const vecCount = embs.data?.length ?? 0;
-            console.log(`[DocumentService] Generated ${vecCount} embeddings in ${Date.now() - embeddingStart}ms.`);
-
             const QDRANT_URL = process.env.QDRANT_URL || "http://qdrant:6333";
-            if (vecCount > 0 && embs.data) {
-                const firstDim = Array.isArray(embs.data[0]?.embedding) ? embs.data[0].embedding.length : 0;
-                if (firstDim !== EMBEDDING_DIMENSIONS) {
-                    throw new Error(`Embedding dimension mismatch: expected ${EMBEDDING_DIMENSIONS}, got ${firstDim}`);
-                }
-                await ensureQdrantCollection(QDRANT_URL, CASES_COLLECTION);
+            await ensureQdrantCollection(QDRANT_URL, CASES_COLLECTION);
 
-                const points = embs.data.map((embObj: any, idx: number) => ({
-                    id: require("crypto").randomUUID(),
-                    vector: embObj.embedding,
-                    payload: {
-                        caseId,
-                        docId,
-                        filename,
-                        chunkIndex: idx,
-                        text: chunks[idx]
-                    }
-                }));
-
-                const qdrantRes = await fetch(`${QDRANT_URL}/collections/${CASES_COLLECTION}/points?wait=true`, {
-                    method: "PUT",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ points })
+            const embeddingStart = Date.now();
+            let totalVecCount = 0;
+            const BATCH_SIZE = 10;
+            
+            for (let i = 0; i < chunks.length; i += BATCH_SIZE) {
+                const chunkBatch = chunks.slice(i, i + BATCH_SIZE);
+                
+                const response = await fetch(`${LITELLM_PROXY_EMBED}/v1/embeddings`, {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Authorization": `Bearer ${LITELLM_KEY_EMBED}`
+                    },
+                    body: JSON.stringify({
+                        model: EMBEDDING_MODEL,
+                        input: chunkBatch,
+                        dimensions: EMBEDDING_DIMENSIONS,
+                        drop_params: true
+                    })
                 });
 
-                if (!qdrantRes.ok) {
-                    console.warn(`[DocumentService] Failed to index vectors: ${await qdrantRes.text()}`);
-                } else {
-                    console.log(`[DocumentService] Successfully indexed ${vecCount} points to RAG ${CASES_COLLECTION}!`);
+                if (!response.ok) {
+                    const err = await response.text();
+                    throw new Error(`LiteLLM Embedding API error: ${err}`);
+                }
+
+                const embs = await response.json();
+                const vecCount = embs.data?.length ?? 0;
+                
+                if (vecCount > 0 && embs.data) {
+                    const firstDim = Array.isArray(embs.data[0]?.embedding) ? embs.data[0].embedding.length : 0;
+                    if (firstDim !== EMBEDDING_DIMENSIONS) {
+                        throw new Error(`Embedding dimension mismatch: expected ${EMBEDDING_DIMENSIONS}, got ${firstDim}`);
+                    }
+                    
+                    const points = embs.data.map((embObj: any, idx: number) => ({
+                        id: require("crypto").randomUUID(),
+                        vector: embObj.embedding,
+                        payload: {
+                            caseId,
+                            docId,
+                            filename,
+                            chunkIndex: i + idx,
+                            text: chunkBatch[idx]
+                        }
+                    }));
+
+                    const qdrantRes = await fetch(`${QDRANT_URL}/collections/${CASES_COLLECTION}/points?wait=true`, {
+                        method: "PUT",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ points })
+                    });
+
+                    if (!qdrantRes.ok) {
+                        console.warn(`[DocumentService] Failed to index vectors batch: ${await qdrantRes.text()}`);
+                    } else {
+                        totalVecCount += vecCount;
+                    }
                 }
             }
+            console.log(`[DocumentService] Successfully indexed ${totalVecCount} points to RAG ${CASES_COLLECTION} in ${Date.now() - embeddingStart}ms!`);
         } catch (e) {
             console.error(`[DocumentService] Embedding failed for ${filename}`, e);
         }
