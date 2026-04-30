@@ -255,8 +255,6 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
         clearFilePreviewTimer();
       }
     };
-      }
-    };
 
     await fetchPreview(0);
   }

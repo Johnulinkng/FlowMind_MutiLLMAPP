@@ -1001,11 +1001,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             method: 'POST',
                                             headers: { 'Content-Type': 'application/json' },
                                             credentials: 'include',
-<<<<<<< HEAD
                                             body: JSON.stringify({ draftContent: exportContent })
-=======
-                                            body: JSON.stringify({ draftContent: isTranslation ? displayParagraphs.join('\n\n') : (editedDraft || draft) })
->>>>>>> pr-7
                                         });
                                         if (!res.ok) throw new Error("Export failed");
                                         const blob = await res.blob();
@@ -1037,11 +1033,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             method: 'POST',
                                             headers: { 'Content-Type': 'application/json' },
                                             credentials: 'include',
-<<<<<<< HEAD
                                             body: JSON.stringify({ draftContent: exportContent })
-=======
-                                            body: JSON.stringify({ draftContent: isTranslation ? displayParagraphs.join('\n\n') : (editedDraft || draft) })
->>>>>>> pr-7
                                         });
                                         if (!res.ok) throw new Error("Export failed");
                                         const blob = await res.blob();
