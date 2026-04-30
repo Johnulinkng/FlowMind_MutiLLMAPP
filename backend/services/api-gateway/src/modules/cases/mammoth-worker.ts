@@ -8,14 +8,16 @@ export async function extractDocxTextNonBlocking(filePath: string): Promise<stri
         const tempScriptPath = path.join(os.tmpdir(), `mammoth-worker-${Date.now()}-${Math.random().toString(36).substring(7)}.js`);
         const scriptContent = `
             const mammoth = require('mammoth');
-            mammoth.extractRawText({path: ${JSON.stringify(filePath)}})
-                .then(r => { console.log(r.value); process.exit(0); })
+            const path = require('path');
+            const absolutePath = path.resolve(${JSON.stringify(filePath)});
+            mammoth.extractRawText({path: absolutePath})
+                .then(r => { console.log(r.value); })
                 .catch(e => { console.error(e.message); process.exit(1); });
         `;
         
         fs.writeFileSync(tempScriptPath, scriptContent);
         
-        exec(`node ${tempScriptPath}`, { maxBuffer: 50 * 1024 * 1024 }, (error, stdout, stderr) => {
+        exec(`node ${tempScriptPath}`, { maxBuffer: 50 * 1024 * 1024, cwd: process.cwd() }, (error, stdout, stderr) => {
             fs.unlinkSync(tempScriptPath);
             if (error) {
                 reject(new Error(`Mammoth worker failed: ${stderr || error.message}`));
