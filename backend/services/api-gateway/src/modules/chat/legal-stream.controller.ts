@@ -29,6 +29,7 @@ const CANVAS_PERSISTED_VFS_PATHS = new Set([
     "facts.txt",
     "draft_segments.json"
 ]);
+const MAX_INLINE_DOCUMENT_CHARS = 400_000;
 
 function encodeCanvasFiles(files: Record<string, string>) {
     return Buffer.from(JSON.stringify(files), "utf8").toString("base64");
@@ -159,7 +160,6 @@ export class LegalStreamController {
         const imageBase64Uris: string[] = [];
         const geminiFileRefs: { uri: string; name: string; mimeType: string; displayName: string }[] = [];
         const textDocBlocks: string[] = [];
-        const sourceDocBlocks: string[] = [];
         const PLAIN_TEXT_EXTS = new Set(['.txt', '.md']);
         // Track the first resolved docId for canvas metadata persistence
         let resolvedDocId: string | null = null;
@@ -173,6 +173,9 @@ export class LegalStreamController {
                 const ext = path.extname(doc.filename).toLowerCase();
                 write({ type: "agent_status", data: { agent: "system", status: "processing", message: `正在加载附件: ${doc.filename}...` } });
 
+                this.documentsService.queueDocumentProcessing(docId, "default")
+                    .catch(err => console.warn(`[LegalStream] Background document parsing unavailable for ${docId}:`, err.message));
+
                 let extractedText = "";
 
                 if (PLAIN_TEXT_EXTS.has(ext)) {
@@ -180,9 +183,10 @@ export class LegalStreamController {
                         const info = await this.documentsService.getCachedDocumentInfo(docId);
                         extractedText = info.text?.trim() ?? "";
                         if (extractedText) {
-                            textDocBlocks.push(`[附件文档: ${doc.filename}]\n${extractedText.substring(0, 400000)}`);
+                            const inlineText = extractedText.substring(0, MAX_INLINE_DOCUMENT_CHARS);
+                            textDocBlocks.push(`[附件文档: ${doc.filename}]\n${inlineText}`);
                             if (resolvedDocId) {
-                                write({ type: "vfs_update", data: { path: "source.txt", content: extractedText, ts: Date.now() } });
+                                write({ type: "vfs_update", data: { path: "source.txt", content: inlineText, ts: Date.now() } });
                             }
                         }
                     } catch (textErr: any) {
@@ -223,9 +227,10 @@ export class LegalStreamController {
                         }
 
                         if (extractedText) {
-                            textDocBlocks.push(`[附件文档: ${doc.filename}]\n${extractedText.substring(0, 400000)}`);
+                            const inlineText = extractedText.substring(0, MAX_INLINE_DOCUMENT_CHARS);
+                            textDocBlocks.push(`[附件文档: ${doc.filename}]\n${inlineText}`);
                             if (resolvedDocId) {
-                                write({ type: "vfs_update", data: { path: "source.txt", content: extractedText, ts: Date.now() } });
+                                write({ type: "vfs_update", data: { path: "source.txt", content: inlineText, ts: Date.now() } });
                             }
                         }
                     } catch (fallbackErr: any) {
@@ -237,7 +242,14 @@ export class LegalStreamController {
                     this.documentsService.getCachedDocumentInfo(docId)
                         .then(info => {
                             if (info.text && info.text.trim()) {
-                                write({ type: "vfs_update", data: { path: "source.txt", content: info.text.trim(), ts: Date.now() } });
+                                write({
+                                    type: "vfs_update",
+                                    data: {
+                                        path: "source.txt",
+                                        content: info.text.trim().substring(0, MAX_INLINE_DOCUMENT_CHARS),
+                                        ts: Date.now()
+                                    }
+                                });
                             }
                         })
                         .catch(err => console.warn(`[LegalStream] Canvas source hydration unavailable for ${docId}:`, err.message));
@@ -261,25 +273,15 @@ export class LegalStreamController {
         bus.on("event", write);
 
         try {
-            if (sourceDocBlocks.length > 0) {
-                const sourceForCanvas = sourceDocBlocks
-                    .map((block) => block.replace(/^\[附件文档:[^\]]*\]\n/, "").trim())
-                    .filter(Boolean)
-                    .join("\n\n");
-                if (sourceForCanvas) {
-                    write({ type: "vfs_update", data: { path: "source.txt", content: sourceForCanvas, ts: Date.now() } });
-                }
-            }
-
             try {
                 const intent = await this.agentClientService.classifyLegalIntent(query.trim());
                 isTranslationIntent = Boolean(intent?.isTranslation);
             } catch {
                 isTranslationIntent = fallbackIsTranslationIntent(query.trim());
             }
-            parseMode = isTranslationIntent ? "exact" : "default";
+            parseMode = "default";
 
-            // Emit parse mode decision so frontend can deterministically know which pipeline is used.
+            // Emit parse mode decision so frontend can deterministically know the chat path.
             write({
                 type: "document_parse_mode",
                 data: {
@@ -288,24 +290,14 @@ export class LegalStreamController {
                 }
             });
 
-            while ((match = docRegex.exec(query.trim())) !== null) {
-                const docId = match[2];
-                if (!docId) continue;
-                const { filename, text } = await this.documentsService.ensureDocumentText(docId, {
-                    parseMode,
-                    maxWaitMs: 300_000,
-                    pollMs: 1_000,
-                    cancelOnTimeout: true
-                });
-                if (!resolvedDocId) resolvedDocId = docId;
-                if (text && text.trim().length > 0) {
-                    textDocBlocks.push(`[附件文档: ${filename}]\n${text.trim().substring(0, 400000)}`);
-                }
-            }
+            // The realtime request already has either Gemini native file refs or
+            // inline text from mammoth/plain text. Background parsing continues
+            // through DocumentProcessor, but the chat stream must not wait for
+            // exact OCR before the agent starts reasoning.
 
             // Strip storage:// URI block from query — content is now inline above
-            expandedQuery = expandedQuery.replace(/\n\n\[Attached documents\]:[\s\S]*/m, "").trim();
-            if (textDocBlocks.length > 0) {
+            expandedQuery = expandedQuery.replace(/\n\n\[(?:Attached documents|附加文档)\]:[\s\S]*/m, "").trim();
+            if (textDocBlocks.length > 0 && !expandedQuery.includes(textDocBlocks[0]!)) {
                 expandedQuery += `\n\n${textDocBlocks.join("\n\n")}`;
             }
 
@@ -351,8 +343,7 @@ export class LegalStreamController {
                 const persistedCanvasFiles = Object.fromEntries(
                     Object.entries(finalVfsFiles).filter(([path, content]) =>
                         CANVAS_PERSISTED_VFS_PATHS.has(path) &&
-                        typeof content === "string" &&
-                        !(path === "source.txt" && resolvedDocId && sourceDocBlocks.length <= 1)
+                        typeof content === "string"
                     )
                 );
                 const filesMeta = Object.keys(persistedCanvasFiles).length > 0

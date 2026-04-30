@@ -251,3 +251,48 @@ test("Intent classifier: model success + keyword fallback", async () => {
         process.env.LITELLM_MASTER_KEY = originalKey;
     }
 });
+
+test("Gemini native stream routing avoids unsigned tool history", async () => {
+    const { shouldUseGeminiNativeStream } = await import("./llm/client");
+
+    const refs = [{ uri: "https://example.test/file", mimeType: "application/pdf" }];
+    assert.strictEqual(
+        shouldUseGeminiNativeStream("gemini/gemini-3.1-pro", [{ role: "user", content: "read file" }], refs),
+        true
+    );
+
+    assert.strictEqual(
+        shouldUseGeminiNativeStream("gemini/gemini-3.1-pro", [
+            { role: "user", content: "read file" },
+            {
+                role: "assistant",
+                content: null,
+                tool_calls: [{
+                    id: "call_1",
+                    type: "function",
+                    function: { name: "translate_document", arguments: "{}" }
+                }]
+            },
+            { role: "tool", tool_call_id: "call_1", name: "translate_document", content: "{\"status\":\"translated\"}" }
+        ], refs),
+        false
+    );
+
+    assert.strictEqual(
+        shouldUseGeminiNativeStream("gemini/gemini-3.1-pro", [
+            { role: "user", content: "read file" },
+            {
+                role: "assistant",
+                content: null,
+                tool_calls: [{
+                    id: "call_1",
+                    type: "function",
+                    function: { name: "translate_document", arguments: "{}" },
+                    thoughtSignature: "signed"
+                }]
+            },
+            { role: "tool", tool_call_id: "call_1", name: "translate_document", content: "{\"status\":\"translated\"}" }
+        ], refs),
+        true
+    );
+});

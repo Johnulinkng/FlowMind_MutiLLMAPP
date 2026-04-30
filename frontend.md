@@ -549,9 +549,9 @@ Content-Type: application/json
 | *(anything else)* | `translation` |
 
 **Document Processing Tracks:**
-1. Real-time agent reading: current-case PDFs/DOCX/images are uploaded to Gemini File API and passed to the agent as native file references.
-2. Canvas source text: cached extracted text is emitted as `source.txt` when available; preview/history requests must not trigger duplicate OCR.
-3. Background persistence: Node extracts text with mammoth / Gemini OCR after a short delay for Gemini-heavy files, then performs intelligent extraction (patent number, translation sections, OA opinions).
+1. Real-time agent reading: current-case PDFs/images are uploaded to Gemini File API as native file references; DOC/DOCX are inlined with Node/mammoth because Gemini native `generateContent` does not reliably accept Office binaries.
+2. Chat startup must not block on `parseMode=exact` OCR. The stream may emit cached or mammoth text as `source.txt`, while heavier PDF/image OCR continues in the background.
+3. Canvas source text: `source.txt` is persisted in `__VFS_FILES__` when available so live and historical translation/OA canvases keep original and generated content separated. Background persistence still runs mammoth / Gemini OCR and intelligent extraction after upload.
 4. Long-term retrieval: text chunking → LiteLLM proxy embedding (`openai-embedding` → `text-embedding-3-small`, 1536 dims) → Qdrant (`cases_collection`, 1536-dim Cosine).
 
 **Supported file types:** `.pdf`, `.docx`, `.txt`, `.png`, `.jpg`, `.jpeg`

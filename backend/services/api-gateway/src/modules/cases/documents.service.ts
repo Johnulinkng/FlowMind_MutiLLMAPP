@@ -377,26 +377,7 @@ export class DocumentsService {
         }
 
         if (currentStatus !== "processing") {
-            await this.setModeStatus(docId, parseMode, "pending");
-            await this.clearModeError(docId, parseMode);
-
-            try {
-                await this.documentProcessor.addEmbeddingJob({
-                    docId: doc.id,
-                    caseId: doc.caseId,
-                    storagePath: doc.storagePath,
-                    filename: doc.filename,
-                    docType: doc.type ?? this.inferTypeFromFilename(doc.filename),
-                    parseMode
-                });
-            } catch (err: any) {
-                const message = String(err?.message || "");
-                const duplicateJob = message.toLowerCase().includes("job") && message.toLowerCase().includes("exists");
-                if (!duplicateJob) {
-                    await this.setModeFailed(docId, parseMode, err?.message || "Failed to enqueue document processing job");
-                    throw err;
-                }
-            }
+            await this.queueDocumentProcessing(docId, parseMode);
         }
 
         return this.waitUntilDocumentReady(docId, {
@@ -405,6 +386,38 @@ export class DocumentsService {
             pollMs: options?.pollMs,
             cancelOnTimeout: options?.cancelOnTimeout
         });
+    }
+
+    async queueDocumentProcessing(docId: string, parseMode: ParseMode = "default"): Promise<void> {
+        const doc = await this.store.documents.findOne({ id: docId });
+        if (!doc) throw new NotFoundException("Document not found");
+
+        const cached = await this.readCachedText(this.getTextCachePath(doc.storagePath, parseMode));
+        if (cached) return;
+
+        const currentStatus = this.getModeStatus(doc, parseMode);
+        if (currentStatus === "processing") return;
+
+        await this.setModeStatus(docId, parseMode, "pending");
+        await this.clearModeError(docId, parseMode);
+
+        try {
+            await this.documentProcessor.addEmbeddingJob({
+                docId: doc.id,
+                caseId: doc.caseId,
+                storagePath: doc.storagePath,
+                filename: doc.filename,
+                docType: doc.type ?? this.inferTypeFromFilename(doc.filename),
+                parseMode
+            });
+        } catch (err: any) {
+            const message = String(err?.message || "");
+            const duplicateJob = message.toLowerCase().includes("job") && message.toLowerCase().includes("exists");
+            if (!duplicateJob) {
+                await this.setModeFailed(docId, parseMode, err?.message || "Failed to enqueue document processing job");
+                throw err;
+            }
+        }
     }
 
     async waitUntilDocumentReady(
@@ -702,7 +715,6 @@ export class DocumentsService {
         docType: string,
         parseMode: ParseMode = "default"
     ) {
-        await this.throwIfCancelled(docId, parseMode);
         await this.setModeStatus(docId, parseMode, "processing");
         await this.clearModeError(docId, parseMode);
 
@@ -710,6 +722,7 @@ export class DocumentsService {
         let text = "";
 
         try {
+            await this.throwIfCancelled(docId, parseMode);
             text = await this.readCachedText(cachePath);
             if (text) {
                 console.log(`[DocumentService] Using cached ${parseMode} text for ${filename}`);

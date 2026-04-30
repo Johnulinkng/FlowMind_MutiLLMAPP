@@ -14,6 +14,7 @@ export interface LLMMessage {
         id: string;
         type: "function";
         function: { name: string; arguments: string };
+        thoughtSignature?: string;
     }[];
     tool_call_id?: string;
     name?: string;
@@ -42,6 +43,16 @@ function hasAssistantPayload(response: LLMResponse): boolean {
     const hasText = typeof message.content === "string" && message.content.trim().length > 0;
     const hasToolCalls = Array.isArray(message.tool_calls) && message.tool_calls.length > 0;
     return hasText || hasToolCalls;
+}
+
+export function shouldUseGeminiNativeStream(model: string, messages: LLMMessage[], geminiFileRefs?: any[]): boolean {
+    if (!model.startsWith("gemini/")) return false;
+    if (!geminiFileRefs || geminiFileRefs.length === 0) return false;
+
+    const toolCalls = messages.flatMap((message) => message.tool_calls ?? []);
+    if (toolCalls.length === 0) return true;
+
+    return toolCalls.every((call) => typeof call.thoughtSignature === "string" && call.thoughtSignature.length > 0);
 }
 
 function buildRequestParams(model: string, messages: LLMMessage[], tools?: LLMTool[], maxTokens = 8192) {
@@ -121,8 +132,8 @@ export async function chatCompletionStream(
     fallbackAttempts = 0,
     options?: { geminiFileRefs?: any[] }
 ): Promise<LLMResponse> {
-    if (model.startsWith("gemini/") && options?.geminiFileRefs && options.geminiFileRefs.length > 0) {
-        const nativeResponse = await handleGeminiNativeStream(model, messages, tools, options.geminiFileRefs, maxTokens, onChunk);
+    if (shouldUseGeminiNativeStream(model, messages, options?.geminiFileRefs)) {
+        const nativeResponse = await handleGeminiNativeStream(model, messages, tools, options!.geminiFileRefs!, maxTokens, onChunk);
         if (hasAssistantPayload(nativeResponse)) {
             return nativeResponse;
         }
@@ -131,7 +142,7 @@ export async function chatCompletionStream(
         console.warn(`[LLM] Gemini native stream returned empty response with finish_reason=${finishReason}; retrying without tools.`);
 
         if (tools && tools.length > 0) {
-            const directRetry = await handleGeminiNativeStream(model, messages, undefined, options.geminiFileRefs, maxTokens, onChunk);
+            const directRetry = await handleGeminiNativeStream(model, messages, undefined, options!.geminiFileRefs!, maxTokens, onChunk);
             if (hasAssistantPayload(directRetry)) {
                 return directRetry;
             }
@@ -295,12 +306,16 @@ async function handleGeminiNativeStream(
 
         if (msg.tool_calls) {
             for (const call of msg.tool_calls) {
-                parts.push({
+                const functionCallPart: any = {
                     functionCall: { 
                         name: call.function.name, 
                         args: JSON.parse(call.function.arguments || "{}") 
                     }
-                });
+                };
+                if (call.thoughtSignature) {
+                    functionCallPart.thoughtSignature = call.thoughtSignature;
+                }
+                parts.push(functionCallPart);
             }
         }
 
@@ -393,13 +408,17 @@ async function parseGeminiSSEChunk(res: Response, onChunk?: (text: string) => vo
                         onChunk?.(part.text);
                     }
                     if (part.functionCall) {
+                        const thoughtSignature = part.thoughtSignature ?? part.thought_signature;
                         toolCallAccum.push({
                             id: "call_" + require("crypto").randomBytes(8).toString("hex"),
                             type: "function",
                             function: {
                                 name: part.functionCall.name,
                                 arguments: JSON.stringify(part.functionCall.args ?? {})
-                            }
+                            },
+                            ...(typeof thoughtSignature === "string" && thoughtSignature
+                                ? { thoughtSignature }
+                                : {})
                         });
                     }
                 }
