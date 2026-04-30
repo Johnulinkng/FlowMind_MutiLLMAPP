@@ -11,6 +11,7 @@ import { createBus, destroyBus } from "../../stream/agent-bus";
 import { AgentClientService } from "../agent/agent.service";
 import { DocumentsService } from "../cases/documents.service";
 import { uploadToGemini, deleteGeminiFile, extractTextWithGemini } from "../cases/gemini-file";
+import { extractDocxTextNonBlocking } from "../cases/mammoth-worker";
 import type { ParseMode } from "../cases/parse-mode";
 
 const TRANSLATION_KEYWORDS = ["翻译", "translate", "translation", "双语", "bilingual"];
@@ -207,12 +208,17 @@ export class LegalStreamController {
                         extractedText = info.text?.trim() ?? "";
                         
                         if (!extractedText && (ext === '.docx' || ext === '.doc')) {
+                             extractedText = await extractDocxTextNonBlocking(doc.storagePath);
+                        } else if (!extractedText && likelyTranslationIntent && (ext === '.pdf' || ext === '.png' || ext === '.jpg' || ext === '.jpeg')) {
                              extractedText = await extractTextWithGemini(doc.storagePath, doc.filename);
                         }
 
                         if (extractedText) {
                             const inlineText = extractedText.substring(0, MAX_INLINE_DOCUMENT_CHARS);
-                            textDocBlocks.push(`[附件文档: ${doc.filename}]\n${inlineText}`);
+                            // Only append to context if we did NOT successfully upload to Gemini, or if it's docx/doc which Gemini generateContent doesn't natively support
+                            if (!geminiUploadSuccess || ext === '.docx' || ext === '.doc') {
+                                textDocBlocks.push(`[附件文档: ${doc.filename}]\n${inlineText}`);
+                            }
                             if (resolvedDocId) {
                                 write({ type: "vfs_update", data: { path: "source.txt", content: inlineText, ts: Date.now() } });
                             }
