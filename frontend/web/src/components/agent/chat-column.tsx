@@ -393,7 +393,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     e.preventDefault();
     setIsDragging(false);
     const dropped = Array.from(e.dataTransfer.files).filter((f) =>
-      f.name.toLowerCase().endsWith(".pdf") || f.name.toLowerCase().endsWith(".docx") || f.name.toLowerCase().endsWith(".doc") || f.type.startsWith("image/"),
+      f.name.toLowerCase().endsWith(".pdf") || f.name.toLowerCase().endsWith(".docx") || f.name.toLowerCase().endsWith(".doc") || f.name.toLowerCase().endsWith(".txt") || f.type.startsWith("image/"),
     );
     if (dropped.length > 0) handleFilesAdded(dropped);
   }, []);
@@ -740,7 +740,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
 
           <div className="input-box">
 
-            <input ref={fileInputRef} type="file" multiple accept=".pdf,.docx,.doc,image/*" onChange={handleFileInput} style={{ display: "none" }} />
+            <input ref={fileInputRef} type="file" multiple accept=".pdf,.docx,.doc,.txt,image/*" onChange={handleFileInput} style={{ display: "none" }} />
 
             <button className="input-icon-btn input-attach-btn" type="button" onClick={() => fileInputRef.current?.click()} disabled={isStreaming} title={text.attachFile}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -837,7 +837,7 @@ function EmptyState({ suggestions, onSuggest, text, onFileDrop, onTranslationDro
     e.preventDefault();
     setDropActive(false);
     const dropped = Array.from(e.dataTransfer.files).filter((f) =>
-      f.name.toLowerCase().endsWith(".pdf") || f.name.toLowerCase().endsWith(".docx") || f.name.toLowerCase().endsWith(".doc") || f.type.startsWith("image/"),
+      f.name.toLowerCase().endsWith(".pdf") || f.name.toLowerCase().endsWith(".docx") || f.name.toLowerCase().endsWith(".doc") || f.name.toLowerCase().endsWith(".txt") || f.type.startsWith("image/"),
     );
     if (dropped.length > 0 && onTranslationDrop) onTranslationDrop(dropped);
   }

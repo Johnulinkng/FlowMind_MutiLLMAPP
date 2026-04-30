@@ -79,7 +79,7 @@ test("Segmented translation: segmentation and batching", async (t) => {
 
 // ─── 2. VFS Tools ────────────────────────────────────────────────────────────
 test("VFS Tools: write_file / read_file / write_todos", async (t) => {
-    const { write_file, write_oa_response, read_file, write_todos } = await import("./tools");
+    const { write_file, write_canvas_artifacts, read_file, write_todos } = await import("./tools");
 
     await t.test("write_file stores content in VFS", async () => {
         const result = await write_file.execute({ path: "draft.txt", content: "Legal draft content" });
@@ -104,21 +104,25 @@ test("VFS Tools: write_file / read_file / write_todos", async (t) => {
         assert.ok(result.error, "Should return error when path is empty");
     });
 
-    await t.test("write_oa_response stores both OA artifacts", async () => {
-        const result = await write_oa_response.execute({
-            opinionResponse: "Opinion response body",
-            claimsAmendment: "Amended claims body",
+    await t.test("write_canvas_artifacts stores model-selected artifacts", async () => {
+        const result = await write_canvas_artifacts.execute({
+            intent: "oa_drafting",
+            artifacts: [
+                { title: "意见陈述书", kind: "oa_response", content: "Opinion response body" },
+                { title: "修改说明", kind: "memo", content: "Amendment memo body" },
+            ],
         });
         assert.strictEqual(result.status, "written");
-        const opinion = await read_file.execute({ path: "opinion_response.txt" });
-        const claims = await read_file.execute({ path: "claims_amendment.txt" });
-        assert.strictEqual(opinion.content, "Opinion response body");
-        assert.strictEqual(claims.content, "Amended claims body");
+        const stored = await read_file.execute({ path: "canvas_artifacts.json" });
+        const parsed = JSON.parse(stored.content);
+        assert.strictEqual(parsed.intent, "oa_drafting");
+        assert.strictEqual(parsed.artifacts.length, 2);
+        assert.strictEqual(parsed.artifacts[1].title, "修改说明");
     });
 
-    await t.test("write_oa_response requires both artifacts", async () => {
-        const result = await write_oa_response.execute({ opinionResponse: "Only one side" });
-        assert.ok(result.error, "Should reject incomplete OA packages");
+    await t.test("write_canvas_artifacts requires at least one artifact", async () => {
+        const result = await write_canvas_artifacts.execute({ artifacts: [] });
+        assert.ok(result.error, "Should reject empty artifact packages");
     });
 
     await t.test("write_todos formats numbered list", async () => {
@@ -216,9 +220,9 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         assert.ok(prompt.includes("translate_document"), "Prompt must describe translate_document tool");
     });
 
-    await t.test("contains write_oa_response tool guidance", () => {
+    await t.test("contains write_canvas_artifacts tool guidance", () => {
         const prompt = buildUnifiedAgentPrompt();
-        assert.ok(prompt.includes("write_oa_response"), "Prompt must describe OA package writer");
+        assert.ok(prompt.includes("write_canvas_artifacts"), "Prompt must describe structured canvas writer");
     });
 });
 

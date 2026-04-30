@@ -57,6 +57,30 @@ type ChatMsg = {
     draftSegments?: Record<string, { id: string; order: number; target: string; batchId: string }>;
   };
 };
+
+function parseCanvasArtifacts(raw: string | null | undefined): { intent?: string; artifacts: { id?: string; title: string; kind?: string; content: string }[] } | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    const artifacts = Array.isArray(parsed?.artifacts)
+      ? parsed.artifacts
+          .map((artifact: any, index: number) => ({
+            id: String(artifact?.id || `artifact_${index + 1}`),
+            title: String(artifact?.title || `文档 ${index + 1}`).trim(),
+            kind: String(artifact?.kind || "document").trim(),
+            content: String(artifact?.content || "").trim(),
+          }))
+          .filter((artifact: any) => artifact.title && artifact.content)
+      : [];
+    return artifacts.length > 0 ? { intent: typeof parsed?.intent === "string" ? parsed.intent : undefined, artifacts } : null;
+  } catch {
+    return null;
+  }
+}
+
+function getFirstCanvasArtifactContent(raw: string | null | undefined): string {
+  return parseCanvasArtifacts(raw)?.artifacts[0]?.content ?? "";
+}
 type SidebarView = "sessions" | "runlog" | "knowledge" | "cases" | "dashboard";
 
 function extractStorageDocId(text: string): string | null {
@@ -482,8 +506,10 @@ export default function WorkbenchPage() {
               }
             }
             const fallbackDraft = lines.slice(draftStartIdx).join("\n").trim();
+            const embeddedCanvasArtifacts = parseCanvasArtifacts(embeddedVfsFiles["canvas_artifacts.json"]);
             const draft =
               embeddedVfsFiles["draft.txt"] ||
+              embeddedCanvasArtifacts?.artifacts[0]?.content ||
               embeddedVfsFiles["opinion_response.txt"] ||
               embeddedVfsFiles["claims_amendment.txt"] ||
               fallbackDraft;
@@ -582,7 +608,8 @@ export default function WorkbenchPage() {
     return chatMessages.find(m => m.id === activeCanvasMsgId)?.canvasContent ?? null;
   }, [activeCanvasMsgId, chatMessages]);
 
-  const effectiveDraft = state.vfsFiles["draft.txt"] || state.draft || state.vfsFiles["opinion_response.txt"] || state.vfsFiles["claims_amendment.txt"] || "";
+  const canvasArtifactDraft = getFirstCanvasArtifactContent(state.vfsFiles["canvas_artifacts.json"]);
+  const effectiveDraft = state.vfsFiles["draft.txt"] || state.draft || canvasArtifactDraft || state.vfsFiles["opinion_response.txt"] || state.vfsFiles["claims_amendment.txt"] || "";
   const hasHistoryCanvas = chatMessages.some((m) => !!m.canvasContent);
   const hasStreamingCanvasSignal = state.isStreaming && (
     !!state.canvasIntent || !!effectiveDraft || state.agentStatus === "drafter"
@@ -613,10 +640,10 @@ export default function WorkbenchPage() {
    *     event) over state.draft (chunk-assembled) to avoid truncation bugs.
    */
   useEffect(() => {
-    const hasDraft = state.draft || state.vfsFiles["draft.txt"] || state.vfsFiles["opinion_response.txt"] || state.vfsFiles["claims_amendment.txt"];
+    const hasDraft = state.draft || state.vfsFiles["draft.txt"] || state.vfsFiles["canvas_artifacts.json"] || state.vfsFiles["opinion_response.txt"] || state.vfsFiles["claims_amendment.txt"];
     if (state.agentStatus === "done" && !state.isStreaming && hasDraft) {
       // Use VFS full content as authoritative source; fall back to chunks
-      const fullDraft = state.vfsFiles["draft.txt"] || state.draft || state.vfsFiles["opinion_response.txt"] || state.vfsFiles["claims_amendment.txt"] || "";
+      const fullDraft = state.vfsFiles["draft.txt"] || state.draft || getFirstCanvasArtifactContent(state.vfsFiles["canvas_artifacts.json"]) || state.vfsFiles["opinion_response.txt"] || state.vfsFiles["claims_amendment.txt"] || "";
       const intent = normalizeCanvasIntent(state.canvasIntent ?? "");
       const srcDocText = state.vfsFiles["source.txt"] ?? "";
       const segments = state.segments ?? [];

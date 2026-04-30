@@ -60,10 +60,23 @@ export class DeepAgent {
                 properties.path = { type: "string", description: "File path in the virtual filesystem." };
                 properties.content = { type: "string", description: "File content to write." };
                 required.push("path", "content");
-            } else if (t.name === "write_oa_response") {
-                properties.opinionResponse = { type: "string", description: "The full office-action opinion response document." };
-                properties.claimsAmendment = { type: "string", description: "The full amended claims draft." };
-                required.push("opinionResponse", "claimsAmendment");
+            } else if (t.name === "write_canvas_artifacts") {
+                properties.intent = { type: "string", description: "Canvas intent, for example document_drafting, oa_drafting, patent_analysis, or legal_opinion." };
+                properties.artifacts = {
+                    type: "array",
+                    description: "Structured documents to render in the canvas. The model decides the number and titles.",
+                    items: {
+                        type: "object",
+                        properties: {
+                            id: { type: "string" },
+                            title: { type: "string" },
+                            kind: { type: "string" },
+                            content: { type: "string" },
+                        },
+                        required: ["title", "content"],
+                    },
+                };
+                required.push("artifacts");
             } else if (t.name === "write_todos") {
                 properties.todos = { type: "array", items: { type: "string" }, description: "TODO list items." };
                 required.push("todos");
@@ -301,13 +314,21 @@ export class DeepAgent {
                                 bus?.emit_canvas_intent("translation");
                             }
 
-                            if (toolFnName === "write_oa_response" && !toolResult?.error) {
-                                const opinionResponse = String(args.opinionResponse ?? "").trim();
-                                const claimsAmendment = String(args.claimsAmendment ?? "").trim();
-                                if (opinionResponse && claimsAmendment) {
-                                    bus?.emit_canvas_intent("oa_drafting");
-                                    bus?.emit_vfs("opinion_response.txt", opinionResponse);
-                                    bus?.emit_vfs("claims_amendment.txt", claimsAmendment);
+                            if (toolFnName === "write_canvas_artifacts" && !toolResult?.error) {
+                                const artifacts = Array.isArray(args.artifacts) ? args.artifacts : [];
+                                const normalizedArtifacts = artifacts
+                                    .map((artifact: any, index: number) => ({
+                                        id: String(artifact?.id || `artifact_${index + 1}`),
+                                        title: String(artifact?.title || `文档 ${index + 1}`).trim(),
+                                        kind: String(artifact?.kind || "document").trim(),
+                                        content: String(artifact?.content || "").trim(),
+                                    }))
+                                    .filter((artifact: any) => artifact.title && artifact.content);
+                                if (normalizedArtifacts.length > 0) {
+                                    const artifactIntent = String(args.intent || "document_drafting").trim() || "document_drafting";
+                                    const payload = JSON.stringify({ intent: artifactIntent, artifacts: normalizedArtifacts }, null, 2);
+                                    bus?.emit_canvas_intent(artifactIntent);
+                                    bus?.emit_vfs("canvas_artifacts.json", payload);
                                     drewDraftFile = true;
                                 }
                             }

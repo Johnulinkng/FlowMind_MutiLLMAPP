@@ -10,7 +10,7 @@ import { TermsService } from "../terminology/terms.service";
 import { createBus, destroyBus } from "../../stream/agent-bus";
 import { AgentClientService } from "../agent/agent.service";
 import { DocumentsService } from "../cases/documents.service";
-import { uploadToGemini, deleteGeminiFile } from "../cases/gemini-file";
+import { uploadToGemini, deleteGeminiFile, extractTextWithGemini } from "../cases/gemini-file";
 import type { ParseMode } from "../cases/parse-mode";
 
 const TRANSLATION_KEYWORDS = ["翻译", "translate", "translation", "双语", "bilingual"];
@@ -20,7 +20,7 @@ export function fallbackIsTranslationIntent(query: string): boolean {
     return TRANSLATION_KEYWORDS.some(keyword => lower.includes(keyword.toLowerCase()));
 }
 
-const ARTIFACT_VFS_PATHS = new Set(["draft.txt", "opinion_response.txt", "claims_amendment.txt"]);
+const ARTIFACT_VFS_PATHS = new Set(["draft.txt", "canvas_artifacts.json"]);
 const CANVAS_PERSISTED_VFS_PATHS = new Set([
     "draft.txt",
     "opinion_response.txt",
@@ -162,7 +162,7 @@ export class LegalStreamController {
         const imageBase64Uris: string[] = [];
         const geminiFileRefs: { uri: string; name: string; mimeType: string; displayName: string }[] = [];
         const textDocBlocks: string[] = [];
-        const PLAIN_TEXT_EXTS = new Set(['.txt', '.md']);
+        
         // Track the first resolved docId for canvas metadata persistence
         let resolvedDocId: string | null = null;
 
@@ -180,27 +180,12 @@ export class LegalStreamController {
 
                 let extractedText = "";
 
-                if (PLAIN_TEXT_EXTS.has(ext)) {
-                    try {
-                        const info = await this.documentsService.getCachedDocumentInfo(docId);
-                        extractedText = info.text?.trim() ?? "";
-                        if (extractedText) {
-                            const inlineText = extractedText.substring(0, MAX_INLINE_DOCUMENT_CHARS);
-                            textDocBlocks.push(`[附件文档: ${doc.filename}]\n${inlineText}`);
-                            if (resolvedDocId) {
-                                write({ type: "vfs_update", data: { path: "source.txt", content: inlineText, ts: Date.now() } });
-                            }
-                        }
-                    } catch (textErr: any) {
-                        console.warn(`[LegalStream] Source text unavailable for ${docId}:`, textErr.message);
-                    }
-                    continue;
-                }
+                
 
                 let geminiUploadSuccess = false;
                 // Only use Gemini Native File API for supported extensions. 
                 // .docx/.doc are NOT supported by streamGenerateContent.
-                const GEMINI_NATIVE_FILE_EXTS = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.webp']);
+                const GEMINI_NATIVE_FILE_EXTS = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.webp', '.txt', '.md', '.csv', '.xml']);
                 
                 if (GEMINI_NATIVE_FILE_EXTS.has(ext)) {
                     try {
@@ -222,10 +207,7 @@ export class LegalStreamController {
                         extractedText = info.text?.trim() ?? "";
                         
                         if (!extractedText && (ext === '.docx' || ext === '.doc')) {
-                             const mammoth = await import("mammoth");
-                             const buf = require("fs").readFileSync(doc.storagePath);
-                             const result = await mammoth.extractRawText({ buffer: buf });
-                             extractedText = result.value;
+                             extractedText = await extractTextWithGemini(doc.storagePath, doc.filename);
                         }
 
                         if (extractedText) {
@@ -374,8 +356,8 @@ export class LegalStreamController {
                     : `__INTENT__:${canvasIntent}\n${filesMeta}`;
                 const primaryDraft =
                     finalVfsFiles["draft.txt"] ||
-                    finalVfsFiles["opinion_response.txt"] ||
-                    finalVfsFiles["claims_amendment.txt"] ||
+                    finalVfsFiles["canvas_artifacts.json"] ||
+                    
                     finalDraftBuffer;
                 const draftPart = primaryDraft.trim()
                     ? `\n\n__DRAFT_READY__\n${metaLines}\n${primaryDraft.trim()}`

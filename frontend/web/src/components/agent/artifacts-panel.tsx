@@ -46,6 +46,25 @@ interface ArtifactsPanelProps {
 type ParagraphBlock = { kind: "paragraph"; paragraphIndex: number; text: string };
 type PageBreakBlock = { kind: "page_break"; pageNumber: number | null; position: number };
 type RenderBlock = ParagraphBlock | PageBreakBlock;
+type CanvasArtifact = { id: string; title: string; kind: string; content: string };
+
+function parseCanvasArtifacts(raw: string | undefined): CanvasArtifact[] {
+    if (!raw) return [];
+    try {
+        const parsed = JSON.parse(raw);
+        const artifacts = Array.isArray(parsed?.artifacts) ? parsed.artifacts : [];
+        return artifacts
+            .map((artifact: any, index: number) => ({
+                id: String(artifact?.id || `artifact_${index + 1}`),
+                title: String(artifact?.title || `文档 ${index + 1}`).trim(),
+                kind: String(artifact?.kind || "document").trim(),
+                content: String(artifact?.content || "").trim(),
+            }))
+            .filter((artifact: CanvasArtifact) => artifact.title && artifact.content);
+    } catch {
+        return [];
+    }
+}
 
 export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose, vfsFiles, onDiscuss }: ArtifactsPanelProps) {
     const [activeTab, setActiveTab] = useState<"document" | "sources">("document");
@@ -57,6 +76,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
     // OA dual-tab state — for switching between opinion_response.txt and claims_amendment.txt
     const [oaActiveDoc, setOaActiveDoc] = useState<"opinion" | "claims">("opinion");
+    const [activeArtifactId, setActiveArtifactId] = useState<string | null>(null);
     // Paragraph click action bar state
     const [activeParaIdx, setActiveParaIdx] = useState<number | null>(null);
     const [starredParaKeys, setStarredParaKeys] = useState<Set<string>>(new Set());
@@ -108,6 +128,12 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     const isTranslation = canvasIntent === "translation" || canvasIntent?.includes("translat");
     // Detect OA drafting intent
     const isOaDrafting = canvasIntent === "oa_drafting" || canvasIntent?.includes("oa");
+    const canvasArtifacts = useMemo(() => parseCanvasArtifacts(vfsFiles?.["canvas_artifacts.json"]), [vfsFiles]);
+    const hasCanvasArtifacts = !isTranslation && canvasArtifacts.length > 0;
+    const activeArtifact = useMemo(() => {
+        if (canvasArtifacts.length === 0) return null;
+        return canvasArtifacts.find((artifact) => artifact.id === activeArtifactId) ?? canvasArtifacts[0]!;
+    }, [canvasArtifacts, activeArtifactId]);
     // Get OA documents from VFS
     const opinionDoc = vfsFiles?.["opinion_response.txt"] ?? "";
     const claimsDoc = vfsFiles?.["claims_amendment.txt"] ?? "";
@@ -116,6 +142,15 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     useEffect(() => {
         setActiveParaIdx(null);
     }, [oaActiveDoc, currentOaDoc]);
+    useEffect(() => {
+        if (canvasArtifacts.length === 0) {
+            setActiveArtifactId(null);
+            return;
+        }
+        if (!activeArtifactId || !canvasArtifacts.some((artifact) => artifact.id === activeArtifactId)) {
+            setActiveArtifactId(canvasArtifacts[0]!.id);
+        }
+    }, [canvasArtifacts, activeArtifactId]);
     const orderedSegments = useMemo(() => {
         if (!segments || segments.length === 0) return [];
         return [...segments].sort((a, b) => a.order - b.order);
@@ -413,6 +448,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         : [];
     const exportContent = isTranslation
         ? translatedParas.join("\n\n")
+        : hasCanvasArtifacts
+            ? (activeArtifact?.content || "")
         : isOaDrafting
             ? (currentOaDoc || (!hasOaDocs && oaActiveDoc === "opinion" ? draft : "") || editedDraft)
             : (editedDraft || draft);

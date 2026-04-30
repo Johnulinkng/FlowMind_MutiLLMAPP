@@ -211,7 +211,7 @@ const BASE_UNIFIED_PROMPT = `You are FlowMind, an advanced Legal AI Assistant co
       - write_file: Two uses:
       a) write_file({path: "facts.txt", ...}) to record research findings.
       b) write_file({path: "draft.txt", ...}) for document drafting.
-    - write_oa_response: Use this only after the user has chosen an OA reply strategy; it writes the opinion response and amended claims together.
+    - write_canvas_artifacts: Use this when the answer should open a structured canvas. You decide whether a canvas is needed, how many artifacts it should contain, and what each artifact is called.
     - translate_document: Use this for translation requests. It executes the segmented translation pipeline and writes draft.txt automatically.
     - write_todos: Optional planning tool.
     - read_file: Only for VFS paths such as facts.txt or draft.txt.
@@ -286,7 +286,7 @@ const BASE_UNIFIED_PROMPT = `You are FlowMind, an advanced Legal AI Assistant co
     每条 option 里的 risk 字段要写得像律师在跟客户聊天一样自然，不要太正式。
 
     **第二阶段 — 正式撰写**：
-    用户确定策略后，一次性调用 write_oa_response，里面同时放入完整的意见陈述书和完整的权利要求修改稿。两份内容要能分别独立成文：意见陈述书负责回应审查意见、说明区别特征和创造性理由；权利要求修改稿只放修改后的权利要求文本。
+    用户确定策略后，如果需要生成画布文档，调用 write_canvas_artifacts。由你根据实际案情决定 artifacts 的数量、标题和内容。常见 artifacts 可以是“意见陈述书”“权利要求修改稿”“修改说明”“对比分析表”“答复策略备忘录”等；不需要的文档不要凑数生成。
     写完后在回复里只需简短告知用户文档已生成、请在右侧画布中查看即可。
 
     如果用户后续只引用画布中的某一段来讨论，就先围绕那一段说清楚它的作用、风险和优化方向；除非用户主动要求，不要把话题扩展到整份文档。

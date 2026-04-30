@@ -66,32 +66,37 @@ export const write_file: Tool = {
     },
 };
 
-export const write_oa_response: Tool = {
-    name: "write_oa_response",
-    description: "Writes a complete patent OA reply package with an opinion response and a claims amendment draft.",
+export const write_canvas_artifacts: Tool = {
+    name: "write_canvas_artifacts",
+    description: "Writes one or more structured canvas artifacts chosen by the model, such as legal drafts, OA reply documents, claim amendments, comparison tables, or strategy notes.",
     execute: async (args) => {
-        const opinionResponse = String(args.opinionResponse ?? "").trim();
-        const claimsAmendment = String(args.claimsAmendment ?? "").trim();
+        const rawArtifacts = Array.isArray(args.artifacts) ? args.artifacts : [];
+        const artifacts = rawArtifacts
+            .map((artifact: any, index: number) => ({
+                id: String(artifact?.id || `artifact_${index + 1}`),
+                title: String(artifact?.title || `文档 ${index + 1}`).trim(),
+                kind: String(artifact?.kind || "document").trim(),
+                content: String(artifact?.content || "").trim(),
+            }))
+            .filter((artifact) => artifact.title && artifact.content);
 
-        if (!opinionResponse || !claimsAmendment) {
+        if (artifacts.length === 0) {
             return {
-                error: "Both opinionResponse and claimsAmendment are required for an OA reply package.",
-                missing: {
-                    opinionResponse: !opinionResponse,
-                    claimsAmendment: !claimsAmendment,
-                },
+                error: "At least one artifact with title and content is required.",
             };
         }
 
-        globalVFS.write("opinion_response.txt", opinionResponse);
-        globalVFS.write("claims_amendment.txt", claimsAmendment);
+        const payload = {
+            intent: String(args.intent || "document_drafting").trim() || "document_drafting",
+            artifacts,
+        };
+
+        globalVFS.write("canvas_artifacts.json", JSON.stringify(payload, null, 2));
 
         return {
             status: "written",
-            files: {
-                "opinion_response.txt": opinionResponse.length,
-                "claims_amendment.txt": claimsAmendment.length,
-            },
+            artifactCount: artifacts.length,
+            titles: artifacts.map((artifact) => artifact.title),
         };
     },
 };
