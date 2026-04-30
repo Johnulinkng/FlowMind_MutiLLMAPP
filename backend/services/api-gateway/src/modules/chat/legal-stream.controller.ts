@@ -177,7 +177,7 @@ export class LegalStreamController {
 
                 if (PLAIN_TEXT_EXTS.has(ext)) {
                     try {
-                        const info = await this.documentsService.getDocumentInfo(docId);
+                        const info = await this.documentsService.getCachedDocumentInfo(docId);
                         extractedText = info.text?.trim() ?? "";
                         if (extractedText) {
                             textDocBlocks.push(`[附件文档: ${doc.filename}]\n${extractedText.substring(0, 400000)}`);
@@ -212,7 +212,7 @@ export class LegalStreamController {
                     try {
                         write({ type: "agent_status", data: { agent: "system", status: "processing", message: `正在进行降级文本提取: ${doc.filename}...` } });
                         // For .docx/.doc, try Gemini text extraction first if the native document service hasn't extracted it
-                        let info = await this.documentsService.getDocumentInfo(docId);
+                        let info = await this.documentsService.getCachedDocumentInfo(docId);
                         extractedText = info.text?.trim() ?? "";
                         
                         if (!extractedText && (ext === '.docx' || ext === '.doc')) {
@@ -232,7 +232,7 @@ export class LegalStreamController {
                     }
                 } else if (resolvedDocId) {
                     // Gemini owns live reasoning; this background text hydration only feeds the canvas reference tab.
-                    this.documentsService.getDocumentInfo(docId)
+                    this.documentsService.getCachedDocumentInfo(docId)
                         .then(info => {
                             if (info.text && info.text.trim()) {
                                 write({ type: "vfs_update", data: { path: "source.txt", content: info.text.trim(), ts: Date.now() } });
