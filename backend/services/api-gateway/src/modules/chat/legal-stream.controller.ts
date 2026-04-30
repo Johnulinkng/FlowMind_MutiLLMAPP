@@ -12,7 +12,6 @@ import { AgentClientService } from "../agent/agent.service";
 import { DocumentsService } from "../cases/documents.service";
 import { uploadToGemini, deleteGeminiFile, extractTextWithGemini } from "../cases/gemini-file";
 import { extractDocxTextNonBlocking } from "../cases/mammoth-worker";
-import { extractPdfText } from "../cases/pdf-extract";
 import * as fs from "node:fs";
 import type { ParseMode } from "../cases/parse-mode";
 
@@ -211,16 +210,16 @@ export class LegalStreamController {
                         
                         if (!extractedText && (ext === '.docx' || ext === '.doc')) {
                              extractedText = await extractDocxTextNonBlocking(doc.storagePath);
-                        } else if (!extractedText && likelyTranslationIntent && ext === '.pdf') {
-                             extractedText = await extractPdfText(fs.readFileSync(doc.storagePath));
-                        } else if (!extractedText && likelyTranslationIntent && (ext === '.png' || ext === '.jpg' || ext === '.jpeg')) {
+                        } else if (!extractedText && likelyTranslationIntent && (ext === '.pdf' || ext === '.png' || ext === '.jpg' || ext === '.jpeg')) {
                              extractedText = await extractTextWithGemini(doc.storagePath, doc.filename);
+                        } else if (!extractedText && likelyTranslationIntent && (ext === '.txt' || ext === '.md')) {
+                             extractedText = fs.readFileSync(doc.storagePath, 'utf-8');
                         }
 
                         if (extractedText) {
                             const inlineText = extractedText.substring(0, MAX_INLINE_DOCUMENT_CHARS);
-                            // Only append to context if we did NOT successfully upload to Gemini, or if it's a format Gemini generateContent doesn't natively support well (like docx, pdf where we bypassed it)
-                            if (!geminiUploadSuccess || ext === '.docx' || ext === '.doc' || ext === '.pdf') {
+                            // Only append to context if we did NOT successfully upload to Gemini, or if it's docx/doc which Gemini doesn't natively support
+                            if (!geminiUploadSuccess || ext === '.docx' || ext === '.doc' || ext === '.txt' || ext === '.md') {
                                 textDocBlocks.push(`[附件文档: ${doc.filename}]\n${inlineText}`);
                             }
                             if (resolvedDocId) {
