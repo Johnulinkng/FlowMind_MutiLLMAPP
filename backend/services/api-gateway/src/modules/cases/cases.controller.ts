@@ -218,4 +218,22 @@ export class CasesController {
             ready: info.text.trim().length > 0,
         };
     }
+
+    @Get("internal/documents/:docId/raw")
+    async getDocumentRaw(@Param("docId") docId: string, @Res() reply: FastifyReply) {
+        const doc = await this.documentsService.getDocumentRecord(docId);
+        const { createReadStream } = await import("fs");
+        const ext = require("path").extname(doc.filename).toLowerCase();
+        
+        let mimeType = "application/octet-stream";
+        if (ext === ".pdf") mimeType = "application/pdf";
+        else if (ext === ".png") mimeType = "image/png";
+        else if (ext === ".jpg" || ext === ".jpeg") mimeType = "image/jpeg";
+        else if (ext === ".txt" || ext === ".md") mimeType = "text/plain";
+        
+        reply
+            .header('Content-Type', mimeType)
+            .header('Content-Disposition', `inline; filename="${encodeURIComponent(doc.filename)}"`)
+            .send(createReadStream(doc.storagePath));
+    }
 }

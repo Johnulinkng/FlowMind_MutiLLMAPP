@@ -211,13 +211,15 @@ export class LegalStreamController {
                 if (!geminiUploadSuccess) {
                     try {
                         write({ type: "agent_status", data: { agent: "system", status: "processing", message: `正在进行降级文本提取: ${doc.filename}...` } });
-                        // For .docx/.doc, try Gemini text extraction first if the native document service hasn't extracted it
+                        // For .docx/.doc, use mammoth for instant extraction if the background worker hasn't finished yet
                         let info = await this.documentsService.getCachedDocumentInfo(docId);
                         extractedText = info.text?.trim() ?? "";
                         
                         if (!extractedText && (ext === '.docx' || ext === '.doc')) {
-                             const { extractTextWithGemini } = await import("../cases/gemini-file");
-                             extractedText = await extractTextWithGemini(doc.storagePath, doc.filename);
+                             const mammoth = await import("mammoth");
+                             const buf = require("fs").readFileSync(doc.storagePath);
+                             const result = await mammoth.extractRawText({ buffer: buf });
+                             extractedText = result.value;
                         }
 
                         if (extractedText) {

@@ -150,7 +150,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
   const visibleDirectReply = stripInternalDraftBlock(directReply);
 
   // File preview floating window state
-  const [filePreview, setFilePreview] = useState<{ filename: string; text: string } | null>(null);
+  const [filePreview, setFilePreview] = useState<{ filename: string; text: string; docId?: string; type?: 'text' | 'pdf' | 'image' } | null>(null);
   const [filePreviewLoading, setFilePreviewLoading] = useState(false);
   const [previewCache, setPreviewCache] = useState<Record<string, string>>({});
   const [selectedOptions, setSelectedOptions] = useState<Record<string, string>>({});
@@ -186,14 +186,27 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
       docId = m?.[1] ?? null;
     }
     if (!docId) return;
-    if (previewCache[docId]) { setFilePreview({ filename, text: previewCache[docId]! }); return; }
+
+    const ext = filename.split('.').pop()?.toLowerCase();
+    const isPdf = ext === 'pdf';
+    const isImage = ['png', 'jpg', 'jpeg', 'webp'].includes(ext ?? '');
+
+    if (isPdf || isImage) {
+      clearFilePreviewTimer();
+      setFilePreview({ filename, text: "", docId, type: isPdf ? 'pdf' : 'image' });
+      setFilePreviewLoading(false);
+      setFilePreviewStatus("success");
+      return;
+    }
+
+    if (previewCache[docId]) { setFilePreview({ filename, text: previewCache[docId]!, docId, type: 'text' }); return; }
     const parseMode = inferPreviewParseMode(msgText);
     clearFilePreviewTimer();
     const requestId = filePreviewRequestRef.current + 1;
     filePreviewRequestRef.current = requestId;
     setFilePreviewLoading(true);
     setFilePreviewStatus("idle");
-    setFilePreview({ filename, text: "" });
+    setFilePreview({ filename, text: "", docId, type: 'text' });
 
     const fetchPreview = async (attempt: number) => {
       try {
@@ -799,12 +812,18 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
               <span style={{ flex: 1, fontWeight: 600, fontSize: "0.88rem", color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{filePreview.filename}</span>
               <button onClick={closeFilePreview} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--ink-faint)", fontSize: "1.1rem", lineHeight: 1, padding: "2px 6px", borderRadius: 4, transition: "color 0.15s" }}>✕</button>
             </div>
-            {/* Content — rendered as markdown for rich documents */}
-            <div style={{ overflowY: "auto", padding: "20px 24px", flex: 1, fontSize: "0.85rem", lineHeight: 1.9, color: "var(--ink)" }}>
+            {/* Content */}
+            <div style={{ overflowY: "auto", flex: 1, fontSize: "0.85rem", lineHeight: 1.9, color: "var(--ink)", display: "flex", flexDirection: "column" }}>
               {filePreviewLoading && filePreviewStatus !== "processing" ? (
                 <div style={{ color: "var(--ink-muted)", textAlign: "center", paddingTop: 32, fontSize: "0.82rem" }}><span className="spin">↻</span> 加载中...</div>
+              ) : filePreview.type === 'pdf' ? (
+                <iframe src={`/api/v1/internal/documents/${filePreview.docId}/raw`} width="100%" height="100%" style={{ border: 'none', minHeight: '600px' }} title={filePreview.filename} />
+              ) : filePreview.type === 'image' ? (
+                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '400px', padding: '20px' }}>
+                  <img src={`/api/v1/internal/documents/${filePreview.docId}/raw`} alt={filePreview.filename} style={{ maxWidth: '100%', maxHeight: '70vh', objectFit: 'contain' }} />
+                </div>
               ) : (
-                <div className="doc-markdown" style={{ fontSize: "0.85rem", lineHeight: 1.9 }}>
+                <div className="doc-markdown" style={{ fontSize: "0.85rem", lineHeight: 1.9, padding: "20px 24px" }}>
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>{stripPageBreakMarkers(filePreview.text)}</ReactMarkdown>
                 </div>
               )}
