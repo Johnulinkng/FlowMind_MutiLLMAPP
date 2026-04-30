@@ -30,6 +30,12 @@ model_list:
       model: gemini/gemini-3.1-pro-preview
       api_key: os.environ/GEMINI_API_KEY
 
+  - model_name: qwen-hf-7b
+    litellm_params:
+      model: openai/Qwen/Qwen2.5-7B-Instruct
+      api_base: os.environ/HUGGINGFACE_API_BASE
+      api_key: os.environ/HUGGINGFACE_API_KEY
+
   # ── Fallback: OpenAI GPT 5.4 ───────────────────────────────────────
   # Real OpenAI endpoint — activated automatically when Gemini returns
   # 429 / 503 / timeout via router_settings.fallbacks below.

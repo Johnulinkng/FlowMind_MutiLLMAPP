@@ -7,6 +7,7 @@ import { runLegalStream } from "./legal/stream/legal-stream";
 import { createBus, destroyBus } from "./legal/stream/agent-bus";
 import type { PromptContext } from "./legal/prompts";
 import { processDocumentExtraction, processMemoryAnalysis } from "./legal/tasks/information-extraction";
+import { classifyLegalIntent } from "./legal/planning/intent-classifier";
 
 @Controller()
 export class AgentRuntimeController {
@@ -69,5 +70,10 @@ export class AgentRuntimeController {
   @MessagePattern("agent.memory.analyze")
   async analyzeMemory(@Payload() payload: { lawyerId: string; conversation: string; existingPrefs: string }) {
     return processMemoryAnalysis(payload.lawyerId, payload.conversation, payload.existingPrefs);
+  }
+
+  @MessagePattern("agent.legal.intent")
+  async classifyIntent(@Payload() payload: { query: string }) {
+    return classifyLegalIntent(String(payload?.query || ""));
   }
 }

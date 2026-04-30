@@ -1,18 +1,26 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { HttpException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
+import { execFile } from "node:child_process";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
+import { promisify } from "node:util";
 import { StoreService, type StoredDocument } from "../storage/store.service";
 import { AgentClientService } from "../agent/agent.service";
-import { extractTextWithGemini } from "./gemini-file";
+import { DocumentProcessingCancelledError } from "./ark-file";
 import * as mammoth from "mammoth";
 import { forwardRef, Inject } from "@nestjs/common";
 import { XMLParser } from "fast-xml-parser";
-import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
 import { DocumentProcessor } from "./document.processor";
-// pdf-parse v2: class-based API wrapping pdfjs-dist
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const { PDFParse } = require("pdf-parse");
+import { extractTextWithDocumentOcr, getDocumentOcrProvider } from "./ocr-provider";
+import { ParserRouter, type ParseStrategy } from "./parser-router";
+import type { ParseErrorByMode, ParseMode, ParseStatus, ParseStatusByMode } from "./parse-mode";
+const DOCUMENT_READY_TIMEOUT_MS = 300_000;
+const DOCUMENT_READY_POLL_MS = 1_000;
+const PAGE_SEPARATOR_PREFIX = "<§§FM_PAGE";
+const EXACT_PAGED_OCR_CONCURRENCY = 8;
+const EXACT_PAGE_FAILED_PLACEHOLDER = "[PAGE_OCR_FAILED]";
+const TOFU_CHAR_PATTERN = /[■□▢▣▤▥▦▧▨▩▪▫◼◻◾◽█▓▒]+/g;
 
 const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
 const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
@@ -81,13 +89,10 @@ async function createQdrantCollection(collectionUrl: string) {
         throw new Error(`Qdrant collection creation failed: ${created.response.status} ${created.text}`);
     }
 }
+const execFileAsync = promisify(execFile);
 
-/** Wrapper: PDFParse v2 class API → simple async { text, numpages } */
-async function parsePdfBuffer(buf: Buffer): Promise<{ text: string; numpages: number }> {
-    const parser = new PDFParse({ data: buf, verbosity: 0 });
-    await parser.load();
-    const result = await parser.getText();
-    return { text: result.text ?? "", numpages: result.total ?? result.pages?.length ?? 0 };
+function sleep(ms: number): Promise<void> {
+    return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 
@@ -114,7 +119,7 @@ export class DocumentsService {
         lawyerId: string,
         filename: string,
         base64Content: string,
-        intent: "vectorize" | "agent_read" = "vectorize"
+        intent: "vectorize" | "agent_read" = "agent_read"
     ): Promise<StoredDocument> {
 
         // Ensure case exists for persistent cases
@@ -143,12 +148,22 @@ export class DocumentsService {
         const ext = path.extname(filename);
         const diskFilename = `${id}${ext}`;
         const storagePath = path.join(this.uploadDir, diskFilename);
+        const txtPath = `${storagePath}.txt`;
 
         if (!isDuplicate) {
             await fs.writeFile(storagePath, buffer);
         }
 
         const docType = this.inferTypeFromFilename(filename);
+        const hasCachedDefaultText = (await this.readCachedText(this.getTextCachePath(storagePath, "default"))).length > 0;
+        const hasCachedExactText = (await this.readCachedText(this.getTextCachePath(storagePath, "exact"))).length > 0;
+        const initialStatusByMode: ParseStatusByMode = {
+            default: hasCachedDefaultText ? "completed" : "pending",
+            exact: hasCachedExactText ? "completed" : "pending",
+        };
+        const initialErrorByMode: ParseErrorByMode = {};
+        const initialStatus: StoredDocument["parseStatus"] = initialStatusByMode.default;
+        const initialParseError = initialErrorByMode.default;
 
         const doc: StoredDocument = {
             id,
@@ -156,7 +171,10 @@ export class DocumentsService {
             lawyerId,
             filename,
             type: docType,
-            parseStatus: isDuplicate ? "completed" : "pending",
+            parseStatusByMode: initialStatusByMode,
+            parseErrorByMode: initialErrorByMode,
+            parseStatus: initialStatus,
+            parseError: initialParseError,
             mimeType: "application/octet-stream", // simplify MIME
             storagePath: storagePath,
             sizeBytes: buffer.length,
@@ -166,6 +184,23 @@ export class DocumentsService {
         const existingDoc = await this.store.documents.findOne({ id, caseId });
         if (!existingDoc) {
              await this.store.documents.insertOne(doc);
+        } else {
+            await this.store.documents.updateOne(
+                { id, caseId },
+                {
+                    $set: {
+                        filename,
+                        type: docType,
+                        sizeBytes: buffer.length,
+                        storagePath,
+                        parseStatusByMode: initialStatusByMode,
+                        parseErrorByMode: initialErrorByMode,
+                        parseStatus: initialStatus,
+                        ...(initialParseError ? { parseError: initialParseError } : {})
+                    },
+                    ...(initialParseError ? {} : { $unset: { parseError: "" } })
+                }
+            );
         }
 
         if (!isDuplicate) {
@@ -176,18 +211,29 @@ export class DocumentsService {
                  rag_namespace: caseId
              });
 
-            if (intent === "vectorize") {
-                this.documentProcessor.addEmbeddingJob({
-                    docId: doc.id, caseId, storagePath, filename, docType
-                }).catch((err: any) => {
-                    console.error(`Failed to process document ${doc.id}`, err);
-                    this.store.documents.updateOne({ id: doc.id }, { $set: { parseStatus: "failed" } });
-                });
-            } else {
-                 await this.store.documents.updateOne({ id: doc.id }, { $set: { parseStatus: "completed" } });
-            }
         }
 
+        const latestDoc = await this.store.documents.findOne({ id, caseId });
+        const latestStatus = latestDoc ? this.getModeStatus(latestDoc, "default") : "pending";
+        const shouldQueue =
+            intent === "vectorize" &&
+            !hasCachedDefaultText &&
+            latestStatus !== "processing";
+
+        if (shouldQueue) {
+            await this.setModeStatus(id, "default", "pending");
+            await this.clearModeError(id, "default");
+
+            this.documentProcessor.addEmbeddingJob({
+                docId: id, caseId, storagePath, filename, docType, parseMode: "default"
+            }).catch((err: any) => {
+                console.error(`Failed to process document ${id}`, err);
+                this.setModeFailed(id, "default", err?.message || "Failed to enqueue document processing job").catch(() => { });
+            });
+        }
+
+        const finalDoc = await this.store.documents.findOne({ id, caseId });
+        if (finalDoc) return finalDoc;
         return doc;
     }
 
@@ -202,76 +248,504 @@ export class DocumentsService {
         return "translation";
     }
 
-    async processDocumentInternal(docId: string, caseId: string, filePath: string, filename: string, docType: string) {
-        await this.store.documents.updateOne({ id: docId }, { $set: { parseStatus: "processing" } });
-
-        let text = "";
-        const ext = path.extname(filename).toLowerCase();
-        const txtPath = `${filePath}.txt`;
-
+    private async readCachedText(txtPath: string): Promise<string> {
         try {
-            text = await fs.readFile(txtPath, "utf-8");
-            console.log(`[DocumentService] Using cached text for ${filename}`);
-        } catch (e) {
-            if (ext === ".txt" || ext === ".md") {
-                text = await fs.readFile(filePath, "utf-8");
-            } else if (ext === ".docx") {
-                // mammoth: DOCX → plain text (no Gemini quota consumed)
-                console.log(`[DocumentService] Extracting ${filename} with mammoth...`);
-                const buf = await fs.readFile(filePath);
-                const result = await mammoth.extractRawText({ buffer: buf });
-                text = result.value;
-            } else if (ext === ".pdf") {
-                // PDF → Gemini for advanced Markdown extraction and OCR for scanned documents
-                console.log(`[DocumentService] Sending PDF ${filename} to Gemini API for Markdown/OCR extraction...`);
-                text = await extractTextWithGemini(filePath, filename);
-            } else if (ext === ".doc") {
-                // Old .doc format: try mammoth (limited support), fallback to Gemini
-                console.log(`[DocumentService] Extracting ${filename} (.doc) with mammoth fallback...`);
-                try {
-                    const buf = await fs.readFile(filePath);
-                    const result = await mammoth.extractRawText({ buffer: buf });
-                    text = result.value;
-                } catch {
-                    console.log(`[DocumentService] mammoth failed for .doc, falling back to Gemini...`);
-                    text = await extractTextWithGemini(filePath, filename);
-                }
-            } else if ([".png", ".jpg", ".jpeg"].includes(ext)) {
-                console.log(`[DocumentService] Sending image ${filename} to Gemini File API for OCR...`);
-                text = await extractTextWithGemini(filePath, filename);
-            } else if (ext === ".xml") {
-                 console.log(`[DocumentService] Parsing XML ${filename} natively...`);
-                 const buf = await fs.readFile(filePath, "utf-8");
-                 const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "@_" });
-                 try {
-                      const parsed = parser.parse(buf);
-                      text = JSON.stringify(parsed); // Serialize flat for general text split if no schema
-                      // Try to extract claims and desc safely
-                      let claims = "";
-                      let desc = "";
-                      if (parsed["patent-data"]) {
-                          claims = JSON.stringify(parsed["patent-data"].claims || "") + JSON.stringify(parsed["patent-data"]["ep-patent-document"]?.claims || "");
-                          desc = JSON.stringify(parsed["patent-data"].description || "") + JSON.stringify(parsed["patent-data"]["ep-patent-document"]?.description || "");
-                      }
-                      if (claims.length > 50 || desc.length > 50) {
-                           text = "CLAIMS:\n" + claims + "\n\nDESCRIPTION:\n" + desc;
-                      }
-                 } catch(err) {
-                      text = buf;
-                 }
-            } else {
-                console.log(`[DocumentService] Unsupported file type, skipping: ${filename}`);
-                return;
-            }
+            const cached = await fs.readFile(txtPath, "utf-8");
+            return cached?.trim() ? cached : "";
+        } catch {
+            return "";
+        }
+    }
 
-            if (text && text.trim().length > 0) {
-                await fs.writeFile(txtPath, text, "utf-8").catch(err => console.error("Cache write failed:", err));
+    private getTextCachePath(storagePath: string, parseMode: ParseMode): string {
+        return parseMode === "exact" ? `${storagePath}.exact.txt` : `${storagePath}.txt`;
+    }
+
+    private getModeStatus(doc: StoredDocument, parseMode: ParseMode): ParseStatus {
+        if (parseMode === "default") {
+            return doc.parseStatusByMode?.default ?? doc.parseStatus ?? "pending";
+        }
+        return doc.parseStatusByMode?.exact ?? "pending";
+    }
+
+    private getModeError(doc: StoredDocument, parseMode: ParseMode): string | undefined {
+        if (parseMode === "default") {
+            return doc.parseErrorByMode?.default ?? doc.parseError;
+        }
+        return doc.parseErrorByMode?.exact;
+    }
+
+    private async setModeStatus(docId: string, parseMode: ParseMode, status: ParseStatus): Promise<void> {
+        const setPayload: Record<string, unknown> = {
+            [`parseStatusByMode.${parseMode}`]: status,
+        };
+        if (parseMode === "default") {
+            setPayload.parseStatus = status;
+        }
+        await this.store.documents.updateOne({ id: docId }, { $set: setPayload });
+    }
+
+    private async clearModeError(docId: string, parseMode: ParseMode): Promise<void> {
+        const unsetPayload: Record<string, "" | 1 | true> = {
+            [`parseErrorByMode.${parseMode}`]: "",
+        };
+        if (parseMode === "default") {
+            unsetPayload.parseError = "";
+        }
+        await this.store.documents.updateOne({ id: docId }, { $unset: unsetPayload });
+    }
+
+    private async setModeError(docId: string, parseMode: ParseMode, reason: string): Promise<void> {
+        const setPayload: Record<string, unknown> = {
+            [`parseErrorByMode.${parseMode}`]: reason,
+        };
+        if (parseMode === "default") {
+            setPayload.parseError = reason;
+        }
+        await this.store.documents.updateOne({ id: docId }, { $set: setPayload });
+    }
+
+    private async setModeFailed(docId: string, parseMode: ParseMode, reason: string): Promise<void> {
+        await this.setModeStatus(docId, parseMode, "failed");
+        await this.setModeError(docId, parseMode, reason);
+    }
+
+    private async isCancellationRequested(docId: string, parseMode: ParseMode): Promise<boolean> {
+        if (typeof this.documentProcessor?.isCancellationRequested !== "function") {
+            return false;
+        }
+        try {
+            return await this.documentProcessor.isCancellationRequested(docId, parseMode);
+        } catch {
+            return false;
+        }
+    }
+
+    private async throwIfCancelled(docId: string, parseMode: ParseMode): Promise<void> {
+        if (await this.isCancellationRequested(docId, parseMode)) {
+            throw new DocumentProcessingCancelledError("Document processing cancelled");
+        }
+    }
+
+    async cancelDocumentProcessing(docId: string, reason: string, parseMode: ParseMode = "default"): Promise<void> {
+        const doc = await this.store.documents.findOne({ id: docId });
+        if (!doc) throw new NotFoundException("Document not found");
+        if (this.getModeStatus(doc, parseMode) === "completed") return;
+
+        await this.setModeFailed(docId, parseMode, reason);
+
+        if (typeof this.documentProcessor?.requestCancellation === "function") {
+            await this.documentProcessor.requestCancellation(docId, parseMode, reason);
+        }
+        if (typeof this.documentProcessor?.removeQueuedJob === "function") {
+            try {
+                await this.documentProcessor.removeQueuedJob(docId, parseMode);
+            } catch (err: any) {
+                console.warn(`[DocumentService] Failed removing queued job for ${docId} (${parseMode}): ${err?.message || err}`);
+            }
+        }
+    }
+
+    async ensureDocumentText(
+        docId: string,
+        options?: {
+            parseMode?: ParseMode;
+            maxWaitMs?: number;
+            pollMs?: number;
+            cancelOnTimeout?: boolean;
+        }
+    ): Promise<{ filename: string; text: string }> {
+        const parseMode = options?.parseMode ?? "default";
+        const doc = await this.store.documents.findOne({ id: docId });
+        if (!doc) throw new NotFoundException("Document not found");
+
+        const cached = await this.readCachedText(this.getTextCachePath(doc.storagePath, parseMode));
+        if (cached) {
+            return { filename: doc.filename, text: cached };
+        }
+
+        const currentStatus = this.getModeStatus(doc, parseMode);
+        if (currentStatus === "failed") {
+            throw new HttpException(
+                {
+                    code: "TEXT_EXTRACTION_FAILED",
+                    message: this.getModeError(doc, parseMode) || `Document text extraction failed (${parseMode})`,
+                    parseMode
+                },
+                HttpStatus.UNPROCESSABLE_ENTITY
+            );
+        }
+
+        if (currentStatus !== "processing") {
+            await this.setModeStatus(docId, parseMode, "pending");
+            await this.clearModeError(docId, parseMode);
+
+            try {
+                await this.documentProcessor.addEmbeddingJob({
+                    docId: doc.id,
+                    caseId: doc.caseId,
+                    storagePath: doc.storagePath,
+                    filename: doc.filename,
+                    docType: doc.type ?? this.inferTypeFromFilename(doc.filename),
+                    parseMode
+                });
+            } catch (err: any) {
+                const message = String(err?.message || "");
+                const duplicateJob = message.toLowerCase().includes("job") && message.toLowerCase().includes("exists");
+                if (!duplicateJob) {
+                    await this.setModeFailed(docId, parseMode, err?.message || "Failed to enqueue document processing job");
+                    throw err;
+                }
             }
         }
 
-        if (!text || text.trim().length === 0) return;
+        return this.waitUntilDocumentReady(docId, {
+            parseMode,
+            maxWaitMs: options?.maxWaitMs,
+            pollMs: options?.pollMs,
+            cancelOnTimeout: options?.cancelOnTimeout
+        });
+    }
 
-        // 2. Chunking (naive 500 chars overlapping windows)
+    async waitUntilDocumentReady(
+        docId: string,
+        options?: { parseMode?: ParseMode; maxWaitMs?: number; pollMs?: number; cancelOnTimeout?: boolean }
+    ): Promise<{ filename: string; text: string }> {
+        const parseMode = options?.parseMode ?? "default";
+        const maxWaitMs = options?.maxWaitMs ?? DOCUMENT_READY_TIMEOUT_MS;
+        const pollMs = options?.pollMs ?? DOCUMENT_READY_POLL_MS;
+        const deadline = Date.now() + maxWaitMs;
+        const waitSeconds = Math.max(1, Math.ceil(maxWaitMs / 1000));
+
+        while (Date.now() < deadline) {
+            const doc = await this.store.documents.findOne({ id: docId });
+            if (!doc) throw new NotFoundException("Document not found");
+
+            const text = await this.readCachedText(this.getTextCachePath(doc.storagePath, parseMode));
+            if (text) {
+                return { filename: doc.filename, text };
+            }
+
+            if (this.getModeStatus(doc, parseMode) === "failed") {
+                throw new HttpException(
+                    {
+                        code: "TEXT_EXTRACTION_FAILED",
+                        message: this.getModeError(doc, parseMode) || "Document text extraction failed",
+                        parseMode
+                    },
+                    HttpStatus.UNPROCESSABLE_ENTITY
+                );
+            }
+
+            if (this.getModeStatus(doc, parseMode) === "completed") {
+                throw new HttpException(
+                    {
+                        code: "TEXT_EXTRACTION_FAILED",
+                        message: this.getModeError(doc, parseMode) || "Document text cache is missing after completion",
+                        parseMode
+                    },
+                    HttpStatus.UNPROCESSABLE_ENTITY
+                );
+            }
+
+            await sleep(pollMs);
+        }
+
+        const reason = `Cancelled by chat timeout (${waitSeconds}s)`;
+        if (options?.cancelOnTimeout) {
+            await this.cancelDocumentProcessing(docId, reason, parseMode);
+        }
+
+        throw new HttpException(
+            {
+                code: "DOCUMENT_PROCESSING_TIMEOUT",
+                message: `Document text is still processing after waiting ${waitSeconds} seconds`,
+                parseMode
+            },
+            HttpStatus.REQUEST_TIMEOUT
+        );
+    }
+
+    private async runCommand(command: string, args: string[], context: string): Promise<void> {
+        try {
+            await execFileAsync(command, args, { windowsHide: true, maxBuffer: 10 * 1024 * 1024 });
+        } catch (err: any) {
+            const stderr = String(err?.stderr || "").trim();
+            const suffix = stderr ? `: ${stderr}` : "";
+            throw new Error(`${context} failed (${command})${suffix}`);
+        }
+    }
+
+    private async convertOfficeToPdf(inputPath: string, outDir: string): Promise<string> {
+        await this.runCommand(
+            "soffice",
+            ["--headless", "--convert-to", "pdf", "--outdir", outDir, inputPath],
+            "LibreOffice conversion"
+        );
+
+        const expected = path.join(outDir, `${path.parse(inputPath).name}.pdf`);
+        try {
+            await fs.access(expected);
+            return expected;
+        } catch {
+            const entries = await fs.readdir(outDir);
+            const pdfFiles = entries.filter(name => name.toLowerCase().endsWith(".pdf"));
+            if (pdfFiles.length === 0) {
+                throw new Error(`No PDF output found after converting ${path.basename(inputPath)}`);
+            }
+            if (pdfFiles.length === 1) {
+                return path.join(outDir, pdfFiles[0]!);
+            }
+            const stats = await Promise.all(pdfFiles.map(async name => {
+                const fullPath = path.join(outDir, name);
+                const stat = await fs.stat(fullPath);
+                return { fullPath, mtimeMs: stat.mtimeMs };
+            }));
+            stats.sort((a, b) => b.mtimeMs - a.mtimeMs);
+            return stats[0]!.fullPath;
+        }
+    }
+
+    private async splitPdfToPagePdfs(pdfPath: string, outPrefix: string): Promise<string[]> {
+        const outPattern = `${outPrefix}-%d.pdf`;
+        await this.runCommand(
+            "pdfseparate",
+            [pdfPath, outPattern],
+            "PDF page splitting"
+        );
+
+        const dir = path.dirname(outPrefix);
+        const prefix = `${path.basename(outPrefix)}-`;
+        const entries = await fs.readdir(dir);
+        const pageFiles = entries
+            .filter(name => name.startsWith(prefix) && name.toLowerCase().endsWith(".pdf"))
+            .sort((a, b) => {
+                const pageA = Number.parseInt(a.slice(prefix.length).replace(/\.pdf$/i, ""), 10);
+                const pageB = Number.parseInt(b.slice(prefix.length).replace(/\.pdf$/i, ""), 10);
+                if (Number.isNaN(pageA) || Number.isNaN(pageB)) return a.localeCompare(b);
+                return pageA - pageB;
+            })
+            .map(name => path.join(dir, name));
+
+        if (pageFiles.length === 0) {
+            throw new Error(`No split PDF pages were produced for ${path.basename(pdfPath)}`);
+        }
+        return pageFiles;
+    }
+
+    private async extractPdfByPagedOcr(
+        docId: string,
+        pdfPath: string,
+        parseMode: ParseMode
+    ): Promise<string> {
+        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), `flowmind-pdf-pages-${docId}-`));
+        try {
+            const pagePrefix = path.join(tempDir, "page");
+            const pagePdfs = await this.splitPdfToPagePdfs(pdfPath, pagePrefix);
+
+            const pageTexts: string[] = new Array(pagePdfs.length);
+            let nextIndex = 0;
+            let failedPageCount = 0;
+            const startedAt = Date.now();
+            const workerCount = Math.max(1, Math.min(EXACT_PAGED_OCR_CONCURRENCY, pagePdfs.length));
+            const workers = Array.from({ length: workerCount }, async () => {
+                while (true) {
+                    await this.throwIfCancelled(docId, parseMode);
+                    const currentIndex = nextIndex;
+                    nextIndex += 1;
+                    if (currentIndex >= pagePdfs.length) {
+                        return;
+                    }
+
+                    const pageNo = currentIndex + 1;
+                    const pagePdf = pagePdfs[currentIndex]!;
+                    try {
+                        const pageText = await extractTextWithDocumentOcr(pagePdf, path.basename(pagePdf), undefined, {
+                            cancellationCheck: async () => this.isCancellationRequested(docId, parseMode)
+                        });
+                        const normalized = pageText.trim() || EXACT_PAGE_FAILED_PLACEHOLDER;
+                        pageTexts[currentIndex] = `${PAGE_SEPARATOR_PREFIX}:${pageNo}§§>\n${normalized}`;
+                    } catch (err: any) {
+                        failedPageCount += 1;
+                        pageTexts[currentIndex] = `${PAGE_SEPARATOR_PREFIX}:${pageNo}§§>\n${EXACT_PAGE_FAILED_PLACEHOLDER}`;
+                        console.warn(
+                            `[DocumentService] Exact paged OCR failed at page ${pageNo} for doc ${docId}: ${err?.message || err}`
+                        );
+                    }
+                }
+            });
+
+            await Promise.all(workers);
+
+            console.log(
+                `[DocumentService] Exact paged OCR finished docId=${docId} provider=${getDocumentOcrProvider()} totalPages=${pagePdfs.length} failedPages=${failedPageCount} elapsedMs=${Date.now() - startedAt}`
+            );
+
+            return pageTexts.join("\n\n");
+        } finally {
+            await fs.rm(tempDir, { recursive: true, force: true });
+        }
+    }
+
+    private async parseXmlNatively(filePath: string, filename: string): Promise<string> {
+        console.log(`[DocumentService] Parsing XML ${filename} natively...`);
+        const buf = await fs.readFile(filePath, "utf-8");
+        const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "@_" });
+        try {
+            const parsed = parser.parse(buf);
+            let text = JSON.stringify(parsed);
+            let claims = "";
+            let desc = "";
+            if (parsed["patent-data"]) {
+                claims = JSON.stringify(parsed["patent-data"].claims || "") + JSON.stringify(parsed["patent-data"]["ep-patent-document"]?.claims || "");
+                desc = JSON.stringify(parsed["patent-data"].description || "") + JSON.stringify(parsed["patent-data"]["ep-patent-document"]?.description || "");
+            }
+            if (claims.length > 50 || desc.length > 50) {
+                text = `CLAIMS:\n${claims}\n\nDESCRIPTION:\n${desc}`;
+            }
+            return text;
+        } catch {
+            return buf;
+        }
+    }
+
+    private async extractTextByStrategy(
+        strategy: ParseStrategy,
+        options: { docId: string; filePath: string; filename: string; parseMode: ParseMode }
+    ): Promise<string> {
+        const { docId, filePath, filename, parseMode } = options;
+
+        if (strategy === "read_text") {
+            return fs.readFile(filePath, "utf-8");
+        }
+
+        if (strategy === "docx_mammoth") {
+            return this.extractDocxRawText(filePath, filename);
+        }
+
+        if (strategy === "doc_mammoth_or_ocr") {
+            console.log(`[DocumentService] Extracting ${filename} (.doc) with mammoth fallback...`);
+            try {
+                const buf = await fs.readFile(filePath);
+                const result = await mammoth.extractRawText({ buffer: buf });
+                return result.value;
+            } catch {
+                console.log(`[DocumentService] mammoth failed for .doc, falling back to ${getDocumentOcrProvider()} OCR...`);
+                return extractTextWithDocumentOcr(filePath, filename, undefined, {
+                    cancellationCheck: async () => this.isCancellationRequested(docId, parseMode)
+                });
+            }
+        }
+
+        if (strategy === "pdf_ocr" || strategy === "image_ocr" || strategy === "binary_ocr") {
+            console.log(`[DocumentService] Sending ${filename} to ${getDocumentOcrProvider()} API for OCR...`);
+            return extractTextWithDocumentOcr(filePath, filename, undefined, {
+                cancellationCheck: async () => this.isCancellationRequested(docId, parseMode)
+            });
+        }
+
+        if (strategy === "xml_native") {
+            return this.parseXmlNatively(filePath, filename);
+        }
+
+        if (strategy === "pdf_paged_ocr") {
+            console.log(`[DocumentService] Running exact paged OCR for PDF ${filename} (split to page PDFs)...`);
+            return this.extractPdfByPagedOcr(docId, filePath, parseMode);
+        }
+
+        if (strategy === "doc_or_docx_to_pdf_paged_ocr") {
+            console.log(`[DocumentService] Running exact pipeline for ${filename}: office -> pdf -> page-pdf OCR...`);
+            const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), `flowmind-office-${docId}-`));
+            try {
+                const pdfPath = await this.convertOfficeToPdf(filePath, tempDir);
+                const ocrText = await this.extractPdfByPagedOcr(docId, pdfPath, parseMode);
+                if (path.extname(filename).toLowerCase() === ".docx" && this.isLikelyTofuCorruption(ocrText)) {
+                    console.warn(`[DocumentService] OCR output for ${filename} appears corrupted (tofu blocks). Falling back to mammoth text.`);
+                    const fallbackText = await this.extractDocxRawText(filePath, filename);
+                    if (fallbackText.trim()) return fallbackText;
+                }
+                return ocrText;
+            } finally {
+                await fs.rm(tempDir, { recursive: true, force: true });
+            }
+        }
+
+        throw new Error(`Unsupported file type for parsing strategy: ${strategy}`);
+    }
+
+    private async extractDocxRawText(filePath: string, filename: string): Promise<string> {
+        console.log(`[DocumentService] Extracting ${filename} with mammoth...`);
+        const buf = await fs.readFile(filePath);
+        const result = await mammoth.extractRawText({ buffer: buf });
+        return result.value || "";
+    }
+
+    private isLikelyTofuCorruption(text: string): boolean {
+        const sample = (text || "").slice(0, 200_000);
+        const visibleChars = sample.replace(/\s+/g, "");
+        if (visibleChars.length < 80) return false;
+
+        const tofuChars = (sample.match(TOFU_CHAR_PATTERN) || []).join("").length;
+        const replacementChars = (sample.match(/\uFFFD/g) || []).length;
+        const suspiciousChars = tofuChars + replacementChars;
+        const suspiciousRatio = suspiciousChars / Math.max(visibleChars.length, 1);
+        const hasLongTofuRun = /[■□█▓▒]{20,}/.test(sample);
+
+        return hasLongTofuRun || suspiciousRatio >= 0.08;
+    }
+
+    async processDocumentInternal(
+        docId: string,
+        caseId: string,
+        filePath: string,
+        filename: string,
+        docType: string,
+        parseMode: ParseMode = "default"
+    ) {
+        await this.throwIfCancelled(docId, parseMode);
+        await this.setModeStatus(docId, parseMode, "processing");
+        await this.clearModeError(docId, parseMode);
+
+        const cachePath = this.getTextCachePath(filePath, parseMode);
+        let text = "";
+
+        try {
+            text = await this.readCachedText(cachePath);
+            if (text) {
+                console.log(`[DocumentService] Using cached ${parseMode} text for ${filename}`);
+            } else {
+                const strategy = ParserRouter.resolve(path.extname(filename), parseMode);
+                text = await this.extractTextByStrategy(strategy, { docId, filePath, filename, parseMode });
+            }
+
+            if (!text || text.trim().length === 0) {
+                throw new Error("Extracted text is empty");
+            }
+
+            await this.throwIfCancelled(docId, parseMode);
+            if (!await this.readCachedText(cachePath)) {
+                await fs.writeFile(cachePath, text, "utf-8");
+            }
+
+            const persisted = await this.readCachedText(cachePath);
+            if (!persisted) {
+                throw new Error("Failed to persist non-empty text cache");
+            }
+            text = persisted;
+        } catch (err: any) {
+            const reason = err?.message || "Document text extraction failed";
+            await this.setModeFailed(docId, parseMode, reason);
+            throw err;
+        }
+
+        await this.throwIfCancelled(docId, parseMode);
+
+        if (parseMode === "exact") {
+            await this.setModeStatus(docId, "exact", "completed");
+            await this.clearModeError(docId, "exact");
+            return;
+        }
+
         const chunks: string[] = [];
         const CHUNK_SIZE = 500;
         const OVERLAP = 50;
@@ -283,13 +757,12 @@ export class DocumentsService {
 
         console.log(`[DocumentService] Parsed and chunked ${filename} into ${chunks.length} chunks.`);
 
-        // 3. Vectorization via LiteLLM Proxy (unified model access layer)
         const LITELLM_PROXY_EMBED = process.env.LITELLM_PROXY_BASE_URL || "http://litellm:4000";
         const LITELLM_KEY_EMBED = process.env.LITELLM_MASTER_KEY || "change-this-litellm-master-key";
 
         try {
+            await this.throwIfCancelled(docId, "default");
             const embeddingStart = Date.now();
-            // Route through LiteLLM proxy using the platform embedding model.
             const response = await fetch(`${LITELLM_PROXY_EMBED}/v1/embeddings`, {
                 method: "POST",
                 headers: {
@@ -313,7 +786,6 @@ export class DocumentsService {
             const vecCount = embs.data?.length ?? 0;
             console.log(`[DocumentService] Generated ${vecCount} embeddings in ${Date.now() - embeddingStart}ms.`);
 
-            // 4. Write embeddings to Qdrant
             const QDRANT_URL = process.env.QDRANT_URL || "http://qdrant:6333";
             if (vecCount > 0 && embs.data) {
                 const firstDim = Array.isArray(embs.data[0]?.embedding) ? embs.data[0].embedding.length : 0;
@@ -346,18 +818,19 @@ export class DocumentsService {
                     console.log(`[DocumentService] Successfully indexed ${vecCount} points to RAG ${CASES_COLLECTION}!`);
                 }
             }
-            
         } catch (e) {
             console.error(`[DocumentService] Embedding failed for ${filename}`, e);
         }
 
-        // 5. Intelligent Extraction via LiteLLM
         try {
+            await this.throwIfCancelled(docId, "default");
             await this.extractDocumentIntelligence(docId, caseId, text, docType);
-            await this.store.documents.updateOne({ id: docId }, { $set: { parseStatus: "completed" } });
-        } catch (err) {
+            await this.setModeStatus(docId, "default", "completed");
+            await this.clearModeError(docId, "default");
+        } catch (err: any) {
             console.error(`[DocumentService] Intelligent Extraction failed for ${filename}`, err);
-            await this.store.documents.updateOne({ id: docId }, { $set: { parseStatus: "failed" } });
+            await this.setModeFailed(docId, "default", err?.message || "Document intelligence extraction failed");
+            throw err;
         }
     }
 
@@ -468,12 +941,12 @@ export class DocumentsService {
         return { status: "saved", updatedCount: sections.length };
     }
 
-    async getCachedDocumentInfo(docId: string): Promise<{ filename: string; text: string; parseStatus?: StoredDocument["parseStatus"] }> {
+    async getCachedDocumentInfo(docId: string, parseMode: ParseMode = "default"): Promise<{ filename: string; text: string; parseStatus?: StoredDocument["parseStatus"] }> {
         const doc = await this.store.documents.findOne({ id: docId });
         if (!doc) throw new NotFoundException("Document not found");
 
         const ext = path.extname(doc.filename).toLowerCase();
-        const txtPath = `${doc.storagePath}.txt`;
+        const txtPath = this.getTextCachePath(doc.storagePath, parseMode);
         let text = "";
 
         if (ext === ".txt" || ext === ".md") {
@@ -492,65 +965,57 @@ export class DocumentsService {
             }
         }
 
-        return { filename: doc.filename, text, parseStatus: doc.parseStatus };
+        return { filename: doc.filename, text, parseStatus: this.getModeStatus(doc, parseMode) };
     }
 
-    async getDocumentText(docId: string): Promise<string> {
+    async getDocumentText(docId: string, parseMode: ParseMode = "default"): Promise<string> {
         const doc = await this.store.documents.findOne({ id: docId });
         if (!doc) throw new NotFoundException("Document not found");
 
-        const ext = path.extname(doc.filename).toLowerCase();
-        const txtPath = `${doc.storagePath}.txt`;
+        const txtPath = this.getTextCachePath(doc.storagePath, parseMode);
+        const cached = await this.readCachedText(txtPath);
+        if (cached) return cached;
 
-        // Poll for cached text up to 8s (background processDocument may still be running)
-        for (let attempt = 0; attempt < 4; attempt++) {
-            try {
-                const cached = await fs.readFile(txtPath, "utf-8");
-                if (cached && cached.trim().length > 0) return cached;
-            } catch {
-                // not ready yet
-            }
-            if (attempt < 3) await new Promise(r => setTimeout(r, 2000));
+        const modeStatus = this.getModeStatus(doc, parseMode);
+        const modeError = this.getModeError(doc, parseMode);
+
+        if (modeStatus === "failed") {
+            throw new HttpException(
+                {
+                    code: "TEXT_EXTRACTION_FAILED",
+                    message: modeError || "Document text extraction failed",
+                    parseMode
+                },
+                HttpStatus.UNPROCESSABLE_ENTITY
+            );
         }
 
-        // Synchronous fallback parse — mirrors processDocument routing (mammoth/pdf-parse first, Gemini for images)
-        let text = "";
-        try {
-            if (ext === ".txt" || ext === ".md") {
-                text = await fs.readFile(doc.storagePath, "utf-8");
-            } else if (ext === ".docx") {
-                const buf = await fs.readFile(doc.storagePath);
-                const result = await mammoth.extractRawText({ buffer: buf });
-                text = result.value;
-            } else if (ext === ".pdf") {
-                text = await extractTextWithGemini(doc.storagePath, doc.filename);
-            } else if (ext === ".doc") {
-                try {
-                    const buf = await fs.readFile(doc.storagePath);
-                    const result = await mammoth.extractRawText({ buffer: buf });
-                    text = result.value;
-                } catch {
-                    text = await extractTextWithGemini(doc.storagePath, doc.filename);
-                }
-            } else if ([".png", ".jpg", ".jpeg"].includes(ext)) {
-                text = await extractTextWithGemini(doc.storagePath, doc.filename);
-            }
-
-            if (text && text.trim().length > 0) {
-                await fs.writeFile(txtPath, text, "utf-8").catch(err => console.error("Cache write failed:", err));
-            }
-        } catch (err) {
-            console.error(`[DocumentService] getDocumentText fallback failed for ${docId}:`, err);
+        if (modeStatus === "pending" || modeStatus === "processing" || !modeStatus) {
+            throw new HttpException(
+                {
+                    code: "TEXT_NOT_READY",
+                    message: "Document text is processing",
+                    parseMode
+                },
+                HttpStatus.ACCEPTED
+            );
         }
 
-        return text || "";
+        throw new HttpException(
+            {
+                code: "TEXT_EXTRACTION_FAILED",
+                message: modeError || "Document text cache is missing after completion",
+                parseMode
+            },
+            HttpStatus.UNPROCESSABLE_ENTITY
+        );
     }
 
     /** Returns both filename and parsed text — used by the stream controller for inline injection. */
-    async getDocumentInfo(docId: string): Promise<{ filename: string; text: string }> {
+    async getDocumentInfo(docId: string, parseMode: ParseMode = "default"): Promise<{ filename: string; text: string }> {
         const doc = await this.store.documents.findOne({ id: docId });
         if (!doc) throw new NotFoundException("Document not found");
-        const text = await this.getDocumentText(docId);
+        const text = await this.getDocumentText(docId, parseMode);
         return { filename: doc.filename, text };
     }
 

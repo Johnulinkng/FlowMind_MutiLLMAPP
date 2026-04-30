@@ -97,7 +97,16 @@ export interface StoredDocument {
   parentDocId?: string;  // Phase M2: Tree schema for document chaining (OA -> Patent)
   chainRole?: "root" | "node" | "leaf";  // Structural indicator
   type?: "patent_app" | "oa_notice" | "oa_reply" | "translation" | string;
+  parseStatusByMode?: {
+    default?: "pending" | "processing" | "completed" | "failed";
+    exact?: "pending" | "processing" | "completed" | "failed";
+  };
+  parseErrorByMode?: {
+    default?: string;
+    exact?: string;
+  };
   parseStatus?: "pending" | "processing" | "completed" | "failed";
+  parseError?: string;
   reviewStatus?: "pending" | "approved" | "rejected";
   filename: string;
   mimeType: string;

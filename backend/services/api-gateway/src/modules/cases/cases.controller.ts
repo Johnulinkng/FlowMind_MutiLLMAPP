@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Put, Delete, Patch, Body, Param, Req, Res, ForbiddenException } from "@nestjs/common";
+import { Controller, Get, Post, Put, Delete, Patch, Body, Param, Query, Req, Res, ForbiddenException } from "@nestjs/common";
 import type { FastifyRequest, FastifyReply } from "fastify";
 import { AuthService } from "../auth/auth.service";
 import { CasesService } from "./cases.service";
@@ -92,10 +92,16 @@ export class CasesController {
     async uploadDocument(
         @Req() request: FastifyRequest,
         @Param("caseId") caseId: string,
-        @Body() body: { filename: string; base64Content: string }
+        @Body() body: { filename: string; base64Content: string; intent?: "vectorize" | "agent_read" }
     ) {
         const user = await this.authService.requireAuth(request);
-        return this.documentsService.uploadDocumentBase64(caseId, user.id, body.filename, body.base64Content);
+        return this.documentsService.uploadDocumentBase64(
+            caseId,
+            user.id,
+            body.filename,
+            body.base64Content,
+            body.intent ?? "agent_read"
+        );
     }
 
     @Get("cases/:caseId/documents")
@@ -200,11 +206,11 @@ export class CasesController {
 
     // INTERNAL endpoint for the AI Agent Orchestrator to fetch documents attached in context
     @Get("internal/documents/:docId/text")
-    async getDocumentText(@Param("docId") docId: string) {
+    async getDocumentText(@Param("docId") docId: string, @Query("parseMode") parseMode?: "default" | "exact") {
         // Keep this endpoint lightweight for UI previews/history hydration. The
         // background processor owns OCR/parsing so preview requests do not start
         // duplicate Gemini extraction work.
-        const info = await this.documentsService.getCachedDocumentInfo(docId);
+        const info = await this.documentsService.getCachedDocumentInfo(docId, parseMode === "exact" ? "exact" : "default");
         return {
             filename: info.filename,
             text: info.text,
@@ -213,4 +219,3 @@ export class CasesController {
         };
     }
 }
-

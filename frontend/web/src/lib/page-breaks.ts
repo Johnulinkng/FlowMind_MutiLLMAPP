@@ -1,0 +1,87 @@
+export interface ParsedPageBreak {
+  index: number;
+  pageNumber: number | null;
+}
+
+export interface ParsedPageBreakText {
+  paragraphs: string[];
+  breaks: ParsedPageBreak[];
+}
+
+const NEW_PAGE_BREAK_RE = /<§§FM_PAGE:(\d+)§§>/gi;
+const LEGACY_PAGE_BREAK_RE = /-{2,}\s*FLOWMIND_PAGE_BREAK\s*-{2,}(?:\s*\[Page\s*(\d+)\])?/gi;
+const NEW_PAGE_BREAK_STRIP_RE = /<§§FM_PAGE:\d+§§>/gi;
+const LEGACY_PAGE_BREAK_STRIP_RE = /-{2,}\s*FLOWMIND_PAGE_BREAK\s*-{2,}(?:\s*\[Page\s*\d+\])?/gi;
+
+function splitParagraphs(text: string): string[] {
+  return text
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+}
+
+export function parsePageBreakAnnotatedText(text: string): ParsedPageBreakText {
+  if (!text) return { paragraphs: [], breaks: [] };
+
+  const paragraphs: string[] = [];
+  const breaks: ParsedPageBreak[] = [];
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  let buffer: string[] = [];
+
+  const flushBuffer = () => {
+    if (buffer.length === 0) return;
+    const chunk = buffer.join("\n").trim();
+    buffer = [];
+    if (!chunk) return;
+    paragraphs.push(...splitParagraphs(chunk));
+  };
+
+  for (const line of lines) {
+    let cursor = 0;
+    while (cursor < line.length) {
+      NEW_PAGE_BREAK_RE.lastIndex = cursor;
+      LEGACY_PAGE_BREAK_RE.lastIndex = cursor;
+      const nextNew = NEW_PAGE_BREAK_RE.exec(line);
+      const nextLegacy = LEGACY_PAGE_BREAK_RE.exec(line);
+      const next =
+        !nextNew ? nextLegacy :
+        !nextLegacy ? nextNew :
+        nextNew.index <= nextLegacy.index ? nextNew : nextLegacy;
+
+      if (!next) break;
+
+      const before = line.slice(cursor, next.index);
+      if (before) {
+        buffer.push(before);
+      }
+
+      flushBuffer();
+      const pageRaw = next[1];
+      const parsed = pageRaw ? Number.parseInt(pageRaw, 10) : NaN;
+      breaks.push({
+        index: paragraphs.length,
+        pageNumber: Number.isFinite(parsed) ? parsed : null,
+      });
+
+      cursor = next.index + next[0].length;
+    }
+
+    if (cursor < line.length) {
+      buffer.push(line.slice(cursor));
+    } else if (cursor === 0) {
+      buffer.push(line);
+    }
+  }
+
+  flushBuffer();
+  return { paragraphs, breaks };
+}
+
+export function stripPageBreakMarkers(text: string): string {
+  if (!text) return "";
+  return text
+    .replace(NEW_PAGE_BREAK_STRIP_RE, "")
+    .replace(LEGACY_PAGE_BREAK_STRIP_RE, "")
+    .replace(/[ \t]+\n/g, "\n")
+    .trim();
+}

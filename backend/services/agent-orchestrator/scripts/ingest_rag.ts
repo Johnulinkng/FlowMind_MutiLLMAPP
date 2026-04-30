@@ -32,7 +32,7 @@ async function ingest() {
     console.log(`Reading dataset lines from ${absolutePath}...`);
     const lines = fs.readFileSync(absolutePath, "utf-8").split("\n").filter(l => l.trim().length > 0);
 
-    let batchPoints = [];
+    let batchPoints: any[] = [];
     let batchIdOffset = Date.now(); // random seed id
 
     for (let i = 0; i < lines.length; i++) {

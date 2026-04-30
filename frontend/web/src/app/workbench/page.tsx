@@ -10,6 +10,7 @@ import TerminologyPanel from "@/components/knowledge/TerminologyPanel";
 import CasePrecedentsPanel from "@/components/knowledge/CasePrecedentsPanel";
 import PatentIPPanel from "@/components/knowledge/PatentIPPanel";
 import RAGHealthPanel from "@/components/knowledge/RAGHealthPanel";
+import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { BookOpen as BookOpenKb, Scale, FileText as FileTextKb, Activity as ActivityKb } from "lucide-react";
 import { useI18n } from "@/components/providers/i18n-provider";
 import {
@@ -92,6 +93,14 @@ function inferCanvasIntent(text: string): string {
   return normalized.includes("翻译") || normalized.includes("translate") || normalized.includes("双语")
     ? "translation"
     : "document_drafting";
+}
+
+function isTranslationIntent(intent: string | null | undefined): boolean {
+  return typeof intent === "string" && intent.toLowerCase().includes("translat");
+}
+
+function normalizeCanvasText(text: string | null | undefined): string {
+  return stripPageBreakMarkers(String(text ?? ""));
 }
 
 function CaseDetailPanel({
@@ -409,20 +418,21 @@ export default function WorkbenchPage() {
       if (res.ok) {
         const data: { role: string; content: string }[] = await res.json();
         const documentTextCache = new Map<string, Promise<string>>();
-        const getDocumentText = (docId: string) => {
-          if (!documentTextCache.has(docId)) {
+        const getDocumentText = (docId: string, parseMode: "default" | "exact" = "default") => {
+          const cacheKey = `${docId}:${parseMode}`;
+          if (!documentTextCache.has(cacheKey)) {
             documentTextCache.set(
-              docId,
-              fetch(`/api/v1/internal/documents/${encodeURIComponent(docId)}/text`, { credentials: "include" })
+              cacheKey,
+              fetch(`/api/v1/internal/documents/${encodeURIComponent(docId)}/text?parseMode=${parseMode}`, { credentials: "include" })
                 .then(async (response) => {
                   if (!response.ok) return "";
                   const payload = await response.json() as { text?: string };
-                  return payload.text ?? "";
+                  return normalizeCanvasText(payload.text ?? "");
                 })
                 .catch(() => ""),
             );
           }
-          return documentTextCache.get(docId)!;
+          return documentTextCache.get(cacheKey)!;
         };
 
         const hydratedMessages: ChatMsg[] = [];
@@ -477,6 +487,7 @@ export default function WorkbenchPage() {
             const previousUserText = ([...data.slice(0, i)]
               .reverse()
               .find((entry) => entry.role === "user")?.content ?? "");
+            const canvasIntent = embeddedIntent ?? inferCanvasIntent(previousUserText);
             const docId = embeddedDocId ?? extractStorageDocId(previousUserText);
             const sourceDocText = embeddedVfsFiles["source.txt"] || (docId ? await getDocumentText(docId) : "");
 
@@ -578,7 +589,7 @@ export default function WorkbenchPage() {
   const showCanvas = !canvasDismissed && hasCanvasAvailable;
   const sourcesContent = state.vfsFiles["facts.txt"] ?? "";
   // Source document text for translation left pane (emitted by backend when doing translation)
-  const sourceDocText = state.vfsFiles["source.txt"] ?? "";
+  const sourceDocText = normalizeCanvasText(state.vfsFiles["source.txt"] ?? "");
 
   const handleCloseCanvas = useCallback(() => {
     setCanvasDismissed(true);
