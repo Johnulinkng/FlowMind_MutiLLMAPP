@@ -30,7 +30,6 @@ interface TranslationBatch {
 const DEFAULT_MAX_INPUT_TOKENS = Number(process.env.TRANSLATION_MAX_INPUT_TOKENS || 6000);
 const DEFAULT_RESERVED_OUTPUT_TOKENS = Number(process.env.TRANSLATION_RESERVED_OUTPUT_TOKENS || 2000);
 const DEFAULT_CONCURRENCY = Number(process.env.TRANSLATION_BATCH_CONCURRENCY || 3);
-const MAX_SEGMENT_RETRY = 2;
 
 function normalizeText(text: string): string {
     return text.replace(/\r\n/g, "\n").trim();
@@ -268,7 +267,14 @@ async function translateBatch(
         { role: "user", content: JSON.stringify(batchPromptPayload(batchSegments, batch)) },
     ];
 
-    const response = await chatCompletion(resolveModelByRole("drafting"), messages, undefined, 4096);
+    const response = await chatCompletion(
+        resolveModelByRole("drafting"),
+        messages,
+        undefined,
+        4096,
+        0,
+        { responseFormat: { type: "json_object" } }
+    );
     const raw = response.choices[0]?.message?.content;
     if (typeof raw !== "string" || raw.trim() === "") {
         throw new Error(`Empty translation response for ${batch.batchId}`);
@@ -285,32 +291,6 @@ async function translateBatch(
         out[row.id] = row.target.trim();
     }
     return out;
-}
-
-function isTransientError(err: unknown): boolean {
-    const msg = String((err as any)?.message ?? err ?? "").toLowerCase();
-    return msg.includes("429") || msg.includes("timeout") || msg.includes("rate") || msg.includes("quota");
-}
-
-async function translateBatchWithRetry(
-    batch: TranslationBatch,
-    segmentMap: Map<string, TranslationSegment>,
-    targetLanguage: "zh" | "en"
-): Promise<Record<string, string>> {
-    let attempt = 0;
-    let lastError: unknown = null;
-    while (attempt <= MAX_SEGMENT_RETRY) {
-        try {
-            return await translateBatch(batch, segmentMap, targetLanguage);
-        } catch (err) {
-            lastError = err;
-            attempt += 1;
-            if (attempt > MAX_SEGMENT_RETRY) break;
-            const delay = isTransientError(err) ? 500 * attempt : 250 * attempt;
-            await new Promise((resolve) => setTimeout(resolve, delay));
-        }
-    }
-    throw lastError;
 }
 
 async function runWithConcurrency<T>(
@@ -345,12 +325,12 @@ export async function runSegmentedTranslation(sourceText: string, threadId: stri
     let done = 0;
     const failedIds = new Set<string>();
     const runBatch = async (batch: TranslationBatch) => {
-        const results = await translateBatchWithRetry(batch, segmentMap, targetLanguage);
+        const results = await translateBatch(batch, segmentMap, targetLanguage);
         for (const segmentId of batch.segmentIds) {
             const target = (results[segmentId] ?? "").trim();
             if (!target) {
                 failedIds.add(segmentId);
-                continue;
+                throw new Error(`Missing translated segment: ${segmentId} in ${batch.batchId}`);
             }
             draftSegments[segmentId] = {
                 target,
@@ -377,28 +357,11 @@ export async function runSegmentedTranslation(sourceText: string, threadId: stri
     };
 
     try {
-        const failedBatches: { batch: TranslationBatch; err: any }[] = [];
         await runWithConcurrency(
             batches,
-            async (batch) => {
-                try {
-                    await runBatch(batch);
-                } catch (err: any) {
-                    failedBatches.push({ batch, err });
-                }
-            },
+            async (batch) => await runBatch(batch),
             DEFAULT_CONCURRENCY
         );
-
-        if (failedBatches.length > 0) {
-            const shouldFallbackSerial = failedBatches.every((b) => isTransientError(b.err));
-            if (!shouldFallbackSerial) {
-                throw failedBatches[0]?.err ?? new Error("Translation batch failed");
-            }
-            for (const item of failedBatches) {
-                await runBatch(item.batch);
-            }
-        }
     } catch (err: any) {
         bus?.emit_translation_failed(err?.message ?? "Translation pipeline failed", Array.from(failedIds));
         throw err;

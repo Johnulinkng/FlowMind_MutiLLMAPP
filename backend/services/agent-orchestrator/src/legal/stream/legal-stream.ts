@@ -9,6 +9,8 @@ import { resolveModelByRole } from "../llm/model-routing";
 import { search_laws, search_cases, search_patents, write_file, write_canvas_artifacts, read_file, write_todos, translate_document, fetch_prior_art } from "../tools";
 import { TodoListMiddleware, FilesystemMiddleware } from "../middleware";
 
+let didLogModelRouting = false;
+
 export async function runLegalStream(
     threadId: string,
     userQuery: string,
@@ -26,6 +28,12 @@ export async function runLegalStream(
             const middlewares = [new TodoListMiddleware(), new FilesystemMiddleware()];
 
             const agent = new DeepAgent("assistant", middlewares, allTools);
+            if (!didLogModelRouting) {
+                didLogModelRouting = true;
+                console.log(
+                    `[runLegalStream] model routing unified=${resolveModelByRole("unified")} supervisor=${resolveModelByRole("supervisor")} drafting=${resolveModelByRole("drafting")} research=${resolveModelByRole("research")} review=${resolveModelByRole("review")}`
+                );
+            }
 
             const prompt = buildUnifiedAgentPrompt(promptContext);
 

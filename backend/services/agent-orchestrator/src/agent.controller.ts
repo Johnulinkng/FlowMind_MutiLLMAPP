@@ -1,5 +1,5 @@
 import { Controller } from "@nestjs/common";
-import { MessagePattern, Payload } from "@nestjs/microservices";
+import { MessagePattern, Payload, RpcException } from "@nestjs/microservices";
 import { Observable } from "rxjs";
 
 import { AgentRuntimeService } from "./agent.service";
@@ -74,6 +74,14 @@ export class AgentRuntimeController {
 
   @MessagePattern("agent.legal.intent")
   async classifyIntent(@Payload() payload: { query: string }) {
-    return classifyLegalIntent(String(payload?.query || ""));
+    try {
+      return await classifyLegalIntent(String(payload?.query || ""));
+    } catch (err: any) {
+      const code = err?.detail?.code || "INTENT_CLASSIFICATION_FAILED";
+      throw new RpcException({
+        code,
+        message: err?.message || "Intent classification failed"
+      });
+    }
   }
 }

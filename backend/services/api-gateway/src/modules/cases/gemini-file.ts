@@ -4,7 +4,7 @@ import * as path from "path";
 import { DocumentProcessingCancelledError } from "./ark-file";
 
 /** Model used for all Gemini File API operations */
-const GEMINI_FILE_MODEL = "gemini-3.1-pro-preview";
+const GEMINI_FILE_MODEL = "gemini-3.1-flash-lite-preview";
 
 const MIME_MAP: Record<string, string> = {
     ".pdf":  "application/pdf",
@@ -42,6 +42,7 @@ async function uploadAndWait(
     displayName: string,
     options?: { cancellationCheck?: GeminiCancellationCheck }
 ) {
+    const uploadStartMs = Date.now();
     await throwIfCancelled(options?.cancellationCheck);
     const fileBuffer = fsSync.readFileSync(localPath);
 
@@ -49,8 +50,11 @@ async function uploadAndWait(
         file: new Blob([fileBuffer], { type: mimeType }),
         config: { displayName, mimeType },
     });
+    const uploadElapsedMs = Date.now() - uploadStartMs;
 
-    console.log(`[GeminiFile] Uploaded: ${displayName} → name=${uploaded.name} uri=${uploaded.uri}`);
+    console.log(
+        `[GeminiFile] Uploaded: ${displayName} → name=${uploaded.name} uri=${uploaded.uri} uploadMs=${uploadElapsedMs}`
+    );
 
     // Poll until ACTIVE (max 60s)
     const MAX_WAIT_MS = 60_000;
@@ -60,7 +64,11 @@ async function uploadAndWait(
     while (Date.now() - start < MAX_WAIT_MS) {
         await throwIfCancelled(options?.cancellationCheck);
         const file = await ai.files.get({ name: uploaded.name! });
-        if (file.state === "ACTIVE") return file;
+        if (file.state === "ACTIVE") {
+            const activeWaitMs = Date.now() - start;
+            console.log(`[GeminiFile] File ACTIVE: ${displayName} activeWaitMs=${activeWaitMs}`);
+            return file;
+        }
         if (file.state === "FAILED") throw new Error(`[GeminiFile] File processing FAILED: ${uploaded.name}`);
         await new Promise(r => setTimeout(r, POLL_MS));
     }
@@ -75,9 +83,10 @@ async function uploadAndWait(
 export async function extractTextWithGemini(
     localPath: string,
     filename: string,
-    prompt = "你是一个精英级文档数据提取器。请精确提取该文档的所有原版文字内容、图表信息、排版结构。请务必使用 Markdown 格式完美还原文档的版式。由于输出长度限制，如果文档很长未能一次提取完，请在回答末尾明确添加 [CONTINUE] 标记；如果确信已经到达了文档最后页的绝对末尾，请添加 [END] 标记。请不要做任何额外的总结或废话，只输出原始正文与标记。",
+    prompt = "你是一个精英级文档数据提取器。请精确提取该文档的所有原版文字内容、图表信息、排版结构。请务必使用 Markdown 格式（例如标题层级、列表、加粗等）完美还原文档的版式。不要做任何总结、省略或改变原意，仅仅输出格式化后的原始正文与数据即可。",
     options?: { cancellationCheck?: GeminiCancellationCheck }
 ): Promise<string> {
+    const totalStartMs = Date.now();
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) throw new Error("[GeminiFile] GEMINI_API_KEY not configured");
 
@@ -86,55 +95,30 @@ export async function extractTextWithGemini(
 
     const activeFile = await uploadAndWait(ai, localPath, mimeType, filename, options);
 
-    let fullText = "";
-    let hasMore = true;
-    let iteration = 0;
-    let lastChunk = "";
-
     try {
-        while (hasMore && iteration < 15) {
-            iteration++;
-            await throwIfCancelled(options?.cancellationCheck);
-            
-            const stepPrompt = iteration === 1 
-                ? prompt 
-                : `请继续提取该文档剩余的内容。请精准接续上次提取的最后一段话，不要重复、也不要漏掉文字。\n\n上次提取的最后部分是：“${lastChunk.slice(-300)}”。\n\n接续提取时，如果你输出到了你的字数限制但文档还有剩余，请在末尾加上 [CONTINUE]；如果已经提取到了整篇文档的绝对末尾，请在末尾加上 [END]。只输出接续的正文和标记，不要多余的解释。`;
+        await throwIfCancelled(options?.cancellationCheck);
+        const inferStartMs = Date.now();
+        const response = await ai.models.generateContent({
+            model: GEMINI_FILE_MODEL,
+            contents: [
+                {
+                    role: "user",
+                    parts: [
+                        { fileData: { fileUri: activeFile.uri!, mimeType } },
+                        { text: prompt },
+                    ],
+                },
+            ],
+        });
+        await throwIfCancelled(options?.cancellationCheck);
+        const inferElapsedMs = Date.now() - inferStartMs;
 
-            const response = await ai.models.generateContent({
-                model: GEMINI_FILE_MODEL,
-                contents: [
-                    {
-                        role: "user",
-                        parts: [
-                            { fileData: { fileUri: activeFile.uri!, mimeType } },
-                            { text: stepPrompt },
-                        ],
-                    },
-                ],
-            });
-
-            let text = response.text ?? "";
-            
-            if (text.includes("[END]")) {
-                text = text.replace("[END]", "").trim();
-                hasMore = false;
-            } else if (text.includes("[CONTINUE]")) {
-                text = text.replace("[CONTINUE]", "").trim();
-                hasMore = true;
-            } else {
-                // Failsafe: if neither tag is provided but text is reasonably long, assume there might be more. 
-                // Wait, if it didn't provide [END], we assume we need to continue unless it's really short.
-                hasMore = text.length > 5000;
-            }
-
-            fullText += text + "\n\n";
-            lastChunk = text;
-            
-            console.log(`[GeminiFile] Chunk ${iteration} extracted ${text.length} chars from ${filename}`);
-        }
-        
-        console.log(`[GeminiFile] Total extraction finished: ${fullText.length} chars from ${filename} in ${iteration} iterations.`);
-        return fullText.trim();
+        const text = response.text ?? "";
+        const totalElapsedMs = Date.now() - totalStartMs;
+        console.log(
+            `[GeminiFile] Extracted ${text.length} chars from ${filename} model=${GEMINI_FILE_MODEL} inferMs=${inferElapsedMs} totalMs=${totalElapsedMs}`
+        );
+        return text;
     } finally {
         try {
             await ai.files.delete({ name: activeFile.name! });

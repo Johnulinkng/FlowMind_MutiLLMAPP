@@ -144,9 +144,24 @@ export class AgentClientService implements OnModuleDestroy {
   }
 
   async classifyLegalIntent(query: string): Promise<LegalIntentClassification> {
-    return firstValueFrom(
-      this.client.send<LegalIntentClassification>("agent.legal.intent", { query }).pipe(timeout(5000))
-    );
+    try {
+      return await firstValueFrom(
+        this.client.send<LegalIntentClassification>("agent.legal.intent", { query }).pipe(timeout(5000))
+      );
+    } catch (err: any) {
+      const payload = err?.error;
+      const message =
+        (typeof payload === "object" && payload?.message) ||
+        err?.message ||
+        "Intent classification failed";
+      const code =
+        (typeof payload === "object" && payload?.code) ||
+        err?.code ||
+        "INTENT_CLASSIFICATION_FAILED";
+      const normalized = new Error(message) as Error & { code?: string };
+      normalized.code = String(code);
+      throw normalized;
+    }
   }
 
   async onModuleDestroy() {

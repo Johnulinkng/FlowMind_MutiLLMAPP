@@ -41,6 +41,7 @@ tests/e2e/results/
 tests/e2e/screenshots/
 playwright-report/
 hf_integration/output/
+rag_qa/
 
 # ─── 运行时文件 ────────────────────────────────────────────────
 runtime/llm-smoke/

@@ -1,5 +1,6 @@
 export type LegalModelRole =
   | "supervisor"
+  | "intent"
   | "research"
   | "drafting"
   | "review"
@@ -7,12 +8,13 @@ export type LegalModelRole =
   | "extraction";
 
 const CORE_ROLE_MODEL_MAP: Record<LegalModelRole, string> = {
-  supervisor: process.env.LEGAL_MODEL_SUPERVISOR || "gemini/gemini-3.1-pro-preview",
-  research: process.env.LEGAL_MODEL_RESEARCH || "gemini/gemini-3.1-pro-preview",
-  drafting: process.env.LEGAL_MODEL_DRAFTING || "gemini/gemini-3.1-pro-preview",
-  review: process.env.LEGAL_MODEL_REVIEW || "gemini/gemini-3.1-pro-preview",
-  unified: process.env.LEGAL_MODEL_UNIFIED || "gemini/gemini-3.1-pro-preview",
-  extraction: process.env.LEGAL_MODEL_EXTRACTION || "gemini/gemini-3.1-pro-preview"
+  supervisor: process.env.LEGAL_MODEL_SUPERVISOR || "legal-supervisor",
+  intent: process.env.LEGAL_MODEL_INTENT || "legal-intent",
+  research: process.env.LEGAL_MODEL_RESEARCH || "legal-research",
+  drafting: process.env.LEGAL_MODEL_DRAFTING || "legal-drafting",
+  review: process.env.LEGAL_MODEL_REVIEW || "legal-review",
+  unified: process.env.LEGAL_MODEL_UNIFIED || "legal-supervisor",
+  extraction: process.env.LEGAL_MODEL_EXTRACTION || "legal-supervisor"
 };
 
 export function resolveModelByRole(role: LegalModelRole): string {

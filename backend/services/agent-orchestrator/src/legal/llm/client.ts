@@ -37,6 +37,15 @@ export interface LLMResponse {
     }[];
 }
 
+export type LLMResponseFormat =
+    | { type: "json_object" }
+    | { type: "json_schema"; json_schema: Record<string, any> };
+
+export interface LLMCallOptions {
+    geminiFileRefs?: any[];
+    responseFormat?: LLMResponseFormat;
+}
+
 function hasAssistantPayload(response: LLMResponse): boolean {
     const message = response.choices[0]?.message;
     if (!message) return false;
@@ -55,7 +64,13 @@ export function shouldUseGeminiNativeStream(model: string, messages: LLMMessage[
     return toolCalls.every((call) => typeof call.thoughtSignature === "string" && call.thoughtSignature.length > 0);
 }
 
-function buildRequestParams(model: string, messages: LLMMessage[], tools?: LLMTool[], maxTokens = 8192) {
+function buildRequestParams(
+    model: string,
+    messages: LLMMessage[],
+    tools?: LLMTool[],
+    maxTokens = 8192,
+    options?: LLMCallOptions
+) {
     const body: Record<string, any> = {
         model,
         messages,
@@ -66,6 +81,9 @@ function buildRequestParams(model: string, messages: LLMMessage[], tools?: LLMTo
     if (tools && tools.length > 0) {
         body.tools = tools;
         body.tool_choice = "auto";
+    }
+    if (options?.responseFormat) {
+        body.response_format = options.responseFormat;
     }
 
     let url = `${LITELLM_PROXY}/v1/chat/completions`;
@@ -88,9 +106,9 @@ export async function chatCompletion(
     tools?: LLMTool[],
     maxTokens = 8192,
     fallbackAttempts = 0,
-    options?: { geminiFileRefs?: any[] }
+    options?: LLMCallOptions
 ): Promise<LLMResponse> {
-    const { url, headers, body } = buildRequestParams(model, messages, tools, maxTokens);
+    const { url, headers, body } = buildRequestParams(model, messages, tools, maxTokens, options);
 
     let response;
     try {
@@ -114,7 +132,7 @@ export async function chatCompletion(
 
         if (isBalanceError && fallbackAttempts < FALLBACK_MODELS.length) {
             const nextModel = FALLBACK_MODELS[fallbackAttempts] as string;
-            return chatCompletion(nextModel, messages, tools, maxTokens, fallbackAttempts + 1);
+            return chatCompletion(nextModel, messages, tools, maxTokens, fallbackAttempts + 1, options);
         }
 
         throw new Error(`LiteLLM [${model}] error ${response.status}: ${errText}`);
@@ -130,7 +148,7 @@ export async function chatCompletionStream(
     maxTokens = 8192,
     onChunk?: (text: string) => void,
     fallbackAttempts = 0,
-    options?: { geminiFileRefs?: any[] }
+    options?: LLMCallOptions
 ): Promise<LLMResponse> {
     if (shouldUseGeminiNativeStream(model, messages, options?.geminiFileRefs)) {
         const nativeResponse = await handleGeminiNativeStream(model, messages, tools, options!.geminiFileRefs!, maxTokens, onChunk);
@@ -159,7 +177,7 @@ export async function chatCompletionStream(
         throw new Error(`Gemini native stream returned an empty response (${finishReason}).`);
     }
 
-    const { url, headers, body } = buildRequestParams(model, messages, tools, maxTokens);
+    const { url, headers, body } = buildRequestParams(model, messages, tools, maxTokens, options);
     body.stream = true;
 
     let response;

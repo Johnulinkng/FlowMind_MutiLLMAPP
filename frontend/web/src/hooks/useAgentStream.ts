@@ -119,17 +119,16 @@ export function useAgentStream() {
 
         setState({ ...INITIAL_STATE, isStreaming: true, agentStatus: "supervisor", sessionId: sessionId || null });
 
-        const url = `/api/v1/legal/stream`;
-        const bodyParams = { q: query, sessionId, caseId };
+        const qs = new URLSearchParams();
+        qs.set("q", query);
+        if (sessionId) qs.set("sessionId", sessionId);
+        if (caseId) qs.set("caseId", caseId);
+        const url = `/api/v1/legal/stream?${qs.toString()}`;
 
         try {
             const response = await fetch(url, {
-                method: "POST",
-                headers: { 
-                    Accept: "text/event-stream",
-                    "Content-Type": "application/json"
-                },
-                body: JSON.stringify(bodyParams),
+                method: "GET",
+                headers: { Accept: "text/event-stream" },
                 credentials: "include",   // send session cookie so gateway auth passes
                 signal: controller.signal,
                 cache: "no-store",
@@ -265,6 +264,14 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
                 },
             };
         }
+        case "intent_classification_failed": {
+            return {
+                ...prev,
+                error: event.data?.message ?? "Intent classification failed",
+                isStreaming: false,
+                agentStatus: "error",
+            };
+        }
         case "content_chunk": {
             const newChunks = [...prev.draftChunks, event.data.text];
             return { ...prev, draftChunks: newChunks, draft: newChunks.join("") };
@@ -281,7 +288,11 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
             return { ...prev, oaOptions: event.data };
         }
         case "done": {
-            return { ...prev, isStreaming: false, agentStatus: "done" };
+            return {
+                ...prev,
+                isStreaming: false,
+                agentStatus: prev.agentStatus === "error" ? "error" : "done"
+            };
         }
         default:
             return prev;

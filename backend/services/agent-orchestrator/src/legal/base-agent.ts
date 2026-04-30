@@ -12,6 +12,49 @@ export interface AgentRunOptions {
     promptContext?: PromptContext;
 }
 
+const SOURCE_CONTAMINATION_MARKERS = [
+    "Tools Available",
+    "回复保密规则",
+    "write_file",
+    "write_canvas_artifacts",
+    "translate_document",
+    "[CONVERSATION HISTORY]",
+    "You are FlowMind",
+];
+
+function looksLikePromptContamination(text: string): boolean {
+    const sample = text.slice(0, 6000);
+    return SOURCE_CONTAMINATION_MARKERS.some(marker => sample.includes(marker));
+}
+
+async function fetchExactSourceTextFromDocs(promptContext?: PromptContext): Promise<string> {
+    const docIds = (promptContext?.attachmentDocIds ?? []).filter((docId): docId is string => typeof docId === "string" && docId.length > 0);
+    if (docIds.length === 0) return "";
+
+    const API_GATEWAY_URL = process.env.API_GATEWAY_URL || "http://api-gateway:4300";
+    const chunks: string[] = [];
+
+    for (const docId of docIds) {
+        try {
+            const res = await fetch(`${API_GATEWAY_URL}/api/v1/internal/documents/${docId}/text?parseMode=exact`);
+            if (!res.ok) {
+                console.error(`[BaseAgent] Failed to fetch source for docId=${docId}: status=${res.status}`);
+                continue;
+            }
+            const data = await res.json() as any;
+            const text = typeof data?.text === "string" ? data.text.trim() : "";
+            if (text.length > 0) {
+                chunks.push(text);
+            }
+        } catch (err: any) {
+            console.error(`[BaseAgent] Failed to fetch source for docId=${docId}:`, err?.message || err);
+        }
+    }
+
+    if (chunks.length === 0) return "";
+    return chunks.join("\n\n");
+}
+
 /**
  * DeepAgent - real agentic execution loop.
  *
@@ -197,53 +240,14 @@ export class DeepAgent {
                     // comparison pane populates before streaming begins.
                     if (toolFnName === "translate_document") {
                         isTranslationMode = true;
-                        
-                        // Scan both the current message and the conversation history for the document text or URI
-                        let foundText = "";
-                        let foundDocId = "";
-                        
-                        // 1. Scan current finalQuery messages directly
-                        for (const m of messages) {
-                            const contentStr = typeof m.content === "string" ? m.content : JSON.stringify(m.content);
-                            const attachmentMatch = contentStr.match(/\[附件文档:[^\]]*\]\n([\s\S]+?)(?=\n\n\[|$)/);
-                            if (attachmentMatch) foundText = attachmentMatch[1]?.trim() || "";
-                            
-                            if (!foundDocId) {
-                                const storageMatch = contentStr.match(/storage:\/\/[^\s\n]+?\/([a-z0-9_-]+)/i);
-                                if (storageMatch) foundDocId = storageMatch[1] || "";
-                            }
-                        }
-
-                        // 2. Scan conversationHistory if available
-                        if (!foundText && !foundDocId && opts.promptContext?.conversationHistory) {
-                            const histMatch = opts.promptContext.conversationHistory.match(/storage:\/\/[^\s\n]+?\/([a-z0-9_-]+)/i);
-                            if (histMatch) foundDocId = histMatch[1] || "";
-                        }
-                        
-                        if (foundText && foundText.length > 50) {
-                            // Write into shared VFS so translate_document can read it,
-                            // and let VFS emit the same vfs_update event to frontend.
-                            globalVFS.write("source.txt", foundText);
-                            console.log(`[BaseAgent] Emitted source.txt early from inline block (${foundText.length} chars)`);
-                        } else if (foundDocId) {
-                            console.log(`[BaseAgent] Extracting text for translation from docId: ${foundDocId}`);
-                            const API_GATEWAY_URL = process.env.API_GATEWAY_URL || "http://api-gateway:4300";
-                            try {
-                                const res = await fetch(`${API_GATEWAY_URL}/api/v1/internal/documents/${foundDocId}/text?parseMode=default`);
-                                if (res.ok) {
-                                    const data = await res.json();
-                                    if (data?.text) {
-                                        globalVFS.write("source.txt", data.text.trim());
-                                        console.log(`[BaseAgent] Emitted source.txt from REST API (${data.text.length} chars)`);
-                                    }
-                                } else {
-                                    console.error(`[BaseAgent] Failed to fetch source: ${res.status}`);
-                                }
-                            } catch (err: any) {
-                                console.error(`[BaseAgent] Failed to fetch source:`, err.message);
-                            }
+                        const sourceText = await fetchExactSourceTextFromDocs(opts.promptContext);
+                        if (sourceText.length === 0) {
+                            console.log("[BaseAgent] No attachmentDocIds source text available for translation");
+                        } else if (looksLikePromptContamination(sourceText)) {
+                            throw new Error("Source document text rejected due to prompt contamination markers");
                         } else {
-                            console.log(`[BaseAgent] No document found in history to populate source.txt`);
+                            globalVFS.write("source.txt", sourceText);
+                            console.log(`[BaseAgent] Emitted source.txt from attachmentDocIds (${sourceText.length} chars)`);
                         }
                     }
 
@@ -289,6 +293,8 @@ export class DeepAgent {
                         try {
                             // Inject threadId so tools can access the AgentBus for streaming
                             args.__threadId = context.threadId;
+                            if (opts.promptContext?.documentParseMode) args.__parseMode = opts.promptContext.documentParseMode;
+                            if (opts.promptContext?.classifiedIntent) args.__intent = opts.promptContext.classifiedIntent;
                             // Inject orgId for tools that need it
                             if (context.orgId) args.__orgId = context.orgId;
                             if (
@@ -363,73 +369,15 @@ export class DeepAgent {
 
                                     // For translation: emit source doc text so the left pane is populated.
                                     if (isTranslation) {
-                                        const lastUserMsg = [...messages].reverse().find(m => m.role === "user");
-                                        let sourceText = "";
-                                        let gotRealDocText = false; // Track if we fetched actual doc text via API
-
-                                        if (lastUserMsg) {
-                                            const raw = lastUserMsg.content;
-                                            // Extract text parts from multimodal content
-                                            let rawText = "";
-                                            if (Array.isArray(raw)) {
-                                                rawText = raw.filter((p: any) => p.type === "text").map((p: any) => p.text || "").join("\n");
-                                            } else if (typeof raw === "string") {
-                                                if (raw.trim().startsWith("{")) {
-                                                    try {
-                                                        const parsed = JSON.parse(raw);
-                                                        rawText = Object.values(parsed)
-                                                            .filter((p: any) => p && p.type === "text")
-                                                            .map((p: any) => p.text || "")
-                                                            .join("\n");
-                                                    } catch {
-                                                        rawText = raw;
-                                                    }
-                                                } else {
-                                                    rawText = raw;
+                                        const existingSource = globalVFS.read("source.txt") ?? "";
+                                        if (!existingSource) {
+                                            const sourceText = await fetchExactSourceTextFromDocs(opts.promptContext);
+                                            if (sourceText.length > 0) {
+                                                if (looksLikePromptContamination(sourceText)) {
+                                                    throw new Error("Source document text rejected due to prompt contamination markers");
                                                 }
+                                                globalVFS.write("source.txt", sourceText);
                                             }
-
-                                            // Extract docId from storage:// reference
-                                            const storageMatch = rawText.match(/storage:\/\/[^\/]+\/([^\s\n]+)/);
-                                            const docId = storageMatch ? storageMatch[1] : null;
-
-                                            // Priority 1: fetch actual document text from API Gateway
-                                            if (docId) {
-                                                try {
-                                                    const API_GATEWAY_URL = process.env.API_GATEWAY_URL || "http://api-gateway:4300";
-                                                    const docRes = await fetch(`${API_GATEWAY_URL}/api/v1/internal/documents/${docId}/text?parseMode=default`);
-                                                    if (docRes.ok) {
-                                                        const docData = await docRes.json() as any;
-                                                        if (docData.text && docData.text.trim().length > 50) {
-                                                            sourceText = docData.text;
-                                                            gotRealDocText = true;
-                                                            console.log(`[BaseAgent] Fetched source doc text for ${docId}: ${sourceText.length} chars`);
-                                                        }
-                                                    }
-                                                } catch (e) {
-                                                    console.error(`[BaseAgent] Failed to fetch source text for docId: ${docId}`, e);
-                                                }
-                                            }
-
-                                            // Priority 2: fallback to user message text — but ONLY if it looks like
-                                            // substantial document content (>100 chars after stripping storage refs & labels)
-                                            // Short texts like "请翻译附件..." are user instructions, not document content.
-                                            if (!gotRealDocText) {
-                                                const filteredText = rawText
-                                                    .split("\n")
-                                                    .filter((l: string) => !l.startsWith("storage://") && !l.startsWith("[附件文档]") && !l.startsWith("[Attached Documents]"))
-                                                    .join("\n")
-                                                    .trim();
-                                                // Only use as source text if it's substantial content (not just the user's short instruction)
-                                                if (filteredText.length > 100) {
-                                                    sourceText = filteredText;
-                                                }
-                                            }
-                                        }
-
-                                        // Only emit source.txt if we have real document content
-                                        if (sourceText && sourceText.trim().length > 50) {
-                                            globalVFS.write("source.txt", sourceText);
                                         }
                                     }
 
@@ -458,6 +406,11 @@ export class DeepAgent {
                         content: JSON.stringify(toolResult),
                         name: tc.function.name,
                     });
+
+                    if (toolResult?.code === "TRANSLATION_BLOCKED_BY_INTENT") {
+                        bus?.emit_status("assistant", "error", toolResult?.error || "Translation blocked by intent policy");
+                        return;
+                    }
                 }
                 
                 // Canvas file drafted — run one final LLM turn to stream a brief summary reply

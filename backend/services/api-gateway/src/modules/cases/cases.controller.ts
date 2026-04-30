@@ -207,16 +207,8 @@ export class CasesController {
     // INTERNAL endpoint for the AI Agent Orchestrator to fetch documents attached in context
     @Get("internal/documents/:docId/text")
     async getDocumentText(@Param("docId") docId: string, @Query("parseMode") parseMode?: "default" | "exact") {
-        // Keep this endpoint lightweight for UI previews/history hydration. The
-        // background processor owns OCR/parsing so preview requests do not start
-        // duplicate Gemini extraction work.
-        const info = await this.documentsService.getCachedDocumentInfo(docId, parseMode === "exact" ? "exact" : "default");
-        return {
-            filename: info.filename,
-            text: info.text,
-            parseStatus: info.parseStatus ?? (info.text ? "completed" : "pending"),
-            ready: info.text.trim().length > 0,
-        };
+        const text = await this.documentsService.getDocumentText(docId, parseMode === "exact" ? "exact" : "default");
+        return { text };
     }
 
     @Get("internal/documents/:docId/raw")

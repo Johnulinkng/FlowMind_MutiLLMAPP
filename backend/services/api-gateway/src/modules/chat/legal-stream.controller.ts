@@ -1,7 +1,6 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { Controller, Post, Get, Query, Req, Res } from "@nestjs/common";
+import { Controller, Get, Query, Req, Res } from "@nestjs/common";
 import * as crypto from "node:crypto";
-import * as path from "node:path";
 
 import { AuthService } from "../auth/auth.service";
 import { CasesService } from "../cases/cases.service";
@@ -10,10 +9,7 @@ import { TermsService } from "../terminology/terms.service";
 import { createBus, destroyBus } from "../../stream/agent-bus";
 import { AgentClientService } from "../agent/agent.service";
 import { DocumentsService } from "../cases/documents.service";
-import { uploadToGemini, deleteGeminiFile, extractTextWithGemini } from "../cases/gemini-file";
-import { extractDocxTextNonBlocking } from "../cases/mammoth-worker";
-import { extractPdfText } from "../cases/pdf-extract";
-import * as fs from "node:fs";
+import { deleteGeminiFile } from "../cases/gemini-file";
 import type { ParseMode } from "../cases/parse-mode";
 
 const ARTIFACT_VFS_PATHS = new Set(["draft.txt", "canvas_artifacts.json"]);
@@ -26,32 +22,11 @@ const CANVAS_PERSISTED_VFS_PATHS = new Set([
     "draft_segments.json"
 ]);
 const MAX_INLINE_DOCUMENT_CHARS = 400_000;
-const TRANSLATION_SOURCE_READY_WAIT_MS = 30_000;
+const PARSE_MODE_STRATEGY_VERSION = "ziwen-intent-hard-fail-v2";
+let didLogParseModeStrategy = false;
 
 function encodeCanvasFiles(files: Record<string, string>) {
     return Buffer.from(JSON.stringify(files), "utf8").toString("base64");
-}
-
-async function extractImmediateDocumentText(storagePath: string, filename: string, ext: string): Promise<string> {
-    if (ext === ".docx" || ext === ".doc") {
-        return extractDocxTextNonBlocking(storagePath);
-    }
-
-    if (ext === ".txt" || ext === ".md" || ext === ".csv" || ext === ".xml") {
-        return fs.readFileSync(storagePath, "utf-8");
-    }
-
-    if (ext === ".pdf") {
-        const fastText = await extractPdfText(fs.readFileSync(storagePath));
-        if (fastText.trim()) return fastText;
-        return extractTextWithGemini(storagePath, filename);
-    }
-
-    if (ext === ".png" || ext === ".jpg" || ext === ".jpeg" || ext === ".webp") {
-        return extractTextWithGemini(storagePath, filename);
-    }
-
-    return "";
 }
 
 @Controller("api/v1/legal")
@@ -65,15 +40,14 @@ export class LegalStreamController {
         private readonly agentClientService: AgentClientService
     ) { }
 
-    @Post("stream")
+    @Get("stream")
     async stream(
         @Req() request: FastifyRequest,
-        @Res() reply: FastifyReply
+        @Res() reply: FastifyReply,
+        @Query("q") query: string,
+        @Query("sessionId") sessionId?: string,
+        @Query("caseId") caseId?: string
     ) {
-        const body = request.body as any;
-        const query = body?.q;
-        const sessionId = body?.sessionId;
-        const caseId = body?.caseId;
         const user = await this.authService.requireUser(request);
 
         if (!query?.trim()) {
@@ -164,150 +138,62 @@ export class LegalStreamController {
             write({ type: "session_created", data: { sessionId: currentSessionId } });
         }
 
-        // ---------------------------------------------------------------
-        // Dual-track document resolution:
-        //   Real-time track: upload case files to Gemini File API so the model
-        //     reads them natively in its long-context/multimodal window.
-        //   Async persistence track: extracted text is used for canvas source
-        //     display and vector indexing, not as the primary reasoning path.
-        // ---------------------------------------------------------------
         let expandedQuery = query.trim();
         let parseMode: ParseMode = "default";
         let isTranslationIntent = false;
-        try {
-            const intent = await this.agentClientService.classifyLegalIntent(query.trim());
-            isTranslationIntent = Boolean(intent?.isTranslation);
-        } catch (err: any) {
-            console.warn(`[LegalStream] LLM intent classification unavailable; continuing without pre-classified translation intent: ${err?.message || err}`);
-        }
         const docRegex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
         let match;
         const imageBase64Uris: string[] = [];
         const geminiFileRefs: { uri: string; name: string; mimeType: string; displayName: string }[] = [];
         const textDocBlocks: string[] = [];
-        
+        const attachmentDocIds: string[] = [];
+
         // Track the first resolved docId for canvas metadata persistence
         let resolvedDocId: string | null = null;
-
-        while ((match = docRegex.exec(query.trim())) !== null) {
-            const docId = match[2];
-            if (!docId) continue;
-            try {
-                const doc = await this.documentsService.getDocumentRecord(docId);
-                if (!resolvedDocId) resolvedDocId = docId;
-                const ext = path.extname(doc.filename).toLowerCase();
-                write({ type: "agent_status", data: { agent: "system", status: "processing", message: `正在加载附件: ${doc.filename}...` } });
-
-                this.documentsService.queueDocumentProcessing(docId, "default")
-                    .catch(err => console.warn(`[LegalStream] Background document parsing unavailable for ${docId}:`, err.message));
-
-                let extractedText = "";
-
-                
-
-                let geminiUploadSuccess = false;
-                // Only use Gemini Native File API for supported extensions. 
-                // .docx/.doc are NOT supported by streamGenerateContent.
-                const GEMINI_NATIVE_FILE_EXTS = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.webp', '.txt', '.md', '.csv', '.xml']);
-                
-                if (GEMINI_NATIVE_FILE_EXTS.has(ext)) {
-                    try {
-                        const ref = await uploadToGemini(doc.storagePath, doc.filename);
-                        geminiFileRefs.push({ ...ref, displayName: doc.filename });
-                        geminiUploadSuccess = true;
-                    } catch (uploadErr: any) {
-                        console.warn(`[LegalStream] Gemini File API upload failed for ${docId}; falling back to extracted text:`, uploadErr.message);
-                    }
-                } else {
-                    console.log(`[LegalStream] ${ext} is not natively supported by Gemini generateContent; forcing text extraction fallback for ${doc.filename}`);
-                }
-
-                if (!geminiUploadSuccess) {
-                    try {
-                        write({ type: "agent_status", data: { agent: "system", status: "processing", message: `正在进行降级文本提取: ${doc.filename}...` } });
-                        // For .docx/.doc, use mammoth for instant extraction if the background worker hasn't finished yet
-                        let info = await this.documentsService.getCachedDocumentInfo(docId);
-                        extractedText = info.text?.trim() ?? "";
-                        
-                        if (!extractedText) {
-                             extractedText = await extractImmediateDocumentText(doc.storagePath, doc.filename, ext);
-                        }
-
-                        if (extractedText) {
-                            const inlineText = extractedText.substring(0, MAX_INLINE_DOCUMENT_CHARS);
-                            // Only append to context if we did NOT successfully upload to Gemini, or if it's docx/doc which Gemini doesn't natively support
-                            if (!geminiUploadSuccess || ext === '.docx' || ext === '.doc' || ext === '.txt' || ext === '.md') {
-                                textDocBlocks.push(`[附件文档: ${doc.filename}]\n${inlineText}`);
-                            }
-                            if (resolvedDocId) {
-                                write({ type: "vfs_update", data: { path: "source.txt", content: inlineText, ts: Date.now() } });
-                            }
-                        }
-                    } catch (fallbackErr: any) {
-                        console.error(`[LegalStream] Fallback text extraction failed for ${docId}:`, fallbackErr.message);
-                        textDocBlocks.push(`[附件文档: ${doc.filename}] (提取失败)`);
-                    }
-                } else if (resolvedDocId) {
-                    // Gemini owns live reasoning; this background text hydration only feeds the canvas reference tab.
-                    const hydrateCanvasSource = (text: string) => {
-                        const inlineText = text.trim().substring(0, MAX_INLINE_DOCUMENT_CHARS);
-                        if (!inlineText) return;
-                        write({
-                            type: "vfs_update",
-                            data: {
-                                path: "source.txt",
-                                content: inlineText,
-                                ts: Date.now()
-                            }
-                        });
-                        if (isTranslationIntent && !textDocBlocks.some(block => block.startsWith(`[附件文档: ${doc.filename}]`))) {
-                            textDocBlocks.push(`[附件文档: ${doc.filename}]\n${inlineText}`);
-                        }
-                    };
-
-                    if (isTranslationIntent) {
-                        try {
-                            const info = await this.documentsService.ensureDocumentText(docId, {
-                                parseMode: "default",
-                                maxWaitMs: TRANSLATION_SOURCE_READY_WAIT_MS,
-                                pollMs: 1000
-                            });
-                            hydrateCanvasSource(info.text);
-                        } catch (err: any) {
-                            console.warn(`[LegalStream] Translation source text not ready for ${docId}; running immediate extraction fallback:`, err.message);
-                            try {
-                                const immediateText = await extractImmediateDocumentText(doc.storagePath, doc.filename, ext);
-                                hydrateCanvasSource(immediateText);
-                            } catch (fallbackErr: any) {
-                                console.error(`[LegalStream] Immediate translation source extraction failed for ${docId}:`, fallbackErr.message);
-                            }
-                        }
-                    } else {
-                        this.documentsService.getCachedDocumentInfo(docId)
-                            .then(info => hydrateCanvasSource(info.text))
-                            .catch(err => console.warn(`[LegalStream] Canvas source hydration unavailable for ${docId}:`, err.message));
-                    }
-                }
-            } catch (e: any) {
-                console.error(`[LegalStream] Failed to process doc ${docId}:`, e.message);
-                textDocBlocks.push(`[附件文档 ${docId}: 处理失败 - ${e.message}]`);
-            }
-        }
-
-        // Strip storage:// URI blocks after resolving them into native file refs
-        // or plain-text fallback blocks.
-        expandedQuery = expandedQuery.replace(/\n\n\[(?:Attached documents|附加文档)\]:[\s\S]*/m, '').trim();
-
-        if (textDocBlocks.length > 0) {
-            expandedQuery += `\n\n${textDocBlocks.join('\n\n')}`;
-        }
 
         // Create and subscribe to the bus BEFORE runLegalStream so events are captured
         const bus = createBus(threadId);
         bus.on("event", write);
 
         try {
-            parseMode = "default";
+            if (!didLogParseModeStrategy) {
+                didLogParseModeStrategy = true;
+                console.log(
+                    `[LegalStream] parse mode strategy=${PARSE_MODE_STRATEGY_VERSION}, stream=GET-only`
+                );
+            }
+
+            try {
+                const intent = await this.agentClientService.classifyLegalIntent(query.trim());
+                isTranslationIntent = Boolean(intent?.isTranslation);
+            } catch (err: any) {
+                const code =
+                    err?.code ||
+                    err?.error?.code ||
+                    err?.response?.code ||
+                    "INTENT_CLASSIFICATION_FAILED";
+                const message =
+                    err?.message ||
+                    err?.error?.message ||
+                    "Intent classification failed";
+                write({
+                    type: "intent_classification_failed",
+                    data: { code: "INTENT_CLASSIFICATION_FAILED", detailCode: code, message }
+                });
+                write({
+                    type: "agent_status",
+                    data: {
+                        agent: "system",
+                        status: "error",
+                        code: "INTENT_CLASSIFICATION_FAILED",
+                        message,
+                        ts: Date.now()
+                    }
+                });
+                write({ type: "done", data: {} });
+                return;
+            }
+            parseMode = isTranslationIntent ? "exact" : "default";
 
             // Emit parse mode decision so frontend can deterministically know the chat path.
             write({
@@ -318,14 +204,27 @@ export class LegalStreamController {
                 }
             });
 
-            // The realtime request already has either Gemini native file refs or
-            // inline text from mammoth/plain text. Background parsing continues
-            // through DocumentProcessor, but the chat stream must not wait for
-            // exact OCR before the agent starts reasoning.
+            while ((match = docRegex.exec(query.trim())) !== null) {
+                const docId = match[2];
+                if (!docId) continue;
+                if (!attachmentDocIds.includes(docId)) {
+                    attachmentDocIds.push(docId);
+                }
+                const { filename, text } = await this.documentsService.ensureDocumentText(docId, {
+                    parseMode,
+                    maxWaitMs: 300_000,
+                    pollMs: 1_000,
+                    cancelOnTimeout: true
+                });
+                if (!resolvedDocId) resolvedDocId = docId;
+                if (text && text.trim().length > 0) {
+                    textDocBlocks.push(`[附件文档: ${filename}]\n${text.trim().substring(0, MAX_INLINE_DOCUMENT_CHARS)}`);
+                }
+            }
 
             // Strip storage:// URI block from query — content is now inline above
             expandedQuery = expandedQuery.replace(/\n\n\[(?:Attached documents|附加文档)\]:[\s\S]*/m, "").trim();
-            if (textDocBlocks.length > 0 && !expandedQuery.includes(textDocBlocks[0]!)) {
+            if (textDocBlocks.length > 0) {
                 expandedQuery += `\n\n${textDocBlocks.join("\n\n")}`;
             }
 
@@ -347,6 +246,9 @@ export class LegalStreamController {
                 userPreferences: prefs?.preferences,
                 customTerminology: formattedTerms,
                 fileUris: imageBase64Uris,   // vision images
+                attachmentDocIds,
+                documentParseMode: parseMode,
+                classifiedIntent: isTranslationIntent ? "translation" : "other",
                 orgId: user.orgId,
             };
 

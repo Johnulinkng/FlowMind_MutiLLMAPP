@@ -20,7 +20,7 @@ export const translate_document: Tool = {
     name: "translate_document",
     description: "用户要求翻译文件时必须首选使用此工具。该工具会执行完整的分段翻译流水线并自动写入 draft.txt。",
     execute: async (args) => {
-        const { __threadId } = args;
+        const { __threadId, __parseMode, __intent } = args;
         const bus = __threadId ? getBus(__threadId) : undefined;
 
         // Signal the frontend to open the translation canvas
@@ -28,6 +28,26 @@ export const translate_document: Tool = {
 
         if (!__threadId) {
             return { error: "threadId is required for streaming segmented translation." };
+        }
+
+        if (__parseMode !== "exact") {
+            const reason = `TRANSLATION_BLOCKED_BY_INTENT: parseMode=${String(__parseMode || "unknown")}, intent=${String(__intent || "unknown")}`;
+            bus?.emit_translation_failed(reason, []);
+            bus?.emit("event", {
+                type: "agent_status",
+                data: {
+                    agent: "assistant",
+                    status: "error",
+                    code: "TRANSLATION_BLOCKED_BY_INTENT",
+                    message: "Translation is blocked because intent did not route to exact parse mode.",
+                    ts: Date.now(),
+                },
+            });
+            return {
+                error: "Translation is blocked by intent policy (parseMode must be exact).",
+                code: "TRANSLATION_BLOCKED_BY_INTENT",
+                fatal: true,
+            };
         }
 
         const source = await waitForSourceText();
