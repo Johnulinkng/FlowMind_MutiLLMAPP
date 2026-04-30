@@ -226,7 +226,7 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
     });
 });
 
-test("Intent classifier: model success + keyword fallback", async () => {
+test("Intent classifier: model success + fail-closed unavailable path", async () => {
     const originalFetch = globalThis.fetch;
     const originalLitellm = process.env.LITELLM_PROXY_BASE_URL;
     const originalKey = process.env.LITELLM_MASTER_KEY;
@@ -264,13 +264,10 @@ test("Intent classifier: model success + keyword fallback", async () => {
             throw new Error("timeout");
         }) as any;
 
-        const fallbackTranslation = await classifyLegalIntent("请翻译附件");
-        assert.strictEqual(fallbackTranslation.isTranslation, true);
-        assert.strictEqual(fallbackTranslation.intent, "translation");
-
-        const fallbackOther = await classifyLegalIntent("请分析该专利的新颖性");
-        assert.strictEqual(fallbackOther.isTranslation, false);
-        assert.strictEqual(fallbackOther.intent, "other");
+        const unavailable = await classifyLegalIntent("请翻译附件");
+        assert.strictEqual(unavailable.isTranslation, false);
+        assert.strictEqual(unavailable.intent, "other");
+        assert.strictEqual(unavailable.confidence, 0);
     } finally {
         globalThis.fetch = originalFetch;
         process.env.LITELLM_PROXY_BASE_URL = originalLitellm;

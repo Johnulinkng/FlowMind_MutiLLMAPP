@@ -550,7 +550,7 @@ Content-Type: application/json
 
 **Document Processing Tracks:**
 1. Real-time agent reading: current-case PDFs/images are uploaded to Gemini File API as native file references; DOC/DOCX are inlined with Node/mammoth because Gemini native `generateContent` does not reliably accept Office binaries.
-2. Chat startup must not block on `parseMode=exact` OCR. The stream may emit cached or mammoth text as `source.txt`, while heavier PDF/image OCR continues in the background. Translation requests may wait briefly for default PDF/image OCR so the segmented translation tool has real source text.
+2. Chat startup must not block on `parseMode=exact` OCR. The stream may emit cached or mammoth text as `source.txt`, while heavier PDF/image OCR continues in the background. Translation intent is classified by the LLM before document resolution; when translation source text is not cached in time, the gateway runs an immediate extraction fallback so the segmented translation tool receives real source text instead of producing an empty canvas.
 3. Canvas source text: `source.txt` is persisted in `__VFS_FILES__` when available so live and historical translation/OA canvases keep original and generated content separated. Background persistence still runs mammoth / Gemini OCR and intelligent extraction after upload.
 4. Long-term retrieval: text chunking → LiteLLM proxy embedding (`openai-embedding` → `text-embedding-3-small`, 1536 dims) → Qdrant (`cases_collection`, 1536-dim Cosine).
 
@@ -1404,6 +1404,7 @@ Handles all user interaction. Consumes `useAgentStream` state to display inline 
 | AI Thinking Bubble | `.thinking-bubble` with animated bouncing dots — shows during `isStreaming` before any `directReply` or `draft` content arrives (GPT-style UX) |
 | Inline thinking trace | `<ThinkingTrace>` collapsible (default collapsed) — shows step tracker + deduplicated tool call summary |
 | Streaming reply | Shows `directReply` with typewriter caret during `isStreaming` (not limited to `agentStatus === "assistant"` — works after draft too) |
+| Empty stream guard | Backend now surfaces an error event if the LLM returns no text and no tool calls, rather than silently completing with only `done` |
 | Empty state | `<EmptyState>` with 4 suggestion cards + 1 translation drop zone card |
 | Translation drop zone (auto-send) | Drop files onto "法务翻译" card → auto-upload + auto-send translation request via `onTranslationDrop`. No manual send needed. Prompt: "请翻译附件中的文档，并输出中英双语对照版本。" |
 

@@ -314,3 +314,8 @@ export const buildUnifiedAgentPrompt = (ctx?: PromptContext) => injectContext(BA
 
 export const buildCanvasReadyReplyPrompt = () =>
    "画布里的文档已经准备好了。请用和用户相同的语言，用一两句话自然说明你刚完成了什么，以及用户接下来可以重点看哪里。不要提工具名、文件名或内部实现。";
+
+export const buildLegalIntentClassifierPrompt = () =>
+   `Read the user's latest message and decide whether they are asking for translation work.
+Return only JSON in this shape: {"intent":"translation"|"other","isTranslation":boolean,"confidence":number}.
+Use "translation" when the user wants text or an uploaded document translated, including bilingual comparison output; use "other" for everything else.`;

@@ -259,13 +259,24 @@ export async function chatCompletionStream(
         } : {})
     };
 
-    return {
+    const assembledResponse: LLMResponse = {
         id: "stream",
         choices: [{
             message: assembledMessage,
             finish_reason: (finishReason as any) || "stop"
         }]
     };
+
+    if (!hasAssistantPayload(assembledResponse)) {
+        console.warn(`[LLM] LiteLLM stream returned empty response with finish_reason=${finishReason}; trying fallback before surfacing an error.`);
+        if (fallbackAttempts < FALLBACK_MODELS.length) {
+            const nextModel = FALLBACK_MODELS[fallbackAttempts] as string;
+            return chatCompletionStream(nextModel, messages, tools, maxTokens, onChunk, fallbackAttempts + 1, options);
+        }
+        throw new Error(`LLM stream returned an empty response (${finishReason}).`);
+    }
+
+    return assembledResponse;
 }
 
 // ------------------------------------------------------------------------------------------------

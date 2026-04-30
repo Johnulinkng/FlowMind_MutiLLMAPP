@@ -80,7 +80,6 @@ test("TermsService: addTerm / listTerms / tenant isolation", async (t) => {
         assert.strictEqual(term.domain, "general");
     });
 });
-
 // ─── 2. splitIntoSegments (white-box via translate_document module) ───────────
 test("splitIntoSegments: paragraph segmentation logic", async (t) => {
     // We test the logic by calling translate_document with a missing documentId
@@ -103,7 +102,6 @@ test("splitIntoSegments: paragraph segmentation logic", async (t) => {
         assert.ok(result.error, "Should return error for undefined documentId or context");
     });
 });
-
 // ─── 3. DocumentsService.getDocumentText cache-only semantics ────────────────
 test("DocumentsService.getDocumentText: cache-only + tri-state response", async (t) => {
     const { DocumentsService } = await import("./src/modules/cases/documents.service");
@@ -1662,12 +1660,4 @@ test("DocumentsService.processDocumentInternal: exact pdf fails when page split 
     );
     assert.strictEqual(docState.parseStatusByMode.exact, "failed");
     assert.match(String(docState.parseErrorByMode.exact || ""), /No split PDF pages were produced/);
-});
-
-test("Legal stream keyword fallback identifies translation intent", async () => {
-    const { fallbackIsTranslationIntent } = await import("./src/modules/chat/legal-stream.controller");
-
-    assert.strictEqual(fallbackIsTranslationIntent("请翻译这份专利文档"), true);
-    assert.strictEqual(fallbackIsTranslationIntent("Please provide bilingual version"), true);
-    assert.strictEqual(fallbackIsTranslationIntent("请分析这份审查意见"), false);
 });

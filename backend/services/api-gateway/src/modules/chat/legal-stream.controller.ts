@@ -12,15 +12,9 @@ import { AgentClientService } from "../agent/agent.service";
 import { DocumentsService } from "../cases/documents.service";
 import { uploadToGemini, deleteGeminiFile, extractTextWithGemini } from "../cases/gemini-file";
 import { extractDocxTextNonBlocking } from "../cases/mammoth-worker";
+import { extractPdfText } from "../cases/pdf-extract";
 import * as fs from "node:fs";
 import type { ParseMode } from "../cases/parse-mode";
-
-const TRANSLATION_KEYWORDS = ["翻译", "translate", "translation", "双语", "bilingual"];
-
-export function fallbackIsTranslationIntent(query: string): boolean {
-    const lower = query.toLowerCase();
-    return TRANSLATION_KEYWORDS.some(keyword => lower.includes(keyword.toLowerCase()));
-}
 
 const ARTIFACT_VFS_PATHS = new Set(["draft.txt", "canvas_artifacts.json"]);
 const CANVAS_PERSISTED_VFS_PATHS = new Set([
@@ -36,6 +30,28 @@ const TRANSLATION_SOURCE_READY_WAIT_MS = 30_000;
 
 function encodeCanvasFiles(files: Record<string, string>) {
     return Buffer.from(JSON.stringify(files), "utf8").toString("base64");
+}
+
+async function extractImmediateDocumentText(storagePath: string, filename: string, ext: string): Promise<string> {
+    if (ext === ".docx" || ext === ".doc") {
+        return extractDocxTextNonBlocking(storagePath);
+    }
+
+    if (ext === ".txt" || ext === ".md" || ext === ".csv" || ext === ".xml") {
+        return fs.readFileSync(storagePath, "utf-8");
+    }
+
+    if (ext === ".pdf") {
+        const fastText = await extractPdfText(fs.readFileSync(storagePath));
+        if (fastText.trim()) return fastText;
+        return extractTextWithGemini(storagePath, filename);
+    }
+
+    if (ext === ".png" || ext === ".jpg" || ext === ".jpeg" || ext === ".webp") {
+        return extractTextWithGemini(storagePath, filename);
+    }
+
+    return "";
 }
 
 @Controller("api/v1/legal")
@@ -158,7 +174,12 @@ export class LegalStreamController {
         let expandedQuery = query.trim();
         let parseMode: ParseMode = "default";
         let isTranslationIntent = false;
-        const likelyTranslationIntent = fallbackIsTranslationIntent(query.trim());
+        try {
+            const intent = await this.agentClientService.classifyLegalIntent(query.trim());
+            isTranslationIntent = Boolean(intent?.isTranslation);
+        } catch (err: any) {
+            console.warn(`[LegalStream] LLM intent classification unavailable; continuing without pre-classified translation intent: ${err?.message || err}`);
+        }
         const docRegex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
         let match;
         const imageBase64Uris: string[] = [];
@@ -208,12 +229,8 @@ export class LegalStreamController {
                         let info = await this.documentsService.getCachedDocumentInfo(docId);
                         extractedText = info.text?.trim() ?? "";
                         
-                        if (!extractedText && (ext === '.docx' || ext === '.doc')) {
-                             extractedText = await extractDocxTextNonBlocking(doc.storagePath);
-                        } else if (!extractedText && likelyTranslationIntent && (ext === '.pdf' || ext === '.png' || ext === '.jpg' || ext === '.jpeg')) {
-                             extractedText = await extractTextWithGemini(doc.storagePath, doc.filename);
-                        } else if (!extractedText && likelyTranslationIntent && (ext === '.txt' || ext === '.md')) {
-                             extractedText = fs.readFileSync(doc.storagePath, 'utf-8');
+                        if (!extractedText) {
+                             extractedText = await extractImmediateDocumentText(doc.storagePath, doc.filename, ext);
                         }
 
                         if (extractedText) {
@@ -243,12 +260,12 @@ export class LegalStreamController {
                                 ts: Date.now()
                             }
                         });
-                        if (likelyTranslationIntent) {
+                        if (isTranslationIntent && !textDocBlocks.some(block => block.startsWith(`[附件文档: ${doc.filename}]`))) {
                             textDocBlocks.push(`[附件文档: ${doc.filename}]\n${inlineText}`);
                         }
                     };
 
-                    if (likelyTranslationIntent) {
+                    if (isTranslationIntent) {
                         try {
                             const info = await this.documentsService.ensureDocumentText(docId, {
                                 parseMode: "default",
@@ -257,7 +274,13 @@ export class LegalStreamController {
                             });
                             hydrateCanvasSource(info.text);
                         } catch (err: any) {
-                            console.warn(`[LegalStream] Translation source text not ready for ${docId}; continuing with Gemini file ref:`, err.message);
+                            console.warn(`[LegalStream] Translation source text not ready for ${docId}; running immediate extraction fallback:`, err.message);
+                            try {
+                                const immediateText = await extractImmediateDocumentText(doc.storagePath, doc.filename, ext);
+                                hydrateCanvasSource(immediateText);
+                            } catch (fallbackErr: any) {
+                                console.error(`[LegalStream] Immediate translation source extraction failed for ${docId}:`, fallbackErr.message);
+                            }
                         }
                     } else {
                         this.documentsService.getCachedDocumentInfo(docId)
@@ -284,12 +307,6 @@ export class LegalStreamController {
         bus.on("event", write);
 
         try {
-            try {
-                const intent = await this.agentClientService.classifyLegalIntent(query.trim());
-                isTranslationIntent = Boolean(intent?.isTranslation);
-            } catch {
-                isTranslationIntent = fallbackIsTranslationIntent(query.trim());
-            }
             parseMode = "default";
 
             // Emit parse mode decision so frontend can deterministically know the chat path.
@@ -344,13 +361,7 @@ export class LegalStreamController {
             let finalMsgToSave = finalReplyBuffer.trim();
 
             if (generatedDraft) {
-                const queryLower = query.trim().toLowerCase();
-                const isOa = queryLower.includes("oa") || queryLower.includes("审查意见") || queryLower.includes("答复策略") || queryLower.includes("office action") || queryLower.includes("权利要求修改");
-                const canvasIntent = finalCanvasIntent ?? (isOa
-                    ? "oa_drafting"
-                    : (queryLower.includes("翻译") || queryLower.includes("translate") || queryLower.includes("双语"))
-                        ? "translation"
-                        : "document_drafting");
+                const canvasIntent = finalCanvasIntent ?? (isTranslationIntent ? "translation" : "document_drafting");
                 const persistedCanvasFiles = Object.fromEntries(
                     Object.entries(finalVfsFiles).filter(([path, content]) =>
                         CANVAS_PERSISTED_VFS_PATHS.has(path) &&

@@ -1,5 +1,6 @@
 import { chatCompletion } from "../llm/client";
 import { resolveModelByRole } from "../llm/model-routing";
+import { buildLegalIntentClassifierPrompt } from "../prompts";
 
 export interface LegalIntentClassificationResult {
     intent: "translation" | "other";
@@ -7,24 +8,11 @@ export interface LegalIntentClassificationResult {
     confidence: number;
 }
 
-const INTENT_CLASSIFIER_PROMPT = `You are an intent classifier for legal chat.
-Classify whether the user is requesting translation work.
-Return ONLY valid JSON with schema:
-{"intent":"translation"|"other","isTranslation":boolean,"confidence":number}
-Rules:
-- translation: user asks to translate document/text or produce bilingual output.
-- other: everything else.
-- confidence must be between 0 and 1.`;
-
-const TRANSLATION_KEYWORDS = ["翻译", "translate", "translation", "双语", "bilingual"];
-
-function keywordFallback(query: string): LegalIntentClassificationResult {
-    const lower = query.toLowerCase();
-    const isTranslation = TRANSLATION_KEYWORDS.some(keyword => lower.includes(keyword.toLowerCase()));
+function uncertainOther(): LegalIntentClassificationResult {
     return {
-        intent: isTranslation ? "translation" : "other",
-        isTranslation,
-        confidence: isTranslation ? 0.55 : 0.45,
+        intent: "other",
+        isTranslation: false,
+        confidence: 0,
     };
 }
 
@@ -58,7 +46,7 @@ export async function classifyLegalIntent(query: string): Promise<LegalIntentCla
         const response = await chatCompletion(
             resolveModelByRole("supervisor"),
             [
-                { role: "system", content: INTENT_CLASSIFIER_PROMPT },
+                { role: "system", content: buildLegalIntentClassifierPrompt() },
                 { role: "user", content: prompt }
             ],
             undefined,
@@ -68,7 +56,7 @@ export async function classifyLegalIntent(query: string): Promise<LegalIntentCla
         const raw = response.choices?.[0]?.message?.content;
         const parsed = typeof raw === "string" ? safeParseJson(raw) : null;
         if (!parsed || typeof parsed !== "object") {
-            return keywordFallback(prompt);
+            return uncertainOther();
         }
 
         const intentValue = String(parsed.intent ?? "").toLowerCase();
@@ -81,6 +69,6 @@ export async function classifyLegalIntent(query: string): Promise<LegalIntentCla
             confidence: normalizeConfidence(parsed.confidence, isTranslation ? 0.72 : 0.68),
         };
     } catch {
-        return keywordFallback(prompt);
+        return uncertainOther();
     }
 }
