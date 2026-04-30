@@ -925,7 +925,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
                 <div className="artifacts-tabs">
                     <button className={`art-tab${activeTab === "document" ? " active" : ""}`} onClick={() => setActiveTab("document")}>
-                        {isTranslation ? "全屏译文" : "文档明细"}
+                        {isTranslation ? "译文内容" : "文档明细"}
                     </button>
                     <button className={`art-tab${activeTab === "sources" ? " active" : ""}`} onClick={() => setActiveTab("sources")}>
                         {isTranslation ? "原文内容" : "参考内容"} {sourceBlocks.length > 0 && `(${sourceBlocks.length})`}
