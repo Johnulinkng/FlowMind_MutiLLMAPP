@@ -1423,7 +1423,7 @@ Two-tab canvas:
 | Tab | Content | Source Data |
 |---|---|---|
 | `Document` | Full draft with typewriter caret, copy + export buttons | `state.draft`, `state.vfsFiles["draft.txt"]`, or OA files |
-| `Sources (N)` / `原文内容` | Reference citations or original uploaded document text | `state.vfsFiles["facts.txt"]`, `sourceDocText`, `state.vfsFiles["source.txt"]` |
+| `Sources (N)` / `原文内容` | Original uploaded document text for translation/OA, otherwise reference citations | `sourceDocText`, `state.vfsFiles["source.txt"]`, then `state.vfsFiles["facts.txt"]` |
 
 OA drafting uses two independent canvas files:
 - `opinion_response.txt` → `意见陈述书`

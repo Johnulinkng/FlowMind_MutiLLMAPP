@@ -406,7 +406,10 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
     const estimatedHeight = draft && isGenerating ? getHeight("draft") : undefined;
 
-    const referenceContent = sources || sourceDocText || vfsFiles?.["source.txt"] || "";
+    const uploadedSourceContent = sourceDocText || vfsFiles?.["source.txt"] || "";
+    const referenceContent = (isTranslation || isOaDrafting)
+        ? uploadedSourceContent || sources
+        : sources || uploadedSourceContent;
     const sourceBlocks = referenceContent
         ? referenceContent.split("\n\n").filter(Boolean)
         : [];
