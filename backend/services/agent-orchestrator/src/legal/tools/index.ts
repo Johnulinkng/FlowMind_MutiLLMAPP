@@ -88,11 +88,12 @@ export const write_canvas_artifacts: Tool = {
 
         globalVFS.write("canvas_artifacts.json", JSON.stringify(payload, null, 2));
 
-        const mapped = isOaIntent(intent) ? mapOaArtifactsToDualDocs(artifacts) : { opinionResponse: "", claimsAmendment: "" };
-        if (mapped.opinionResponse) {
+        const oaIntent = isOaIntent(intent);
+        const mapped = oaIntent ? mapOaArtifactsToDualDocs(artifacts) : { opinionResponse: "", claimsAmendment: "" };
+        if (oaIntent) {
+            // OA snapshot semantics: always overwrite both slots, including empty strings,
+            // so missing docs in later writes clear stale content from earlier writes.
             globalVFS.write("opinion_response.txt", mapped.opinionResponse);
-        }
-        if (mapped.claimsAmendment) {
             globalVFS.write("claims_amendment.txt", mapped.claimsAmendment);
         }
 

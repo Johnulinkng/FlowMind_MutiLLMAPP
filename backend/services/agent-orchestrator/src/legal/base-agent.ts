@@ -330,12 +330,10 @@ export class DeepAgent {
                                     if (isOaIntent(artifactIntent)) {
                                         bus?.emit_canvas_intent("oa_drafting");
                                         const mapped = mapOaArtifactsToDualDocs(normalizedArtifacts);
-                                        if (mapped.opinionResponse) {
-                                            bus?.emit_vfs("opinion_response.txt", mapped.opinionResponse);
-                                        }
-                                        if (mapped.claimsAmendment) {
-                                            bus?.emit_vfs("claims_amendment.txt", mapped.claimsAmendment);
-                                        }
+                                        // OA snapshot semantics: always emit both slots (including empty strings)
+                                        // to clear any stale content in the client state.
+                                        bus?.emit_vfs("opinion_response.txt", mapped.opinionResponse);
+                                        bus?.emit_vfs("claims_amendment.txt", mapped.claimsAmendment);
                                     } else {
                                         bus?.emit_canvas_intent(artifactIntent);
                                     }

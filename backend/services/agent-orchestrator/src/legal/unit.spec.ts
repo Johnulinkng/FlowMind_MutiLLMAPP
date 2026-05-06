@@ -131,6 +131,42 @@ test("VFS Tools: write_file / read_file / write_todos", async (t) => {
         assert.ok(result.error, "Should reject empty artifact packages");
     });
 
+    await t.test("write_canvas_artifacts uses OA snapshot semantics across multiple calls", async () => {
+        await write_canvas_artifacts.execute({
+            intent: "oa_drafting",
+            artifacts: [
+                { title: "意见陈述书", kind: "oa_opinion", content: "opinion v1" },
+                { title: "权利要求修改稿", kind: "oa_claims", content: "claims v1" },
+            ],
+        });
+        await write_canvas_artifacts.execute({
+            intent: "oa_drafting",
+            artifacts: [
+                { title: "意见陈述书", kind: "oa_opinion", content: "opinion v2" },
+            ],
+        });
+        const opinionAfterSecond = await read_file.execute({ path: "opinion_response.txt" });
+        const claimsAfterSecond = await read_file.execute({ path: "claims_amendment.txt" });
+        assert.strictEqual(opinionAfterSecond.content, "opinion v2");
+        assert.strictEqual(claimsAfterSecond.content, "");
+
+        await write_canvas_artifacts.execute({
+            intent: "oa_drafting",
+            artifacts: [
+                { title: "权利要求修改稿", kind: "oa_claims", content: "claims v3" },
+            ],
+        });
+        const opinionAfterThird = await read_file.execute({ path: "opinion_response.txt" });
+        const claimsAfterThird = await read_file.execute({ path: "claims_amendment.txt" });
+        assert.strictEqual(opinionAfterThird.content, "");
+        assert.strictEqual(claimsAfterThird.content, "claims v3");
+
+        const snapshot = await read_file.execute({ path: "canvas_artifacts.json" });
+        const parsedSnapshot = JSON.parse(snapshot.content);
+        assert.strictEqual(parsedSnapshot.artifacts.length, 1);
+        assert.strictEqual(parsedSnapshot.artifacts[0].kind, "oa_claims");
+    });
+
     await t.test("write_todos formats numbered list", async () => {
         const result = await write_todos.execute({ todos: ["Task A", "Task B", "Task C"] });
         assert.strictEqual(result.status, "updated");

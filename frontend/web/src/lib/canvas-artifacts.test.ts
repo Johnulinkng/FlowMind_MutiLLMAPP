@@ -51,6 +51,14 @@ test("selectCanvasDraftFromVfs avoids first-artifact fallback for OA", () => {
   assert.equal(draft, "");
 });
 
+test("selectCanvasDraftFromVfs does not fall back to draft.txt for OA", () => {
+  const vfs = {
+    "draft.txt": "legacy draft fallback",
+  };
+  const draft = selectCanvasDraftFromVfs(vfs, "oa_drafting", "fallback");
+  assert.equal(draft, "");
+});
+
 test("selectCanvasDraftFromVfs still falls back to first artifact for non-OA", () => {
   const vfs = {
     "canvas_artifacts.json": JSON.stringify({
@@ -71,4 +79,19 @@ test("findLastUnboundDraftReadyMessageId returns latest pending marker", () => {
     { id: "m3", role: "assistant", text: "__DRAFT_READY__" },
   ]);
   assert.equal(markerId, "m3");
+});
+
+test("resolveOaDualDocsFromVfs honors explicit empty OA slot as clear signal", () => {
+  const vfs = {
+    "canvas_artifacts.json": JSON.stringify({
+      intent: "oa_drafting",
+      artifacts: [
+        { title: "意见陈述书", kind: "oa_opinion", content: "artifact opinion" },
+      ],
+    }),
+    "opinion_response.txt": "",
+  };
+  const docs = resolveOaDualDocsFromVfs(vfs);
+  assert.equal(docs.opinionResponse, "");
+  assert.equal(docs.claimsAmendment, "");
 });

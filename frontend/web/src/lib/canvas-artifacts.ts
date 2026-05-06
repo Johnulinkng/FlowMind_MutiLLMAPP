@@ -140,13 +140,15 @@ export function mapOaArtifactsToDualDocs(artifacts: CanvasArtifact[]): OaDualDoc
 
 export function resolveOaDualDocsFromVfs(vfsFiles: Record<string, string> | null | undefined): OaDualDocs {
   const files = vfsFiles ?? {};
+  const hasExplicitOpinion = Object.prototype.hasOwnProperty.call(files, "opinion_response.txt");
+  const hasExplicitClaims = Object.prototype.hasOwnProperty.call(files, "claims_amendment.txt");
   const explicitOpinion = files["opinion_response.txt"] ?? "";
   const explicitClaims = files["claims_amendment.txt"] ?? "";
   const parsedArtifacts = parseCanvasArtifacts(files["canvas_artifacts.json"]);
   const mapped = mapOaArtifactsToDualDocs(parsedArtifacts?.artifacts ?? []);
   return {
-    opinionResponse: explicitOpinion.trim() ? explicitOpinion : mapped.opinionResponse,
-    claimsAmendment: explicitClaims.trim() ? explicitClaims : mapped.claimsAmendment,
+    opinionResponse: hasExplicitOpinion ? explicitOpinion : mapped.opinionResponse,
+    claimsAmendment: hasExplicitClaims ? explicitClaims : mapped.claimsAmendment,
   };
 }
 
@@ -162,7 +164,8 @@ export function selectCanvasDraftFromVfs(
   const oaDocs = resolveOaDualDocsFromVfs(files);
 
   if (isOaDraftingIntent(intent)) {
-    return draftTxt || oaDocs.opinionResponse || oaDocs.claimsAmendment || fallbackDraft;
+    // Strict OA mode: no fallback to generic draft/fallbackDraft.
+    return oaDocs.opinionResponse || oaDocs.claimsAmendment || "";
   }
 
   return draftTxt || firstArtifactContent || oaDocs.opinionResponse || oaDocs.claimsAmendment || fallbackDraft;
