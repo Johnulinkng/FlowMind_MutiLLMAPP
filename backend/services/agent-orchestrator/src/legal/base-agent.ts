@@ -4,6 +4,7 @@ import { chatCompletionStream, type LLMMessage, type LLMTool } from "./llm/clien
 import { getBus } from "./stream/agent-bus";
 import { globalVFS } from "./middleware/filesystem";
 import { buildCanvasReadyReplyPrompt, type PromptContext } from "./prompts";
+import { isOaIntent, mapOaArtifactsToDualDocs, normalizeCanvasArtifacts } from "./oa-artifacts";
 
 export interface AgentRunOptions {
     model: string;
@@ -322,18 +323,22 @@ export class DeepAgent {
 
                             if (toolFnName === "write_canvas_artifacts" && !toolResult?.error) {
                                 const artifacts = Array.isArray(args.artifacts) ? args.artifacts : [];
-                                const normalizedArtifacts = artifacts
-                                    .map((artifact: any, index: number) => ({
-                                        id: String(artifact?.id || `artifact_${index + 1}`),
-                                        title: String(artifact?.title || `文档 ${index + 1}`).trim(),
-                                        kind: String(artifact?.kind || "document").trim(),
-                                        content: String(artifact?.content || "").trim(),
-                                    }))
-                                    .filter((artifact: any) => artifact.title && artifact.content);
+                                const normalizedArtifacts = normalizeCanvasArtifacts(artifacts);
                                 if (normalizedArtifacts.length > 0) {
                                     const artifactIntent = String(args.intent || "document_drafting").trim() || "document_drafting";
                                     const payload = JSON.stringify({ intent: artifactIntent, artifacts: normalizedArtifacts }, null, 2);
-                                    bus?.emit_canvas_intent(artifactIntent);
+                                    if (isOaIntent(artifactIntent)) {
+                                        bus?.emit_canvas_intent("oa_drafting");
+                                        const mapped = mapOaArtifactsToDualDocs(normalizedArtifacts);
+                                        if (mapped.opinionResponse) {
+                                            bus?.emit_vfs("opinion_response.txt", mapped.opinionResponse);
+                                        }
+                                        if (mapped.claimsAmendment) {
+                                            bus?.emit_vfs("claims_amendment.txt", mapped.claimsAmendment);
+                                        }
+                                    } else {
+                                        bus?.emit_canvas_intent(artifactIntent);
+                                    }
                                     bus?.emit_vfs("canvas_artifacts.json", payload);
                                     drewDraftFile = true;
                                 }

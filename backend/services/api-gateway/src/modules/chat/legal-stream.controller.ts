@@ -11,16 +11,7 @@ import { AgentClientService } from "../agent/agent.service";
 import { DocumentsService } from "../cases/documents.service";
 import { deleteGeminiFile } from "../cases/gemini-file";
 import type { ParseMode } from "../cases/parse-mode";
-
-const ARTIFACT_VFS_PATHS = new Set(["draft.txt", "canvas_artifacts.json"]);
-const CANVAS_PERSISTED_VFS_PATHS = new Set([
-    "draft.txt",
-    "opinion_response.txt",
-    "claims_amendment.txt",
-    "source.txt",
-    "facts.txt",
-    "draft_segments.json"
-]);
+import { ARTIFACT_VFS_PATHS, CANVAS_PERSISTED_VFS_PATHS } from "./canvas-vfs-paths";
 const MAX_INLINE_DOCUMENT_CHARS = 400_000;
 const PARSE_MODE_STRATEGY_VERSION = "ziwen-intent-hard-fail-v2";
 let didLogParseModeStrategy = false;
@@ -278,8 +269,9 @@ export class LegalStreamController {
                     : `__INTENT__:${canvasIntent}\n${filesMeta}`;
                 const primaryDraft =
                     finalVfsFiles["draft.txt"] ||
+                    finalVfsFiles["opinion_response.txt"] ||
+                    finalVfsFiles["claims_amendment.txt"] ||
                     finalVfsFiles["canvas_artifacts.json"] ||
-                    
                     finalDraftBuffer;
                 const draftPart = primaryDraft.trim()
                     ? `\n\n__DRAFT_READY__\n${metaLines}\n${primaryDraft.trim()}`

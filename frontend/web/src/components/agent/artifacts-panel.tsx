@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import dynamic from "next/dynamic";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { isOaDraftingIntent, parseCanvasArtifacts, resolveOaDualDocsFromVfs } from "@/lib/canvas-artifacts";
 import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
 import { parsePageBreakAnnotatedText, stripPageBreakMarkers, type ParsedPageBreak } from "@/lib/page-breaks";
 import { ChevronDown, ChevronUp, Download, EyeOff, MessageSquare, Star } from "lucide-react";
@@ -46,25 +47,6 @@ interface ArtifactsPanelProps {
 type ParagraphBlock = { kind: "paragraph"; paragraphIndex: number; text: string };
 type PageBreakBlock = { kind: "page_break"; pageNumber: number | null; position: number };
 type RenderBlock = ParagraphBlock | PageBreakBlock;
-type CanvasArtifact = { id: string; title: string; kind: string; content: string };
-
-function parseCanvasArtifacts(raw: string | undefined): CanvasArtifact[] {
-    if (!raw) return [];
-    try {
-        const parsed = JSON.parse(raw);
-        const artifacts = Array.isArray(parsed?.artifacts) ? parsed.artifacts : [];
-        return artifacts
-            .map((artifact: any, index: number) => ({
-                id: String(artifact?.id || `artifact_${index + 1}`),
-                title: String(artifact?.title || `文档 ${index + 1}`).trim(),
-                kind: String(artifact?.kind || "document").trim(),
-                content: String(artifact?.content || "").trim(),
-            }))
-            .filter((artifact: CanvasArtifact) => artifact.title && artifact.content);
-    } catch {
-        return [];
-    }
-}
 
 export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose, vfsFiles, onDiscuss }: ArtifactsPanelProps) {
     const [activeTab, setActiveTab] = useState<"document" | "sources">("document");
@@ -127,18 +109,18 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     // Detect translation intent
     const isTranslation = canvasIntent === "translation" || canvasIntent?.includes("translat");
     // Detect OA drafting intent
-    const isOaDrafting = canvasIntent === "oa_drafting" || canvasIntent?.includes("oa");
-    const canvasArtifacts = useMemo(() => parseCanvasArtifacts(vfsFiles?.["canvas_artifacts.json"]), [vfsFiles]);
-    const hasCanvasArtifacts = !isTranslation && canvasArtifacts.length > 0;
+    const isOaDrafting = isOaDraftingIntent(canvasIntent);
+    const parsedCanvasArtifacts = useMemo(() => parseCanvasArtifacts(vfsFiles?.["canvas_artifacts.json"]), [vfsFiles]);
+    const canvasArtifacts = parsedCanvasArtifacts?.artifacts ?? [];
+    const hasCanvasArtifacts = !isTranslation && !isOaDrafting && canvasArtifacts.length > 0;
     const activeArtifact = useMemo(() => {
         if (canvasArtifacts.length === 0) return null;
         return canvasArtifacts.find((artifact) => artifact.id === activeArtifactId) ?? canvasArtifacts[0]!;
     }, [canvasArtifacts, activeArtifactId]);
-    // Get OA documents from VFS
-    const opinionDoc = vfsFiles?.["opinion_response.txt"] ?? "";
-    const claimsDoc = vfsFiles?.["claims_amendment.txt"] ?? "";
+    const oaDocs = useMemo(() => resolveOaDualDocsFromVfs(vfsFiles), [vfsFiles]);
+    const opinionDoc = oaDocs.opinionResponse;
+    const claimsDoc = oaDocs.claimsAmendment;
     const currentOaDoc = oaActiveDoc === "opinion" ? opinionDoc : claimsDoc;
-    const hasOaDocs = Boolean(opinionDoc || claimsDoc);
     useEffect(() => {
         setActiveParaIdx(null);
     }, [oaActiveDoc, currentOaDoc]);
@@ -446,13 +428,13 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     const sourceBlocks = referenceContent
         ? referenceContent.split("\n\n").filter(Boolean)
         : [];
-    const exportContent = isTranslation
-        ? translatedParas.join("\n\n")
-        : hasCanvasArtifacts
-            ? (activeArtifact?.content || "")
-        : isOaDrafting
-            ? (currentOaDoc || (!hasOaDocs && oaActiveDoc === "opinion" ? draft : "") || editedDraft)
-            : (editedDraft || draft);
+    const exportContent = isOaDrafting
+        ? currentOaDoc
+        : isTranslation
+            ? translatedParas.join("\n\n")
+            : hasCanvasArtifacts
+                ? (activeArtifact?.content || "")
+                : (editedDraft || draft);
 
     function getParagraphKey(idx: number, para: string) {
         return `${oaActiveDoc}:${idx}:${para.slice(0, 80)}`;
@@ -581,7 +563,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
     /** Render OA dual-document view with tabs */
     function renderOaView() {
-        const docText = currentOaDoc || (!hasOaDocs && oaActiveDoc === "opinion" ? draft : "");
+        const docText = currentOaDoc;
         const paragraphs = docText.split(/\n{2,}/).filter(Boolean);
         const isClaimsTab = oaActiveDoc === "claims";
 

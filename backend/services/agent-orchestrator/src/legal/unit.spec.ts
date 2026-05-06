@@ -108,7 +108,8 @@ test("VFS Tools: write_file / read_file / write_todos", async (t) => {
         const result = await write_canvas_artifacts.execute({
             intent: "oa_drafting",
             artifacts: [
-                { title: "意见陈述书", kind: "oa_response", content: "Opinion response body" },
+                { title: "意见陈述书", kind: "oa_opinion", content: "Opinion response body" },
+                { title: "权利要求修改稿", kind: "oa_claims", content: "Claims amendment body" },
                 { title: "修改说明", kind: "memo", content: "Amendment memo body" },
             ],
         });
@@ -116,8 +117,13 @@ test("VFS Tools: write_file / read_file / write_todos", async (t) => {
         const stored = await read_file.execute({ path: "canvas_artifacts.json" });
         const parsed = JSON.parse(stored.content);
         assert.strictEqual(parsed.intent, "oa_drafting");
-        assert.strictEqual(parsed.artifacts.length, 2);
-        assert.strictEqual(parsed.artifacts[1].title, "修改说明");
+        assert.strictEqual(parsed.artifacts.length, 3);
+        assert.strictEqual(parsed.artifacts[2].title, "修改说明");
+
+        const opinion = await read_file.execute({ path: "opinion_response.txt" });
+        const claims = await read_file.execute({ path: "claims_amendment.txt" });
+        assert.strictEqual(opinion.content, "Opinion response body");
+        assert.strictEqual(claims.content, "Claims amendment body");
     });
 
     await t.test("write_canvas_artifacts requires at least one artifact", async () => {
@@ -129,6 +135,47 @@ test("VFS Tools: write_file / read_file / write_todos", async (t) => {
         const result = await write_todos.execute({ todos: ["Task A", "Task B", "Task C"] });
         assert.strictEqual(result.status, "updated");
         assert.strictEqual(result.count, 3);
+    });
+});
+
+test("OA artifact mapper: kind/title mapping and ambiguity handling", async (t) => {
+    const { mapOaArtifactsToDualDocs, normalizeCanvasArtifacts } = await import("./oa-artifacts");
+
+    await t.test("maps dual docs by kind", () => {
+        const artifacts = normalizeCanvasArtifacts([
+            { title: "文档A", kind: "oa_opinion", content: "opinion body" },
+            { title: "文档B", kind: "oa_claims", content: "claims body" },
+        ]);
+        const mapped = mapOaArtifactsToDualDocs(artifacts);
+        assert.strictEqual(mapped.opinionResponse, "opinion body");
+        assert.strictEqual(mapped.claimsAmendment, "claims body");
+    });
+
+    await t.test("maps opinion only by title fallback", () => {
+        const artifacts = normalizeCanvasArtifacts([
+            { title: "意见陈述书", kind: "document", content: "opinion only" },
+        ]);
+        const mapped = mapOaArtifactsToDualDocs(artifacts);
+        assert.strictEqual(mapped.opinionResponse, "opinion only");
+        assert.strictEqual(mapped.claimsAmendment, "");
+    });
+
+    await t.test("maps claims only by title fallback", () => {
+        const artifacts = normalizeCanvasArtifacts([
+            { title: "权利要求修改稿", kind: "document", content: "claims only" },
+        ]);
+        const mapped = mapOaArtifactsToDualDocs(artifacts);
+        assert.strictEqual(mapped.opinionResponse, "");
+        assert.strictEqual(mapped.claimsAmendment, "claims only");
+    });
+
+    await t.test("does not force-map ambiguous title", () => {
+        const artifacts = normalizeCanvasArtifacts([
+            { title: "修改说明", kind: "memo", content: "memo body" },
+        ]);
+        const mapped = mapOaArtifactsToDualDocs(artifacts);
+        assert.strictEqual(mapped.opinionResponse, "");
+        assert.strictEqual(mapped.claimsAmendment, "");
     });
 });
 

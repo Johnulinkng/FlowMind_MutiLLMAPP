@@ -1,5 +1,6 @@
 import { globalVFS } from "../middleware/filesystem";
 import { searchKnowledgeBase } from "../rag/qdrant.service";
+import { isOaIntent, mapOaArtifactsToDualDocs, normalizeCanvasArtifacts } from "../oa-artifacts";
 
 export interface Tool {
     name: string;
@@ -71,14 +72,7 @@ export const write_canvas_artifacts: Tool = {
     description: "Writes one or more structured canvas artifacts chosen by the model, such as legal drafts, OA reply documents, claim amendments, comparison tables, or strategy notes.",
     execute: async (args) => {
         const rawArtifacts = Array.isArray(args.artifacts) ? args.artifacts : [];
-        const artifacts = rawArtifacts
-            .map((artifact: any, index: number) => ({
-                id: String(artifact?.id || `artifact_${index + 1}`),
-                title: String(artifact?.title || `文档 ${index + 1}`).trim(),
-                kind: String(artifact?.kind || "document").trim(),
-                content: String(artifact?.content || "").trim(),
-            }))
-            .filter((artifact) => artifact.title && artifact.content);
+        const artifacts = normalizeCanvasArtifacts(rawArtifacts);
 
         if (artifacts.length === 0) {
             return {
@@ -86,17 +80,30 @@ export const write_canvas_artifacts: Tool = {
             };
         }
 
+        const intent = String(args.intent || "document_drafting").trim() || "document_drafting";
         const payload = {
-            intent: String(args.intent || "document_drafting").trim() || "document_drafting",
+            intent,
             artifacts,
         };
 
         globalVFS.write("canvas_artifacts.json", JSON.stringify(payload, null, 2));
 
+        const mapped = isOaIntent(intent) ? mapOaArtifactsToDualDocs(artifacts) : { opinionResponse: "", claimsAmendment: "" };
+        if (mapped.opinionResponse) {
+            globalVFS.write("opinion_response.txt", mapped.opinionResponse);
+        }
+        if (mapped.claimsAmendment) {
+            globalVFS.write("claims_amendment.txt", mapped.claimsAmendment);
+        }
+
         return {
             status: "written",
             artifactCount: artifacts.length,
             titles: artifacts.map((artifact) => artifact.title),
+            mappedOaDocs: {
+                opinion: Boolean(mapped.opinionResponse),
+                claims: Boolean(mapped.claimsAmendment),
+            },
         };
     },
 };

@@ -10,6 +10,7 @@ import TerminologyPanel from "@/components/knowledge/TerminologyPanel";
 import CasePrecedentsPanel from "@/components/knowledge/CasePrecedentsPanel";
 import PatentIPPanel from "@/components/knowledge/PatentIPPanel";
 import RAGHealthPanel from "@/components/knowledge/RAGHealthPanel";
+import { findLastUnboundDraftReadyMessageId, selectCanvasDraftFromVfs } from "@/lib/canvas-artifacts";
 import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { BookOpen as BookOpenKb, Scale, FileText as FileTextKb, Activity as ActivityKb } from "lucide-react";
 import { useI18n } from "@/components/providers/i18n-provider";
@@ -57,30 +58,6 @@ type ChatMsg = {
     draftSegments?: Record<string, { id: string; order: number; target: string; batchId: string }>;
   };
 };
-
-function parseCanvasArtifacts(raw: string | null | undefined): { intent?: string; artifacts: { id?: string; title: string; kind?: string; content: string }[] } | null {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw);
-    const artifacts = Array.isArray(parsed?.artifacts)
-      ? parsed.artifacts
-          .map((artifact: any, index: number) => ({
-            id: String(artifact?.id || `artifact_${index + 1}`),
-            title: String(artifact?.title || `文档 ${index + 1}`).trim(),
-            kind: String(artifact?.kind || "document").trim(),
-            content: String(artifact?.content || "").trim(),
-          }))
-          .filter((artifact: any) => artifact.title && artifact.content)
-      : [];
-    return artifacts.length > 0 ? { intent: typeof parsed?.intent === "string" ? parsed.intent : undefined, artifacts } : null;
-  } catch {
-    return null;
-  }
-}
-
-function getFirstCanvasArtifactContent(raw: string | null | undefined): string {
-  return parseCanvasArtifacts(raw)?.artifacts[0]?.content ?? "";
-}
 type SidebarView = "sessions" | "runlog" | "knowledge" | "cases" | "dashboard";
 
 function extractStorageDocId(text: string): string | null {
@@ -506,19 +483,14 @@ export default function WorkbenchPage() {
               }
             }
             const fallbackDraft = lines.slice(draftStartIdx).join("\n").trim();
-            const embeddedCanvasArtifacts = parseCanvasArtifacts(embeddedVfsFiles["canvas_artifacts.json"]);
-            const draft =
-              embeddedVfsFiles["draft.txt"] ||
-              embeddedCanvasArtifacts?.artifacts[0]?.content ||
-              embeddedVfsFiles["opinion_response.txt"] ||
-              embeddedVfsFiles["claims_amendment.txt"] ||
-              fallbackDraft;
 
             // Resolve docId: prefer embedded, fall back to scanning previous user message
             const previousUserText = ([...data.slice(0, i)]
               .reverse()
               .find((entry) => entry.role === "user")?.content ?? "");
             const canvasIntent = embeddedIntent ?? inferCanvasIntent(previousUserText);
+            const normalizedIntent = normalizeCanvasIntent(canvasIntent);
+            const draft = selectCanvasDraftFromVfs(embeddedVfsFiles, normalizedIntent, fallbackDraft);
             const docId = embeddedDocId ?? extractStorageDocId(previousUserText);
             const sourceDocText = embeddedVfsFiles["source.txt"] || (docId ? await getDocumentText(docId) : "");
 
@@ -533,12 +505,12 @@ export default function WorkbenchPage() {
             hydratedMessages.push({
               id: `hist_${i}_draft`,
               role: "assistant",
-              text: "__DRAFT_READY__",
-              canvasContent: {
-                intent: normalizeCanvasIntent(embeddedIntent ?? inferCanvasIntent(previousUserText)),
-                draft,
-                sourceDocText,
-                vfsFiles: embeddedVfsFiles,
+                text: "__DRAFT_READY__",
+                canvasContent: {
+                  intent: normalizedIntent,
+                  draft,
+                  sourceDocText,
+                  vfsFiles: embeddedVfsFiles,
               },
             });
             continue;
@@ -608,8 +580,9 @@ export default function WorkbenchPage() {
     return chatMessages.find(m => m.id === activeCanvasMsgId)?.canvasContent ?? null;
   }, [activeCanvasMsgId, chatMessages]);
 
-  const canvasArtifactDraft = getFirstCanvasArtifactContent(state.vfsFiles["canvas_artifacts.json"]);
-  const effectiveDraft = state.vfsFiles["draft.txt"] || state.draft || canvasArtifactDraft || state.vfsFiles["opinion_response.txt"] || state.vfsFiles["claims_amendment.txt"] || "";
+  const normalizedStateIntent = normalizeCanvasIntent(state.canvasIntent);
+  const effectiveDraft = selectCanvasDraftFromVfs(state.vfsFiles, normalizedStateIntent, state.draft);
+  const pendingDraftMarkerId = useMemo(() => findLastUnboundDraftReadyMessageId(chatMessages), [chatMessages]);
   const hasHistoryCanvas = chatMessages.some((m) => !!m.canvasContent);
   const hasStreamingCanvasSignal = state.isStreaming && (
     !!state.canvasIntent || !!effectiveDraft || state.agentStatus === "drafter"
@@ -631,19 +604,16 @@ export default function WorkbenchPage() {
   /** When streaming completes, bind the canvas to the latest assistant message.
    *
    * Key design decisions:
-   *  1. Uses functional setChatMessages so chatMessages is NOT in the dep array
-   *     — avoids the infinite re-run loop that caused every historical canvas
-   *     to be overwritten with the latest draft on every state change.
-   *  2. Finds the LAST unbound __DRAFT_READY__ message (reverse search) so
+   *  1. Uses the pending marker id (derived from chat messages) as a trigger so
+   *     late-arriving __DRAFT_READY__ markers still get bound after state settles.
+   *  2. Binds only the LAST unbound __DRAFT_READY__ message so
    *     multiple canvases in the same session each get their own content.
    *  3. Prefers vfsFiles["draft.txt"] (one-shot full content from vfs_update
    *     event) over state.draft (chunk-assembled) to avoid truncation bugs.
-   */
+  */
   useEffect(() => {
-    const hasDraft = state.draft || state.vfsFiles["draft.txt"] || state.vfsFiles["canvas_artifacts.json"] || state.vfsFiles["opinion_response.txt"] || state.vfsFiles["claims_amendment.txt"];
-    if (state.agentStatus === "done" && !state.isStreaming && hasDraft) {
-      // Use VFS full content as authoritative source; fall back to chunks
-      const fullDraft = state.vfsFiles["draft.txt"] || state.draft || getFirstCanvasArtifactContent(state.vfsFiles["canvas_artifacts.json"]) || state.vfsFiles["opinion_response.txt"] || state.vfsFiles["claims_amendment.txt"] || "";
+    const fullDraft = selectCanvasDraftFromVfs(state.vfsFiles, normalizedStateIntent, state.draft);
+    if (state.agentStatus === "done" && !state.isStreaming && pendingDraftMarkerId && fullDraft) {
       const intent = normalizeCanvasIntent(state.canvasIntent ?? "");
       const srcDocText = state.vfsFiles["source.txt"] ?? "";
       const segments = state.segments ?? [];
@@ -651,25 +621,17 @@ export default function WorkbenchPage() {
       const vfsFiles = state.vfsFiles ?? {};
 
       setChatMessages(prev => {
-        // Find the last __DRAFT_READY__ message that has not yet been bound
-        let targetIdx = -1;
-        for (let i = prev.length - 1; i >= 0; i--) {
-          const m = prev[i]!;
-          if (m.role === "assistant" && m.text === "__DRAFT_READY__" && !m.canvasContent) {
-            targetIdx = i;
-            break;
-          }
-        }
-        if (targetIdx === -1) return prev; // nothing to bind
-        return prev.map((m, i) =>
-          i === targetIdx
+        const hasTarget = prev.some((m) => m.id === pendingDraftMarkerId);
+        if (!hasTarget) return prev;
+        return prev.map((m) =>
+          m.id === pendingDraftMarkerId
             ? { ...m, canvasContent: { intent, draft: fullDraft, sourceDocText: srcDocText, vfsFiles, segments, draftSegments } }
             : m,
         );
       });
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.agentStatus, state.isStreaming, state.draft, state.canvasIntent, state.vfsFiles, state.segments, state.draftSegments]);
+  }, [state.agentStatus, state.isStreaming, state.draft, state.canvasIntent, state.vfsFiles, state.segments, state.draftSegments, normalizedStateIntent, pendingDraftMarkerId]);
 
   const sessionGroups = groupSessionsByDate(sessions, {
     today: text.today,

@@ -52,7 +52,7 @@ export async function classifyLegalIntent(query: string): Promise<LegalIntentCla
                 { role: "user", content: prompt }
             ],
             undefined,
-            80,
+            256,
             0,
             {
                 responseFormat: {
