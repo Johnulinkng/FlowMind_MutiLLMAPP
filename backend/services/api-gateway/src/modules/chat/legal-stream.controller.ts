@@ -9,7 +9,7 @@ import { TermsService } from "../terminology/terms.service";
 import { createBus, destroyBus } from "../../stream/agent-bus";
 import { AgentClientService } from "../agent/agent.service";
 import { DocumentsService } from "../cases/documents.service";
-import { deleteGeminiFile } from "../cases/gemini-file";
+import { deleteGeminiFile, uploadToGemini } from "../cases/gemini-file";
 import type { ParseMode } from "../cases/parse-mode";
 import { ARTIFACT_VFS_PATHS, CANVAS_PERSISTED_VFS_PATHS } from "./canvas-vfs-paths";
 const MAX_INLINE_DOCUMENT_CHARS = 400_000;
@@ -201,15 +201,29 @@ export class LegalStreamController {
                 if (!attachmentDocIds.includes(docId)) {
                     attachmentDocIds.push(docId);
                 }
-                const { filename, text } = await this.documentsService.ensureDocumentText(docId, {
-                    parseMode,
-                    maxWaitMs: 300_000,
-                    pollMs: 1_000,
-                    cancelOnTimeout: true
-                });
+                const docRecord = await this.documentsService.getDocumentRecord(docId);
+                const isDocx = docRecord.filename.toLowerCase().endsWith(".docx") || docRecord.filename.toLowerCase().endsWith(".doc");
+
                 if (!resolvedDocId) resolvedDocId = docId;
-                if (text && text.trim().length > 0) {
-                    textDocBlocks.push(`[附件文档: ${filename}]\n${text.trim().substring(0, MAX_INLINE_DOCUMENT_CHARS)}`);
+
+                if (isDocx) {
+                    const { filename, text } = await this.documentsService.ensureDocumentText(docId, {
+                        parseMode,
+                        maxWaitMs: 300_000,
+                        pollMs: 1_000,
+                        cancelOnTimeout: true
+                    });
+                    if (text && text.trim().length > 0) {
+                        textDocBlocks.push(`[附件文档: ${filename}]\n${text.trim().substring(0, MAX_INLINE_DOCUMENT_CHARS)}`);
+                    }
+                } else {
+                    const uploadResult = await uploadToGemini(docRecord.storagePath, docRecord.filename);
+                    geminiFileRefs.push({
+                        uri: uploadResult.uri,
+                        name: uploadResult.name,
+                        mimeType: uploadResult.mimeType,
+                        displayName: docRecord.filename
+                    });
                 }
             }
 
