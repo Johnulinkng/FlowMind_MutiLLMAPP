@@ -18,37 +18,37 @@ model_list:
 
   - model_name: legal-drafting
     litellm_params:
-      model: anthropic/claude-3-7-sonnet-latest
+      model: anthropic/claude-sonnet-4-6
       api_key: os.environ/ANTHROPIC_API_KEY
 
   - model_name: legal-research
     litellm_params:
-      model: anthropic/claude-3-7-sonnet-latest
+      model: anthropic/claude-sonnet-4-6
       api_key: os.environ/ANTHROPIC_API_KEY
 
   - model_name: legal-review
     litellm_params:
-      model: anthropic/claude-3-7-sonnet-latest
+      model: anthropic/claude-sonnet-4-6
       api_key: os.environ/ANTHROPIC_API_KEY
 
   - model_name: legal-vision
     litellm_params:
-      model: anthropic/claude-3-7-sonnet-latest
+      model: anthropic/claude-sonnet-4-6
       api_key: os.environ/ANTHROPIC_API_KEY
 
   - model_name: legal-supervisor
     litellm_params:
-      model: anthropic/claude-3-7-sonnet-latest
+      model: anthropic/claude-sonnet-4-6
       api_key: os.environ/ANTHROPIC_API_KEY
 
   - model_name: legal-intent
     litellm_params:
-      model: anthropic/claude-3-7-sonnet-latest
+      model: anthropic/claude-sonnet-4-6
       api_key: os.environ/ANTHROPIC_API_KEY
 
   - model_name: legal-claude-core
     litellm_params:
-      model: anthropic/claude-3-7-sonnet-latest
+      model: anthropic/claude-sonnet-4-6
       api_key: os.environ/ANTHROPIC_API_KEY
 
   - model_name: qwen-hf-7b
