@@ -124,7 +124,7 @@ export class AgentClientService implements OnModuleDestroy {
   async extractDocumentIntelligence(type: string, text: string): Promise<any> {
     try {
       return await firstValueFrom(
-        this.client.send("agent.document.extract", { type, text }).pipe(timeout(60000))
+        this.client.send("agent.document.extract", { type, text }).pipe(timeout(300000))
       );
     } catch (err: any) {
       console.error("[AgentClientService] Document extraction failed:", err);
