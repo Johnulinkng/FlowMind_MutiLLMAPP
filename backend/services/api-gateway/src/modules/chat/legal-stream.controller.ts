@@ -1,6 +1,7 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { Controller, Get, Query, Req, Res } from "@nestjs/common";
 import * as crypto from "node:crypto";
+import * as path from "node:path";
 
 import { AuthService } from "../auth/auth.service";
 import { CasesService } from "../cases/cases.service";
@@ -12,6 +13,11 @@ import { DocumentsService } from "../cases/documents.service";
 import { deleteGeminiFile, uploadToGemini } from "../cases/gemini-file";
 import type { ParseMode } from "../cases/parse-mode";
 import { ARTIFACT_VFS_PATHS, CANVAS_PERSISTED_VFS_PATHS } from "./canvas-vfs-paths";
+import {
+    decideAttachmentContextDecision,
+    type GeminiUploadState,
+    isWordDocumentExtension
+} from "./attachment-context-decision";
 const MAX_INLINE_DOCUMENT_CHARS = 400_000;
 const PARSE_MODE_STRATEGY_VERSION = "ziwen-intent-hard-fail-v2";
 let didLogParseModeStrategy = false;
@@ -202,11 +208,12 @@ export class LegalStreamController {
                     attachmentDocIds.push(docId);
                 }
                 const docRecord = await this.documentsService.getDocumentRecord(docId);
-                const isDocx = docRecord.filename.toLowerCase().endsWith(".docx") || docRecord.filename.toLowerCase().endsWith(".doc");
+                const extension = path.extname(docRecord.filename).toLowerCase();
+                const isWordDocument = isWordDocumentExtension(extension);
 
                 if (!resolvedDocId) resolvedDocId = docId;
 
-                if (isDocx) {
+                if (isWordDocument) {
                     const { filename, text } = await this.documentsService.ensureDocumentText(docId, {
                         parseMode,
                         maxWaitMs: 300_000,
@@ -217,13 +224,46 @@ export class LegalStreamController {
                         textDocBlocks.push(`[附件文档: ${filename}]\n${text.trim().substring(0, MAX_INLINE_DOCUMENT_CHARS)}`);
                     }
                 } else {
-                    const uploadResult = await uploadToGemini(docRecord.storagePath, docRecord.filename);
-                    geminiFileRefs.push({
-                        uri: uploadResult.uri,
-                        name: uploadResult.name,
-                        mimeType: uploadResult.mimeType,
-                        displayName: docRecord.filename
+                    let uploadState: GeminiUploadState = "skipped";
+                    let uploadedGeminiFileRef: { uri: string; name: string; mimeType: string; displayName: string } | null = null;
+
+                    try {
+                        const uploadResult = await uploadToGemini(docRecord.storagePath, docRecord.filename);
+                        uploadState = "succeeded";
+                        uploadedGeminiFileRef = {
+                            uri: uploadResult.uri,
+                            name: uploadResult.name,
+                            mimeType: uploadResult.mimeType,
+                            displayName: docRecord.filename
+                        };
+                    } catch (err: any) {
+                        uploadState = "failed";
+                        console.warn(
+                            `[LegalStream] Gemini file upload failed for ${docRecord.filename} (${parseMode}): ${err?.message || err}`
+                        );
+                    }
+
+                    const decision = decideAttachmentContextDecision({
+                        parseMode,
+                        extension,
+                        uploadState
                     });
+
+                    if (decision.shouldKeepGeminiFileRef && uploadedGeminiFileRef) {
+                        geminiFileRefs.push(uploadedGeminiFileRef);
+                    }
+
+                    if (decision.shouldInjectText) {
+                        const { filename, text } = await this.documentsService.ensureDocumentText(docId, {
+                            parseMode,
+                            maxWaitMs: 300_000,
+                            pollMs: 1_000,
+                            cancelOnTimeout: true
+                        });
+                        if (text && text.trim().length > 0) {
+                            textDocBlocks.push(`[附件文档: ${filename}]\n${text.trim().substring(0, MAX_INLINE_DOCUMENT_CHARS)}`);
+                        }
+                    }
                 }
             }
 

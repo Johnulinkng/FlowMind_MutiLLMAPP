@@ -37,6 +37,8 @@ type ChatColumnText = {
   removeFile: string;
   attachFile: string;
   send: string;
+  copy: string;
+  copied: string;
   inputHint: string;
   emptyTitle: string;
   emptyDesc: string;
@@ -156,6 +158,8 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
   const [filePreviewStatus, setFilePreviewStatus] = useState<FilePreviewStatus>("idle");
   const filePreviewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const filePreviewRequestRef = useRef(0);
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+  const copyFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   function clearFilePreviewTimer() {
     if (filePreviewTimerRef.current) {
@@ -171,6 +175,30 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     setFilePreview(null);
     setFilePreviewLoading(false);
     setFilePreviewStatus("idle");
+  }
+
+  function clearCopyFeedbackTimer() {
+    if (copyFeedbackTimerRef.current) {
+      clearTimeout(copyFeedbackTimerRef.current);
+      copyFeedbackTimerRef.current = null;
+    }
+  }
+
+  async function handleCopyAssistantMessage(messageId: string, rawText: string) {
+    const safeText = stripInternalDraftBlock(rawText);
+    const { cleanText } = extractOaOptions(safeText);
+    const copyText = cleanText.trim();
+    if (!copyText) return;
+    try {
+      await navigator.clipboard.writeText(copyText);
+      setCopiedMessageId(messageId);
+      clearCopyFeedbackTimer();
+      copyFeedbackTimerRef.current = setTimeout(() => {
+        setCopiedMessageId((current) => (current === messageId ? null : current));
+      }, 1400);
+    } catch (copyError) {
+      console.error("Failed to copy assistant message:", copyError);
+    }
   }
 
   async function openFilePreview(filename: string, msgText: string, storageUris?: string[], fileIndex?: number) {
@@ -308,6 +336,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
 
   useEffect(() => () => {
     clearFilePreviewTimer();
+    clearCopyFeedbackTimer();
     filePreviewRequestRef.current += 1;
   }, []);
 
@@ -574,6 +603,9 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                       {(() => {
                         const safeMsgText = msg.role === "assistant" ? stripInternalDraftBlock(msg.text) : msg.text;
                         const { cleanText, options: inlineOaOpts } = msg.role === "assistant" ? extractOaOptions(safeMsgText) : { cleanText: safeMsgText, options: null };
+                        const isAssistantMessage = msg.role === "assistant";
+                        const isCopied = copiedMessageId === msg.id;
+                        const canCopy = isAssistantMessage && cleanText.trim().length > 0;
                         return (
                           <>
                           <div className="msg-bubble msg-markdown" style={{ maxWidth: "100%" }}>
@@ -600,6 +632,23 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                                 ))}
                               </div>
                               )}
+                            </div>
+                          )}
+                          {canCopy && (
+                            <div className="assistant-msg-actions">
+                              <button
+                                type="button"
+                                className={`assistant-copy-btn${isCopied ? " copied" : ""}`}
+                                onClick={() => void handleCopyAssistantMessage(msg.id, msg.text)}
+                                title={isCopied ? text.copied : text.copy}
+                                aria-label={isCopied ? text.copied : text.copy}
+                              >
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                                </svg>
+                                <span>{isCopied ? text.copied : text.copy}</span>
+                              </button>
                             </div>
                           )}
                           </>

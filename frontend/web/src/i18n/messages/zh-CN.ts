@@ -121,6 +121,8 @@ const zhCN = {
     removeFile: "移除文件",
     attachFile: "添加文件",
     send: "发送 (Enter)",
+    copy: "复制",
+    copied: "已复制",
     inputHint: "Enter 换行 · Shift+Enter 新行 · 拖拽 PDF/Word 上传",
     emptyEyebrow: "技能",
     emptyTitle: "你好，我是 FlowMind",

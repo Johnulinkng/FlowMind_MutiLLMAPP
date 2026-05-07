@@ -121,6 +121,8 @@ const en = {
     removeFile: "Remove file",
     attachFile: "Attach file",
     send: "Send (Enter)",
+    copy: "Copy",
+    copied: "Copied",
     inputHint: "Enter to send · Shift+Enter for new line · Drag and drop PDF/Word",
     emptyEyebrow: "Skills",
     emptyTitle: "Hello, I'm FlowMind",

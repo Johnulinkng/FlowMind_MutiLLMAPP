@@ -539,6 +539,49 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 
 .msg-row.assistant .msg-bubble p + p { margin-top: 12px; }
 
+.assistant-msg-actions {
+  margin-top: 6px;
+  display: flex;
+  justify-content: flex-start;
+}
+
+.assistant-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid rgba(118, 97, 80, 0.18);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.8);
+  color: var(--paper-ink-soft);
+  font-size: 0.73rem;
+  line-height: 1;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(2px);
+  transition: opacity var(--t-fast), transform var(--t-fast), color var(--t-fast), border-color var(--t-fast), background var(--t-fast);
+}
+
+.assistant-copy-btn:hover {
+  color: var(--paper-accent-ink);
+  border-color: var(--paper-accent-border-strong);
+  background: rgba(255, 248, 239, 0.94);
+}
+
+.msg-row.assistant:hover .assistant-copy-btn,
+.assistant-copy-btn:focus-visible,
+.assistant-copy-btn.copied {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+.assistant-copy-btn.copied {
+  color: var(--paper-accent-ink);
+  border-color: var(--paper-accent-border-strong);
+  background: rgba(255, 246, 235, 0.95);
+}
+
 /* Attached file badge */
 .msg-file-badge {
   display: inline-flex;
@@ -1584,8 +1627,10 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 /* ===================================================================
  * APP SHELL 鈥?canvas column (handled by flex inside main-area, no grid change needed)
  * =================================================================== */
-.app-shell {
-  grid-template-columns: var(--sidebar-w) 1fr;
+@media (min-width: 901px) {
+  .app-shell {
+    grid-template-columns: var(--sidebar-w) 1fr;
+  }
 }
 /* NOTE: canvas panel is a flex child of .content-pane inside .main-area.
    Do NOT change app-shell grid columns when canvas is shown 鈥?it creates a 3rd empty column. */
@@ -3092,6 +3137,16 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 }
 
 @media (max-width: 900px) {
+  .app-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .main-area,
+  .content-pane,
+  .chat-col {
+    width: 100%;
+  }
+
   .sidebar-search,
   .sidebar-section-head,
   .sidebar-plan-banner,
@@ -3103,12 +3158,47 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
     padding: 0 14px;
   }
 
+  .topbar {
+    padding: 0 12px;
+    height: 46px;
+  }
+
+  .topbar-title {
+    font-size: 0.84rem;
+  }
+
+  .msg-inner,
+  .thinking-trace {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .chat-messages {
+    padding: 4px 0 8px;
+  }
+
   .chat-empty h2 {
     font-size: 1.8rem;
   }
 
+  .input-bar {
+    padding: 8px 12px 12px;
+    margin-bottom: 0;
+  }
+
   .input-bar-inner {
     max-width: 100%;
+  }
+
+  .input-box {
+    border-radius: 16px;
+    min-height: 60px;
+  }
+
+  .assistant-copy-btn {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(0);
   }
 
   .suggestion-grid {
@@ -3653,4 +3743,3 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 .oa-skeleton-line.wide   { width: 65%; }
 .oa-skeleton-line.medium { width: 85%; }
 .oa-skeleton-line.narrow { width: 40%; }
-
