@@ -19,11 +19,34 @@ import {
     isWordDocumentExtension
 } from "./attachment-context-decision";
 const MAX_INLINE_DOCUMENT_CHARS = 400_000;
+const MAX_SESSION_TITLE_CHARS = 60;
 const PARSE_MODE_STRATEGY_VERSION = "ziwen-intent-hard-fail-v2";
 let didLogParseModeStrategy = false;
 
 function encodeCanvasFiles(files: Record<string, string>) {
     return Buffer.from(JSON.stringify(files), "utf8").toString("base64");
+}
+
+function buildFallbackSessionTitle(query: string): string {
+    const cleaned = query
+        .trim()
+        .replace(/^(请|帮我|帮|你好|您好|麻烦|可以|能否|能|请问|我想|我要|我需要|我想要|我希望)\s*/u, "")
+        .replace(/[？?。！!，,、\n\r]+.*/s, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    const fallback = cleaned || "新对话";
+    return Array.from(fallback).slice(0, 20).join("").trim() || "新对话";
+}
+
+function sanitizeSessionTitle(rawTitle: string, fallbackTitle: string): string {
+    const cleaned = rawTitle
+        .replace(/[\u0000-\u001F\u007F]/g, " ")
+        .replace(/[<>]/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    if (!cleaned) return fallbackTitle;
+    const bounded = Array.from(cleaned).slice(0, MAX_SESSION_TITLE_CHARS).join("").trim();
+    return bounded || fallbackTitle;
 }
 
 @Controller("api/v1/legal")
@@ -53,24 +76,37 @@ export class LegalStreamController {
 
         const threadId = `thread_${crypto.randomUUID().replace(/-/g, "")}`;
 
+        const normalizedQuery = query.trim();
         let currentSessionId = sessionId;
+        let isNewSession = false;
+        let fallbackSessionTitle = "新对话";
 
         try {
             // Auto-create case and session if missing, so chat can proceed simply
             if (!currentSessionId) {
-                // Generate a short, meaningful title from the user's first message
-                const rawTitle = query.trim()
-                    .replace(/^(请|帮我|帮|你好|您好|麻烦|可以|能否|能|请问|我想|我要|我需要|我想要|我希望)\s*/u, "")
-                    .replace(/[？?。！!，,、\n\r]+.*/s, "")
-                    .trim()
-                    .substring(0, 12);
+                isNewSession = true;
+                const rawTitle = buildFallbackSessionTitle(normalizedQuery);
                 const caseTitle = rawTitle || "新案件";
                 const targetCaseId = caseId ?? (await this.casesService.createCase(user.orgId, user.id, caseTitle)).id;
-                currentSessionId = (await this.casesService.createSession(targetCaseId, user.id, rawTitle || "新对话")).id;
+                fallbackSessionTitle = rawTitle || "新对话";
+                currentSessionId = (await this.casesService.createSession(targetCaseId, user.id, fallbackSessionTitle)).id;
             }
 
             // Always save user's current query
-            await this.casesService.saveMessage(currentSessionId, "user", query.trim());
+            await this.casesService.saveMessage(currentSessionId, "user", normalizedQuery);
+
+            if (isNewSession && currentSessionId) {
+                const sessionIdForTitle = currentSessionId;
+                void this.agentClientService
+                    .generateSessionTitle(normalizedQuery)
+                    .then((result) => sanitizeSessionTitle(result?.title || "", fallbackSessionTitle))
+                    .then((title) => this.casesService.updateSessionTitle(sessionIdForTitle, user.id, title))
+                    .catch((err: any) => {
+                        console.warn(
+                            `[LegalStream] Async session title generation failed for ${sessionIdForTitle}: ${err?.message || err}`
+                        );
+                    });
+            }
         } catch (err: any) {
             return reply.status(500).send({ error: "Failed to create session context", details: err.message });
         }
@@ -135,7 +171,7 @@ export class LegalStreamController {
             write({ type: "session_created", data: { sessionId: currentSessionId } });
         }
 
-        let expandedQuery = query.trim();
+        let expandedQuery = normalizedQuery;
         let parseMode: ParseMode = "default";
         let isTranslationIntent = false;
         const docRegex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;

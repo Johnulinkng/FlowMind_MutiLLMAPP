@@ -8,6 +8,7 @@ import { createBus, destroyBus } from "./legal/stream/agent-bus";
 import type { PromptContext } from "./legal/prompts";
 import { processDocumentExtraction, processMemoryAnalysis } from "./legal/tasks/information-extraction";
 import { classifyLegalIntent } from "./legal/planning/intent-classifier";
+import { generateSessionTitle } from "./legal/planning/session-title-generator";
 
 @Controller()
 export class AgentRuntimeController {
@@ -81,6 +82,19 @@ export class AgentRuntimeController {
       throw new RpcException({
         code,
         message: err?.message || "Intent classification failed"
+      });
+    }
+  }
+
+  @MessagePattern("agent.session.title")
+  async createSessionTitle(@Payload() payload: { query: string }) {
+    try {
+      return await generateSessionTitle(String(payload?.query || ""));
+    } catch (err: any) {
+      const code = err?.detail?.code || "SESSION_TITLE_GENERATION_FAILED";
+      throw new RpcException({
+        code,
+        message: err?.message || "Session title generation failed"
       });
     }
   }

@@ -348,6 +348,21 @@ export default function WorkbenchPage() {
   }, [authReady]);
 
   useEffect(() => {
+    if (!authReady || !activeSessionId) return;
+    if (state.isStreaming || state.agentStatus !== "done") return;
+    void (async () => {
+      try {
+        const sessRes = await fetch("/api/v1/sessions", { credentials: "include" });
+        if (sessRes.ok) {
+          setSessions((await sessRes.json() as Session[]).slice(0, 100));
+        }
+      } catch {
+        // non-blocking
+      }
+    })();
+  }, [authReady, activeSessionId, state.isStreaming, state.agentStatus]);
+
+  useEffect(() => {
     if (state.sessionId && state.sessionId !== activeSessionId) {
       setActiveSessionId(state.sessionId);
       setSessions((prev) => {

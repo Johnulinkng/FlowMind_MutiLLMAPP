@@ -339,3 +339,12 @@ export const buildLegalIntentClassifierPrompt = () =>
    `Read the user's latest message and decide whether they are asking for translation work.
 Return only JSON in this shape: {"intent":"translation"|"other","isTranslation":boolean,"confidence":number}.
 Use "translation" when the user wants text or an uploaded document translated, including bilingual comparison output; use "other" for everything else.`;
+
+export const buildSessionTitleGeneratorPrompt = () =>
+   `You generate a concise, natural conversation title from the user's first message.
+Return only JSON in this exact shape: {"title":"..."}.
+Rules:
+- Keep the title human-readable and specific to the request.
+- Do not include quotation marks around the meaning itself.
+- Do not include markdown, prefixes, or trailing punctuation-only text.
+- Prefer one short phrase, not a full sentence.`;

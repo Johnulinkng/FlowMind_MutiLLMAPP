@@ -21,6 +21,7 @@ interface TermEntry {
 }
 
 export default function DualPaneCanvas({ caseId }: { caseId: string }) {
+  const MAX_TRANSLATION_EDIT_HEIGHT = 320;
   const [segments, setSegments] = useState<Segment[]>([]);
   const [terms, setTerms] = useState<TermEntry[]>([]);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -101,6 +102,20 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
     setSegments(prev => prev.map(s => s.id === id ? { ...s, target: newText, modified: true } : s));
     setSaveStatus("idle");
   }, []);
+
+  const autoSizeTranslationTextarea = useCallback((textarea: HTMLTextAreaElement | null) => {
+    if (!textarea) return;
+    textarea.style.height = "auto";
+    const nextHeight = Math.min(textarea.scrollHeight, MAX_TRANSLATION_EDIT_HEIGHT);
+    textarea.style.height = `${nextHeight}px`;
+    textarea.style.overflowY = textarea.scrollHeight > MAX_TRANSLATION_EDIT_HEIGHT ? "auto" : "hidden";
+  }, [MAX_TRANSLATION_EDIT_HEIGHT]);
+
+  useEffect(() => {
+    if (!rightPaneRef.current) return;
+    const textareas = rightPaneRef.current.querySelectorAll<HTMLTextAreaElement>(".translation-edit-textarea");
+    textareas.forEach((textarea) => autoSizeTranslationTextarea(textarea));
+  }, [segments, autoSizeTranslationTextarea]);
 
   async function handleSave() {
     setSaveStatus("saving");
@@ -278,9 +293,13 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
               >
                 <div className={styles.blockId}>{seg.id}</div>
                 <textarea
-                  className={styles.blockInput}
+                  className={`${styles.blockInput} translation-edit-textarea`}
                   value={seg.target || ""}
-                  onChange={(e) => handleUpdate(seg.id, e.target.value)}
+                  onChange={(e) => {
+                    handleUpdate(seg.id, e.target.value);
+                    autoSizeTranslationTextarea(e.currentTarget);
+                  }}
+                  ref={(el) => autoSizeTranslationTextarea(el)}
                   rows={2}
                   placeholder="请输入翻译内容..."
                 />

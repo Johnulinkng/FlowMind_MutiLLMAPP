@@ -49,6 +49,7 @@ type PageBreakBlock = { kind: "page_break"; pageNumber: number | null; position:
 type RenderBlock = ParagraphBlock | PageBreakBlock;
 
 export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose, vfsFiles, onDiscuss }: ArtifactsPanelProps) {
+    const MAX_TRANSLATION_EDIT_HEIGHT = 320;
     const [activeTab, setActiveTab] = useState<"document" | "sources">("document");
     const [editorMode, setEditorMode] = useState<"preview" | "monaco" | "diff">("preview");
     const [editedDraft, setEditedDraft] = useState<string>("");
@@ -170,6 +171,14 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             if (a[i] !== b[i]) return false;
         }
         return true;
+    }
+
+    function autoSizeTranslationTextarea(textarea: HTMLTextAreaElement | null) {
+        if (!textarea) return;
+        textarea.style.height = "auto";
+        const nextHeight = Math.min(textarea.scrollHeight, MAX_TRANSLATION_EDIT_HEIGHT);
+        textarea.style.height = `${nextHeight}px`;
+        textarea.style.overflowY = textarea.scrollHeight > MAX_TRANSLATION_EDIT_HEIGHT ? "auto" : "hidden";
     }
 
     const parsedDraft = useMemo(() => {
@@ -884,18 +893,21 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                     {editingParagraph === idx ? (
                                         <>
                                         <textarea
+                                            className="translation-edit-textarea"
+                                            ref={(el) => autoSizeTranslationTextarea(el)}
                                             value={para}
                                             autoFocus
                                             style={{
                                                 width: "100%",
                                                 minHeight: "100px",
+                                                maxHeight: `${MAX_TRANSLATION_EDIT_HEIGHT}px`,
                                                 padding: "12px",
                                                 fontFamily: "inherit",
                                                 fontSize: "0.88rem",
                                                 lineHeight: 1.85,
                                                 border: "1px dashed var(--brand)",
                                                 borderRadius: "4px",
-                                                resize: "vertical",
+                                                resize: "none",
                                                 outline: "none",
                                                 background: "var(--bg-elevated)",
                                                 color: "var(--ink)",
@@ -905,6 +917,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                 const newParas = [...displayParagraphs];
                                                 newParas[idx] = e.target.value;
                                                 setTranslatedParas(newParas);
+                                                autoSizeTranslationTextarea(e.currentTarget);
                                             }}
                                             onFocus={() => {
                                                 setActiveTransIndex(idx);

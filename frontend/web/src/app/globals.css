@@ -132,6 +132,26 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--bg-elevated-2); border-radius: var(--r-full); }
 
+/* Translation textarea local scrollbar contrast enhancement */
+.translation-edit-textarea {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) var(--bg-elevated);
+}
+
+.translation-edit-textarea::-webkit-scrollbar {
+  width: 8px;
+}
+
+.translation-edit-textarea::-webkit-scrollbar-track {
+  background: var(--bg-elevated);
+  border-radius: var(--r-sm);
+}
+
+.translation-edit-textarea::-webkit-scrollbar-thumb {
+  background: var(--ink-faint);
+  border-radius: var(--r-sm);
+}
+
 /* ---------- Selection ---------- */
 ::selection { background: var(--brand-glow); }
 

@@ -11,6 +11,10 @@ export interface LegalIntentClassification {
   confidence: number;
 }
 
+export interface SessionTitleGenerationResult {
+  title: string;
+}
+
 @Injectable()
 export class AgentClientService implements OnModuleDestroy {
   private readonly client: ClientProxy = ClientProxyFactory.create({
@@ -158,6 +162,27 @@ export class AgentClientService implements OnModuleDestroy {
         (typeof payload === "object" && payload?.code) ||
         err?.code ||
         "INTENT_CLASSIFICATION_FAILED";
+      const normalized = new Error(message) as Error & { code?: string };
+      normalized.code = String(code);
+      throw normalized;
+    }
+  }
+
+  async generateSessionTitle(query: string): Promise<SessionTitleGenerationResult> {
+    try {
+      return await firstValueFrom(
+        this.client.send<SessionTitleGenerationResult>("agent.session.title", { query }).pipe(timeout(6000))
+      );
+    } catch (err: any) {
+      const payload = err?.error;
+      const message =
+        (typeof payload === "object" && payload?.message) ||
+        err?.message ||
+        "Session title generation failed";
+      const code =
+        (typeof payload === "object" && payload?.code) ||
+        err?.code ||
+        "SESSION_TITLE_GENERATION_FAILED";
       const normalized = new Error(message) as Error & { code?: string };
       normalized.code = String(code);
       throw normalized;
