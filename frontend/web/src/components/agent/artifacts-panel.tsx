@@ -563,6 +563,111 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
     /** Render OA dual-document view with tabs */
     function renderOaView() {
+        // If there are dynamic canvas artifacts, render them as tabs
+        if (canvasArtifacts.length > 0) {
+            const docText = activeArtifact?.content || "";
+            const paragraphs = docText.split(/\n{2,}/).filter(Boolean);
+            const kindLower = (activeArtifact?.kind || "").toLowerCase();
+            const titleLower = (activeArtifact?.title || "").toLowerCase();
+            const isClaimsTab = kindLower.includes("claim") || titleLower.includes("权利要求");
+
+            return (
+                <div style={{ display: "flex", flexDirection: "column", flex: 1, overflow: "hidden" }}>
+                    {/* Dynamic OA Tab bar */}
+                    <div className="oa-tab-bar" style={{ display: "flex", overflowX: "auto" }}>
+                        {canvasArtifacts.map(artifact => {
+                            const artKindLower = artifact.kind.toLowerCase();
+                            const artTitleLower = artifact.title.toLowerCase();
+                            const isOpinion = artKindLower.includes("opinion") || artTitleLower.includes("意见陈述");
+                            const isClaims = artKindLower.includes("claim") || artTitleLower.includes("权利要求");
+                            const icon = isOpinion ? "📝" : isClaims ? "📋" : "📄";
+                            return (
+                                <button
+                                    key={artifact.id}
+                                    className={`oa-tab ${activeArtifactId === artifact.id ? "active" : ""}`}
+                                    onClick={() => setActiveArtifactId(artifact.id)}
+                                    style={{ flexShrink: 0 }}
+                                >
+                                    {icon} {artifact.title}
+                                    {artifact.content && <span className="oa-tab-dot" />}
+                                </button>
+                            );
+                        })}
+                    </div>
+
+                    {/* Document body with paragraph hover actions */}
+                    <div style={{ flex: 1, overflowY: "auto", padding: "24px 20px" }}>
+                        {docText ? (
+                            <div className="doc-markdown">
+                                {paragraphs.map((para, idx) => (
+                                    (() => {
+                                        const paraKey = `${activeArtifactId}:${idx}:${para.slice(0, 80)}`;
+                                        const isActive = activeParaIdx === idx;
+                                        const isStarred = starredParaKeys.has(paraKey);
+
+                                        return (
+                                            <div
+                                                key={paraKey}
+                                                className={`oa-paragraph-block${isActive ? " active" : ""}${isStarred ? " starred" : ""}`}
+                                                onClick={() => setActiveParaIdx(prev => prev === idx ? null : idx)}
+                                                onKeyDown={(e) => {
+                                                    if (e.key === "Enter" || e.key === " ") {
+                                                        e.preventDefault();
+                                                        setActiveParaIdx(prev => prev === idx ? null : idx);
+                                                    }
+                                                }}
+                                                tabIndex={0}
+                                                style={{ position: "relative" }}
+                                            >
+                                                {isClaimsTab ? renderRiskAwareMarkdown(para) : (
+                                                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{para}</ReactMarkdown>
+                                                )}
+
+                                                {isStarred && (
+                                                    <span className="para-star-indicator" title="已标记星号">
+                                                        <Star size={13} fill="currentColor" />
+                                                    </span>
+                                                )}
+
+                                                {/* Paragraph click action bar */}
+                                                {isActive && (
+                                                    <div className="para-action-bar" onClick={(e) => e.stopPropagation()}>
+                                                        <button
+                                                            className="para-action-btn"
+                                                            onClick={() => onDiscuss?.(para)}
+                                                            title="围绕这一段继续探讨"
+                                                        >
+                                                            <MessageSquare size={13} />
+                                                            探讨
+                                                        </button>
+                                                        <button
+                                                            className={`para-action-btn${isStarred ? " active" : ""}`}
+                                                            onClick={() => toggleParagraphStar(paraKey)}
+                                                            title={isStarred ? "取消星标" : "标记星号"}
+                                                        >
+                                                            <Star size={13} fill={isStarred ? "currentColor" : "none"} />
+                                                            {isStarred ? "已星标" : "星标"}
+                                                        </button>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        );
+                                    })()
+                                ))}
+                            </div>
+                        ) : (
+                            <div style={{ padding: "40px 0", textAlign: "center", color: "var(--ink-faint)", fontSize: "0.85rem" }}>
+                                {isGenerating ? (
+                                    <span><span className="spin">↻</span> 正在撰写文档...</span>
+                                ) : "该文档为空。"}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        }
+
+        // Fallback to legacy VFS explicit OA docs (if no dynamic artifacts array)
         const docText = currentOaDoc;
         const paragraphs = docText.split(/\n{2,}/).filter(Boolean);
         const isClaimsTab = oaActiveDoc === "claims";
@@ -616,9 +721,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             )}
 
                                             {isStarred && (
-                                                <span className="para-star-indicator" title="已标记星号">
-                                                    <Star size={13} fill="currentColor" />
-                                                </span>
+                                                    <span className="para-star-indicator" title="已标记星号">
+                                                        <Star size={13} fill="currentColor" />
+                                                    </span>
                                             )}
 
                                             {/* Paragraph click action bar */}
