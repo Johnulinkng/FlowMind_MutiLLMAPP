@@ -429,7 +429,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         ? referenceContent.split("\n\n").filter(Boolean)
         : [];
     const exportContent = isOaDrafting
-        ? currentOaDoc
+        ? (canvasArtifacts.length > 0 ? (activeArtifact?.content || "") : currentOaDoc)
         : isTranslation
             ? translatedParas.join("\n\n")
             : hasCanvasArtifacts
