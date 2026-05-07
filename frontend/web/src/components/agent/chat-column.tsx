@@ -144,10 +144,9 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [thought, setThought] = useState<AgentThought | null>(null);
-  // For display during streaming: use visibleReply (oa_options stripped)
+  // For display & commit: use visibleReply (oa_options JSON stripped).
+  // MongoDB stores the raw text server-side, so history extractOaOptions still works.
   const displayReply = stripInternalDraftBlock(visibleReply);
-  // For message commit: use raw directReply (preserves oa_options JSON for history)
-  const commitReply = stripInternalDraftBlock(directReply);
 
   // File preview floating window state
   const [filePreview, setFilePreview] = useState<{ filename: string; text: string; docId?: string; type?: 'text' | 'pdf' | 'image' } | null>(null);
@@ -329,15 +328,15 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     // Only commit directReply to persistent messages AFTER streaming is fully done.
     // While isStreaming=true the reply_chunk bubble (below) handles the live display,
     // preventing a duplicate from appearing in the messages list simultaneously.
-    if (agentStatus === "done" && !isStreaming && commitReply) {
+    if (agentStatus === "done" && !isStreaming && displayReply) {
       setMessages((prev) => {
         const replyId = currentReplyRef.current ? `${currentReplyRef.current}_reply` : `reply_${Date.now()}`;
         const already = prev.some((m) => m.id === replyId);
-        if (already) return prev.map((m) => (m.id === replyId ? { ...m, text: commitReply } : m));
-        return [...prev, { id: replyId, role: "assistant", text: commitReply }];
+        if (already) return prev.map((m) => (m.id === replyId ? { ...m, text: displayReply } : m));
+        return [...prev, { id: replyId, role: "assistant", text: displayReply }];
       });
     }
-  }, [agentStatus, isStreaming, commitReply, setMessages]);
+  }, [agentStatus, isStreaming, displayReply, setMessages]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
