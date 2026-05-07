@@ -58,6 +58,7 @@ interface ChatColumnProps {
   agentStatus: AgentStatus;
   draft: string;
   directReply: string;
+  visibleReply: string;
   error: string | null;
   suggestions: Suggestion[];
   hasDraft: boolean;
@@ -73,6 +74,8 @@ interface ChatColumnProps {
   canvasDismissed?: boolean;
   /** OA interactive strategy options from stream */
   oaOptions?: OaOptionsEvent | null;
+  /** True while the oa_options JSON block is still being streamed */
+  oaOptionsLoading?: boolean;
   text: ChatColumnText;
 }
 
@@ -135,13 +138,16 @@ function stripInternalDraftBlock(text: string): string {
   if (markerIdx < 0) return text;
   return text.slice(0, markerIdx).trim();
 }
-export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, text }: ChatColumnProps) {
+export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, visibleReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, oaOptionsLoading, text }: ChatColumnProps) {
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [thought, setThought] = useState<AgentThought | null>(null);
-  const visibleDirectReply = stripInternalDraftBlock(directReply);
+  // For display during streaming: use visibleReply (oa_options stripped)
+  const displayReply = stripInternalDraftBlock(visibleReply);
+  // For message commit: use raw directReply (preserves oa_options JSON for history)
+  const commitReply = stripInternalDraftBlock(directReply);
 
   // File preview floating window state
   const [filePreview, setFilePreview] = useState<{ filename: string; text: string; docId?: string; type?: 'text' | 'pdf' | 'image' } | null>(null);
@@ -323,15 +329,15 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     // Only commit directReply to persistent messages AFTER streaming is fully done.
     // While isStreaming=true the reply_chunk bubble (below) handles the live display,
     // preventing a duplicate from appearing in the messages list simultaneously.
-    if (agentStatus === "done" && !isStreaming && visibleDirectReply) {
+    if (agentStatus === "done" && !isStreaming && commitReply) {
       setMessages((prev) => {
         const replyId = currentReplyRef.current ? `${currentReplyRef.current}_reply` : `reply_${Date.now()}`;
         const already = prev.some((m) => m.id === replyId);
-        if (already) return prev.map((m) => (m.id === replyId ? { ...m, text: visibleDirectReply } : m));
-        return [...prev, { id: replyId, role: "assistant", text: visibleDirectReply }];
+        if (already) return prev.map((m) => (m.id === replyId ? { ...m, text: commitReply } : m));
+        return [...prev, { id: replyId, role: "assistant", text: commitReply }];
       });
     }
-  }, [agentStatus, isStreaming, visibleDirectReply, setMessages]);
+  }, [agentStatus, isStreaming, commitReply, setMessages]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -653,12 +659,37 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
               </div>
             )}
 
-            {isStreaming && visibleDirectReply && (
+            {isStreaming && displayReply && (
               <div className="msg-row assistant">
                 <div className="msg-inner">
                   <div className="msg-bubble msg-markdown">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{visibleDirectReply}</ReactMarkdown>
+                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{displayReply}</ReactMarkdown>
                     <span className="typewriter-caret" />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* OA options skeleton — shown while the JSON block is being streamed */}
+            {oaOptionsLoading && (
+              <div className="msg-row assistant">
+                <div className="msg-inner">
+                  <div className="oa-options-container oa-options-skeleton">
+                    <div className="oa-skeleton-header">
+                      <div className="oa-skeleton-icon">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+                      </div>
+                      <span>正在分析答复策略…</span>
+                    </div>
+                    <div className="oa-skeleton-cards">
+                      {[1, 2, 3].map(i => (
+                        <div key={i} className="oa-skeleton-card">
+                          <div className="oa-skeleton-line wide" />
+                          <div className="oa-skeleton-line medium" />
+                          <div className="oa-skeleton-line narrow" />
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>

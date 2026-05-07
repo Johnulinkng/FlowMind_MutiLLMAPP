@@ -1,4 +1,4 @@
-﻿/* ===================================================================
+/* ===================================================================
  * FlowMind Legal AI 鈥?Premium Design System
  * Light-mode professional legal workflow interface
  * =================================================================== */
@@ -3559,4 +3559,98 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   from { transform: rotate(0deg); }
   to   { transform: rotate(360deg); }
 }
+
+/* ===================================================================
+ * OA OPTIONS SKELETON — shown while JSON block is streaming
+ * Animated shimmer cards matching the warm paper aesthetic
+ * =================================================================== */
+.oa-options-skeleton {
+  animation: skeleton-fade-in 0.35s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes skeleton-fade-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.oa-skeleton-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 18px;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 0.92rem;
+  font-weight: 500;
+  color: var(--paper-accent);
+  letter-spacing: -0.01em;
+}
+
+.oa-skeleton-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(245, 194, 135, 0.18), rgba(240, 146, 45, 0.08));
+  color: var(--paper-accent);
+  animation: icon-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes icon-pulse {
+  0%, 100% { opacity: 0.7; transform: scale(1); }
+  50%      { opacity: 1; transform: scale(1.06); }
+}
+
+.oa-skeleton-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.oa-skeleton-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 20px;
+  border-radius: 16px;
+  border: 1px solid var(--paper-line);
+  background: rgba(255, 255, 255, 0.55);
+  position: relative;
+  overflow: hidden;
+}
+
+.oa-skeleton-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(245, 194, 135, 0.12) 40%,
+    rgba(245, 194, 135, 0.18) 50%,
+    rgba(245, 194, 135, 0.12) 60%,
+    transparent 100%
+  );
+  animation: shimmer 1.8s ease-in-out infinite;
+}
+
+@keyframes shimmer {
+  0%   { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+
+.oa-skeleton-line {
+  height: 12px;
+  border-radius: 6px;
+  background: linear-gradient(
+    135deg,
+    rgba(122, 98, 79, 0.08) 0%,
+    rgba(122, 98, 79, 0.04) 100%
+  );
+}
+
+.oa-skeleton-line.wide   { width: 65%; }
+.oa-skeleton-line.medium { width: 85%; }
+.oa-skeleton-line.narrow { width: 40%; }
 

@@ -964,6 +964,7 @@ export default function WorkbenchPage() {
                   agentStatus={state.agentStatus}
                   draft={effectiveDraft}
                   directReply={state.directReply}
+                  visibleReply={state.visibleReply}
                   error={state.error}
                   suggestions={intentCards}
                   hasDraft={hasCanvasAvailable}
@@ -980,6 +981,7 @@ export default function WorkbenchPage() {
                   }}
                   canvasDismissed={canvasDismissed}
                   oaOptions={state.oaOptions}
+                  oaOptionsLoading={state.oaOptionsLoading}
                   text={messages.chatColumn}
                 />
               </div>

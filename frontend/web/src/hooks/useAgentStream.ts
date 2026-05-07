@@ -65,7 +65,8 @@ export interface AgentStreamState {
     draftChunks: string[];
     draft: string;                         // full draft assembled from chunks
     replyChunks: string[];
-    directReply: string;                   // inline reply for casual chat
+    directReply: string;                   // raw inline reply (includes oa_options JSON for persistence)
+    visibleReply: string;                  // cleaned reply for display (oa_options block stripped)
     isStreaming: boolean;
     sessionId: string | null;
     error: string | null;
@@ -77,6 +78,8 @@ export interface AgentStreamState {
     translationError: { reason: string; failedSegmentIds: string[] } | null;
     /** OA interactive strategy options from the LLM */
     oaOptions: OaOptionsEvent | null;
+    /** True while streaming is collecting an oa_options JSON block */
+    oaOptionsLoading: boolean;
 }
 
 const INITIAL_STATE: AgentStreamState = {
@@ -88,6 +91,7 @@ const INITIAL_STATE: AgentStreamState = {
     draft: "",
     replyChunks: [],
     directReply: "",
+    visibleReply: "",
     isStreaming: false,
     sessionId: null,
     error: null,
@@ -97,6 +101,7 @@ const INITIAL_STATE: AgentStreamState = {
     translationProgress: null,
     translationError: null,
     oaOptions: null,
+    oaOptionsLoading: false,
 };
 
 /**
@@ -282,7 +287,56 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
         }
         case "reply_chunk": {
             const newChunks = [...prev.replyChunks, event.data.text];
-            return { ...prev, replyChunks: newChunks, directReply: newChunks.join("") };
+            const fullReply = newChunks.join("");
+
+            // --- Streaming JSON parser for oa_options blocks ---
+            const OA_MARKER = "```json:oa_options";
+            const markerIdx = fullReply.indexOf(OA_MARKER);
+
+            if (markerIdx < 0) {
+                // No marker — normal reply
+                return { ...prev, replyChunks: newChunks, directReply: fullReply, visibleReply: fullReply };
+            }
+
+            // Marker found: strip from visible reply
+            const beforeBlock = fullReply.substring(0, markerIdx).trimEnd();
+
+            // Check if the closing ``` exists (block is complete)
+            const blockRegex = /```json:oa_options\s*\n([\s\S]*?)\n\s*```/;
+            const blockMatch = fullReply.match(blockRegex);
+
+            if (blockMatch && blockMatch.index !== undefined) {
+                // Block complete — parse JSON
+                const blockEnd = blockMatch.index + blockMatch[0].length;
+                const afterBlock = fullReply.substring(blockEnd);
+                const visibleReply = (beforeBlock + afterBlock).trimEnd();
+
+                try {
+                    const parsed = JSON.parse(blockMatch[1] ?? "");
+                    if (parsed.question && Array.isArray(parsed.options)) {
+                        return {
+                            ...prev,
+                            replyChunks: newChunks,
+                            directReply: fullReply,
+                            visibleReply,
+                            oaOptions: parsed,
+                            oaOptionsLoading: false,
+                        };
+                    }
+                } catch { /* JSON malformed, keep collecting */ }
+
+                // Block closed but JSON invalid — show raw text
+                return { ...prev, replyChunks: newChunks, directReply: fullReply, visibleReply };
+            }
+
+            // Block started but not yet closed — show skeleton
+            return {
+                ...prev,
+                replyChunks: newChunks,
+                directReply: fullReply,
+                visibleReply: beforeBlock,
+                oaOptionsLoading: true,
+            };
         }
         case "oa_options": {
             return { ...prev, oaOptions: event.data };
@@ -291,7 +345,8 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
             return {
                 ...prev,
                 isStreaming: false,
-                agentStatus: prev.agentStatus === "error" ? "error" : "done"
+                agentStatus: prev.agentStatus === "error" ? "error" : "done",
+                oaOptionsLoading: false,
             };
         }
         default:
