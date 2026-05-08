@@ -100,9 +100,23 @@ export class DeepAgent {
         ];
 
         // --- Document context block (separated from system prompt) ---
-        const docBlocks = opts.promptContext?.inlineDocumentBlocks ?? [];
+        const MAX_DOC_CONTEXT_CHARS = 300_000;
+        let docBlocks = [...(opts.promptContext?.inlineDocumentBlocks ?? [])];
         const hasDocuments = docBlocks.length > 0;
+
+        // Safety: cap total document content to prevent context overflow
         if (hasDocuments) {
+            const totalDocChars = docBlocks.reduce((sum, b) => sum + b.length, 0);
+            if (totalDocChars > MAX_DOC_CONTEXT_CHARS) {
+                console.warn(`[DeepAgent] Document content ${totalDocChars} chars exceeds ${MAX_DOC_CONTEXT_CHARS} limit. Trimming proportionally.`);
+                const ratio = MAX_DOC_CONTEXT_CHARS / totalDocChars;
+                docBlocks = docBlocks.map(block => {
+                    const maxLen = Math.floor(block.length * ratio);
+                    if (block.length <= maxLen) return block;
+                    return block.substring(0, maxLen) + "\n\n...(文档内容过长，已截取前部分)...";
+                });
+            }
+
             const docContent = `<documents>\n${docBlocks.join("\n\n")}\n</documents>`;
             messages.push({
                 role: "user",
@@ -114,6 +128,8 @@ export class DeepAgent {
                 role: "assistant",
                 content: "已读取全部文件，随时可以开始分析。",
             });
+
+            console.log(`[DeepAgent] Document slot: ${docBlocks.length} blocks, ${docContent.length} chars`);
         }
 
         // --- Trimmed conversation history ---

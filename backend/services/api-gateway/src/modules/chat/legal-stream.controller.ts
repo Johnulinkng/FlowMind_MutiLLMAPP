@@ -20,6 +20,8 @@ import {
     isWordDocumentExtension
 } from "./attachment-context-decision";
 const MAX_INLINE_DOCUMENT_CHARS = 400_000;
+const MAX_FILES_PER_REQUEST = 8;
+const MAX_TOTAL_DOCUMENT_CHARS = 300_000;
 const MAX_SESSION_TITLE_CHARS = 60;
 const PARSE_MODE_STRATEGY_VERSION = "ziwen-intent-hard-fail-v2";
 let didLogParseModeStrategy = false;
@@ -253,6 +255,19 @@ export class LegalStreamController {
                 if (!attachmentDocIds.includes(docId)) {
                     attachmentDocIds.push(docId);
                 }
+            }
+
+            // Guard: limit file count per request
+            if (attachmentDocIds.length > MAX_FILES_PER_REQUEST) {
+                write({
+                    type: "reply_chunk",
+                    data: { text: `⚠️ 单次最多支持 ${MAX_FILES_PER_REQUEST} 个文件，当前附件数量为 ${attachmentDocIds.length}。请减少文件后重试。` }
+                });
+                write({ type: "done", data: {} });
+                return;
+            }
+
+            for (const docId of attachmentDocIds) {
                 const docRecord = await this.documentsService.getDocumentRecord(docId);
                 const extension = path.extname(docRecord.filename).toLowerCase();
                 const isWordDocument = isWordDocumentExtension(extension);
