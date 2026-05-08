@@ -118,6 +118,8 @@ export function useAgentStream() {
 
     const run = useCallback(async (query: string, sessionId?: string, caseId?: string) => {
         // Abort any existing stream
+        const hadPrevious = !!abortRef.current;
+        console.log(`[SSE-DEBUG] run() called, query=${query.slice(0,30)}..., hadPrevious=${hadPrevious}, sessionId=${sessionId}`);
         abortRef.current?.abort();
         const controller = new AbortController();
         abortRef.current = controller;
@@ -134,15 +136,23 @@ export function useAgentStream() {
         let lastError: any = null;
 
         for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-            if (controller.signal.aborted) return;
+            if (controller.signal.aborted) {
+                console.log(`[SSE-DEBUG] signal already aborted before attempt ${attempt}, bailing`);
+                return;
+            }
 
             // Delay before retry (not on first attempt)
             if (attempt > 0) {
+                console.log(`[SSE-DEBUG] waiting 1500ms before retry attempt ${attempt + 1}`);
                 await new Promise(r => setTimeout(r, 1500));
-                if (controller.signal.aborted) return;
+                if (controller.signal.aborted) {
+                    console.log(`[SSE-DEBUG] signal aborted during retry wait, bailing`);
+                    return;
+                }
             }
 
             try {
+                console.log(`[SSE-DEBUG] fetch() starting attempt ${attempt + 1}/${MAX_RETRIES + 1}, aborted=${controller.signal.aborted}`);
                 const response = await fetch(url, {
                     method: "GET",
                     headers: { Accept: "text/event-stream" },
@@ -196,6 +206,7 @@ export function useAgentStream() {
                 // Stream completed successfully — no retry needed
                 return;
             } catch (err: any) {
+                console.log(`[SSE-DEBUG] catch: name=${err.name}, message=${err.message}, attempt=${attempt + 1}/${MAX_RETRIES + 1}`);
                 if (err.name === "AbortError") return;
                 lastError = err;
                 // Only retry on network-level failures (not HTTP errors from the server)
