@@ -319,8 +319,44 @@ export class LegalStreamController {
             // so base-agent can place them in a dedicated message slot with caching.
 
             // Build structured history (message array) for multi-message assembly
-            const msgs = await this.casesService.getMessages(currentSessionId);
-            const structuredHistory = msgs.map(m => ({ role: m.role, content: m.content }));
+            const rawMsgs = await this.casesService.getMessages(currentSessionId);
+
+            // Re-hydrate documents from previous turns: scan history for storage:// URIs
+            // that were uploaded in earlier messages. The DB only stores normalizedQuery
+            // (with storage:// URIs, not the actual text), so we need to re-fetch.
+            const historyDocRegex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
+            const hydratedDocIds = new Set<string>(attachmentDocIds);
+            for (const msg of rawMsgs) {
+                let m: RegExpExecArray | null;
+                while ((m = historyDocRegex.exec(msg.content)) !== null) {
+                    const historicDocId = m[2];
+                    if (historicDocId && !hydratedDocIds.has(historicDocId)) {
+                        hydratedDocIds.add(historicDocId);
+                        try {
+                            const { filename, text } = await this.documentsService.ensureDocumentText(historicDocId, {
+                                parseMode,
+                                maxWaitMs: 10_000,
+                                pollMs: 500,
+                                cancelOnTimeout: true
+                            });
+                            if (text && text.trim().length > 0) {
+                                textDocBlocks.push(`[附件文档: ${filename}]\n${text.trim().substring(0, MAX_INLINE_DOCUMENT_CHARS)}`);
+                            }
+                        } catch {
+                            // Document may have been deleted or not parsed yet — skip silently
+                        }
+                    }
+                }
+            }
+
+            // Build clean history: strip storage:// URI attachment blocks from messages
+            // so they don't pollute the trimmed history (document content lives in <documents> slot)
+            const structuredHistory = rawMsgs.map(m => ({
+                role: m.role,
+                content: m.content
+                    .replace(/\n\n\[(?:Attached documents|附加文档)\]:[\s\S]*/m, "")
+                    .trim()
+            })).filter(m => m.content.length > 0);
 
             // Memory: Long-Term (Preferences)
             const prefs = await this.casesService.getUserPreferences(user.id);
