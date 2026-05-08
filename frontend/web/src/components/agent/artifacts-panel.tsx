@@ -4,10 +4,24 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import dynamic from "next/dynamic";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import rehypeRaw from "rehype-raw";
+import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import { isOaDraftingIntent, parseCanvasArtifacts, resolveOaDualDocsFromVfs } from "@/lib/canvas-artifacts";
 import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
 import { parsePageBreakAnnotatedText, stripPageBreakMarkers, type ParsedPageBreak } from "@/lib/page-breaks";
 import { ChevronDown, ChevronUp, Download, EyeOff, MessageSquare, Star } from "lucide-react";
+
+const riskSanitizeSchema = {
+    ...defaultSchema,
+    tagNames: [...(defaultSchema.tagNames || []), "mark"],
+    attributes: {
+        ...(defaultSchema.attributes || {}),
+        mark: [
+            ...((defaultSchema.attributes?.mark as any[]) || []),
+            ["risk", /^(safe|warn|danger)$/],
+        ],
+    },
+} as unknown as Parameters<typeof rehypeSanitize>[0];
 
 const MonacoEditor = dynamic(() => import('@monaco-editor/react').then(mod => mod.Editor), {
     ssr: false,
@@ -520,45 +534,52 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
     /** Parse <mark risk="...">text</mark> into highlighted spans */
     function renderRiskAwareMarkdown(text: string) {
-        // Split by <mark risk="...">...</mark> patterns
-        const parts = text.split(/(<mark risk="(?:safe|warn|danger)">.*?<\/mark>)/g);
-        const riskCounts = { danger: 0, warn: 0, safe: 0 };
-
-        const rendered = parts.map((part, i) => {
-            const match = part.match(/<mark risk="(safe|warn|danger)">(.*?)<\/mark>/);
-            if (!match) return <ReactMarkdown key={i} remarkPlugins={[remarkGfm]}>{part}</ReactMarkdown>;
-            
-            const [, risk, content] = match;
-            if (risk === "danger") riskCounts.danger++;
-            else if (risk === "warn") riskCounts.warn++;
-            else riskCounts.safe++;
-
-            const bgColor = risk === "danger" ? "#fee2e2" :
-                risk === "warn" ? "#fef08a" : "#dcfce7";
-            const borderColor = risk === "danger" ? "#fca5a5" :
-                risk === "warn" ? "#fde047" : "#86efac";
-
-            return (
-                <span
-                    key={i}
-                    className="risk-highlight"
-                    style={{
-                        background: bgColor,
-                        borderBottom: `2px solid ${borderColor}`,
-                        padding: "1px 4px",
-                        borderRadius: 3,
-                        position: "relative",
-                        transition: "all 0.3s ease",
-                    }}
-                >
-                    {content}
-                </span>
+        const safeText = stripPageBreakMarkers(text);
+        const countRiskMarks = (risk: "danger" | "warn" | "safe") => {
+            const pattern = new RegExp(
+                `<mark\\b[^>]*\\brisk\\s*=\\s*["']${risk}["'][^>]*>[\\s\\S]*?<\\/mark>`,
+                "g",
             );
-        });
+            return (safeText.match(pattern) || []).length;
+        };
+        const riskCounts = {
+            danger: countRiskMarks("danger"),
+            warn: countRiskMarks("warn"),
+            safe: countRiskMarks("safe"),
+        };
 
         return (
             <div className="doc-markdown risk-aware-content">
-                {rendered}
+                <ReactMarkdown
+                    remarkPlugins={[remarkGfm]}
+                    rehypePlugins={[rehypeRaw, [rehypeSanitize, riskSanitizeSchema]]}
+                    components={{
+                        mark({ children, ...props }: { children?: React.ReactNode; risk?: string }) {
+                            const risk = props?.risk === "danger" || props?.risk === "warn" || props?.risk === "safe"
+                                ? props.risk
+                                : "safe";
+                            const bgColor = risk === "danger" ? "#fee2e2" : risk === "warn" ? "#fef08a" : "#dcfce7";
+                            const borderColor = risk === "danger" ? "#fca5a5" : risk === "warn" ? "#fde047" : "#86efac";
+                            return (
+                                <span
+                                    className="risk-highlight"
+                                    style={{
+                                        background: bgColor,
+                                        borderBottom: `2px solid ${borderColor}`,
+                                        padding: "1px 4px",
+                                        borderRadius: 3,
+                                        position: "relative",
+                                        transition: "all 0.3s ease",
+                                    }}
+                                >
+                                    {children}
+                                </span>
+                            );
+                        },
+                    }}
+                >
+                    {safeText}
+                </ReactMarkdown>
                 {riskCounts.danger + riskCounts.warn > 0 && (
                     <div className="risk-stats-bar">
                         {riskCounts.danger > 0 && <span className="risk-stat danger">🔴 {riskCounts.danger} 高风险</span>}
