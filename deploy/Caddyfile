@@ -6,10 +6,9 @@ www.flowmind.love {
 
     # SSE streaming endpoint — force HTTP/1.1 to backend to avoid
     # HTTP/2 stream multiplexing issues (context canceled / RST_STREAM).
-    @sse {
-        path /api/v1/legal/stream
-    }
-    handle @sse {
+    # Uses route (ordered) instead of handle (sorted) to guarantee priority.
+    @sse path /api/v1/legal/stream
+    route @sse {
         reverse_proxy api-gateway:4300 {
             flush_interval -1
             transport http {
