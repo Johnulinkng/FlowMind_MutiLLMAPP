@@ -19,10 +19,18 @@ import {
 } from "lucide-react";
 
 interface DashboardSummary {
-  totalSessions: number;
-  totalMessages: number;
+  requestCount: number;
+  successCount: number;
+  failureCount: number;
+  successRate: number;
   totalTokens: number;
-  totalCost: number;
+  promptTokens: number;
+  completionTokens: number;
+  searchCount: number;
+  imageCount: number;
+  responseCost: number;
+  averageDurationMs: number;
+  lastSeen: string | null;
 }
 interface UserDashboard {
   summary: DashboardSummary;
