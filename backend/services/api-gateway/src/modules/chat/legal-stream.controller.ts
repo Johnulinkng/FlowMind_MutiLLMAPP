@@ -86,51 +86,22 @@ export class LegalStreamController {
         let isNewSession = false;
         let fallbackSessionTitle = "新对话";
 
-        try {
-            // Auto-create case and session if missing, so chat can proceed simply
-            if (!currentSessionId) {
-                isNewSession = true;
-                const rawTitle = buildFallbackSessionTitle(normalizedQuery);
-                const caseTitle = rawTitle || "新案件";
-                const targetCaseId = caseId ?? (await this.casesService.createCase(user.orgId, user.id, caseTitle)).id;
-                fallbackSessionTitle = rawTitle || "新对话";
-                currentSessionId = (await this.casesService.createSession(targetCaseId, user.id, fallbackSessionTitle)).id;
-            }
-
-            // Always save user's current query
-            await this.casesService.saveMessage(currentSessionId, "user", normalizedQuery);
-
-            if (isNewSession && currentSessionId) {
-                const sessionIdForTitle = currentSessionId;
-                void this.agentClientService
-                    .generateSessionTitle(normalizedQuery)
-                    .then((result) => sanitizeSessionTitle(result?.title || "", fallbackSessionTitle))
-                    .then((title) => this.casesService.updateSessionTitle(sessionIdForTitle, user.id, title))
-                    .catch((err: any) => {
-                        console.warn(
-                            `[LegalStream] Async session title generation failed for ${sessionIdForTitle}: ${err?.message || err}`
-                        );
-                    });
-            }
-        } catch (err: any) {
-            return reply.status(500).send({ error: "Failed to create session context", details: err.message });
-        }
-
         // ---------------------------------------------------------------
-        // Prepare SSE Connection Early
-        // Flush headers immediately so the client doesn't time out or wait
-        // during long document processing / Gemini uploads.
+        // CRITICAL: Flush SSE 200 + headers IMMEDIATELY — before any
+        // async work (MongoDB, intent classification, doc processing).
+        // Without this, the browser's fetch() blocks waiting for HTTP 200
+        // and may time out or get killed by proxies.
         // ---------------------------------------------------------------
-        reply.raw.setHeader("Content-Type", "text/event-stream");
-        reply.raw.setHeader("Cache-Control", "no-cache");
-        reply.raw.setHeader("Connection", "keep-alive");
-        reply.raw.setHeader("X-Thread-Id", threadId);
-        if (currentSessionId) {
-            reply.raw.setHeader("X-Session-Id", currentSessionId);
-        }
+        reply.raw.writeHead(200, {
+            "Content-Type": "text/event-stream",
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Thread-Id": threadId,
+            ...(currentSessionId ? { "X-Session-Id": currentSessionId } : {}),
+        });
         reply.raw.flushHeaders?.();
 
-
+        // Set up write function
         let finalReplyBuffer = "";
         let finalDraftBuffer = "";
         let finalCanvasIntent: string | null = null;
@@ -171,6 +142,42 @@ export class LegalStreamController {
             }
         };
 
+        // Send an immediate connected event so client/proxy see real SSE data
+        write({ type: "connected", data: { threadId, ts: Date.now() } });
+
+        try {
+            // Auto-create case and session if missing, so chat can proceed simply
+            if (!currentSessionId) {
+                isNewSession = true;
+                const rawTitle = buildFallbackSessionTitle(normalizedQuery);
+                const caseTitle = rawTitle || "新案件";
+                const targetCaseId = caseId ?? (await this.casesService.createCase(user.orgId, user.id, caseTitle)).id;
+                fallbackSessionTitle = rawTitle || "新对话";
+                currentSessionId = (await this.casesService.createSession(targetCaseId, user.id, fallbackSessionTitle)).id;
+            }
+
+            // Always save user's current query
+            await this.casesService.saveMessage(currentSessionId, "user", normalizedQuery);
+
+            if (isNewSession && currentSessionId) {
+                const sessionIdForTitle = currentSessionId;
+                void this.agentClientService
+                    .generateSessionTitle(normalizedQuery)
+                    .then((result) => sanitizeSessionTitle(result?.title || "", fallbackSessionTitle))
+                    .then((title) => this.casesService.updateSessionTitle(sessionIdForTitle, user.id, title))
+                    .catch((err: any) => {
+                        console.warn(
+                            `[LegalStream] Async session title generation failed for ${sessionIdForTitle}: ${err?.message || err}`
+                        );
+                    });
+            }
+        } catch (err: any) {
+            write({ type: "agent_status", data: { agent: "system", status: "error", code: "SESSION_INIT_FAILED", message: err.message, ts: Date.now() } });
+            write({ type: "done", data: {} });
+            reply.raw.end();
+            return;
+        }
+
         // Emit the session creation early as a stream fallback in case reverse proxies strip custom headers
         if (!sessionId && currentSessionId) {
             write({ type: "session_created", data: { sessionId: currentSessionId } });
@@ -193,7 +200,12 @@ export class LegalStreamController {
         const bus = createBus(threadId);
         bus.on("event", write);
 
-        let sseHeartbeat: ReturnType<typeof setInterval> | undefined;
+        // Start heartbeat IMMEDIATELY using data: format (not SSE comment)
+        // so that proxies and browsers treat it as real traffic.
+        let sseHeartbeat: ReturnType<typeof setInterval> | undefined = setInterval(() => {
+            try { reply.raw.write(`data: ${JSON.stringify({ type: "heartbeat", data: {} })}\n\n`); } catch { /* client gone */ }
+        }, 8_000);
+
         try {
             if (!didLogParseModeStrategy) {
                 didLogParseModeStrategy = true;
@@ -242,12 +254,6 @@ export class LegalStreamController {
                     intent: isTranslationIntent ? "translation" : "other"
                 }
             });
-
-            // Start a heartbeat to keep the SSE connection alive during long document processing.
-            // Without this, Caddy / browsers may kill the connection as "idle" when processing 3+ files.
-            sseHeartbeat = setInterval(() => {
-                try { reply.raw.write(`: heartbeat\n\n`); } catch { /* client gone */ }
-            }, 8_000);
 
             while ((match = docRegex.exec(query.trim())) !== null) {
                 const docId = match[2];
@@ -366,11 +372,14 @@ export class LegalStreamController {
                         })
                     )
                 );
+                let successCount = 0;
                 for (const r of results) {
                     if (r.status === "fulfilled" && r.value.text?.trim()) {
                         textDocBlocks.push(`[附件文档: ${r.value.filename}]\n${r.value.text.trim().substring(0, MAX_INLINE_DOCUMENT_CHARS)}`);
+                        successCount++;
                     }
                 }
+                write({ type: "agent_status", data: { agent: "system", status: "working", message: `成功加载 ${successCount} 个历史文档，正在准备回复...`, ts: Date.now() } });
             }
 
             // Build clean history: strip storage:// URI attachment blocks from messages
