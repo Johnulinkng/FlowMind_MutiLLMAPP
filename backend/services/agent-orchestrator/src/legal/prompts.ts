@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Centralized Legal AI Prompts
  *
  * All system prompts for the DeepAgent orchestration layer.
@@ -11,6 +11,8 @@
 
 export interface PromptContext {
    conversationHistory?: string;
+   structuredHistory?: { role: string; content: string }[];
+   inlineDocumentBlocks?: string[];
    userPreferences?: string;
    customTerminology?: string;
    fileUris?: string[];
@@ -36,9 +38,9 @@ function injectContext(basePrompt: string, ctx?: PromptContext): string {
       prompt += `\n\n[MANDATORY TERMINOLOGY DICTIONARY]\nYou MUST adhere to the following terminology translations when analyzing or drafting documents:\n${ctx.customTerminology}`;
    }
 
-   if (ctx?.conversationHistory && ctx.conversationHistory.trim() !== "") {
-      prompt += `\n\n[CONVERSATION HISTORY]\n${ctx.conversationHistory}`;
-   }
+   // NOTE: conversationHistory and inlineDocumentBlocks are NO LONGER injected
+   // into the system prompt. They are assembled as separate messages by
+   // base-agent.ts to keep the system prompt slim and enable prompt caching.
 
    // Tell the LLM whether files are attached so it can make informed routing decisions
    const attachmentCount = (ctx?.attachmentDocIds ?? []).length;

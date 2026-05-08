@@ -128,7 +128,7 @@ export class LegalStreamController {
         }
         reply.raw.flushHeaders?.();
 
-        let conversationHistory = "";
+
         let finalReplyBuffer = "";
         let finalDraftBuffer = "";
         let finalCanvasIntent: string | null = null;
@@ -315,13 +315,12 @@ export class LegalStreamController {
 
             // Strip storage:// URI block from query — content is now inline above
             expandedQuery = expandedQuery.replace(/\n\n\[(?:Attached documents|附加文档)\]:[\s\S]*/m, "").trim();
-            if (textDocBlocks.length > 0) {
-                expandedQuery += `\n\n${textDocBlocks.join("\n\n")}`;
-            }
+            // Document blocks are separated from the query and passed independently
+            // so base-agent can place them in a dedicated message slot with caching.
 
-            // Build history string
+            // Build structured history (message array) for multi-message assembly
             const msgs = await this.casesService.getMessages(currentSessionId);
-            conversationHistory = msgs.map(m => `[${m.role.toUpperCase()}]: ${m.content}`).join("\n\n");
+            const structuredHistory = msgs.map(m => ({ role: m.role, content: m.content }));
 
             // Memory: Long-Term (Preferences)
             const prefs = await this.casesService.getUserPreferences(user.id);
@@ -333,7 +332,8 @@ export class LegalStreamController {
                 : "";
 
             const promptContext: Record<string, any> = {
-                conversationHistory,
+                structuredHistory,
+                inlineDocumentBlocks: textDocBlocks,
                 userPreferences: prefs?.preferences,
                 customTerminology: formattedTerms,
                 fileUris: imageBase64Uris,   // vision images
@@ -388,7 +388,8 @@ export class LegalStreamController {
             }
 
             // Estimate and record usage since agent orchestrator does not emit raw token usage
-            const promptChars = (expandedQuery || "").length + (conversationHistory || "").length;
+            const historyChars = structuredHistory.reduce((sum: number, m: any) => sum + (m.content?.length ?? 0), 0);
+            const promptChars = (expandedQuery || "").length + historyChars;
             const responseChars = (finalMsgToSave || "").length;
             const promptTokens = Math.ceil(promptChars * 0.75) || 10;
             const completionTokens = Math.ceil(responseChars * 0.75) || 10;

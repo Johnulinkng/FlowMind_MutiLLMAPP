@@ -18,6 +18,8 @@ export interface LLMMessage {
     }[];
     tool_call_id?: string;
     name?: string;
+    /** Anthropic prompt caching hint — LiteLLM passes this through to Claude */
+    cache_control?: { type: string };
 }
 
 export interface LLMTool {

@@ -83,11 +83,79 @@ export class DeepAgent {
             }
         }
 
-        // 2. Build initial message list
+        // 2. Build structured multi-message list
+        //
+        // Architecture (per user's design):
+        //   [0] system  — slim role definition (~3k chars, stable)
+        //   [1] user    — <documents>...</documents> (inline doc blocks, cache_control)
+        //   [2] assistant — virtual confirmation ("已读取全部文件")
+        //   [3..N-1]     — trimmed conversation history (newest-first accumulation)
+        //   [N] user    — current user query
+        //
+        // Priority when context overflows:
+        //   current query > document content > history (only history is droppable)
+
         const messages: LLMMessage[] = [
             { role: "system", content: opts.systemPrompt },
-            { role: "user", content: Array.isArray(currentInput) ? currentInput : (typeof currentInput === "string" ? currentInput : JSON.stringify(currentInput)) },
         ];
+
+        // --- Document context block (separated from system prompt) ---
+        const docBlocks = opts.promptContext?.inlineDocumentBlocks ?? [];
+        const hasDocuments = docBlocks.length > 0;
+        if (hasDocuments) {
+            const docContent = `<documents>\n${docBlocks.join("\n\n")}\n</documents>`;
+            messages.push({
+                role: "user",
+                content: docContent,
+                cache_control: { type: "ephemeral" },
+            });
+            // Virtual confirmation turn — keeps user/assistant alternation correct
+            messages.push({
+                role: "assistant",
+                content: "已读取全部文件，随时可以开始分析。",
+            });
+        }
+
+        // --- Trimmed conversation history ---
+        const structuredHistory = opts.promptContext?.structuredHistory ?? [];
+        if (structuredHistory.length > 0) {
+            const MAX_HISTORY_CHARS = 30_000;
+            let charBudget = MAX_HISTORY_CHARS;
+            const kept: { role: string; content: string }[] = [];
+
+            // Accumulate from newest to oldest
+            for (let i = structuredHistory.length - 1; i >= 0; i--) {
+                const msg = structuredHistory[i]!;
+                const len = (msg.content ?? "").length;
+                if (charBudget - len < 0 && kept.length > 0) break;
+                charBudget -= len;
+                kept.unshift(msg);
+            }
+
+            // Ensure history starts with a user message (API requirement)
+            while (kept.length > 0 && kept[0]!.role === "assistant") {
+                kept.shift();
+            }
+
+            if (kept.length > 0) {
+                const trimmedCount = structuredHistory.length - kept.length;
+                if (trimmedCount > 0) {
+                    console.log(`[DeepAgent] Trimmed ${trimmedCount}/${structuredHistory.length} history messages (budget=${MAX_HISTORY_CHARS})`);
+                }
+                for (const h of kept) {
+                    messages.push({
+                        role: h.role === "assistant" ? "assistant" : "user",
+                        content: h.content ?? "",
+                    });
+                }
+            }
+        }
+
+        // --- Current user query (always last, highest priority) ---
+        messages.push({
+            role: "user",
+            content: Array.isArray(currentInput) ? currentInput : (typeof currentInput === "string" ? currentInput : JSON.stringify(currentInput)),
+        });
 
         // 3. Build tool schema for the LLM
         const toolSchemas: LLMTool[] = this.tools.map(t => {
@@ -185,7 +253,7 @@ export class DeepAgent {
 
             console.log(`[DeepAgent] Iteration ${iterations}: model=${opts.model}, messages=${messages.length}, tools=${toolSchemas.length}, hasGeminiRefs=${!!(opts.promptContext?.geminiFileRefs?.length)}`);
             const response = await chatCompletionStream(
-                opts.model, messages, toolSchemas, 8192,
+                opts.model, messages, toolSchemas, 16384,
                 (text) => {
                     // Stream text tokens in real time
                     // Suppress during tool-call turns (draft content is streamed via emit_chunk)
@@ -205,6 +273,11 @@ export class DeepAgent {
             messages.push(lastMessage);
 
             if (choice.finish_reason === "stop") {
+                const replyContent = typeof lastMessage.content === "string" ? lastMessage.content.trim() : "";
+                if (replyContent.length === 0 && iterations === 1) {
+                    console.warn(`[DeepAgent] LLM returned empty response on first iteration. model=${opts.model}, messagesLen=${messages.length}, promptLen=${opts.systemPrompt?.length ?? 0}`);
+                    bus?.emit_status(this.id, "error", "模型返回了空响应，可能是上下文过长。请稍后重试或缩短对话历史。");
+                }
                 if (didEmitStatus) {
                     bus?.emit_status(this.id, "done", `Response complete`);
                 }
