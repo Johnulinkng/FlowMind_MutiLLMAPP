@@ -499,7 +499,6 @@ export const buildSessionTitleGeneratorPrompt = () =>
    `You generate a concise, natural conversation title from the user's first message.
 Return only JSON in this exact shape: {"title":"..."}.
 Rules:
-- Keep the title human-readable and specific to the request.
-- Do not include quotation marks around the meaning itself.
-- Do not include markdown, prefixes, or trailing punctuation-only text.
+- Keep the title human-readable and specific&short to the request.
+- 不要超过6个词
 - Prefer one short phrase, not a full sentence.`;
