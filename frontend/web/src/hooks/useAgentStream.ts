@@ -130,60 +130,88 @@ export function useAgentStream() {
         if (caseId) qs.set("caseId", caseId);
         const url = `/api/v1/legal/stream?${qs.toString()}`;
 
-        try {
-            const response = await fetch(url, {
-                method: "GET",
-                headers: { Accept: "text/event-stream" },
-                credentials: "include",   // send session cookie so gateway auth passes
-                signal: controller.signal,
-                cache: "no-store",
-            });
+        const MAX_RETRIES = 2;
+        let lastError: any = null;
 
-            if (response.status === 401) {
-                // Session expired or cookie not yet propagated — redirect to login
-                if (typeof window !== "undefined") window.location.href = "/login";
-                return;
+        for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+            if (controller.signal.aborted) return;
+
+            // Delay before retry (not on first attempt)
+            if (attempt > 0) {
+                await new Promise(r => setTimeout(r, 1500));
+                if (controller.signal.aborted) return;
             }
 
-            if (!response.ok || !response.body) {
-                const text = await response.text().catch(() => "");
-                throw new Error(`Stream failed: ${response.status}${text ? ` — ${text}` : ""}`);
-            }
+            try {
+                const response = await fetch(url, {
+                    method: "GET",
+                    headers: { Accept: "text/event-stream" },
+                    credentials: "include",
+                    signal: controller.signal,
+                    cache: "no-store",
+                });
 
-            const headerSessionId = response.headers.get("x-session-id");
-            if (headerSessionId) {
-                setState(prev => ({ ...prev, sessionId: headerSessionId }));
-            }
-
-            const reader = response.body.getReader();
-            const decoder = new TextDecoder();
-            let buffer = "";
-
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-
-                buffer += decoder.decode(value, { stream: true });
-                const chunks = buffer.split("\n\n");
-                buffer = chunks.pop() ?? "";
-
-                for (const chunk of chunks) {
-                    const line = chunk.replace(/^data: /, "").trim();
-                    if (!line) continue;
-
-                    let event: { type: string; data: any };
-                    try {
-                        event = JSON.parse(line);
-                    } catch {
-                        continue;
-                    }
-
-                    setState(prev => applyEvent(prev, event));
+                if (response.status === 401) {
+                    if (typeof window !== "undefined") window.location.href = "/login";
+                    return;
                 }
+
+                if (!response.ok || !response.body) {
+                    const text = await response.text().catch(() => "");
+                    throw new Error(`Stream failed: ${response.status}${text ? ` — ${text}` : ""}`);
+                }
+
+                const headerSessionId = response.headers.get("x-session-id");
+                if (headerSessionId) {
+                    setState(prev => ({ ...prev, sessionId: headerSessionId }));
+                }
+
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let buffer = "";
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    buffer += decoder.decode(value, { stream: true });
+                    const chunks = buffer.split("\n\n");
+                    buffer = chunks.pop() ?? "";
+
+                    for (const chunk of chunks) {
+                        const line = chunk.replace(/^data: /, "").trim();
+                        if (!line) continue;
+
+                        let event: { type: string; data: any };
+                        try {
+                            event = JSON.parse(line);
+                        } catch {
+                            continue;
+                        }
+
+                        setState(prev => applyEvent(prev, event));
+                    }
+                }
+
+                // Stream completed successfully — no retry needed
+                return;
+            } catch (err: any) {
+                if (err.name === "AbortError") return;
+                lastError = err;
+                // Only retry on network-level failures (not HTTP errors from the server)
+                const isNetworkError = !err.message?.startsWith("Stream failed:");
+                if (!isNetworkError || attempt >= MAX_RETRIES) {
+                    setState(prev => ({ ...prev, error: err.message, isStreaming: false, agentStatus: "error" }));
+                    return;
+                }
+                // Will retry on next loop iteration
+                console.warn(`[SSE] Connection failed (attempt ${attempt + 1}/${MAX_RETRIES + 1}), retrying...`, err.message);
             }
-        } catch (err: any) {
-            if (err.name === "AbortError") return;
-            setState(prev => ({ ...prev, error: err.message, isStreaming: false, agentStatus: "error" }));
+        }
+
+        // Exhausted retries
+        if (lastError) {
+            setState(prev => ({ ...prev, error: lastError.message, isStreaming: false, agentStatus: "error" }));
         }
     }, []);
 

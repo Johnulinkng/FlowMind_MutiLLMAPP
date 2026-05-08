@@ -230,23 +230,39 @@ function DashboardInline({ onClose, text }: {
     })();
   }, []);
 
+  const statCard = (label: string, value: string | number, accent?: string) => (
+    <div style={{
+      background: "var(--bg-surface)",
+      borderRadius: 8,
+      padding: "10px 12px",
+      border: "1px solid var(--border)",
+      transition: "border-color 0.15s",
+    }}>
+      <div style={{ fontSize: "0.7rem", color: "var(--ink-muted)", marginBottom: 2, letterSpacing: "0.02em" }}>{label}</div>
+      <div style={{ fontSize: "1rem", fontWeight: 700, color: accent || "var(--ink)", letterSpacing: "-0.01em" }}>{value}</div>
+    </div>
+  );
+
   return (
-    <div style={{ padding: "10px 12px", fontSize: "0.78rem", color: "var(--ink)", background: "var(--bg-elevated)", borderRadius: 6, marginTop: 6 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-        <span style={{ fontWeight: 600 }}>{text.dashboardTitle}</span>
-        <button onClick={onClose} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--ink-muted)", fontSize: "0.9rem" }}>x</button>
+    <div style={{ padding: "12px 14px", fontSize: "0.78rem", color: "var(--ink)", background: "var(--bg-elevated)", borderRadius: 8, marginTop: 6, border: "1px solid var(--border)" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+        <span style={{ fontWeight: 700, fontSize: "0.82rem" }}>{text.dashboardTitle}</span>
+        <button onClick={onClose} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--ink-muted)", fontSize: "0.85rem", lineHeight: 1, padding: "2px 4px", borderRadius: 4 }}
+          onMouseEnter={(e) => { e.currentTarget.style.color = "var(--ink)"; }}
+          onMouseLeave={(e) => { e.currentTarget.style.color = "var(--ink-muted)"; }}
+        >✕</button>
       </div>
       {loading ? (
-        <div style={{ color: "var(--ink-muted)" }}>{text.loading}</div>
-      ) : data ? (
+        <div style={{ color: "var(--ink-muted)", textAlign: "center", padding: "12px 0" }}>{text.loading}</div>
+      ) : data?.summary ? (
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-          <div><div style={{ color: "var(--ink-muted)" }}>{text.sessions}</div><div style={{ fontWeight: 600 }}>{data.summary.totalSessions}</div></div>
-          <div><div style={{ color: "var(--ink-muted)" }}>{text.messages}</div><div style={{ fontWeight: 600 }}>{data.summary.totalMessages}</div></div>
-          <div><div style={{ color: "var(--ink-muted)" }}>{text.tokens}</div><div style={{ fontWeight: 600 }}>{data.summary.totalTokens?.toLocaleString()}</div></div>
-          <div><div style={{ color: "var(--ink-muted)" }}>{text.cost}</div><div style={{ fontWeight: 600 }}>${data.summary.totalCost?.toFixed(4)}</div></div>
+          {statCard(text.sessions, data.summary.requestCount ?? 0, "var(--brand)")}
+          {statCard("成功率", `${data.summary.successRate ?? 0}%`, "var(--teal)")}
+          {statCard(text.tokens, (data.summary.totalTokens ?? 0).toLocaleString())}
+          {statCard(text.cost, `$${(data.summary.responseCost ?? 0).toFixed(4)}`)}
         </div>
       ) : (
-        <div style={{ color: "var(--ink-muted)" }}>{text.noData}</div>
+        <div style={{ color: "var(--ink-muted)", textAlign: "center", padding: "12px 0" }}>{text.noData}</div>
       )}
     </div>
   );
@@ -920,8 +936,41 @@ export default function WorkbenchPage() {
               <div className="user-name">{userName}</div>
               <div className="user-role">{userRole === "user" ? text.patentLawyer : userRole}</div>
             </div>
-            <button className="sidebar-dashboard-btn" title={text.dashboardBtn} onClick={(e) => { e.stopPropagation(); setSidebarView("dashboard"); }} style={{ marginLeft: "auto", background: "none", border: "none", cursor: "pointer", color: "var(--ink-muted)", padding: "2px 4px", borderRadius: 4 }}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <button
+              className="sidebar-dashboard-btn"
+              title={text.dashboardBtn}
+              onClick={(e) => { e.stopPropagation(); setSidebarView("dashboard"); }}
+              style={{
+                marginLeft: "auto",
+                background: sidebarView === "dashboard" ? "var(--brand-soft)" : "rgba(255,255,255,0.04)",
+                border: sidebarView === "dashboard" ? "1px solid var(--brand)" : "1px solid var(--border)",
+                cursor: "pointer",
+                color: sidebarView === "dashboard" ? "var(--brand)" : "var(--ink-muted)",
+                padding: "5px 7px",
+                borderRadius: 6,
+                transition: "all 0.15s ease",
+                display: "flex",
+                alignItems: "center",
+                gap: 4,
+              }}
+              onMouseEnter={(e) => {
+                if (sidebarView !== "dashboard") {
+                  e.currentTarget.style.background = "var(--brand-soft)";
+                  e.currentTarget.style.borderColor = "var(--brand)";
+                  e.currentTarget.style.color = "var(--brand)";
+                  e.currentTarget.style.transform = "scale(1.05)";
+                }
+              }}
+              onMouseLeave={(e) => {
+                if (sidebarView !== "dashboard") {
+                  e.currentTarget.style.background = "rgba(255,255,255,0.04)";
+                  e.currentTarget.style.borderColor = "var(--border)";
+                  e.currentTarget.style.color = "var(--ink-muted)";
+                  e.currentTarget.style.transform = "none";
+                }
+              }}
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" />
                 <rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" />
               </svg>

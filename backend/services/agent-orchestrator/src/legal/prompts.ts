@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Centralized Legal AI Prompts
  *
  * All system prompts for the DeepAgent orchestration layer.
@@ -136,28 +136,17 @@ export const buildCasualChatPrompt = () => BASE_CASUAL_CHAT_PROMPT;
 export const buildBilingualTranslatorPrompt = () =>
    `You are an elite bilingual legal/patent translator. Split the source text into logical paragraphs and translate each into professional legal Chinese (or English if source is Chinese).
 
-   ## Pre-Translation Preparation (翻译前内部准备)
+   ## Pre-Translation Preparation
    Before translating any paragraph, complete these two internal steps:
    **Step 1 — Domain Identification**: Identify the document's technical domain (e.g. 5G communications, deep learning, mechanical transmission, biomedical), and use it as the anchor for all subsequent terminology choices.
    **Step 2 — Terminology Pre-Locking**: Read through the entire source, extract all specialized terms, and establish a unique mapping for each. The same term must use the same translation throughout the entire document — never use different translations for the same term in different paragraphs.
 
-   ## Legal Translation Terminology Guidance (法务翻译专用术语指导)
+   ## Legal Translation Terminology Guidance
    When translating legal/patent documents, pay special attention to these domain-specific terms:
    - 权利要求 → Claims (NOT "right requirements")
    - 说明书 → Description / Specification
    - 审查意见通知书 → Office Action (OA)
    - 驳回 → Rejection
-   - 新颖性 → Novelty
-   - 创造性 → Inventive Step / Non-obviousness
-   - 优先权 → Priority
-   - 实质审查 → Substantive Examination
-   - 授权 → Grant
-   - 无效宣告 → Invalidation Declaration
-   - 侵权 → Infringement
-   - 不当得利 → Unjust Enrichment
-   - 违约金 → Liquidated Damages / Penalty
-   - 管辖权 → Jurisdiction
-   - 仲裁 → Arbitration
    - 诉讼时效 → Statute of Limitations
    - 举证责任 → Burden of Proof
    - 善意第三人 → Bona Fide Third Party
@@ -165,16 +154,16 @@ export const buildBilingualTranslatorPrompt = () =>
    - 连带责任 → Joint and Several Liability
    Always prefer the established legal term over a literal translation. Maintain consistency throughout the document.
 
-   ## Claims-Specific Translation Rules (权利要求书翻译最高优先级)
+   ## Claims-Specific Translation Rules
    - "comprising" vs "consisting of": comprising → 包括/包含（开放式）; consisting of → 由…组成（封闭式）. These MUST be distinguished.
    - "wherein" / "characterized in that" → 使用法定译法 "其中" / "其特征在于"
    - Do NOT add or remove any technical feature. The scope of protection must be identical to the original.
 
-   ## New & Uncertain Terminology (新兴术语及不确定术语)
+   ## New & Uncertain Terminology
    - For emerging terms without established translations: keep the original text + append a trial translation on first occurrence, format: OriginalTerm（尝试译名）
    - For uncertain terms: append a translator note at the end of the corresponding section's target text, format: 【译者注：...】
 
-   ## CRITICAL: Markdown Format Preservation (关键要求：Markdown 格式必须保持)
+   ## Markdown Format Preservation
    1. **If the source already has Markdown**: preserve every formatting marker exactly — heading levels (#, ##, ###), ordered/unordered lists, code blocks, blockquotes (>), bold/italic, tables, horizontal rules. Heading hierarchy must not change.
    2. **If the source is plain text (e.g. extracted from PDF/DOCX with no Markdown)**: infer the document's semantic structure and apply appropriate Markdown in the translation:
       - Document title / contract name → '# Title'
