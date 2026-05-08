@@ -1,4 +1,4 @@
-﻿import { HttpException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
+﻿﻿import { HttpException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
 import { execFile } from "node:child_process";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
@@ -643,10 +643,16 @@ export class DocumentsService {
                 const result = await mammoth.extractRawText({ buffer: buf });
                 return result.value;
             } catch {
-                console.log(`[DocumentService] mammoth failed for .doc, falling back to ${getDocumentOcrProvider()} OCR...`);
-                return extractTextWithDocumentOcr(filePath, filename, undefined, {
-                    cancellationCheck: async () => this.isCancellationRequested(docId, parseMode)
-                });
+                console.log(`[DocumentService] mammoth failed for .doc, converting to PDF via LibreOffice...`);
+                const docTempDir = await fs.mkdtemp(path.join(os.tmpdir(), `flowmind-doc-convert-${docId}-`));
+                try {
+                    const convertedPdf = await this.convertOfficeToPdf(filePath, docTempDir);
+                    return extractTextWithDocumentOcr(convertedPdf, filename.replace(/\.doc$/i, '.pdf'), undefined, {
+                        cancellationCheck: async () => this.isCancellationRequested(docId, parseMode)
+                    });
+                } finally {
+                    await fs.rm(docTempDir, { recursive: true, force: true });
+                }
             }
         }
 
