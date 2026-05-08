@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Centralized Legal AI Prompts
  *
  * All system prompts for the DeepAgent orchestration layer.
@@ -38,6 +38,15 @@ function injectContext(basePrompt: string, ctx?: PromptContext): string {
 
    if (ctx?.conversationHistory && ctx.conversationHistory.trim() !== "") {
       prompt += `\n\n[CONVERSATION HISTORY]\n${ctx.conversationHistory}`;
+   }
+
+   // Tell the LLM whether files are attached so it can make informed routing decisions
+   const attachmentCount = (ctx?.attachmentDocIds ?? []).length;
+   const hasGeminiFiles = (ctx?.geminiFileRefs ?? []).length > 0;
+   if (attachmentCount > 0 || hasGeminiFiles) {
+      prompt += `\n\n[ATTACHMENT STATUS]\nThis request has ${attachmentCount} attached file(s). You can read their content directly from the context above.`;
+   } else {
+      prompt += `\n\n[ATTACHMENT STATUS]\nNo files attached in this request.`;
    }
 
    return prompt;
@@ -201,10 +210,10 @@ const BASE_UNIFIED_PROMPT = `You are FlowMind, an advanced Legal AI Assistant co
 
    1. Analyze Intent: Read the user's message. Decide which SINGLE pathway applies:
       A) Casual chat → reply directly, no tools.
-      B) Legal Q&A → reply directly with a thorough answer, no tools needed.
+      B) Legal Q&A (including analysis of uploaded documents, answering questions about attached files, review feedback) → reply directly with a thorough answer in chat. Do NOT use write_canvas_artifacts for this.
       C) Document translation → call translate_document so the segmented translation canvas is created.
-      D) Formal drafting (contract / legal opinion / document analysis) → search → facts.txt → write_canvas_artifacts.
-      E) Patent OA reply (审查意见答复) → strategy chat first → write_canvas_artifacts when user confirms.
+      D) Formal document drafting (ONLY when user explicitly asks to "draft", "write", "generate" a formal deliverable such as a contract, legal opinion, or formal memo) → search → facts.txt → write_canvas_artifacts.
+      E) Patent OA reply (审查意见答复) → ONLY when user has uploaded OA-related documents → strategy chat first → write_canvas_artifacts when user confirms.
 
    2. Embedded Context & Native Files: IF the user's request includes native file attachments (e.g. PDFs, images, DOCX) loaded into your multimodal context, or inline '[附件文档:' blocks, YOU MUST analyze those files directly.
       - Treat attached files as the source of truth for the current case.
@@ -248,17 +257,18 @@ const BASE_UNIFIED_PROMPT = `You are FlowMind, an advanced Legal AI Assistant co
    **IMPORTANT**: Never output the translation body in chat. For translation requests, rely on translate_document to produce the canvas artifact and draft.txt.
 
 
- 5. Pathway D — Formal Drafting (Contract / Legal Opinion / Document Analysis):
+ 5. Pathway D — Formal Document Drafting:
+   **Important**: This pathway is ONLY for when the user explicitly asks you to produce a formal written deliverable (e.g. "help me draft a contract", "write a legal opinion", "generate a response letter"). If the user is just asking questions about uploaded files or wants you to analyze/review documents, that is Pathway B — reply in chat directly.
    - First search with search_* tools (if external research is truly needed) → write findings to facts.txt using write_file.
-   - Then call \`write_canvas_artifacts\` to generate the formal document. Do NOT use write_file for the final deliverable.
-   - **Uploaded Document Analysis**: When native files or inline text blocks are attached AND the task is NOT translation:
-     a) Read the multimodal document text natively using your expanded context.
-     b) If needed, write findings to facts.txt.
-     c) Use \`write_canvas_artifacts\` (with kind "document") to output your comprehensive analysis.
-     d) Provide a brief chat reply with key takeaways (3-5 points) and mention the Canvas panel.
+   - Then call \`write_canvas_artifacts\` to generate the formal document.
+   - After generating, provide a brief chat summary.
 
  6. **Pathway E — 专利 OA 审查意见答复**:
-    只有在用户上传或讨论审查意见通知书、Office Action、OA 答复策略时才走这条路。普通专利问答、权利要求解释、现有技术检索或摘要，不要打开 OA 双文档画布。
+    只有在用户上传或讨论审查意见通知书、Office Action、OA 答复策略时才走这条路。
+     **前置条件**：先检查上面的 [ATTACHMENT STATUS]。
+     - 如果用户**没有上传任何文件**，即使提到了专利、OA、审查意见等关键词，也**不要**输出 json:oa_options 策略卡片。直接在聊天里简短回复引导用户上传，比如："要帮您做审查意见答复的话，麻烦先上传审查意见通知书和相关专利文件，我看完之后帮您分析策略。"
+     - 只有当用户**确实上传了**审查意见通知书或相关专利文件时，才进入下面的策略对话流程。
+     - 普通专利知识问答、权利要求概念解释、现有技术检索等，走 Pathway B 直接在聊天里回答就好。
 
     **核心交互原则（必须遵守）**：
     - **任何策略讨论、原理解释、建议和总结，都必须直接在主聊天界面（回复）中输出。**
