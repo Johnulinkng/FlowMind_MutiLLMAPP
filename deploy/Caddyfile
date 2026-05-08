@@ -4,10 +4,12 @@
 }
 www.flowmind.love {
 
-    # Auto-HTTPS via Let's Encrypt
     # SSE streaming endpoint — force HTTP/1.1 to backend to avoid
     # HTTP/2 stream multiplexing issues (context canceled / RST_STREAM).
-    handle /api/v1/legal/stream {
+    @sse {
+        path /api/v1/legal/stream
+    }
+    handle @sse {
         reverse_proxy api-gateway:4300 {
             flush_interval -1
             transport http {
