@@ -29,19 +29,10 @@ export function decideAttachmentContextDecision(
         return { shouldInjectText: true, shouldKeepGeminiFileRef: false };
     }
 
-    if (input.parseMode === "default") {
-        return {
-            shouldInjectText: true,
-            shouldKeepGeminiFileRef: input.uploadState === "succeeded"
-        };
-    }
-
-    if (input.uploadState === "failed") {
-        return { shouldInjectText: true, shouldKeepGeminiFileRef: false };
-    }
-
     return {
-        shouldInjectText: false,
+        // Keep default/exact aligned: non-doc attachments always inject extracted text
+        // while retaining Gemini refs when upload succeeds.
+        shouldInjectText: true,
         shouldKeepGeminiFileRef: input.uploadState === "succeeded"
     };
 }

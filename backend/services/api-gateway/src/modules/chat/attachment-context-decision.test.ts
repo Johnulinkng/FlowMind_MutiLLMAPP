@@ -24,14 +24,14 @@ test("parseMode=default + upload failure still injects text fallback", () => {
     assert.equal(decision.shouldKeepGeminiFileRef, false);
 });
 
-test("parseMode=exact + image + successful upload keeps current behavior", () => {
+test("parseMode=exact + image + successful upload also injects text fallback", () => {
     const decision = decideAttachmentContextDecision({
         parseMode: "exact",
         extension: ".png",
         uploadState: "succeeded"
     });
 
-    assert.equal(decision.shouldInjectText, false);
+    assert.equal(decision.shouldInjectText, true);
     assert.equal(decision.shouldKeepGeminiFileRef, true);
 });
 
