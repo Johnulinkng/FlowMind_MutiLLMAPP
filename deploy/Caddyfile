@@ -5,7 +5,22 @@
 www.flowmind.love {
 
     # Auto-HTTPS via Let's Encrypt
-    # Bypass Next.js API Proxy for large files/SSE
+    # SSE streaming endpoint — force HTTP/1.1 to backend to avoid
+    # HTTP/2 stream multiplexing issues (context canceled / RST_STREAM).
+    handle /api/v1/legal/stream {
+        reverse_proxy api-gateway:4300 {
+            flush_interval -1
+            transport http {
+                versions h1.1
+                response_header_timeout 0
+                read_timeout             0
+                write_timeout            0
+                dial_timeout             30s
+            }
+        }
+    }
+
+    # All other API endpoints
     handle /api/* {
         reverse_proxy api-gateway:4300 {
             flush_interval -1
