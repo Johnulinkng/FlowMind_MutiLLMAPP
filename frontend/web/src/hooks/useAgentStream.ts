@@ -214,6 +214,7 @@ export function useAgentStream() {
                 }
 
                 // Stream completed successfully — no retry needed
+                abortRef.current = null;
                 return;
             } catch (err: any) {
                 console.log(`[SSE-DEBUG] catch: name=${err.name}, message=${err.message}, attempt=${attempt + 1}/${MAX_RETRIES + 1}`);
@@ -234,6 +235,7 @@ export function useAgentStream() {
         if (lastError) {
             setState(prev => ({ ...prev, error: lastError.message, isStreaming: false, agentStatus: "error" }));
         }
+        abortRef.current = null;
     }, []);
 
     const reset = useCallback(() => {

@@ -417,8 +417,8 @@ export class LegalStreamController {
                 promptContext.geminiFileRefs = geminiFileRefs;
             }
 
-            // Document processing done — stop the heartbeat; real SSE events will flow now.
-            if (sseHeartbeat) clearInterval(sseHeartbeat);
+            // Document processing done — keep the heartbeat running during LLM execution
+            // to prevent Caddy/NAT from dropping the connection during long generation pauses.
 
             await this.agentClientService.streamLegalRequest(threadId, expandedQuery, promptContext, bus);
 
