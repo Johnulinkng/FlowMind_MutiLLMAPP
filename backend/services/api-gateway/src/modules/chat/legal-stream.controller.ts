@@ -341,25 +341,34 @@ export class LegalStreamController {
             // (with storage:// URIs, not the actual text), so we need to re-fetch.
             const historyDocRegex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
             const hydratedDocIds = new Set<string>(attachmentDocIds);
+            const historicDocIdsToFetch: string[] = [];
             for (const msg of rawMsgs) {
                 let m: RegExpExecArray | null;
                 while ((m = historyDocRegex.exec(msg.content)) !== null) {
                     const historicDocId = m[2];
                     if (historicDocId && !hydratedDocIds.has(historicDocId)) {
                         hydratedDocIds.add(historicDocId);
-                        try {
-                            const { filename, text } = await this.documentsService.ensureDocumentText(historicDocId, {
-                                parseMode,
-                                maxWaitMs: 10_000,
-                                pollMs: 500,
-                                cancelOnTimeout: true
-                            });
-                            if (text && text.trim().length > 0) {
-                                textDocBlocks.push(`[附件文档: ${filename}]\n${text.trim().substring(0, MAX_INLINE_DOCUMENT_CHARS)}`);
-                            }
-                        } catch {
-                            // Document may have been deleted or not parsed yet — skip silently
-                        }
+                        historicDocIdsToFetch.push(historicDocId);
+                    }
+                }
+            }
+
+            // Fetch all historic docs in parallel (they should already be parsed from round 1)
+            if (historicDocIdsToFetch.length > 0) {
+                write({ type: "agent_status", data: { agent: "system", status: "working", message: `正在加载 ${historicDocIdsToFetch.length} 个历史文档...`, ts: Date.now() } });
+                const results = await Promise.allSettled(
+                    historicDocIdsToFetch.map(docId =>
+                        this.documentsService.ensureDocumentText(docId, {
+                            parseMode,
+                            maxWaitMs: 2_000,
+                            pollMs: 200,
+                            cancelOnTimeout: true
+                        })
+                    )
+                );
+                for (const r of results) {
+                    if (r.status === "fulfilled" && r.value.text?.trim()) {
+                        textDocBlocks.push(`[附件文档: ${r.value.filename}]\n${r.value.text.trim().substring(0, MAX_INLINE_DOCUMENT_CHARS)}`);
                     }
                 }
             }
