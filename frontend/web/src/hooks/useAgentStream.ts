@@ -121,6 +121,16 @@ export function useAgentStream() {
         const hadPrevious = !!abortRef.current;
         console.log(`[SSE-DEBUG] run() called, query=${query.slice(0,30)}..., hadPrevious=${hadPrevious}, sessionId=${sessionId}`);
         abortRef.current?.abort();
+
+        // CRITICAL: If we just aborted an active SSE stream, the browser sends
+        // HTTP/2 RST_STREAM which can poison the shared TLS connection.
+        // A brief pause lets the browser settle the H2 stream before reusing
+        // the connection for the next fetch. Without this, the new fetch gets
+        // ERR_SSL_PROTOCOL_ERROR because the TLS session is in a broken state.
+        if (hadPrevious) {
+            await new Promise(r => setTimeout(r, 150));
+        }
+
         const controller = new AbortController();
         abortRef.current = controller;
 
