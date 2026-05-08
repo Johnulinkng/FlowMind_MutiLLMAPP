@@ -782,11 +782,19 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
               {uploadedFiles.map((f, i) => (
                 <span key={i} className={`attachment-chip${!f.uri && !f.error ? " uploading" : ""}${f.error ? " error" : ""}`}>
                   {!f.uri && !f.error ? (
-                    <span className="spin" style={{ fontSize: "11px", color: "var(--brand)" }}>→</span>
+                    <svg width="14" height="14" viewBox="0 0 24 24" className="attachment-ring-spinner">
+                      <circle cx="12" cy="12" r="9" fill="none" stroke="var(--border)" strokeWidth="2" opacity="0.3" />
+                      <circle cx="12" cy="12" r="9" fill="none" stroke="var(--brand)" strokeWidth="2"
+                        strokeDasharray="56.5" strokeDashoffset="42" strokeLinecap="round" />
+                    </svg>
                   ) : f.error ? (
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--red)" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
                   ) : (
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16" /><polyline points="14 2 14 8 20 8" /></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" className="attachment-done-circle">
+                      <circle cx="12" cy="12" r="9" fill="var(--teal)" opacity="0.15" />
+                      <circle cx="12" cy="12" r="9" fill="none" stroke="var(--teal)" strokeWidth="1.5" />
+                      <polyline points="8 12 11 15 16 9" fill="none" stroke="var(--teal)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
                   )}
                   <span style={{ color: f.error ? "var(--red)" : "inherit" }}>{f.file.name}</span>
                   {f.uri && <button onClick={() => removeFile(i)} aria-label={text.removeFile}>&times;</button>}
