@@ -11,7 +11,7 @@ www.flowmind.love {
         reverse_proxy api-gateway:4300 {
             flush_interval -1
             transport http {
-                versions h1.1
+                versions 1.1
                 response_header_timeout 0
                 read_timeout             0
                 write_timeout            0
