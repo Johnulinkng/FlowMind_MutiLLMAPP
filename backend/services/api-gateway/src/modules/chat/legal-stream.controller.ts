@@ -188,6 +188,7 @@ export class LegalStreamController {
         const bus = createBus(threadId);
         bus.on("event", write);
 
+        let sseHeartbeat: ReturnType<typeof setInterval> | undefined;
         try {
             if (!didLogParseModeStrategy) {
                 didLogParseModeStrategy = true;
@@ -236,6 +237,12 @@ export class LegalStreamController {
                     intent: isTranslationIntent ? "translation" : "other"
                 }
             });
+
+            // Start a heartbeat to keep the SSE connection alive during long document processing.
+            // Without this, Caddy / browsers may kill the connection as "idle" when processing 3+ files.
+            sseHeartbeat = setInterval(() => {
+                try { reply.raw.write(`: heartbeat\n\n`); } catch { /* client gone */ }
+            }, 8_000);
 
             while ((match = docRegex.exec(query.trim())) !== null) {
                 const docId = match[2];
@@ -338,6 +345,9 @@ export class LegalStreamController {
                 promptContext.geminiFileRefs = geminiFileRefs;
             }
 
+            // Document processing done — stop the heartbeat; real SSE events will flow now.
+            if (sseHeartbeat) clearInterval(sseHeartbeat);
+
             await this.agentClientService.streamLegalRequest(threadId, expandedQuery, promptContext, bus);
 
             // Persist the agent's finalized answer back into MongoDB
@@ -399,6 +409,7 @@ export class LegalStreamController {
             write({ type: "agent_status", data: { agent: "system", status: "error", code, message, parseMode } });
             write({ type: "done", data: {} });
         } finally {
+            if (sseHeartbeat) clearInterval(sseHeartbeat);
             bus.removeAllListeners();
             destroyBus(threadId);
             reply.raw.end();
