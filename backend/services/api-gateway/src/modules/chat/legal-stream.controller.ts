@@ -10,6 +10,7 @@ import { TermsService } from "../terminology/terms.service";
 import { createBus, destroyBus } from "../../stream/agent-bus";
 import { AgentClientService } from "../agent/agent.service";
 import { DocumentsService } from "../cases/documents.service";
+import { StoreService } from "../storage/store.service";
 import { deleteGeminiFile, uploadToGemini } from "../cases/gemini-file";
 import type { ParseMode } from "../cases/parse-mode";
 import { ARTIFACT_VFS_PATHS, CANVAS_PERSISTED_VFS_PATHS } from "./canvas-vfs-paths";
@@ -57,7 +58,8 @@ export class LegalStreamController {
         private readonly documentsService: DocumentsService,
         private readonly memoryService: MemoryService,
         private readonly termsService: TermsService,
-        private readonly agentClientService: AgentClientService
+        private readonly agentClientService: AgentClientService,
+        private readonly storeService: StoreService
     ) { }
 
     @Get("stream")
@@ -75,6 +77,7 @@ export class LegalStreamController {
         }
 
         const threadId = `thread_${crypto.randomUUID().replace(/-/g, "")}`;
+        const startMs = Date.now();
 
         const normalizedQuery = query.trim();
         let currentSessionId = sessionId;
@@ -383,6 +386,31 @@ export class LegalStreamController {
             if (finalMsgToSave) {
                 await this.casesService.saveMessage(currentSessionId, "assistant", finalMsgToSave.trim());
             }
+
+            // Estimate and record usage since agent orchestrator does not emit raw token usage
+            const promptChars = (expandedQuery || "").length + (conversationHistory || "").length;
+            const responseChars = (finalMsgToSave || "").length;
+            const promptTokens = Math.ceil(promptChars * 0.75) || 10;
+            const completionTokens = Math.ceil(responseChars * 0.75) || 10;
+            
+            await this.storeService.appendUsage({
+                id: `usage_${crypto.randomUUID().replace(/-/g, "")}`,
+                userId: user.id,
+                userLabel: user.displayName || user.id,
+                modelId: "agent-orchestrator",
+                provider: "flowmind",
+                createdAt: new Date().toISOString(),
+                success: true,
+                durationMs: Date.now() - startMs,
+                useWebSearch: false,
+                hasImage: imageBase64Uris.length > 0,
+                promptTokens,
+                completionTokens,
+                totalTokens: promptTokens + completionTokens,
+                responseCost: (promptTokens + completionTokens) * 0.000005,
+                promptPreview: normalizedQuery.slice(0, 160),
+                error: ""
+            }).catch(() => {});
 
             // After successful generation, background extract long-term preferences
             this.memoryService.extractUserPreferences(user.id, currentSessionId).catch(() => { });
