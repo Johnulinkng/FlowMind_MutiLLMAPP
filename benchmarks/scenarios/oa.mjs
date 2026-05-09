@@ -1,4 +1,4 @@
-import { getLastAssistantMessage, runDocumentScenario } from "./common.mjs";
+import { buildAttachmentQuery, getLastAssistantMessage, runDocumentScenario } from "./common.mjs";
 
 const OA_OPTIONS_BLOCK_REGEX = /```json:oa_options\s*\n([\s\S]*?)\n```/;
 const DEFAULT_OPTION_LABEL_PREFIX = "策略";
@@ -53,6 +53,7 @@ async function runStrategyFollowups({
   caseId,
   seedSessionId,
   timeoutMs,
+  uploadedDocuments,
   options,
 }) {
   const strategyRuns = [];
@@ -60,7 +61,11 @@ async function runStrategyFollowups({
 
   for (let i = 0; i < options.length; i += 1) {
     const option = options[i];
-    const query = buildStrategyFollowupPrompt(option, i, options.length);
+    const prompt = buildStrategyFollowupPrompt(option, i, options.length);
+    const hasAttachments = Array.isArray(uploadedDocuments) && uploadedDocuments.length > 0;
+    const query = hasAttachments
+      ? buildAttachmentQuery(prompt, caseId, uploadedDocuments)
+      : prompt;
     try {
       const streamResult = await client.runLegalStream({
         query,
@@ -139,6 +144,7 @@ const oaScenario = {
           caseId: payload.caseId,
           seedSessionId: payload.sessionId,
           timeoutMs: streamTimeoutMs,
+          uploadedDocuments: payload.uploadedDocuments,
           options: parsed.options,
         });
         const strategyStreamOkCount = strategyRuns.filter((item) => item?.stream?.ok === true).length;
