@@ -61,6 +61,15 @@ async function main() {
     args["health-timeout-ms"] || process.env.FLOWMIND_BENCH_HEALTH_TIMEOUT_MS,
     DEFAULT_HEALTH_TIMEOUT_MS
   );
+  const attachmentFiles = resolveAttachmentFiles(
+    args.attachments || process.env.FLOWMIND_BENCH_ATTACHMENTS,
+    ROOT_DIR
+  );
+  if (attachmentFiles.length === 0) {
+    throw new Error(
+      "Missing attachments. Pass --attachments \"<file1>,<file2>\" (or FLOWMIND_BENCH_ATTACHMENTS)."
+    );
+  }
 
   const requestedScenarioIds = resolveScenarioIds(args.scenarios);
   const scenarioModules = await Promise.all(
@@ -110,6 +119,7 @@ async function main() {
           rootDir: ROOT_DIR,
           client,
           streamTimeoutMs,
+          attachmentFiles,
         });
         const outcome = evaluateScenarioOutcome(data);
         scenarioResults.push({
@@ -141,6 +151,7 @@ async function main() {
         buildImages: shouldBuildImages,
         stoppedByBenchmark: shouldDockerDown,
       },
+      attachments: attachmentFiles,
       scenarios: scenarioResults,
       summary: {
         requested: scenarioResults.length,
@@ -467,6 +478,7 @@ function printUsage() {
     "  --api-base-url URL           API base url. Default: http://127.0.0.1:4300",
     "  --identifier EMAIL_OR_PHONE  Login identifier",
     "  --password PASSWORD          Login password",
+    "  --attachments PATHS         Required. Comma-separated attachment file paths",
     "  --output PATH                Output json path",
     "  --no-docker-up               Do not start docker compose",
     "  --no-build                   Start docker without --build",
@@ -487,6 +499,29 @@ function resolveScenarioIds(raw) {
     .split(",")
     .map((item) => item.trim())
     .filter(Boolean);
+}
+
+function resolveAttachmentFiles(raw, rootDir) {
+  const value = String(raw || "").trim();
+  if (!value) return [];
+
+  const files = value
+    .split(/[\n,;]/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .map((item) => path.resolve(rootDir, item));
+
+  const uniqueFiles = [];
+  const seen = new Set();
+  for (const filePath of files) {
+    if (seen.has(filePath)) continue;
+    seen.add(filePath);
+    if (!fs.existsSync(filePath)) {
+      throw new Error(`Attachment file not found: ${filePath}`);
+    }
+    uniqueFiles.push(filePath);
+  }
+  return uniqueFiles;
 }
 
 async function loadDotEnvSafe(filePath) {
