@@ -49,9 +49,13 @@ If credentials are not passed by args/env, the runner falls back to `deploy/.env
 Output is written to:
 
 - `benchmarks/results/benchmark-<timestamp>.json`
+- `benchmarks/results/benchmark-<timestamp>-<scenario>.rendered.md`
+- `benchmarks/results/benchmark-<timestamp>-<scenario>-strategy-<option>.rendered.md` (OA strategy followups)
 
 The report contains:
 - per-scenario raw result data
 - SSE event summary
 - final assistant output text
+- per-scenario rendered markdown artifact path: `scenarios[].artifacts.renderedMarkdownPath`
+- per-strategy rendered markdown artifact paths: `scenarios[].artifacts.strategyRenderedMarkdownPaths[]`
 - pass/fail summary (no scoring)

@@ -12,6 +12,9 @@ const COMPOSE_ENV = path.join(DEPLOY_DIR, ".env");
 const DEFAULT_RESULTS_DIR = path.join(ROOT_DIR, "benchmarks", "results");
 const DEFAULT_HEALTH_TIMEOUT_MS = 10 * 60 * 1000;
 const DEFAULT_STREAM_TIMEOUT_MS = 12 * 60 * 1000;
+const NEW_PAGE_BREAK_STRIP_RE = /<§§FM_PAGE:\d+§§>/gi;
+const LEGACY_PAGE_BREAK_STRIP_RE = /-{2,}\s*FLOWMIND_PAGE_BREAK\s*-{2,}(?:\s*\[Page\s*\d+\])?/gi;
+const OA_OPTIONS_BLOCK_REGEX = /```json:oa_options\s*\n([\s\S]*?)```/gi;
 
 const SCENARIO_LOADERS = {
   translation: () => import("../benchmarks/scenarios/translation.mjs"),
@@ -150,10 +153,22 @@ async function main() {
     const outputPath = path.resolve(
       args.output || path.join(DEFAULT_RESULTS_DIR, `benchmark-${formatUtcForFile(new Date())}.json`)
     );
+    const renderedArtifacts = await writeRenderedMarkdownArtifacts({
+      scenarioResults,
+      outputPath,
+    });
+    report.artifacts = renderedArtifacts;
+
     await fsp.writeFile(outputPath, JSON.stringify(report, null, 2), "utf8");
 
     const failed = report.summary.failed;
     console.log(`Benchmark report written to: ${outputPath}`);
+    for (const artifact of renderedArtifacts) {
+      const tag = artifact.artifactType === "strategy"
+        ? `${artifact.scenarioId}/strategy:${artifact.optionId || artifact.strategyIndex || "unknown"}`
+        : `${artifact.scenarioId}`;
+      console.log(`Rendered markdown [${tag}]: ${artifact.renderedMarkdownPath}`);
+    }
     console.log(`Scenarios: ${report.summary.requested}, passed: ${report.summary.passed}, failed: ${failed}`);
     if (failed > 0) {
       process.exitCode = 1;
@@ -532,6 +547,290 @@ function evaluateScenarioOutcome(data) {
     ok: failedChecks.length === 0,
     failedChecks,
   };
+}
+
+async function writeRenderedMarkdownArtifacts({ scenarioResults, outputPath }) {
+  const usedPaths = new Set();
+  const reportStem = outputPath.replace(/\.json$/i, "");
+  const renderedArtifacts = [];
+
+  for (let i = 0; i < scenarioResults.length; i += 1) {
+    const scenarioResult = scenarioResults[i];
+    const scenarioSlug = toSafeSlug(scenarioResult.id || `scenario-${i + 1}`);
+    const scenarioArtifacts = [];
+    const existingArtifacts = scenarioResult.artifacts && typeof scenarioResult.artifacts === "object"
+      ? scenarioResult.artifacts
+      : {};
+
+    const mainArtifact = await createRenderedArtifact({
+      reportStem,
+      usedPaths,
+      scenarioId: scenarioResult.id,
+      scenarioSlug,
+      assistantContent: scenarioResult?.data?.messages?.assistantContent,
+      artifactSuffix: "",
+      artifactType: "primary",
+    });
+    if (mainArtifact) {
+      scenarioArtifacts.push(mainArtifact);
+    }
+
+    const strategyRuns = Array.isArray(scenarioResult?.data?.strategyRuns)
+      ? scenarioResult.data.strategyRuns
+      : [];
+    for (let idx = 0; idx < strategyRuns.length; idx += 1) {
+      const strategyRun = strategyRuns[idx];
+      const optionId = strategyRun?.option?.id ? String(strategyRun.option.id) : "";
+      const optionLabel = strategyRun?.option?.label ? String(strategyRun.option.label) : "";
+      const optionSlug = toSafeSlug(optionId || optionLabel || `option-${idx + 1}`);
+      const strategyArtifact = await createRenderedArtifact({
+        reportStem,
+        usedPaths,
+        scenarioId: scenarioResult.id,
+        scenarioSlug,
+        assistantContent: strategyRun?.messages?.assistantContent,
+        artifactSuffix: `-strategy-${optionSlug}`,
+        artifactType: "strategy",
+        optionId: optionId || null,
+        optionLabel: optionLabel || null,
+        strategyIndex: idx + 1,
+      });
+      if (strategyArtifact) {
+        scenarioArtifacts.push(strategyArtifact);
+      }
+    }
+
+    scenarioResult.artifacts = {
+      ...existingArtifacts,
+      ...(mainArtifact
+        ? {
+          renderedMarkdownPath: mainArtifact.renderedMarkdownPath,
+          renderedMarkdownChars: mainArtifact.renderedMarkdownChars,
+        }
+        : {}),
+      ...(scenarioArtifacts.some((item) => item.artifactType === "strategy")
+        ? {
+          strategyRenderedMarkdownPaths: scenarioArtifacts
+            .filter((item) => item.artifactType === "strategy")
+            .map((item) => ({
+              strategyIndex: item.strategyIndex,
+              optionId: item.optionId,
+              optionLabel: item.optionLabel,
+              renderedMarkdownPath: item.renderedMarkdownPath,
+              renderedMarkdownChars: item.renderedMarkdownChars,
+            })),
+        }
+        : {}),
+    };
+
+    renderedArtifacts.push(...scenarioArtifacts);
+  }
+  return renderedArtifacts;
+}
+
+async function createRenderedArtifact({
+  reportStem,
+  usedPaths,
+  scenarioId,
+  scenarioSlug,
+  assistantContent,
+  artifactSuffix,
+  artifactType,
+  optionId = null,
+  optionLabel = null,
+  strategyIndex = null,
+}) {
+  if (typeof assistantContent !== "string" || !assistantContent.trim()) {
+    return null;
+  }
+
+  const renderedMarkdown = extractRenderedMarkdown({
+    assistantContent,
+    scenarioId,
+  });
+  if (!renderedMarkdown.trim()) {
+    return null;
+  }
+
+  const basePath = `${reportStem}-${scenarioSlug}${artifactSuffix}.rendered.md`;
+  const markdownPath = resolveUniqueArtifactPath(basePath, usedPaths);
+  await fsp.writeFile(markdownPath, `${renderedMarkdown}\n`, "utf8");
+
+  return {
+    scenarioId,
+    artifactType,
+    optionId,
+    optionLabel,
+    strategyIndex,
+    renderedMarkdownPath: markdownPath,
+    renderedMarkdownChars: renderedMarkdown.length,
+  };
+}
+
+function resolveUniqueArtifactPath(basePath, usedPaths) {
+  let artifactPath = basePath;
+  let suffix = 2;
+  while (usedPaths.has(artifactPath) || fs.existsSync(artifactPath)) {
+    artifactPath = basePath.replace(/\.rendered\.md$/i, `-${suffix}.rendered.md`);
+    suffix += 1;
+  }
+  usedPaths.add(artifactPath);
+  return artifactPath;
+}
+
+function extractRenderedMarkdown({ assistantContent, scenarioId }) {
+  const marker = "__DRAFT_READY__";
+  const text = String(assistantContent || "");
+  const markerIdx = text.indexOf(marker);
+  if (markerIdx < 0) {
+    return cleanupRenderedMarkdown(text);
+  }
+
+  const markerBlock = text.slice(markerIdx);
+  const lines = markerBlock.split("\n");
+  let embeddedIntent = "";
+  let embeddedVfsFiles = {};
+  let draftStartIdx = 1;
+
+  for (let li = 1; li < lines.length; li += 1) {
+    const line = lines[li] || "";
+    if (line.startsWith("__DOC_ID__:")) {
+      draftStartIdx = li + 1;
+      continue;
+    }
+    if (line.startsWith("__INTENT__:")) {
+      embeddedIntent = line.slice("__INTENT__:".length).trim();
+      draftStartIdx = li + 1;
+      continue;
+    }
+    if (line.startsWith("__VFS_FILES__:")) {
+      embeddedVfsFiles = decodeCanvasFiles(line.slice("__VFS_FILES__:".length).trim());
+      draftStartIdx = li + 1;
+      continue;
+    }
+    if (line.trim() === "") {
+      draftStartIdx = li + 1;
+      break;
+    }
+    draftStartIdx = li;
+    break;
+  }
+
+  const fallbackDraft = lines.slice(draftStartIdx).join("\n").trim();
+  const normalizedIntent = normalizeCanvasIntent(embeddedIntent || inferIntentFromScenarioId(scenarioId));
+  const selectedDraft = selectCanvasDraftFromVfs(embeddedVfsFiles, normalizedIntent, fallbackDraft);
+  const plainReply = text.slice(0, markerIdx).trim();
+
+  return cleanupRenderedMarkdown(selectedDraft || plainReply);
+}
+
+function cleanupRenderedMarkdown(rawText) {
+  return stripPageBreakMarkers(stripOaOptionsBlock(String(rawText || "")));
+}
+
+function stripPageBreakMarkers(text) {
+  return String(text || "")
+    .replace(NEW_PAGE_BREAK_STRIP_RE, "")
+    .replace(LEGACY_PAGE_BREAK_STRIP_RE, "")
+    .replace(/[ \t]+\n/g, "\n")
+    .trim();
+}
+
+function stripOaOptionsBlock(text) {
+  return String(text || "").replace(OA_OPTIONS_BLOCK_REGEX, "").trim();
+}
+
+function decodeCanvasFiles(encoded) {
+  try {
+    const normalized = String(encoded || "").trim().replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized.padEnd(normalized.length + ((4 - (normalized.length % 4)) % 4), "=");
+    const decoded = Buffer.from(padded, "base64").toString("utf8");
+    const parsed = JSON.parse(decoded);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    return Object.fromEntries(
+      Object.entries(parsed).filter((entry) => typeof entry[1] === "string")
+    );
+  } catch {
+    return {};
+  }
+}
+
+function inferIntentFromScenarioId(scenarioId) {
+  const normalized = String(scenarioId || "").toLowerCase();
+  if (normalized.includes("oa")) return "oa_drafting";
+  if (normalized.includes("translat")) return "translation";
+  return "document_drafting";
+}
+
+function normalizeCanvasIntent(intent) {
+  const normalized = String(intent || "").trim().toLowerCase();
+  if (!normalized) return "document_drafting";
+  if (normalized.includes("translat") || normalized.includes("翻译") || normalized.includes("双语")) {
+    return "translation";
+  }
+  if (
+    normalized.includes("oa_drafting") ||
+    normalized.includes("office action") ||
+    normalized.includes("审查意见") ||
+    normalized === "oa"
+  ) {
+    return "oa_drafting";
+  }
+  return normalized;
+}
+
+function isOaDraftingIntent(intent) {
+  const normalized = String(intent || "").trim().toLowerCase();
+  if (normalized === "oa_drafting" || normalized === "oa") return true;
+  if (normalized.includes("office action") || normalized.includes("审查意见")) return true;
+  return /(^|[\s:_-])oa([\s:_-]|$)/.test(normalized);
+}
+
+function parseCanvasArtifacts(raw) {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    const artifacts = Array.isArray(parsed?.artifacts)
+      ? parsed.artifacts
+        .map((artifact, index) => ({
+          id: String(artifact?.id || `artifact_${index + 1}`),
+          title: String(artifact?.title || `doc_${index + 1}`).trim(),
+          kind: String(artifact?.kind || "document").trim(),
+          content: String(artifact?.content || "").trim(),
+        }))
+        .filter((artifact) => artifact.title && artifact.content)
+      : [];
+    if (artifacts.length === 0) return null;
+    return {
+      artifacts,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function selectCanvasDraftFromVfs(vfsFiles, intent, fallbackDraft = "") {
+  const files = vfsFiles ?? {};
+  const draftTxt = String(files["draft.txt"] || "");
+  const parsedArtifacts = parseCanvasArtifacts(files["canvas_artifacts.json"]);
+  const firstArtifactContent = parsedArtifacts?.artifacts?.[0]?.content || "";
+  const opinionResponse = String(files["opinion_response.txt"] || "");
+  const claimsAmendment = String(files["claims_amendment.txt"] || "");
+
+  if (isOaDraftingIntent(intent)) {
+    return opinionResponse || claimsAmendment || "";
+  }
+
+  return draftTxt || firstArtifactContent || opinionResponse || claimsAmendment || fallbackDraft;
+}
+
+function toSafeSlug(text) {
+  return String(text || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "") || "scenario";
 }
 
 function asNumber(value, fallback) {
