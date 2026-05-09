@@ -25,6 +25,7 @@ npm run benchmark:no-docker
 ```bash
 node ./scripts/benchmark-flowmind.mjs \
   --scenarios translation,oa \
+  --attachments "/abs/a.pdf,/abs/b.docx" \
   --api-base-url http://127.0.0.1:4300 \
   --identifier test@flowmind.love \
   --password Test123456 \
@@ -37,6 +38,7 @@ node ./scripts/benchmark-flowmind.mjs \
 - `FLOWMIND_BENCH_IDENTIFIER`
 - `FLOWMIND_BENCH_PASSWORD`
 - `FLOWMIND_BENCH_API_BASE_URL`
+- `FLOWMIND_BENCH_ATTACHMENTS` (required, comma-separated file paths when `--attachments` is not provided)
 - `FLOWMIND_BENCH_STREAM_TIMEOUT_MS`
 - `FLOWMIND_BENCH_HEALTH_TIMEOUT_MS`
 

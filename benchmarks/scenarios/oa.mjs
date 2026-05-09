@@ -21,6 +21,7 @@ function parseOaOptions(assistantContent) {
       label: String(item?.label || `${DEFAULT_OPTION_LABEL_PREFIX}${index + 1}`),
       description: String(item?.description || ""),
       risk: String(item?.risk || ""),
+      prompt: String(item?.prompt || ""),
     }))
     : [];
 
@@ -32,6 +33,10 @@ function parseOaOptions(assistantContent) {
 }
 
 function buildStrategyFollowupPrompt(option, index, total) {
+  const normalizedPrompt = String(option?.prompt || "").trim();
+  if (normalizedPrompt) {
+    return normalizedPrompt;
+  }
   return [
     `请继续同一个 OA 分析，当前选择第${index + 1}/${total}个策略。`,
     `策略ID: ${option.id}`,
@@ -127,14 +132,17 @@ async function runStrategyFollowups({
 const oaScenario = {
   id: "oa",
   name: "Office Action Analysis",
-  async run({ rootDir, client, streamTimeoutMs }) {
+  async run({ rootDir, client, streamTimeoutMs, attachmentFiles }) {
+    if (!Array.isArray(attachmentFiles) || attachmentFiles.length === 0) {
+      throw new Error('Scenario "oa" requires explicit attachments via --attachments.');
+    }
     return runDocumentScenario({
       client,
       scenarioId: "oa",
       scenarioName: "Office Action Analysis",
       rootDir,
       prompt: "请分析这份审查意见通知书，并给出2-3个可选答复策略。",
-      relativeFiles: ["benchmarks/fixtures/oa-notice-sample.txt"],
+      relativeFiles: attachmentFiles,
       timeoutMs: streamTimeoutMs,
       async onCompleted(payload) {
         const parsed = parseOaOptions(payload.messages.assistantContent);

@@ -3,14 +3,17 @@ import { runDocumentScenario } from "./common.mjs";
 const translationScenario = {
   id: "translation",
   name: "Document Translation",
-  async run({ rootDir, client, streamTimeoutMs }) {
+  async run({ rootDir, client, streamTimeoutMs, attachmentFiles }) {
+    if (!Array.isArray(attachmentFiles) || attachmentFiles.length === 0) {
+      throw new Error('Scenario "translation" requires explicit attachments via --attachments.');
+    }
     return runDocumentScenario({
       client,
       scenarioId: "translation",
       scenarioName: "Document Translation",
       rootDir,
       prompt: "请将附件完整翻译成中文，保持术语一致与段落结构。",
-      relativeFiles: ["benchmarks/fixtures/translation-sample.txt"],
+      relativeFiles: attachmentFiles,
       timeoutMs: streamTimeoutMs,
       onCompleted(payload) {
         return {
