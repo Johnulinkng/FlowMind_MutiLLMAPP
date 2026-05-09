@@ -27,7 +27,9 @@
     "start:stack": "powershell -ExecutionPolicy Bypass -File .\\scripts\\start-flowmind.ps1",
     "stop:stack": "powershell -ExecutionPolicy Bypass -File .\\scripts\\stop-flowmind.ps1",
     "smoke:stack": "node .\\scripts\\smoke-flowmind.mjs --base-url http://127.0.0.1:3000",
-    "smoke:api": "node .\\scripts\\smoke-flowmind.mjs --base-url http://127.0.0.1:4300"
+    "smoke:api": "node .\\scripts\\smoke-flowmind.mjs --base-url http://127.0.0.1:4300",
+    "benchmark": "node ./scripts/benchmark-flowmind.mjs",
+    "benchmark:no-docker": "node ./scripts/benchmark-flowmind.mjs --no-docker-up"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"

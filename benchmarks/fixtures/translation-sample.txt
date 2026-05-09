@@ -1,0 +1,10 @@
+Software License Agreement
+
+1. Grant of License
+The Licensor grants the Licensee a non-exclusive, non-transferable license to use the software solely for internal business operations.
+
+2. Confidentiality
+The Licensee shall protect all confidential information and shall not disclose source code, technical specifications, or pricing terms to any third party without prior written consent.
+
+3. Limitation of Liability
+In no event shall either party be liable for indirect, incidental, special, or consequential damages arising out of this agreement.
