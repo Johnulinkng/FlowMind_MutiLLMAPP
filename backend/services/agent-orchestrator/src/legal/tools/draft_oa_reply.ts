@@ -9,7 +9,14 @@ import { resolveModelByRole } from "../llm/model-routing";
 import { mapOaArtifactsToDualDocs, normalizeCanvasArtifacts, type CanvasArtifact } from "../oa-artifacts";
 import { getBus } from "../stream/agent-bus";
 
-const MAX_DOCUMENT_CONTEXT_CHARS = 260_000;
+function getMaxDocumentContextChars(): number {
+    const model = resolveModelByRole("drafting").toLowerCase();
+    if (model.includes("claude") || model.includes("sonnet")) {
+        return 100_000; // Safer margin for Claude's 200k token limit considering large output requests
+    }
+    return 260_000;
+}
+
 const MAX_HISTORY_CONTEXT_CHARS = 20_000;
 
 const ALLOWED_OA_KINDS = new Set([
@@ -61,7 +68,7 @@ function stringifyHistory(value: unknown): string {
     return clipText(rows.join("\n\n"), MAX_HISTORY_CONTEXT_CHARS);
 }
 
-async function fetchDocumentContextFromIds(docIds: string[], parseMode: string): Promise<string> {
+async function fetchDocumentContextFromIds(docIds: string[], parseMode: string, maxChars: number): Promise<string> {
     if (docIds.length === 0) return "";
 
     const apiGatewayUrl = process.env.API_GATEWAY_URL || "http://api-gateway:4300";
@@ -81,7 +88,7 @@ async function fetchDocumentContextFromIds(docIds: string[], parseMode: string):
         }
     }
 
-    return clipText(chunks.join("\n\n"), MAX_DOCUMENT_CONTEXT_CHARS);
+    return clipText(chunks.join("\n\n"), maxChars);
 }
 
 async function runJsonStage(systemPrompt: string, payload: Record<string, any>, maxTokens = 16384): Promise<any> {
@@ -204,9 +211,10 @@ export const draft_oa_reply = {
                 ? args.__attachmentDocIds.filter((id: any): id is string => typeof id === "string" && id.length > 0)
                 : [];
             const parseMode = String(args.__parseMode || "default");
-            let documentContext = clipText(args.__documentContext, MAX_DOCUMENT_CONTEXT_CHARS);
+            const maxDocChars = getMaxDocumentContextChars();
+            let documentContext = clipText(args.__documentContext, maxDocChars);
             if (!documentContext && attachmentDocIds.length > 0) {
-                documentContext = await fetchDocumentContextFromIds(attachmentDocIds, parseMode);
+                documentContext = await fetchDocumentContextFromIds(attachmentDocIds, parseMode, maxDocChars);
             }
 
             const payloadBase = {
