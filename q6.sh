@@ -1,1 +1,0 @@
-docker exec flowmind-mongodb mongosh 'mongodb://flowmind:Aa27666839@127.0.0.1:27017/flowmind_platform?authSource=admin' --quiet --eval "const m = db.messages.findOne({threadId:'thread_a3e537ccde2240a2af36730a45f10d73', role:'assistant'}); console.log(m.content)"

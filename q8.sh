@@ -1,1 +1,0 @@
-docker exec flowmind-mongodb mongosh 'mongodb://flowmind:Aa27666839@127.0.0.1:27017/flowmind_platform?authSource=admin' --quiet --eval "const msgs = db.messages.find({role:'assistant'}).sort({createdAt:-1}).limit(2).toArray(); msgs.forEach(m => { console.log('----'); console.log(m.content); })"
