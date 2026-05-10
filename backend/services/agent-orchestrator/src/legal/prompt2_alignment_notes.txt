@@ -7,7 +7,7 @@ prompt2对照当前 prompts的补齐说明】
 3. draft_oa_reply 内部再分三次 LLM 调用：
    第一次出争辩文字和争辩工单。
    第二次出权利要求修改方案。
-   第三次整合成最终交付包和画布 artifacts。
+   第三次整合成最终交付包和画布 artifacts。这里的修改对照表不再作为单独 artifact，而是由工具根据第二阶段 comparisonRows 注入到意见陈述书里。
 4. 旧的 buildOAIntegrationPrompt 保留为兼容整合链路，但标准已经和新的分阶段链路对齐。
 
 这样设计的原因是：prompt2本质上是一个 OA 答复的专业标准清单，不是一个适合一次性塞给 agent 的单轮 prompt。如果全部塞到一个 prompt 里，LLM 容易把策略、争辩、改权要、整合交付混在一起，最后看起来内容很多，但关键地方反而不细。现在的写法是让每个阶段只做一件事，减少互相污染。
@@ -134,8 +134,8 @@ prompt2 里面要求覆盖：
    独权修改后，要检查从权引用、清楚性、简要性、权要层级和术语是否仍成立
 6. “依据落实”已经写进 buildOAClaimAmendmentPrompt：
    每条修改逐字落实依据，标注直接记载、可推导、无依据，跨段组合要说明组合出现性和关联性。
-7. “修改对照表”已经写成 comparisonRows：
-   claimOrFeature、originalText、modifiedText、supportingReference、modificationPurpose。
+7. “修改对照表”的数据已经写成 comparisonRows：
+   claimOrFeature、originalText、modifiedText、supportingReference、modificationPurpose。它是修改工单里的结构化数据，不是最终单独展示的文档。
 8. “如果不需要修改，就不要硬生成权要文档”已经写进 buildOAClaimAmendmentPrompt 和 buildOAFinalPackagePrompt。
 
 为什么这么改：
@@ -154,7 +154,7 @@ prompt2 里面要求输出：
 
 1. 意见陈述书。
 2. 修改后的权利要求书替换页。
-3. 修改对照表。
+3. 修改对照表，但现在按律师实际文件习惯嵌入《意见陈述书》的修改概览/修改依据说明里，不再单独生成一个画布模块。
 4. 形式信息核对表。
 5. 提交文件清单。
 6. 前后一致性校验表。
@@ -184,9 +184,9 @@ prompt2 里面要求覆盖：
 3. “争辩正文结构”已经写进 buildOAFinalPackagePrompt：
    按驳回条目分节，每节呈现事实对照、法律与技术分析、结论。
 4. “有权要修改才输出替换页，没有就不要生成 oa_claims”已经写进 buildOAFinalPackagePrompt。
-5. “有修改才输出修改对照表，没有就不要生成 comparison_table”已经写进 buildOAFinalPackagePrompt。
+5. “有修改才输出修改对照表”已经拆成两层：第二阶段输出 comparisonRows，第三阶段只在 oa_opinion 中预留锚点，工具负责把 comparisonRows 转成标准 Markdown 表并注入意见陈述书。buildOAFinalPackagePrompt 已明确不要生成 comparison_table 文档。
 6. “前后一致性”已经写进 buildOAFinalPackagePrompt：
-   形式信息、权要编号、术语、对比文件标号、修改文字，在意见陈述书、替换页和对照表中逐字一致。
+   形式信息、权要编号、术语、对比文件标号、修改文字，在意见陈述书内的修改对照表和权利要求替换页中逐字一致。
 7. “形式合规自查”已经写进 buildOAFinalPackagePrompt 和 Pathway E：
    完整性回应、形式信息、超范围核查、文件齐全、前后一致、可读性。
 8. 旧的 buildOAIntegrationPrompt 也补了兼容说明：
@@ -194,15 +194,15 @@ prompt2 里面要求覆盖：
 
 为什么这么改：
 
-prompt2 默认每次都会有“修改后的权利要求书”和“修改对照表”，但我们当前的产品目标不是固定生成两三个 Tab，而是让 LLM 根据案件实际情况决定要不要生成。比如纯争辩路线下，如果没有修改权要，就不应该为了凑齐 p2 的文件清单硬生成一份空的权利要求替换页。
+prompt2 默认每次都会有“修改后的权利要求书”和“修改对照表”，但站在律师日常工作流里，修改对照表通常不是另一个独立成果模块，而是意见陈述书里解释“改了什么、为什么改、依据在哪里”的一部分。所以当前产品不固定生成两三个 Tab，而是让 LLM 根据案件实际情况决定是否生成权利要求替换页；如果有修改，对照表嵌入意见陈述书，不再单独作为 comparison_table artifact。
 
 所以当前写法是：
 
 1. oa_opinion 和 strategy_memo 大多数情况下都要有。
 2. oa_claims 只有在真的修改权要时才有。
-3. comparison_table 只有在真的有修改对照时才有。
+3. comparisonRows 是第二阶段的内部修改清单；最终用户看到的是意见陈述书里的“修改对照表”章节，不会再看到单独的 comparison_table 模块。
 
-这不是漏了 prompt2，而是把 prompt2 的“完整交付意识”改成了“按实际需要交付”。这样更符合你之前说的：是否要意见陈述书、是否要权利要求修改稿，应该由 LLM 根据内容判断，而不是前端或后端写死。
+这不是漏了 prompt2，而是把 prompt2 的“完整交付意识”改成了“按律师习惯组织交付”。意见陈述书承担完整答复逻辑，权利要求替换页只在确实修改时出现，修改对照表放回意见陈述书内部。这样更符合你之前说的：是否要意见陈述书、是否要权利要求修改稿，应该由 LLM 根据内容判断，而不是前端或后端写死。
 
 
 五、prompt2 里“禁止 Markdown”的处理
@@ -283,8 +283,8 @@ prompt2 是站在“已经有五份中间报告”的角度写的。但真实 ag
 
 1. p2 的“策略报告”改成了主聊天策略说明加 json:oa_options 卡片。
    原因：用户需要先选路线，正式文档不能提前生成。
-2. p2 的“固定交付文件清单”改成了动态 artifacts。
-   原因：不修改权要时不应该生成空的权要替换页和修改对照表。
+2. p2 的“固定交付文件清单”改成了动态 artifacts，并把修改对照表收回意见陈述书内部。
+   原因：不修改权要时不应该生成空的权要替换页；有修改时，对照表也应服务于意见陈述书的修改说明，而不是另起一个模块。
 3. p2 的“禁止 Markdown”没有照搬到画布正文。
    原因：当前画布需要 Markdown 表格、标题和自查清单，否则可读性下降。
 

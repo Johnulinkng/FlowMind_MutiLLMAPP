@@ -1429,6 +1429,7 @@ Two-tab canvas:
 OA drafting uses a single backend tool contract that writes two independent canvas files together:
 - `opinion_response.txt` → `意见陈述书`
 - `claims_amendment.txt` → `权利要求修改稿`
+Modification comparison tables are not emitted as a third OA tab/artifact. When claims are amended, the backend injects the standard Markdown comparison table into the `意见陈述书` content, usually under `修改概览` / `修改依据说明`.
 Only true OA / Office Action reply workflows should use the OA two-tab canvas. General patent Q&A, claim explanation, prior-art search, summaries, and ordinary drafting remain normal document canvases unless the backend emits `oa_drafting`.
 
 OA paragraph actions are click-activated, not hover-activated:

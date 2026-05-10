@@ -26,6 +26,10 @@ const ALLOWED_OA_KINDS = new Set([
     "document",
 ]);
 
+type CoercedArtifact = CanvasArtifact & {
+    rawKind?: string;
+};
+
 function cleanJsonText(raw: string): string {
     return raw
         .replace(/```json/gi, "")
@@ -139,16 +143,26 @@ function sanitizeKind(kind: unknown, title: string): string {
 
     if (ALLOWED_OA_KINDS.has(raw)) return raw;
 
-    if (title.includes("权利要求")) return "oa_claims";
     if (title.includes("对照") || title.includes("对比表")) return "oa_opinion";
+    if (title.includes("权利要求")) return "oa_claims";
     if (title.includes("自查") || title.includes("一致性")) return "strategy_memo";
     if (title.includes("意见陈述") || title.includes("答复")) return "oa_opinion";
     return "document";
 }
 
+function isComparisonArtifact(artifact: CoercedArtifact): boolean {
+    const rawKind = String(artifact.rawKind || "").trim().toLowerCase();
+    const title = artifact.title || "";
+    return rawKind === "comparison_table"
+        || rawKind.includes("comparison")
+        || title.includes("对照")
+        || title.includes("对比表");
+}
+
 /** Anchor marker that the prompt instructs the LLM to place inside oa_opinion content.
  *  We use it to locate the exact insertion point for the comparison table. */
 const COMPARISON_TABLE_ANCHOR = "<!-- COMPARISON_TABLE_HERE -->";
+const COMPARISON_TABLE_HEADER = "| 权利要求/对应特征 | 原文本 | 修改后文本 | 修改依据（精准到页/段/图） | 修改目的 |";
 
 /**
  * Insert `tableMarkdown` into `content` at the anchor position.
@@ -177,13 +191,28 @@ function insertTableAtAnchor(content: string, tableMarkdown: string): string {
     return content + "\n\n" + tableMarkdown;
 }
 
+function stripComparisonTableAnchor(content: string): string {
+    return content.split(COMPARISON_TABLE_ANCHOR).join("").trim();
+}
+
+function buildComparisonTableBlock(amendmentPlan: any): string {
+    const table = rowsToMarkdownTable(amendmentPlan?.comparisonRows);
+    return table ? `### 修改对照表\n\n${table}` : "";
+}
+
+function ensureComparisonTableInOpinion(content: string, tableBlock: string): string {
+    if (!tableBlock) return stripComparisonTableAnchor(content);
+    if (content.includes(COMPARISON_TABLE_HEADER)) return stripComparisonTableAnchor(content);
+    return insertTableAtAnchor(content, tableBlock);
+}
+
 /**
- * Merge any artifacts whose kind resolved to oa_opinion (including former comparison_table)
+ * Merge former comparison_table artifacts whose kind resolved to oa_opinion
  * into the single canonical oa_opinion artifact.
  */
-function mergeOpinionArtifacts(artifacts: CanvasArtifact[]): CanvasArtifact[] {
-    const opinionIdx = artifacts.findIndex(a => a.kind === "oa_opinion");
-    if (opinionIdx === -1) return artifacts;
+function mergeComparisonArtifactsIntoOpinion(artifacts: CoercedArtifact[]): CanvasArtifact[] {
+    const opinionIdx = artifacts.findIndex(a => a.kind === "oa_opinion" && !isComparisonArtifact(a));
+    if (opinionIdx === -1) return artifacts.filter(a => !isComparisonArtifact(a));
 
     const merged: CanvasArtifact[] = [];
     let opinionContent = artifacts[opinionIdx]!.content;
@@ -194,11 +223,9 @@ function mergeOpinionArtifacts(artifacts: CanvasArtifact[]): CanvasArtifact[] {
             continue;
         }
         const a = artifacts[i]!;
-        // If sanitizeKind mapped a former comparison_table to oa_opinion, its content
-        // should be folded into the primary opinion artifact.
-        if (a.kind === "oa_opinion") {
+        if (isComparisonArtifact(a)) {
             opinionContent = insertTableAtAnchor(opinionContent, a.content);
-            continue; // skip adding as a separate artifact
+            continue;
         }
         merged.push(a);
     }
@@ -207,40 +234,76 @@ function mergeOpinionArtifacts(artifacts: CanvasArtifact[]): CanvasArtifact[] {
     return merged;
 }
 
-function coerceArtifacts(finalPackage: any, argumentDraft: any, amendmentPlan: any): CanvasArtifact[] {
-    const rawArtifacts = Array.isArray(finalPackage?.artifacts) ? finalPackage.artifacts : [];
-    const artifacts = rawArtifacts.map((artifact: any, index: number) => {
-        const title = String(artifact?.title || `OA 文档 ${index + 1}`).trim();
+function injectComparisonRowsIntoOpinion(artifacts: CanvasArtifact[], amendmentPlan: any): CanvasArtifact[] {
+    const tableBlock = buildComparisonTableBlock(amendmentPlan);
+    return artifacts.map((artifact) => {
+        if (artifact.kind !== "oa_opinion") {
+            return {
+                ...artifact,
+                content: stripComparisonTableAnchor(artifact.content),
+            };
+        }
+
         return {
-            id: String(artifact?.id || `oa_artifact_${index + 1}`),
-            title,
-            kind: sanitizeKind(artifact?.kind, title),
-            content: String(artifact?.content || "").trim(),
+            ...artifact,
+            content: ensureComparisonTableInOpinion(artifact.content, tableBlock),
         };
     });
+}
 
-    // Merge any duplicate oa_opinion artifacts (e.g. comparison_table degraded to oa_opinion)
-    const mergedArtifacts = mergeOpinionArtifacts(artifacts);
-    const normalized = normalizeCanvasArtifacts(mergedArtifacts);
-    if (normalized.length > 0) return normalized;
-
-    // --- Fallback path: build artifacts from raw stage outputs ---
-    const argumentText = Array.isArray(argumentDraft?.argumentWorksheets)
+function extractArgumentText(argumentDraft: any): string {
+    return Array.isArray(argumentDraft?.argumentWorksheets)
         ? argumentDraft.argumentWorksheets
             .map((item: any) => String(item?.argumentText || "").trim())
             .filter(Boolean)
             .join("\n\n")
         : "";
+}
 
-    const fallbackArtifacts: CanvasArtifact[] = [];
-    if (argumentText) {
-        fallbackArtifacts.push({
-            id: "oa_opinion",
-            title: "意见陈述书",
-            kind: "oa_opinion",
-            content: argumentText,
-        });
+function buildFallbackOpinion(argumentText: string): CanvasArtifact | null {
+    if (!argumentText) return null;
+    return {
+        id: "oa_opinion",
+        title: "意见陈述书",
+        kind: "oa_opinion",
+        content: argumentText,
+    };
+}
+
+function coerceArtifacts(finalPackage: any, argumentDraft: any, amendmentPlan: any): CanvasArtifact[] {
+    const argumentText = extractArgumentText(argumentDraft);
+    const rawArtifacts = Array.isArray(finalPackage?.artifacts) ? finalPackage.artifacts : [];
+    const artifacts: CoercedArtifact[] = rawArtifacts.map((artifact: any, index: number) => {
+        const title = String(artifact?.title || `OA 文档 ${index + 1}`).trim();
+        const rawKind = String(artifact?.kind || "").trim();
+        return {
+            id: String(artifact?.id || `oa_artifact_${index + 1}`),
+            title,
+            kind: sanitizeKind(rawKind, title),
+            content: String(artifact?.content || "").trim(),
+            rawKind,
+        };
+    });
+
+    // Fold accidental comparison_table artifacts into oa_opinion, then inject the
+    // canonical comparison table from the second-stage amendment plan.
+    const mergedArtifacts = mergeComparisonArtifactsIntoOpinion(artifacts);
+    const artifactsWithComparisonTable = injectComparisonRowsIntoOpinion(mergedArtifacts, amendmentPlan);
+    const normalized = normalizeCanvasArtifacts(artifactsWithComparisonTable);
+    if (normalized.length > 0) {
+        const hasOpinion = normalized.some((artifact) => artifact.kind === "oa_opinion");
+        if (hasOpinion) return normalized;
+
+        const fallbackOpinion = buildFallbackOpinion(argumentText);
+        return fallbackOpinion
+            ? normalizeCanvasArtifacts(injectComparisonRowsIntoOpinion([fallbackOpinion, ...normalized], amendmentPlan))
+            : normalized;
     }
+
+    // --- Fallback path: build artifacts from raw stage outputs ---
+    const fallbackArtifacts: CanvasArtifact[] = [];
+    const fallbackOpinion = buildFallbackOpinion(argumentText);
+    if (fallbackOpinion) fallbackArtifacts.push(fallbackOpinion);
 
     if (amendmentPlan?.shouldAmendClaims && typeof amendmentPlan?.modifiedClaimsText === "string" && amendmentPlan.modifiedClaimsText.trim()) {
         fallbackArtifacts.push({
@@ -251,17 +314,15 @@ function coerceArtifacts(finalPackage: any, argumentDraft: any, amendmentPlan: a
         });
     }
 
-    // Insert comparison table into opinion at the right position
-    const table = rowsToMarkdownTable(amendmentPlan?.comparisonRows);
-    if (table) {
+    const tableBlock = buildComparisonTableBlock(amendmentPlan);
+    if (tableBlock) {
         const opinionArtifact = fallbackArtifacts.find(a => a.id === "oa_opinion");
         if (opinionArtifact) {
-            const tableBlock = `### 修改对照表\n\n${table}`;
-            opinionArtifact.content = insertTableAtAnchor(opinionArtifact.content, tableBlock);
+            opinionArtifact.content = ensureComparisonTableInOpinion(opinionArtifact.content, tableBlock);
         }
     }
 
-    return normalizeCanvasArtifacts(fallbackArtifacts);
+    return normalizeCanvasArtifacts(injectComparisonRowsIntoOpinion(fallbackArtifacts, amendmentPlan));
 }
 
 export const draft_oa_reply = {
