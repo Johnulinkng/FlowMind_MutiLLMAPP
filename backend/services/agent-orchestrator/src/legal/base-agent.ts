@@ -18,6 +18,7 @@ const SOURCE_CONTAMINATION_MARKERS = [
     "回复保密规则",
     "write_file",
     "write_canvas_artifacts",
+    "draft_oa_reply",
     "translate_document",
     "[CONVERSATION HISTORY]",
     "You are FlowMind",
@@ -205,6 +206,16 @@ export class DeepAgent {
                     },
                 };
                 required.push("artifacts");
+            } else if (t.name === "draft_oa_reply") {
+                properties.strategyInstruction = {
+                    type: "string",
+                    description: "The user's selected OA strategy and drafting preference, including route, key features to argue or amend, and any forbidden concessions.",
+                };
+                properties.caseNotes = {
+                    type: "string",
+                    description: "Optional concise case notes or constraints that are not already obvious from the attached documents.",
+                };
+                required.push("strategyInstruction");
             } else if (t.name === "write_todos") {
                 properties.todos = { type: "array", items: { type: "string" }, description: "TODO list items." };
                 required.push("todos");
@@ -256,6 +267,9 @@ export class DeepAgent {
             if (lastMessage.tool_calls?.some(t => t.function.name === "write_file")) {
                 uiAgentState = "drafter";
             }
+            if (lastMessage.tool_calls?.some(t => t.function.name === "write_canvas_artifacts" || t.function.name === "draft_oa_reply")) {
+                uiAgentState = "drafter";
+            }
 
             // Only emit reasoning steps if we have passed the initial chat response
             // OR if we already committed to reasoning.
@@ -288,7 +302,8 @@ export class DeepAgent {
             // Append the assistant's reply to history
             messages.push(lastMessage);
 
-            if (choice.finish_reason === "stop") {
+            if (String(choice.finish_reason) === "stop" || String(choice.finish_reason) === "length" || String(choice.finish_reason) === "max_tokens") {
+                console.log(`[DeepAgent] Iteration ${iterations} finished with reason: ${choice.finish_reason}`);
                 const replyContent = typeof lastMessage.content === "string" ? lastMessage.content.trim() : "";
                 if (replyContent.length === 0 && iterations === 1) {
                     console.warn(`[DeepAgent] LLM returned empty response on first iteration. model=${opts.model}, messagesLen=${messages.length}, promptLen=${opts.systemPrompt?.length ?? 0}`);
@@ -376,7 +391,9 @@ export class DeepAgent {
                             }
 
                             if (!args.path && !args.content) {
-                                throw parseError; // If heuristic fails, bubble up the original error
+                                console.error(`[BaseAgent] JSON parse and heuristic both failed for tool ${toolFnName}. Raw arguments: ${argStr}`);
+                                // Do not crash the entire agent. Just pass an empty object or a special error flag.
+                                args = { _jsonParseFailed: true, _rawArguments: argStr };
                             }
                         }
 
@@ -385,6 +402,12 @@ export class DeepAgent {
                             args.__threadId = context.threadId;
                             if (opts.promptContext?.documentParseMode) args.__parseMode = opts.promptContext.documentParseMode;
                             if (opts.promptContext?.classifiedIntent) args.__intent = opts.promptContext.classifiedIntent;
+                            if (opts.promptContext?.attachmentDocIds) args.__attachmentDocIds = opts.promptContext.attachmentDocIds;
+                            if (docBlocks.length > 0) args.__documentContext = docBlocks.join("\n\n");
+                            if (opts.promptContext?.structuredHistory) args.__structuredHistory = opts.promptContext.structuredHistory;
+                            args.__currentUserQuery = Array.isArray(currentInput)
+                                ? JSON.stringify(currentInput)
+                                : (typeof currentInput === "string" ? currentInput : JSON.stringify(currentInput));
                             // Inject orgId for tools that need it
                             if (context.orgId) args.__orgId = context.orgId;
                             if (
@@ -428,6 +451,28 @@ export class DeepAgent {
                                     }
                                     bus?.emit_vfs("canvas_artifacts.json", payload);
                                     drewDraftFile = true;
+                                }
+                            }
+
+                            if (toolFnName === "draft_oa_reply" && !toolResult?.error) {
+                                const rawPayload = globalVFS.read("canvas_artifacts.json");
+                                if (rawPayload) {
+                                    try {
+                                        const parsedPayload = JSON.parse(rawPayload) as any;
+                                        const artifactIntent = String(parsedPayload?.intent || "oa_drafting").trim() || "oa_drafting";
+                                        const normalizedArtifacts = normalizeCanvasArtifacts(Array.isArray(parsedPayload?.artifacts) ? parsedPayload.artifacts : []);
+                                        if (normalizedArtifacts.length > 0) {
+                                            const payload = JSON.stringify({ intent: artifactIntent, artifacts: normalizedArtifacts }, null, 2);
+                                            bus?.emit_canvas_intent("oa_drafting");
+                                            const mapped = mapOaArtifactsToDualDocs(normalizedArtifacts);
+                                            bus?.emit_vfs("opinion_response.txt", mapped.opinionResponse);
+                                            bus?.emit_vfs("claims_amendment.txt", mapped.claimsAmendment);
+                                            bus?.emit_vfs("canvas_artifacts.json", payload);
+                                            drewDraftFile = true;
+                                        }
+                                    } catch (err: any) {
+                                        toolResult = { error: `Failed to emit OA drafting artifacts: ${err?.message || err}` };
+                                    }
                                 }
                             }
 

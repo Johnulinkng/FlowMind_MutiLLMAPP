@@ -10,6 +10,7 @@ export interface Tool {
 
 
 export { translate_document } from "./translate_document";
+export { draft_oa_reply } from "./draft_oa_reply";
 
 // ---------------------------------------------------------------------------
 // VFS Tools - backed by the in-memory VirtualFileSystem singleton

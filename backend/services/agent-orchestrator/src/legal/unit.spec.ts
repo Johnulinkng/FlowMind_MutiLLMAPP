@@ -307,6 +307,13 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         const prompt = buildUnifiedAgentPrompt();
         assert.ok(prompt.includes("write_canvas_artifacts"), "Prompt must describe structured canvas writer");
     });
+
+    await t.test("contains staged OA drafting tool guidance", () => {
+        const prompt = buildUnifiedAgentPrompt();
+        assert.ok(prompt.includes("draft_oa_reply"), "Prompt must describe staged OA drafting");
+        assert.ok(prompt.includes("争辩文字"), "Prompt must mention OA argument drafting");
+        assert.ok(prompt.includes("权利要求修改方案"), "Prompt must mention OA claim amendment drafting");
+    });
 });
 
 test("Intent classifier: model success + fail-closed unavailable path", async () => {

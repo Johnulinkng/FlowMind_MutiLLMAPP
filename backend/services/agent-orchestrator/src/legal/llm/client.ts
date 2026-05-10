@@ -70,13 +70,18 @@ function buildRequestParams(
     model: string,
     messages: LLMMessage[],
     tools?: LLMTool[],
-    maxTokens = 8192,
+    maxTokens = 4096,
     options?: LLMCallOptions
 ) {
+    // Anthropic's extended output limit is 8192 for Sonnet 3.5/3.7. 
+    // Passing > 8192 (like 16384) causes proxy fallbacks that truncate output.
+    const safeMaxTokens = typeof model === "string" && (model.includes("sonnet") || model.includes("claude"))
+        ? Math.min(maxTokens || 8192, 8192)
+        : maxTokens || 4096;
     const body: Record<string, any> = {
         model,
         messages,
-        max_tokens: maxTokens,
+        max_tokens: safeMaxTokens,
         temperature: 0.3,
     };
 

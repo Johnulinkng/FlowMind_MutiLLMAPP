@@ -1,0 +1,282 @@
+import { globalVFS } from "../middleware/filesystem";
+import {
+    buildOAArgumentDraftPrompt,
+    buildOAClaimAmendmentPrompt,
+    buildOAFinalPackagePrompt,
+} from "../prompts";
+import { chatCompletion, type LLMMessage } from "../llm/client";
+import { resolveModelByRole } from "../llm/model-routing";
+import { mapOaArtifactsToDualDocs, normalizeCanvasArtifacts, type CanvasArtifact } from "../oa-artifacts";
+import { getBus } from "../stream/agent-bus";
+
+const MAX_DOCUMENT_CONTEXT_CHARS = 260_000;
+const MAX_HISTORY_CONTEXT_CHARS = 20_000;
+
+const ALLOWED_OA_KINDS = new Set([
+    "oa_opinion",
+    "oa_claims",
+    "comparison_table",
+    "strategy_memo",
+    "document",
+]);
+
+function cleanJsonText(raw: string): string {
+    return raw
+        .replace(/```json/gi, "")
+        .replace(/```/g, "")
+        .trim();
+}
+
+function parseJsonObject(raw: string): any {
+    const cleaned = cleanJsonText(raw);
+    try {
+        return JSON.parse(cleaned);
+    } catch {
+        const start = cleaned.indexOf("{");
+        const end = cleaned.lastIndexOf("}");
+        if (start === -1 || end <= start) return null;
+        try {
+            return JSON.parse(cleaned.slice(start, end + 1));
+        } catch {
+            return null;
+        }
+    }
+}
+
+function clipText(value: unknown, maxChars: number): string {
+    const text = typeof value === "string" ? value.trim() : "";
+    if (text.length <= maxChars) return text;
+    return `${text.slice(0, maxChars)}\n\n...(内容过长，已截断供本阶段起草使用)...`;
+}
+
+function stringifyHistory(value: unknown): string {
+    if (!Array.isArray(value)) return "";
+    const rows = value
+        .map((item: any) => {
+            const role = typeof item?.role === "string" ? item.role : "unknown";
+            const content = typeof item?.content === "string" ? item.content.trim() : "";
+            return content ? `${role}: ${content}` : "";
+        })
+        .filter(Boolean);
+    return clipText(rows.join("\n\n"), MAX_HISTORY_CONTEXT_CHARS);
+}
+
+async function fetchDocumentContextFromIds(docIds: string[], parseMode: string): Promise<string> {
+    if (docIds.length === 0) return "";
+
+    const apiGatewayUrl = process.env.API_GATEWAY_URL || "http://api-gateway:4300";
+    const chunks: string[] = [];
+
+    for (const docId of docIds) {
+        try {
+            const res = await fetch(`${apiGatewayUrl}/api/v1/internal/documents/${docId}/text?parseMode=${encodeURIComponent(parseMode || "default")}`);
+            if (!res.ok) continue;
+            const data = await res.json() as any;
+            const text = typeof data?.text === "string" ? data.text.trim() : "";
+            if (text) {
+                chunks.push(`[附件文档: ${docId}]\n${text}`);
+            }
+        } catch (err: any) {
+            console.warn(`[draft_oa_reply] Failed to fetch document text for ${docId}: ${err?.message || err}`);
+        }
+    }
+
+    return clipText(chunks.join("\n\n"), MAX_DOCUMENT_CONTEXT_CHARS);
+}
+
+async function runJsonStage(systemPrompt: string, payload: Record<string, any>, maxTokens = 16384): Promise<any> {
+    const messages: LLMMessage[] = [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: JSON.stringify(payload, null, 2) },
+    ];
+
+    const response = await chatCompletion(
+        resolveModelByRole("drafting"),
+        messages,
+        undefined,
+        maxTokens,
+        0,
+        { responseFormat: { type: "json_object" } }
+    );
+
+    const raw = response.choices[0]?.message?.content;
+    const content = typeof raw === "string" ? raw : JSON.stringify(raw ?? "");
+    const parsed = parseJsonObject(content);
+    if (!parsed) {
+        throw new Error("OA drafting stage returned non-JSON content");
+    }
+    return parsed;
+}
+
+function rowsToMarkdownTable(rows: any[]): string {
+    if (!Array.isArray(rows) || rows.length === 0) return "";
+    const header = "| 权利要求/对应特征 | 原文本 | 修改后文本 | 修改依据（精准到页/段/图） | 修改目的 |\n|---|---|---|---|---|";
+    const body = rows.map((row: any) => {
+        const cells = [
+            row?.claimOrFeature,
+            row?.originalText,
+            row?.modifiedText,
+            row?.supportingReference,
+            row?.modificationPurpose,
+        ].map((cell) => String(cell ?? "").replace(/\n/g, "<br>").replace(/\|/g, "\\|"));
+        return `| ${cells.join(" | ")} |`;
+    });
+    return [header, ...body].join("\n");
+}
+
+function sanitizeKind(kind: unknown, title: string): string {
+    const raw = typeof kind === "string" ? kind.trim() : "";
+    if (ALLOWED_OA_KINDS.has(raw)) return raw;
+
+    if (title.includes("权利要求")) return "oa_claims";
+    if (title.includes("对照")) return "comparison_table";
+    if (title.includes("自查") || title.includes("一致性")) return "strategy_memo";
+    if (title.includes("意见陈述") || title.includes("答复")) return "oa_opinion";
+    return "document";
+}
+
+function coerceArtifacts(finalPackage: any, argumentDraft: any, amendmentPlan: any): CanvasArtifact[] {
+    const rawArtifacts = Array.isArray(finalPackage?.artifacts) ? finalPackage.artifacts : [];
+    const artifacts = rawArtifacts.map((artifact: any, index: number) => {
+        const title = String(artifact?.title || `OA 文档 ${index + 1}`).trim();
+        return {
+            id: String(artifact?.id || `oa_artifact_${index + 1}`),
+            title,
+            kind: sanitizeKind(artifact?.kind, title),
+            content: String(artifact?.content || "").trim(),
+        };
+    });
+
+    const normalized = normalizeCanvasArtifacts(artifacts);
+    if (normalized.length > 0) return normalized;
+
+    const argumentText = Array.isArray(argumentDraft?.argumentWorksheets)
+        ? argumentDraft.argumentWorksheets
+            .map((item: any) => String(item?.argumentText || "").trim())
+            .filter(Boolean)
+            .join("\n\n")
+        : "";
+
+    const fallbackArtifacts: CanvasArtifact[] = [];
+    if (argumentText) {
+        fallbackArtifacts.push({
+            id: "oa_opinion",
+            title: "意见陈述书",
+            kind: "oa_opinion",
+            content: argumentText,
+        });
+    }
+
+    if (amendmentPlan?.shouldAmendClaims && typeof amendmentPlan?.modifiedClaimsText === "string" && amendmentPlan.modifiedClaimsText.trim()) {
+        fallbackArtifacts.push({
+            id: "oa_claims",
+            title: "权利要求书替换页",
+            kind: "oa_claims",
+            content: amendmentPlan.modifiedClaimsText.trim(),
+        });
+    }
+
+    const table = rowsToMarkdownTable(amendmentPlan?.comparisonRows);
+    if (table) {
+        fallbackArtifacts.push({
+            id: "comparison_table",
+            title: "修改对照表",
+            kind: "comparison_table",
+            content: table,
+        });
+    }
+
+    return normalizeCanvasArtifacts(fallbackArtifacts);
+}
+
+export const draft_oa_reply = {
+    name: "draft_oa_reply",
+    description: "Drafts a formal patent Office Action reply through staged LLM calls: argument text, claim amendment plan, then final structured canvas artifacts.",
+    execute: async (args: Record<string, any>) => {
+        const strategyInstruction = String(args.strategyInstruction || args.query || args.content || "").trim();
+        if (!strategyInstruction) {
+            return { error: "strategyInstruction is required for OA drafting." };
+        }
+
+        try {
+            const bus = typeof args.__threadId === "string" ? getBus(args.__threadId) : null;
+            const attachmentDocIds = Array.isArray(args.__attachmentDocIds)
+                ? args.__attachmentDocIds.filter((id: any): id is string => typeof id === "string" && id.length > 0)
+                : [];
+            const parseMode = String(args.__parseMode || "default");
+            let documentContext = clipText(args.__documentContext, MAX_DOCUMENT_CONTEXT_CHARS);
+            if (!documentContext && attachmentDocIds.length > 0) {
+                documentContext = await fetchDocumentContextFromIds(attachmentDocIds, parseMode);
+            }
+
+            const payloadBase = {
+                strategyInstruction,
+                caseNotes: String(args.caseNotes || "").trim(),
+                currentUserRequest: String(args.__currentUserQuery || "").trim(),
+                conversationContext: stringifyHistory(args.__structuredHistory),
+                documentContext,
+                today: new Date().toISOString().slice(0, 10),
+            };
+
+            bus?.emit_status("drafter", "working", "正在起草 OA 争辩理由...");
+            const argumentDraft = await runJsonStage(buildOAArgumentDraftPrompt(), payloadBase, 16384);
+            globalVFS.write("oa_argument_draft.json", JSON.stringify(argumentDraft, null, 2));
+
+            bus?.emit_status("drafter", "working", "正在核查权利要求修改方案...");
+            const amendmentPlan = await runJsonStage(
+                buildOAClaimAmendmentPrompt(),
+                {
+                    ...payloadBase,
+                    argumentDraft,
+                },
+                16384
+            );
+            globalVFS.write("oa_claim_amendment_plan.json", JSON.stringify(amendmentPlan, null, 2));
+
+            bus?.emit_status("drafter", "working", "正在整合最终 OA 交付包...");
+            const finalPackage = await runJsonStage(
+                buildOAFinalPackagePrompt(),
+                {
+                    ...payloadBase,
+                    argumentDraft,
+                    amendmentPlan,
+                },
+                24576
+            );
+            globalVFS.write("oa_final_package.json", JSON.stringify(finalPackage, null, 2));
+
+            const artifacts = coerceArtifacts(finalPackage, argumentDraft, amendmentPlan);
+            if (artifacts.length === 0) {
+                return { error: "OA drafting pipeline produced no canvas artifacts." };
+            }
+
+            const payload = {
+                intent: "oa_drafting",
+                artifacts,
+            };
+            globalVFS.write("canvas_artifacts.json", JSON.stringify(payload, null, 2));
+
+            const mapped = mapOaArtifactsToDualDocs(artifacts);
+            globalVFS.write("opinion_response.txt", mapped.opinionResponse);
+            globalVFS.write("claims_amendment.txt", mapped.claimsAmendment);
+
+            return {
+                status: "drafted",
+                intent: "oa_drafting",
+                artifactCount: artifacts.length,
+                titles: artifacts.map((artifact) => artifact.title),
+                mappedOaDocs: {
+                    opinion: Boolean(mapped.opinionResponse),
+                    claims: Boolean(mapped.claimsAmendment),
+                },
+                stages: {
+                    argument: true,
+                    amendment: true,
+                    integration: true,
+                },
+            };
+        } catch (err: any) {
+            return { error: `OA drafting pipeline failed: ${err?.message || err}` };
+        }
+    },
+};

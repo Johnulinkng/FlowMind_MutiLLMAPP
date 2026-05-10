@@ -1,0 +1,346 @@
+prompt2.txt 对照当前 prompts.ts 的补齐说明
+
+结论先说：
+
+当前 prompts.ts 不是把 prompt2.txt 里的内容整段塞进一个大 prompt，而是按当前 FlowMind 的 OA 流程拆成了几段：
+
+1. 先在主聊天里做 OA 策略对话和路线选择。
+2. 用户确认策略后，调用 draft_oa_reply。
+3. draft_oa_reply 内部再分三次 LLM 调用：
+   第一次出争辩文字和争辩工单。
+   第二次出权利要求修改方案。
+   第三次整合成最终交付包和画布 artifacts。
+4. 旧的 buildOAIntegrationPrompt 保留为兼容整合链路，但标准已经和新的分阶段链路对齐。
+
+这样设计的原因是：prompt2.txt 本质上是一个 OA 答复的专业标准清单，不是一个适合一次性塞给 agent 的单轮 prompt。如果全部塞到一个 prompt 里，LLM 容易把策略、争辩、改权要、整合交付混在一起，最后看起来内容很多，但关键地方反而不细。现在的写法是让每个阶段只做一件事，减少互相污染。
+
+
+一、prompt2 的“答复策略 prompt”对应哪里
+
+prompt2 原始意图：
+
+它要求 agent 基于《审查意见分析报告》《对比文件核查报告》、权利要求书和说明书，制定《OA 答复策略报告》。这个阶段只做策略规划，不写正式争辩段落，也不写修改后的权要。
+
+prompt2 里面要求覆盖：
+
+1. 策略前提：核心事实、期限、商业需求、保护范围、平行案件、审查员风格。
+2. 路线 A：纯争辩。
+3. 路线 B：纯修改。
+4. 路线 C：争辩加修改。
+5. 横向对比和推荐路线。
+6. Plan B、预计回合、谈判筹码。
+7. 从权策略。
+8. 风险和禁忌：禁止反悔、修改超范围、新缺陷、答复表述。
+
+当前 prompts.ts 对应位置：
+
+1. BASE_UNIFIED_PROMPT 里的 Pathway E 第一阶段。
+2. json:oa_options 策略卡片。
+3. 用户确认策略后传给 draft_oa_reply 的 strategyInstruction。
+
+目前已经补进去的对应内容：
+
+1. “策略前提”已经写进 Pathway E：
+   核心事实、期限、商业需求、保护范围、平行案件、审查员可能反应。
+
+2. “三条路线”已经写进 Pathway E：
+   纯争辩、纯修改、争辩加修改。每条路线都要求说明争辩支点或修改素材、支点强度 1-5、预期胜率、答复周期、保护范围折损、禁止反悔风险。
+
+3. “横向对比与推荐”已经写进 Pathway E：
+   要给明确推荐路线和 2-3 条理由。
+
+4. “Plan B 和从权策略”已经写进 Pathway E：
+   要构思 Plan B、谈判筹码，并明确从属权利要求是保留、修改、删除还是新增。
+
+5. “严格结构化输出”没有照搬成一篇单独的《OA 策略报告》，而是改成 json:oa_options 卡片。
+   这样做是因为当前产品交互里，策略阶段应该先在主聊天里给用户看，让用户选择路线。这个阶段还没有进入正式画布文档，不应该直接生成一堆正式文件。
+
+为什么这么改：
+
+prompt2 的策略 prompt 是专业标准，但如果直接让 agent 生成一篇完整策略报告，用户还没确认路线，系统就容易提前进入正式文档阶段。现在我们让策略先落成聊天里的路线对比和 json:oa_options 卡片，既保留了 prompt2 的深度要求，又符合当前 FlowMind 的交互：先分析，先让用户选，再起草。
+
+这里还专门补了一句：
+
+“这个策略卡片是策略阶段的业务输出，不属于工具调用细节，不被后面的回复保密规则禁止。”
+
+原因是之前保密规则写得太宽，容易让 LLM 误以为 json:oa_options 也不能出现。这样就会导致策略阶段该给用户的选择卡片被自己禁掉。现在边界已经分清：工具细节不能说，但策略卡片可以说。
+
+
+二、prompt2 的“争辩理由 prompt”对应哪里
+
+prompt2 原始意图：
+
+它要求 agent 基于 OA 策略报告、审查意见分析、对比文件核查、本申请权利要求书、说明书和对比文件原文，撰写本次 OA 答复的争辩文字。这个阶段只输出争辩段落，不改权要，不重新设计策略。
+
+prompt2 里面要求覆盖：
+
+1. 协作语气，审查员是裁判不是对手。
+2. 每条争辩必须有锚点：权要号、说明书段号、对比文件段号或附图、法条编号。
+3. 三段论结构：事实层、分析层、结论层。
+4. 争辩文字长度和复杂场景的展开深度。
+5. 禁止反悔，避免不必要让步。
+6. 避免攻击性表达，比如“审查员错误”“忽略”“显然”。
+7. 每段文字紧密结合法律和事实。
+8. 输出 JSON 或结构化文本。
+
+当前 prompts.ts 对应位置：
+
+1. buildOAArgumentDraftPrompt。
+2. BASE_UNIFIED_PROMPT 里 Pathway E 的“撰写意见陈述书时的核心规则”。
+3. draft_oa_reply 的第一次 LLM 调用。
+
+目前已经补进去的对应内容：
+
+1. “只写争辩，不改策略，不写修改后权利要求”已经写进 buildOAArgumentDraftPrompt。
+
+2. “锚点要求”已经写进 buildOAArgumentDraftPrompt：
+   权要号、说明书段落或附图、对比文件段落或附图、具体法条。
+
+3. “三段论”已经写进 buildOAArgumentDraftPrompt 和 Pathway E：
+   事实层、法律与技术分析层、结论层。
+
+4. “协作语气和黑名单”已经写进 buildOAArgumentDraftPrompt 和 Pathway E：
+   避免“审查员错误”“忽略”“显然”等攻击性表述，改成克制协作的说法。
+
+5. “禁止反悔”已经写进 buildOAArgumentDraftPrompt 和 Pathway E：
+   不写“虽然 D1 公开了 A，但...”这种容易让步的句式，不扩大解读对比文件。
+
+6. “争辩支点必须预判审查员可能反驳”已经写进 buildOAArgumentDraftPrompt：
+   每个争辩支点要给 strength、expectedExaminerReaction、avoidStatements。
+
+7. “输出结构化结果”已经写成纯 JSON：
+   strategyBrief、argumentWorksheets、coverageChecklist、needsClaimAmendment。
+
+为什么这么改：
+
+争辩理由这个阶段最怕 LLM 一边写争辩，一边忍不住开始改权要，或者重新发明一个策略。prompt2 已经说得很清楚，这一步只做争辩。我们现在把它单独变成第一次 LLM 调用，就是为了让它只把争辩材料打磨到足够细。
+
+这样后面的权利要求修改阶段就不是凭空想，而是拿着已经成型的争辩工单继续判断：到底要不要改，改哪里，改了会不会削弱前面的争辩。
+
+
+三、prompt2 的“权利要求修改建议 prompt”对应哪里
+
+prompt2 原始意图：
+
+它要求 agent 基于 OA 策略报告中的修改工单、争辩文字、对比文件核查和本申请文本，设计权利要求修改方案。这个阶段只输出修改后的权要文本和修改对照说明，不重新设计策略，不修改争辩文字。
+
+prompt2 里面要求覆盖：
+
+1. 修改不得超范围。
+2. 所有加入特征必须在原说明书、原权要或原附图中有明确依据。
+3. 最小修改原则，避免过度具体化。
+4. 修改与争辩必须协调自洽。
+5. 禁止反悔，考虑未来侵权诉讼影响。
+6. 连锁影响全局审视：从权、清楚性、简要性、权要层级。
+7. 修改方式合规：删除、上提、加入有依据特征、修正明显错误、调整引用关系。
+8. 修改对照表：原文、修改后、依据位置、修改目的。
+
+当前 prompts.ts 对应位置：
+
+1. buildOAClaimAmendmentPrompt。
+2. BASE_UNIFIED_PROMPT 里 Pathway E 的“撰写权利要求修改稿时的核心规则”。
+3. draft_oa_reply 的第二次 LLM 调用。
+
+目前已经补进去的对应内容：
+
+1. “只做修改方案，不重写策略，不改争辩文字”已经写进 buildOAClaimAmendmentPrompt。
+
+2. “不得超范围”已经写进 buildOAClaimAmendmentPrompt 和 Pathway E：
+   新增或改写的每个技术特征都要能在原说明书、原权要或附图中找到明确依据。
+
+3. “最小修改原则”已经写进 buildOAClaimAmendmentPrompt 和 Pathway E：
+   修改幅度与缺陷匹配，避免过度具体化。
+
+4. “修改与争辩协调”已经写进 buildOAClaimAmendmentPrompt：
+   不能一边争辩未公开，一边用会削弱该主张的文字让步。
+
+5. “连锁影响”已经写进 buildOAClaimAmendmentPrompt 和 Pathway E：
+   独权修改后，要检查从权引用、清楚性、简要性、权要层级和术语是否仍成立。
+
+6. “依据落实”已经写进 buildOAClaimAmendmentPrompt：
+   每条修改逐字落实依据，标注直接记载、可推导、无依据，跨段组合要说明组合出现性和关联性。
+
+7. “修改对照表”已经写成 comparisonRows：
+   claimOrFeature、originalText、modifiedText、supportingReference、modificationPurpose。
+
+8. “如果不需要修改，就不要硬生成权要文档”已经写进 buildOAClaimAmendmentPrompt 和 buildOAFinalPackagePrompt。
+
+为什么这么改：
+
+权利要求修改是最容易出风险的地方。如果让一个大 prompt 同时争辩和改权要，LLM 很容易为了看起来“完整”而自动加修改，甚至加出说明书没有依据的特征。现在单独拆成第二次调用，就是让它在已经有争辩文字的基础上判断是否真的需要改。
+
+同时我们保留了 <mark risk="safe|warn|danger"> 这种风险标注，只让它出现在画布文档内容里，不让它出现在聊天回复里。原因是用户在看权要修改稿时需要知道哪些词组依据强、哪些有超范围风险，但主聊天里不应该暴露这种内部渲染标记。
+
+
+四、prompt2 的“整合意见陈述书 prompt 建议”对应哪里
+
+prompt2 原始意图：
+
+它要求 agent 将前面几步输出，也就是审查意见分析、对比文件核查、OA 策略报告、争辩文字、修改文字和对照表，整合为最终 OA 答复交付文件包。这个阶段只做整合，不修改策略、争辩或权要内容。
+
+prompt2 里面要求输出：
+
+1. 意见陈述书。
+2. 修改后的权利要求书替换页。
+3. 修改对照表。
+4. 形式信息核对表。
+5. 提交文件清单。
+6. 前后一致性校验表。
+7. 形式合规自查结论。
+
+prompt2 里面要求覆盖：
+
+1. 完整性：每条审查意见、每条权要都必须回应。
+2. 形式准确：申请号、申请日、发文日、代理信息、答复期限一致。
+3. 前后一致：权要、替换页、对照表、术语、编号一致。
+4. 礼节和专业。
+5. 可读性。
+6. 法律合规，尤其是专利法第33条和文件齐全。
+
+当前 prompts.ts 对应位置：
+
+1. buildOAFinalPackagePrompt。
+2. buildOAIntegrationPrompt。
+3. BASE_UNIFIED_PROMPT 里的“最终交付自查”和 kind 枚举约束。
+4. draft_oa_reply 的第三次 LLM 调用。
+
+目前已经补进去的对应内容：
+
+1. “只做整合，不新增争辩理由，不改变修改方案，不改法律立场”已经写进 buildOAFinalPackagePrompt。
+
+2. “意见陈述书结构”已经写进 buildOAFinalPackagePrompt：
+   标头与礼节性开头、修改概览、争辩正文、修改依据说明、结语与授权请求、附件清单。
+
+3. “争辩正文结构”已经写进 buildOAFinalPackagePrompt：
+   按驳回条目分节，每节呈现事实对照、法律与技术分析、结论。
+
+4. “有权要修改才输出替换页，没有就不要生成 oa_claims”已经写进 buildOAFinalPackagePrompt。
+
+5. “有修改才输出修改对照表，没有就不要生成 comparison_table”已经写进 buildOAFinalPackagePrompt。
+
+6. “前后一致性”已经写进 buildOAFinalPackagePrompt：
+   形式信息、权要编号、术语、对比文件标号、修改文字，在意见陈述书、替换页和对照表中逐字一致。
+
+7. “形式合规自查”已经写进 buildOAFinalPackagePrompt 和 Pathway E：
+   完整性回应、形式信息、超范围核查、文件齐全、前后一致、可读性。
+
+8. 旧的 buildOAIntegrationPrompt 也补了兼容说明：
+   如果前序已经通过分阶段 OA 生成得到争辩理由、修改方案和最终包，就以分阶段结果为准，只做一致性整理。
+
+为什么这么改：
+
+prompt2 默认每次都会有“修改后的权利要求书”和“修改对照表”，但我们当前的产品目标不是固定生成两三个 Tab，而是让 LLM 根据案件实际情况决定要不要生成。比如纯争辩路线下，如果没有修改权要，就不应该为了凑齐 p2 的文件清单硬生成一份空的权利要求替换页。
+
+所以当前写法是：
+
+1. oa_opinion 和 strategy_memo 大多数情况下都要有。
+2. oa_claims 只有在真的修改权要时才有。
+3. comparison_table 只有在真的有修改对照时才有。
+
+这不是漏了 prompt2，而是把 prompt2 的“完整交付意识”改成了“按实际需要交付”。这样更符合你之前说的：是否要意见陈述书、是否要权利要求修改稿，应该由 LLM 根据内容判断，而不是前端或后端写死。
+
+
+五、prompt2 里“禁止 Markdown”的处理
+
+prompt2 多处写了禁止 Markdown。
+
+当前 prompts.ts 没有完全照搬这一点，原因是当前 FlowMind 的画布文档天然适合 Markdown：
+
+1. 修改对照表用 Markdown 表格更清楚。
+2. 意见陈述书分节、小标题、检查清单用 Markdown 更容易在画布里渲染。
+3. 当前前端本来就按结构化 artifacts 和 Markdown 内容展示。
+
+所以这里是有意偏离 prompt2：
+
+1. LLM 对外层结构必须返回纯 JSON。
+2. JSON 里的 content 可以包含 Markdown，用于画布展示。
+3. 聊天回复里不暴露 Markdown 标记、HTML 标记、VFS 文件名和工具细节。
+
+也就是说，我们保留了 prompt2 想要的“结构稳定”，但没有照搬“文档正文禁止 Markdown”。如果照搬禁止 Markdown，修改对照表和自查清单反而会更难读。
+
+
+六、prompt2 里“缺失字段空字符串或空数组”的处理
+
+prompt2 要求缺失字段用空字符串或空数组。
+
+当前 prompts.ts 在三个阶段里都用了纯 JSON 结构，并且在字段示例里给了空字符串或数组的表达方式，比如：
+
+1. modifiedClaimsText：不修改则为空字符串。
+2. comparisonRows：没有修改时可以为空数组。
+3. riskNotes、coverageChecklist、supportingFacts 等都是数组。
+
+这个方向是对齐的。
+
+不过这里有一个后续可以继续增强的小点：
+
+如果我们想让模型更稳定，可以在三个 JSON prompt 里都再补一句：“缺失字段不要省略，使用空字符串或空数组。”目前核心结构已经给了，但这句话不是每个阶段都显式重复。
+
+
+七、prompt2 里“输入材料”的处理
+
+prompt2 要求输入材料包括：
+
+1. 审查意见分析报告。
+2. 对比文件核查报告。
+3. OA 策略报告。
+4. 争辩文字。
+5. 修改文字和对照表。
+6. 审查意见通知书原件。
+7. 权利要求书全文。
+8. 说明书及附图。
+9. 对比文件原文段落。
+10. 形式信息。
+
+当前代码的处理方式是：
+
+1. 当前案件上传文件走 Gemini File API 和长上下文，直接作为当前案件事实来源。
+2. draft_oa_reply 会拿 strategyInstruction、caseNotes、documentContext、structuredHistory、currentUserQuery。
+3. 第一次 LLM 生成 argumentDraft。
+4. 第二次 LLM 会拿 argumentDraft 作为上下文继续生成 amendmentPlan。
+5. 第三次 LLM 会拿 argumentDraft 和 amendmentPlan 整合 finalPackage。
+
+所以输入材料没有要求用户手动整理成 prompt2 里的这些报告名字，而是由当前链路把材料逐步传下去。
+
+为什么这么改：
+
+prompt2 是站在“已经有五份中间报告”的角度写的。但真实 agent 流程里，用户可能只是上传了审查意见和专利文件，然后问“这个怎么回”。如果硬要求用户先提供每份报告，体验会断掉。所以当前做法是：材料来源尽量从当前上下文和前序阶段 JSON 自动承接，用户只需要确认策略即可。
+
+
+八、当前是否基本配齐
+
+按 prompt2 的四个核心部分看，目前基本配齐：
+
+1. 答复策略：已配齐到 Pathway E 策略对话和 json:oa_options。
+2. 争辩理由：已配齐到 buildOAArgumentDraftPrompt 和第一次 LLM 调用。
+3. 权利要求修改建议：已配齐到 buildOAClaimAmendmentPrompt 和第二次 LLM 调用。
+4. 最终整合：已配齐到 buildOAFinalPackagePrompt 和第三次 LLM 调用，旧 buildOAIntegrationPrompt 也做了兼容对齐。
+
+不是完全逐字一致的地方，主要是三个设计选择：
+
+1. p2 的“策略报告”改成了主聊天策略说明加 json:oa_options 卡片。
+   原因：用户需要先选路线，正式文档不能提前生成。
+
+2. p2 的“固定交付文件清单”改成了动态 artifacts。
+   原因：不修改权要时不应该生成空的权要替换页和修改对照表。
+
+3. p2 的“禁止 Markdown”没有照搬到画布正文。
+   原因：当前画布需要 Markdown 表格、标题和自查清单，否则可读性下降。
+
+
+九、后续如果还想更贴近 prompt2，可以补的点
+
+这些不是当前必须缺口，但如果目标是让两个 prompt 生成内容尽可能更像，可以继续补：
+
+1. 在 buildOAArgumentDraftPrompt 里补争辩长度建议：
+   普通争辩 300-800 字，复杂争辩可到 1000-1500 字。
+
+2. 在 buildOAFinalPackagePrompt 里把“形式信息核对表、提交文件清单、前后一致性校验表”更明确地写成 strategy_memo 的固定章节。
+
+3. 在三个 JSON prompt 里统一补一句：
+   缺失字段不要省略，使用空字符串或空数组。
+
+4. 在 buildOAClaimAmendmentPrompt 里更明确写“禁止扩大保护范围、禁止加入未公开特征、调整引用关系属于可接受修改方式”。
+
+5. 在 Pathway E 策略阶段，把“审查员风格”扩展成更自然的表达，比如“审查员可能坚持的点、可接受让步空间、下一回合概率”。
+
+我的判断是：当前不是“很多 p2 必要指引没加”，核心必要信息已经基本配齐了。剩下更多是精度增强，不是流程缺口。现在这版已经比原来简单提示好很多，因为它把 p2 的专业标准拆到了具体阶段里，而不是让一个 agent 在一个大 prompt 里自己猜哪些内容该写到哪里。

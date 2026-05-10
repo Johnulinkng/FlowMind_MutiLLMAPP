@@ -150,7 +150,7 @@ export class AgentClientService implements OnModuleDestroy {
   async classifyLegalIntent(query: string): Promise<LegalIntentClassification> {
     try {
       return await firstValueFrom(
-        this.client.send<LegalIntentClassification>("agent.legal.intent", { query }).pipe(timeout(5000))
+        this.client.send<LegalIntentClassification>("agent.legal.intent", { query }).pipe(timeout(30000))
       );
     } catch (err: any) {
       const payload = err?.error;
@@ -171,7 +171,7 @@ export class AgentClientService implements OnModuleDestroy {
   async generateSessionTitle(query: string): Promise<SessionTitleGenerationResult> {
     try {
       return await firstValueFrom(
-        this.client.send<SessionTitleGenerationResult>("agent.session.title", { query }).pipe(timeout(6000))
+        this.client.send<SessionTitleGenerationResult>("agent.session.title", { query }).pipe(timeout(30000))
       );
     } catch (err: any) {
       const payload = err?.error;
