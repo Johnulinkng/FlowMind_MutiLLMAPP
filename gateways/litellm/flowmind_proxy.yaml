@@ -64,6 +64,12 @@ model_list:
       api_base: os.environ/HUGGINGFACE_API_BASE
       api_key: os.environ/HUGGINGFACE_API_KEY
 
+  # ── Fallback: Gemini (for Claude failures) ──────────────────────────
+  - model_name: gemini-fallback
+    litellm_params:
+      model: gemini/gemini-3.1-pro-preview
+      api_key: os.environ/GEMINI_API_KEY
+
   # ── Fallback: OpenAI GPT 5.4 ───────────────────────────────────────
   # Real OpenAI endpoint — activated automatically when Gemini returns
   # 429 / 503 / timeout via router_settings.fallbacks below.
@@ -93,17 +99,18 @@ litellm_settings:
 
 router_settings:
   # Gemini 503 / 429 / timeout → auto fallback to OpenAI GPT 5.4
+  # Claude auth / rate-limit / error → auto fallback to Gemini
   fallbacks:
     - "gemini/gemini-3.1-flash-lite-preview": ["openai-fallback"]
     - "gemini/gemini-3.1-pro-preview": ["openai-fallback"]
     - "gemini/gemini-3.1-flash": ["openai-fallback"]
-    # - "legal-drafting": ["openai-fallback"]
-    # - "legal-research": ["openai-fallback"]
-    # - "legal-review": ["openai-fallback"]
-    # - "legal-vision": ["openai-fallback"]
-    # - "legal-supervisor": ["openai-fallback"]
-    # - "legal-intent": ["openai-fallback"]
-    # - "legal-claude-core": ["openai-fallback"]
+    - "legal-drafting": ["gemini-fallback"]
+    - "legal-research": ["gemini-fallback"]
+    - "legal-review": ["gemini-fallback"]
+    - "legal-vision": ["gemini-fallback"]
+    - "legal-supervisor": ["gemini-fallback"]
+    - "legal-intent": ["gemini-fallback"]
+    - "legal-claude-core": ["gemini-fallback"]
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
