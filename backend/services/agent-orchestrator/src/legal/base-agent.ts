@@ -190,10 +190,10 @@ export class DeepAgent {
                 properties.content = { type: "string", description: "File content to write." };
                 required.push("path", "content");
             } else if (t.name === "write_canvas_artifacts") {
-                properties.intent = { type: "string", description: "Canvas intent, for example document_drafting, oa_drafting, patent_analysis, or legal_opinion." };
+                properties.intent = { type: "string", description: "Non-OA canvas intent, for example document_drafting, patent_analysis, or legal_opinion. For patent OA reply drafting, call draft_oa_reply instead." };
                 properties.artifacts = {
                     type: "array",
-                    description: "Structured documents to render in the canvas. The model decides the number and titles.",
+                    description: "Non-OA structured documents to render in the canvas. The model decides the number and titles.",
                     items: {
                         type: "object",
                         properties: {
@@ -405,6 +405,13 @@ export class DeepAgent {
                             }
 
                             if (!args.path && !args.content) {
+                                if (toolFnName === "write_canvas_artifacts" && argStr.includes("oa_drafting")) {
+                                    args.intent = "oa_drafting";
+                                    args.artifacts = [];
+                                }
+                            }
+
+                            if (!args.path && !args.content && !args.intent) {
                                 console.error(`[BaseAgent] JSON parse and heuristic both failed for tool ${toolFnName}. Raw arguments: ${argStr}`);
                                 // Do not crash the entire agent. Just pass an empty object or a special error flag.
                                 args = { _jsonParseFailed: true, _rawArguments: argStr };

@@ -70,10 +70,17 @@ export const write_file: Tool = {
 
 export const write_canvas_artifacts: Tool = {
     name: "write_canvas_artifacts",
-    description: "Writes one or more structured canvas artifacts chosen by the model, such as legal drafts, OA reply documents, claim amendments, or strategy notes. For OA drafting, modification comparison tables belong inside the opinion statement, not as standalone artifacts.",
+    description: "Writes one or more non-OA structured canvas artifacts chosen by the model, such as legal drafts, legal opinions, memos, or strategy notes. For formal patent OA reply drafting, use draft_oa_reply instead.",
     execute: async (args) => {
         const rawArtifacts = Array.isArray(args.artifacts) ? args.artifacts : [];
         const artifacts = normalizeCanvasArtifacts(rawArtifacts);
+        const intent = String(args.intent || "document_drafting").trim() || "document_drafting";
+
+        if (isOaIntent(intent)) {
+            return {
+                error: "Direct OA canvas artifact writing is disabled. Use draft_oa_reply for formal patent OA reply drafting.",
+            };
+        }
 
         if (artifacts.length === 0) {
             return {
@@ -81,7 +88,6 @@ export const write_canvas_artifacts: Tool = {
             };
         }
 
-        const intent = String(args.intent || "document_drafting").trim() || "document_drafting";
         const payload = {
             intent,
             artifacts,
