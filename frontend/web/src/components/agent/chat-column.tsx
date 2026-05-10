@@ -5,6 +5,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { AgentStatusEvent, AgentStatus, ToolEvent, OaOptionsEvent, OaOptionItem } from "@/hooks/useAgentStream";
 import { stripPageBreakMarkers } from "@/lib/page-breaks";
+import { extractOaOptionsFromText } from "@/lib/oa-options";
 
 interface Suggestion { label: string; body: string; }
 
@@ -123,16 +124,7 @@ function buildSteps(statusEvents: AgentStatusEvent[], stepLabels: Record<string,
 
 /** Try to extract oa_options JSON block from assistant markdown text */
 function extractOaOptions(text: string): { cleanText: string; options: OaOptionsEvent | null } {
-  const regex = /```json:oa_options\s*\n([\s\S]*?)```/;
-  const match = text.match(regex);
-  if (!match) return { cleanText: text, options: null };
-  try {
-    const parsed = JSON.parse(match[1] ?? "");
-    if (parsed.question && Array.isArray(parsed.options)) {
-      return { cleanText: text.replace(regex, "").trim(), options: parsed };
-    }
-  } catch { /* malformed JSON, skip */ }
-  return { cleanText: text, options: null };
+  return extractOaOptionsFromText(text) as { cleanText: string; options: OaOptionsEvent | null };
 }
 
 function stripInternalDraftBlock(text: string): string {

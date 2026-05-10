@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
+import { OA_OPTIONS_BLOCK_REGEX, OA_OPTIONS_MARKER_REGEX, parseOaOptionsJson } from "@/lib/oa-options";
 
 export interface TranslationSegmentMeta {
     id: string;
@@ -341,8 +342,8 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
             const fullReply = newChunks.join("");
 
             // --- Streaming JSON parser for oa_options blocks ---
-            const OA_MARKER = "```json:oa_options";
-            const markerIdx = fullReply.indexOf(OA_MARKER);
+            const markerMatch = fullReply.match(OA_OPTIONS_MARKER_REGEX);
+            const markerIdx = markerMatch?.index ?? -1;
 
             if (markerIdx < 0) {
                 // No marker — normal reply
@@ -353,8 +354,7 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
             const beforeBlock = fullReply.substring(0, markerIdx).trimEnd();
 
             // Check if the closing ``` exists (block is complete)
-            const blockRegex = /```json:oa_options\s*\n([\s\S]*?)\n\s*```/;
-            const blockMatch = fullReply.match(blockRegex);
+            const blockMatch = fullReply.match(OA_OPTIONS_BLOCK_REGEX);
 
             if (blockMatch && blockMatch.index !== undefined) {
                 // Block complete — parse JSON
@@ -362,19 +362,17 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
                 const afterBlock = fullReply.substring(blockEnd);
                 const visibleReply = (beforeBlock + afterBlock).trimEnd();
 
-                try {
-                    const parsed = JSON.parse(blockMatch[1] ?? "");
-                    if (parsed.question && Array.isArray(parsed.options)) {
-                        return {
-                            ...prev,
-                            replyChunks: newChunks,
-                            directReply: fullReply,
-                            visibleReply,
-                            oaOptions: parsed,
-                            oaOptionsLoading: false,
-                        };
-                    }
-                } catch { /* JSON malformed, keep collecting */ }
+                const parsed = parseOaOptionsJson(blockMatch[1] ?? "");
+                if (parsed) {
+                    return {
+                        ...prev,
+                        replyChunks: newChunks,
+                        directReply: fullReply,
+                        visibleReply,
+                        oaOptions: parsed,
+                        oaOptionsLoading: false,
+                    };
+                }
 
                 // Block closed but JSON invalid — show raw text
                 return { ...prev, replyChunks: newChunks, directReply: fullReply, visibleReply };
