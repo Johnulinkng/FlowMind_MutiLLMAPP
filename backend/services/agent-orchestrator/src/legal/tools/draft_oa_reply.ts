@@ -22,7 +22,6 @@ const MAX_HISTORY_CONTEXT_CHARS = 20_000;
 const ALLOWED_OA_KINDS = new Set([
     "oa_opinion",
     "oa_claims",
-    "comparison_table",
     "strategy_memo",
     "document",
 ]);
@@ -133,13 +132,79 @@ function rowsToMarkdownTable(rows: any[]): string {
 
 function sanitizeKind(kind: unknown, title: string): string {
     const raw = typeof kind === "string" ? kind.trim() : "";
+
+    // Graceful degradation: if LLM still outputs comparison_table (model inertia),
+    // merge it into oa_opinion rather than silently discarding or mis-categorizing.
+    if (raw === "comparison_table") return "oa_opinion";
+
     if (ALLOWED_OA_KINDS.has(raw)) return raw;
 
     if (title.includes("权利要求")) return "oa_claims";
-    if (title.includes("对照")) return "comparison_table";
+    if (title.includes("对照") || title.includes("对比表")) return "oa_opinion";
     if (title.includes("自查") || title.includes("一致性")) return "strategy_memo";
     if (title.includes("意见陈述") || title.includes("答复")) return "oa_opinion";
     return "document";
+}
+
+/** Anchor marker that the prompt instructs the LLM to place inside oa_opinion content.
+ *  We use it to locate the exact insertion point for the comparison table. */
+const COMPARISON_TABLE_ANCHOR = "<!-- COMPARISON_TABLE_HERE -->";
+
+/**
+ * Insert `tableMarkdown` into `content` at the anchor position.
+ * If the anchor is missing, fall back to inserting right after the "修改概览" heading.
+ * Last resort: append to the end.
+ */
+function insertTableAtAnchor(content: string, tableMarkdown: string): string {
+    // 1. Anchor-based insertion (ideal)
+    if (content.includes(COMPARISON_TABLE_ANCHOR)) {
+        return content.replace(COMPARISON_TABLE_ANCHOR, tableMarkdown);
+    }
+
+    // 2. Heuristic: find the end of the "修改概览" section
+    const overviewHeadingIdx = content.indexOf("修改概览");
+    if (overviewHeadingIdx !== -1) {
+        // Find the next "##" or "###" heading after 修改概览 to locate section boundary
+        const afterOverview = content.slice(overviewHeadingIdx);
+        const nextHeadingMatch = afterOverview.match(/\n#{2,3}\s/);
+        if (nextHeadingMatch && nextHeadingMatch.index != null) {
+            const insertPos = overviewHeadingIdx + nextHeadingMatch.index;
+            return content.slice(0, insertPos) + "\n\n" + tableMarkdown + "\n" + content.slice(insertPos);
+        }
+    }
+
+    // 3. Last resort: append
+    return content + "\n\n" + tableMarkdown;
+}
+
+/**
+ * Merge any artifacts whose kind resolved to oa_opinion (including former comparison_table)
+ * into the single canonical oa_opinion artifact.
+ */
+function mergeOpinionArtifacts(artifacts: CanvasArtifact[]): CanvasArtifact[] {
+    const opinionIdx = artifacts.findIndex(a => a.kind === "oa_opinion");
+    if (opinionIdx === -1) return artifacts;
+
+    const merged: CanvasArtifact[] = [];
+    let opinionContent = artifacts[opinionIdx]!.content;
+
+    for (let i = 0; i < artifacts.length; i++) {
+        if (i === opinionIdx) {
+            merged.push(artifacts[i]!);
+            continue;
+        }
+        const a = artifacts[i]!;
+        // If sanitizeKind mapped a former comparison_table to oa_opinion, its content
+        // should be folded into the primary opinion artifact.
+        if (a.kind === "oa_opinion") {
+            opinionContent = insertTableAtAnchor(opinionContent, a.content);
+            continue; // skip adding as a separate artifact
+        }
+        merged.push(a);
+    }
+
+    merged[merged.findIndex(a => a.kind === "oa_opinion")]!.content = opinionContent;
+    return merged;
 }
 
 function coerceArtifacts(finalPackage: any, argumentDraft: any, amendmentPlan: any): CanvasArtifact[] {
@@ -154,9 +219,12 @@ function coerceArtifacts(finalPackage: any, argumentDraft: any, amendmentPlan: a
         };
     });
 
-    const normalized = normalizeCanvasArtifacts(artifacts);
+    // Merge any duplicate oa_opinion artifacts (e.g. comparison_table degraded to oa_opinion)
+    const mergedArtifacts = mergeOpinionArtifacts(artifacts);
+    const normalized = normalizeCanvasArtifacts(mergedArtifacts);
     if (normalized.length > 0) return normalized;
 
+    // --- Fallback path: build artifacts from raw stage outputs ---
     const argumentText = Array.isArray(argumentDraft?.argumentWorksheets)
         ? argumentDraft.argumentWorksheets
             .map((item: any) => String(item?.argumentText || "").trim())
@@ -183,14 +251,14 @@ function coerceArtifacts(finalPackage: any, argumentDraft: any, amendmentPlan: a
         });
     }
 
+    // Insert comparison table into opinion at the right position
     const table = rowsToMarkdownTable(amendmentPlan?.comparisonRows);
     if (table) {
-        fallbackArtifacts.push({
-            id: "comparison_table",
-            title: "修改对照表",
-            kind: "comparison_table",
-            content: table,
-        });
+        const opinionArtifact = fallbackArtifacts.find(a => a.id === "oa_opinion");
+        if (opinionArtifact) {
+            const tableBlock = `### 修改对照表\n\n${table}`;
+            opinionArtifact.content = insertTableAtAnchor(opinionArtifact.content, tableBlock);
+        }
     }
 
     return normalizeCanvasArtifacts(fallbackArtifacts);

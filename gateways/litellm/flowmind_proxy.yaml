@@ -20,36 +20,43 @@ model_list:
     litellm_params:
       model: anthropic/claude-sonnet-4-6
       api_key: os.environ/ANTHROPIC_API_KEY
+      api_base: https://us.novaiapi.com
 
   - model_name: legal-research
     litellm_params:
       model: anthropic/claude-sonnet-4-6
       api_key: os.environ/ANTHROPIC_API_KEY
+      api_base: https://us.novaiapi.com
 
   - model_name: legal-review
     litellm_params:
       model: anthropic/claude-sonnet-4-6
       api_key: os.environ/ANTHROPIC_API_KEY
+      api_base: https://us.novaiapi.com
 
   - model_name: legal-vision
     litellm_params:
       model: anthropic/claude-sonnet-4-6
       api_key: os.environ/ANTHROPIC_API_KEY
+      api_base: https://us.novaiapi.com
 
   - model_name: legal-supervisor
     litellm_params:
       model: anthropic/claude-sonnet-4-6
       api_key: os.environ/ANTHROPIC_API_KEY
+      api_base: https://us.novaiapi.com
 
   - model_name: legal-intent
     litellm_params:
       model: anthropic/claude-sonnet-4-6
       api_key: os.environ/ANTHROPIC_API_KEY
+      api_base: https://us.novaiapi.com
 
   - model_name: legal-claude-core
     litellm_params:
       model: anthropic/claude-sonnet-4-6
       api_key: os.environ/ANTHROPIC_API_KEY
+      api_base: https://us.novaiapi.com
 
   - model_name: qwen-hf-7b
     litellm_params:
@@ -82,6 +89,7 @@ litellm_settings:
   telemetry: false
   num_retries: 2
   request_timeout: 180
+  modify_params: true
 
 router_settings:
   # Gemini 503 / 429 / timeout → auto fallback to OpenAI GPT 5.4
@@ -89,13 +97,13 @@ router_settings:
     - "gemini/gemini-3.1-flash-lite-preview": ["openai-fallback"]
     - "gemini/gemini-3.1-pro-preview": ["openai-fallback"]
     - "gemini/gemini-3.1-flash": ["openai-fallback"]
-    - "legal-drafting": ["openai-fallback"]
-    - "legal-research": ["openai-fallback"]
-    - "legal-review": ["openai-fallback"]
-    - "legal-vision": ["openai-fallback"]
-    - "legal-supervisor": ["openai-fallback"]
-    - "legal-intent": ["openai-fallback"]
-    - "legal-claude-core": ["openai-fallback"]
+    # - "legal-drafting": ["openai-fallback"]
+    # - "legal-research": ["openai-fallback"]
+    # - "legal-review": ["openai-fallback"]
+    # - "legal-vision": ["openai-fallback"]
+    # - "legal-supervisor": ["openai-fallback"]
+    # - "legal-intent": ["openai-fallback"]
+    # - "legal-claude-core": ["openai-fallback"]
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
