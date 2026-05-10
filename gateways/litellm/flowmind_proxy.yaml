@@ -18,43 +18,43 @@ model_list:
 
   - model_name: legal-drafting
     litellm_params:
-      model: anthropic/claude-3-5-sonnet-20241022
+      model: openai/claude-sonnet-4-6
       api_key: os.environ/ANTHROPIC_API_KEY
       api_base: https://us.novaiapi.com
 
   - model_name: legal-research
     litellm_params:
-      model: anthropic/claude-3-5-sonnet-20241022
+      model: openai/claude-sonnet-4-6
       api_key: os.environ/ANTHROPIC_API_KEY
       api_base: https://us.novaiapi.com
 
   - model_name: legal-review
     litellm_params:
-      model: anthropic/claude-3-5-sonnet-20241022
+      model: openai/claude-sonnet-4-6
       api_key: os.environ/ANTHROPIC_API_KEY
       api_base: https://us.novaiapi.com
 
   - model_name: legal-vision
     litellm_params:
-      model: anthropic/claude-3-5-sonnet-20241022
+      model: openai/claude-sonnet-4-6
       api_key: os.environ/ANTHROPIC_API_KEY
       api_base: https://us.novaiapi.com
 
   - model_name: legal-supervisor
     litellm_params:
-      model: anthropic/claude-3-5-sonnet-20241022
+      model: openai/claude-sonnet-4-6
       api_key: os.environ/ANTHROPIC_API_KEY
       api_base: https://us.novaiapi.com
 
   - model_name: legal-intent
     litellm_params:
-      model: anthropic/claude-3-5-sonnet-20241022
+      model: openai/claude-sonnet-4-6
       api_key: os.environ/ANTHROPIC_API_KEY
       api_base: https://us.novaiapi.com
 
   - model_name: legal-claude-core
     litellm_params:
-      model: anthropic/claude-3-5-sonnet-20241022
+      model: openai/claude-sonnet-4-6
       api_key: os.environ/ANTHROPIC_API_KEY
       api_base: https://us.novaiapi.com
 
