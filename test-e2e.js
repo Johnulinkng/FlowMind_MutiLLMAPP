@@ -9,8 +9,7 @@ const PASSWORD = "admin123";
 const TEST_FILES = [
   path.join(__dirname, "申请公开.pdf"),
   path.join(__dirname, "对比文件3.pdf"),
-  path.join(__dirname, "2016111495806-第三次审查意见通知书.PDF"),
-  path.join(__dirname, "1612147  OA3意见陈述书.doc")
+  path.join(__dirname, "2016111495806-第三次审查意见通知书.PDF")
 ];
 
 const QUERY = `帮我根据提供的审查意见通知书和对比文件，分析后直接采用“缩限修改+争辩”的策略路线，立即调用 draft_oa_reply 工具为我撰写完整的答复意见陈述书和修改对照表，不需要让我再确认策略。`;
@@ -84,6 +83,7 @@ async function main() {
   const streamRes = await fetch(url, {
     method: "GET",
     headers: { "Cookie": cookie },
+    signal: AbortSignal.timeout(600000)
   });
 
   if (!streamRes.ok || !streamRes.body) {
@@ -141,14 +141,14 @@ async function main() {
   
   if (finalCanvasArtifacts["canvas_artifacts.json"]) {
     try {
-      const artifacts = JSON.parse(finalCanvasArtifacts["canvas_artifacts.json"]);
-      artifacts.forEach((artifact, i) => {
+      const data = JSON.parse(finalCanvasArtifacts["canvas_artifacts.json"]);
+      data.artifacts.forEach((artifact, i) => {
         console.log(`\n--- 文档 ${i+1}: ${artifact.title} (${artifact.kind}) ---`);
         console.log(artifact.content);
       });
       
       // 可以把结果写到文件中方便查看
-      fs.writeFileSync(path.join(__dirname, "test-output.md"), artifacts.map(a => `## ${a.title}\n\n${a.content}`).join("\n\n---\n\n"));
+      fs.writeFileSync(path.join(__dirname, "test-output.md"), data.artifacts.map(a => `## ${a.title}\n\n${a.content}`).join("\n\n---\n\n"));
       console.log(`\n💡 结果已保存至 test-output.md`);
       
     } catch(e) {
