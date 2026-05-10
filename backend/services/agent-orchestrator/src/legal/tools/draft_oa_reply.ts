@@ -19,6 +19,8 @@ function getMaxDocumentContextChars(): number {
 
 const MAX_HISTORY_CONTEXT_CHARS = 20_000;
 const OA_STAGE_TIMEOUT_MS = Number(process.env.OA_STAGE_TIMEOUT_MS || 240_000);
+const OA_OPTIONS_BLOCK_PATTERN = /```json\s*:\s*oa_options\s*\n[\s\S]*?\n?\s*```/gi;
+const OA_DRAFT_FAILURE_TEXT = "这次 OA 正式起草没有完整生成";
 
 const ALLOWED_OA_KINDS = new Set([
     "oa_opinion",
@@ -54,6 +56,26 @@ function parseJsonObject(raw: string): any {
     }
 }
 
+function stripOaOptionsBlocks(text: string): string {
+    return text.replace(OA_OPTIONS_BLOCK_PATTERN, "").trim();
+}
+
+function normalizeNaturalLanguageQuotes(text: string): string {
+    return text
+        .replace(/"([^"\r\n]{1,160})"/g, "“$1”")
+        .replace(/"/g, "”");
+}
+
+export function sanitizeOaDraftInputText(value: unknown): string {
+    const text = typeof value === "string" ? value.trim() : "";
+    if (!text) return "";
+    return normalizeNaturalLanguageQuotes(stripOaOptionsBlocks(text));
+}
+
+export function normalizeRiskMarkers(text: string): string {
+    return text.replace(/\[\[risk:(safe|warn|danger)\]\]([\s\S]*?)\[\[\/risk\]\]/g, '<mark risk="$1">$2</mark>');
+}
+
 function clipText(value: unknown, maxChars: number): string {
     const text = typeof value === "string" ? value.trim() : "";
     if (text.length <= maxChars) return text;
@@ -65,7 +87,8 @@ function stringifyHistory(value: unknown): string {
     const rows = value
         .map((item: any) => {
             const role = typeof item?.role === "string" ? item.role : "unknown";
-            const content = typeof item?.content === "string" ? item.content.trim() : "";
+            const content = sanitizeOaDraftInputText(item?.content);
+            if (!content || content.includes(OA_DRAFT_FAILURE_TEXT)) return "";
             return content ? `${role}: ${content}` : "";
         })
         .filter(Boolean);
@@ -153,7 +176,7 @@ function rowsToMarkdownTable(rows: any[]): string {
             row?.modifiedText,
             row?.supportingReference,
             row?.modificationPurpose,
-        ].map((cell) => String(cell ?? "").replace(/\n/g, "<br>").replace(/\|/g, "\\|"));
+        ].map((cell) => normalizeRiskMarkers(String(cell ?? "")).replace(/\n/g, "<br>").replace(/\|/g, "\\|"));
         return `| ${cells.join(" | ")} |`;
     });
     return [header, ...body].join("\n");
@@ -305,7 +328,7 @@ function coerceArtifacts(finalPackage: any, argumentDraft: any, amendmentPlan: a
             id: String(artifact?.id || `oa_artifact_${index + 1}`),
             title,
             kind: sanitizeKind(rawKind, title),
-            content: String(artifact?.content || "").trim(),
+            content: normalizeRiskMarkers(String(artifact?.content || "").trim()),
             rawKind,
         };
     });
@@ -335,7 +358,7 @@ function coerceArtifacts(finalPackage: any, argumentDraft: any, amendmentPlan: a
             id: "oa_claims",
             title: "权利要求书替换页",
             kind: "oa_claims",
-            content: amendmentPlan.modifiedClaimsText.trim(),
+            content: normalizeRiskMarkers(amendmentPlan.modifiedClaimsText.trim()),
         });
     }
 
@@ -354,7 +377,7 @@ export const draft_oa_reply = {
     name: "draft_oa_reply",
     description: "Drafts a formal patent Office Action reply through staged LLM calls: argument text, claim amendment plan, then final structured canvas artifacts.",
     execute: async (args: Record<string, any>) => {
-        const strategyInstruction = String(args.strategyInstruction || args.query || args.content || "").trim();
+        const strategyInstruction = sanitizeOaDraftInputText(args.strategyInstruction || args.query || args.content || "");
         if (!strategyInstruction) {
             return { error: "strategyInstruction is required for OA drafting." };
         }
@@ -373,8 +396,8 @@ export const draft_oa_reply = {
 
             const payloadBase = {
                 strategyInstruction,
-                caseNotes: String(args.caseNotes || "").trim(),
-                currentUserRequest: String(args.__currentUserQuery || "").trim(),
+                caseNotes: sanitizeOaDraftInputText(args.caseNotes),
+                currentUserRequest: sanitizeOaDraftInputText(args.__currentUserQuery),
                 conversationContext: stringifyHistory(args.__structuredHistory),
                 documentContext,
                 today: new Date().toISOString().slice(0, 10),

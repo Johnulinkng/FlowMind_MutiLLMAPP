@@ -316,6 +316,7 @@ export const buildOAArgumentDraftPrompt = () =>
    3. 每条争辩必须有锚点：权要号、说明书段落或附图、对比文件段落或附图、具体法条。
    4. 争辩正文采用事实层、法律与技术分析层、结论层三段论；避免“审查员错误”“忽略”“显然”等攻击性表述，改用克制协作语气。
    5. 避免不必要让步，不写“虽然 D1 公开了 A，但...”这类容易触发禁止反悔的句式。
+   6. JSON 字符串值里不要使用英文双引号。如需引用技术概念、权利要求文字或用户原话，请使用中文引号“……”或书名号《……》，避免正式文本把 JSON 结构打断。
 
    返回纯 JSON：
    {
@@ -354,7 +355,8 @@ export const buildOAClaimAmendmentPrompt = () =>
    3. 修改必须与争辩立场协调，不能一边争辩未公开，一边用会削弱该主张的文字让步。
    4. 检查连锁影响：独权修改后，从权引用、清楚性、简要性、权要层级和术语是否仍成立。
    5. 对每条修改逐字落实依据，说明依据强度：直接记载、可推导、无依据。跨段组合要说明组合出现性和关联性。
-   6. 权要文本中新增或修改的关键特征可使用 <mark risk="safe|warn|danger"> 标注支撑程度；这些标记只用于画布文档，不要写进聊天回复。
+   6. 权要文本中新增或修改的关键特征可使用内部风险标记标注支撑程度：[[risk:safe]]词组[[/risk]]、[[risk:warn]]词组[[/risk]]、[[risk:danger]]词组[[/risk]]。不要输出 HTML mark 标签，系统会在 JSON 解析后转换为画布高亮标记。
+   7. JSON 字符串值里不要使用英文双引号。如需引用技术概念、权利要求文字或用户原话，请使用中文引号“……”或书名号《……》，避免正式文本把 JSON 结构打断。
 
    返回纯 JSON：
    {
@@ -394,6 +396,8 @@ export const buildOAFinalPackagePrompt = () =>
    3. 如有权要修改，输出权利要求书替换页；不修改权要时不要生成 oa_claims。
    4. 形式信息、权要编号、术语、对比文件标号、修改文字在意见陈述书和替换页中逐字一致。
    5. 输出一份自查/一致性文件，覆盖完整性回应、形式信息、超范围核查、文件齐全、前后一致、可读性。
+   6. 如果前序权要文本包含 [[risk:safe]]、[[risk:warn]]、[[risk:danger]] 标记，请原样保留这些内部标记。不要输出 HTML mark 标签。
+   7. JSON 字符串值里不要使用英文双引号。如需引用技术概念、权利要求文字或用户原话，请使用中文引号“……”或书名号《……》，避免正式文本把 JSON 结构打断。
 
    返回纯 JSON。artifacts 数组只包含实际需要的文档：
    - 始终包含 oa_opinion 和 strategy_memo；
@@ -583,11 +587,11 @@ const BASE_UNIFIED_PROMPT = `You are FlowMind, an advanced Legal AI Assistant co
     - "document" (其他通用说明)
 
     **修改稿中的风险标注**：
-    在写权利要求修改稿的内容时，对新增或修改过的技术特征词组，用内嵌标记标注支撑程度（逐字落实原文依据）：
-    - 说明书中直接记载的原话支撑 → \`<mark risk="safe">该词组</mark>\`
-    - 推导记载或近似表述 → \`<mark risk="warn">该词组</mark>\`
-    - 无明确记载（超范围风险） → \`<mark risk="danger">该词组</mark>\`
-    这些标记只出现在写入文档的内容中。你在聊天回复里不要提及这些标记。
+    在写权利要求修改稿的内容时，对新增或修改过的技术特征词组，用内部标记标注支撑程度（逐字落实原文依据）：
+    - 说明书中直接记载的原话支撑 → \`[[risk:safe]]该词组[[/risk]]\`
+    - 推导记载或近似表述 → \`[[risk:warn]]该词组[[/risk]]\`
+    - 无明确记载（超范围风险） → \`[[risk:danger]]该词组[[/risk]]\`
+    系统会在生成画布前把内部标记转换成高亮标记。你在聊天回复里不要提及这些标记。
 
  7. Professionalism: Always use formal legal Chinese (法言法语) for formal documents, and a warm, helpful professional tone for casual chat.
  8. Response Depth: For legal Q&A (pathway B), give thorough answers (300+ words for substantive questions). Cover legal framework, statutes, practical implications, and caveats.

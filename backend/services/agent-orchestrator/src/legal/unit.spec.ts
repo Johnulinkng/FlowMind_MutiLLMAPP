@@ -215,6 +215,31 @@ test("OA artifact mapper: kind/title mapping and ambiguity handling", async (t) 
     });
 });
 
+test("draft_oa_reply: sanitizes prompt-only control text and risk markers", async (t) => {
+    const { sanitizeOaDraftInputText, normalizeRiskMarkers } = await import("./tools/draft_oa_reply");
+
+    await t.test("removes oa_options blocks and normalizes straight quotes", () => {
+        const raw = [
+            "策略如下：",
+            "```json:oa_options",
+            "{\"prompt\":\"围绕\\\"地理情形类型\\\"起草\"}",
+            "```",
+            "请围绕 \"地理情形类型\" 起草。"
+        ].join("\n");
+        const sanitized = sanitizeOaDraftInputText(raw);
+        assert.ok(!sanitized.includes("json:oa_options"));
+        assert.ok(!sanitized.includes("\"地理情形类型\""));
+        assert.ok(sanitized.includes("“地理情形类型”"));
+    });
+
+    await t.test("converts internal risk markers to existing canvas markup", () => {
+        assert.strictEqual(
+            normalizeRiskMarkers("[[risk:safe]]地理情形类型[[/risk]]"),
+            '<mark risk="safe">地理情形类型</mark>'
+        );
+    });
+});
+
 // ─── 3. translate_document input validation ──────────────────────────────────
 test("translate_document: input validation", async (t) => {
     const { translate_document } = await import("./tools");
