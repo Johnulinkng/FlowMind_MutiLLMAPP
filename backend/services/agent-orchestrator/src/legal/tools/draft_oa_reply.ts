@@ -18,6 +18,7 @@ function getMaxDocumentContextChars(): number {
 }
 
 const MAX_HISTORY_CONTEXT_CHARS = 20_000;
+const OA_STAGE_TIMEOUT_MS = Number(process.env.OA_STAGE_TIMEOUT_MS || 240_000);
 
 const ALLOWED_OA_KINDS = new Set([
     "oa_opinion",
@@ -94,27 +95,51 @@ async function fetchDocumentContextFromIds(docIds: string[], parseMode: string, 
     return clipText(chunks.join("\n\n"), maxChars);
 }
 
-async function runJsonStage(systemPrompt: string, payload: Record<string, any>, maxTokens = 16384): Promise<any> {
+async function withStageTimeout<T>(stageName: string, work: Promise<T>): Promise<T> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+        return await Promise.race([
+            work,
+            new Promise<T>((_, reject) => {
+                timer = setTimeout(() => {
+                    reject(new Error(`${stageName} timed out after ${OA_STAGE_TIMEOUT_MS}ms`));
+                }, OA_STAGE_TIMEOUT_MS);
+            }),
+        ]);
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+}
+
+async function runJsonStage(stageName: string, systemPrompt: string, payload: Record<string, any>, maxTokens = 16384): Promise<any> {
     const messages: LLMMessage[] = [
         { role: "system", content: systemPrompt },
         { role: "user", content: JSON.stringify(payload, null, 2) },
     ];
 
-    const response = await chatCompletion(
-        resolveModelByRole("drafting"),
-        messages,
-        undefined,
-        maxTokens,
-        0,
-        { responseFormat: { type: "json_object" } }
+    const model = resolveModelByRole("drafting");
+    console.log(`[draft_oa_reply] stage=${stageName} start model=${model} maxTokens=${maxTokens}`);
+
+    const response = await withStageTimeout(
+        stageName,
+        chatCompletion(
+            model,
+            messages,
+            undefined,
+            maxTokens,
+            0,
+            { responseFormat: { type: "json_object" } }
+        )
     );
 
+    const finishReason = String(response.choices[0]?.finish_reason || "unknown");
     const raw = response.choices[0]?.message?.content;
     const content = typeof raw === "string" ? raw : JSON.stringify(raw ?? "");
     const parsed = parseJsonObject(content);
     if (!parsed) {
-        throw new Error("OA drafting stage returned non-JSON content");
+        throw new Error(`${stageName} returned non-JSON content (finish_reason=${finishReason}, chars=${content.length})`);
     }
+    console.log(`[draft_oa_reply] stage=${stageName} success finish_reason=${finishReason} chars=${content.length}`);
     return parsed;
 }
 
@@ -356,11 +381,12 @@ export const draft_oa_reply = {
             };
 
             bus?.emit_status("drafter", "working", "正在起草 OA 争辩理由...");
-            const argumentDraft = await runJsonStage(buildOAArgumentDraftPrompt(), payloadBase, 16384);
+            const argumentDraft = await runJsonStage("argument_draft", buildOAArgumentDraftPrompt(), payloadBase, 16384);
             globalVFS.write("oa_argument_draft.json", JSON.stringify(argumentDraft, null, 2));
 
             bus?.emit_status("drafter", "working", "正在核查权利要求修改方案...");
             const amendmentPlan = await runJsonStage(
+                "claim_amendment",
                 buildOAClaimAmendmentPrompt(),
                 {
                     ...payloadBase,
@@ -372,6 +398,7 @@ export const draft_oa_reply = {
 
             bus?.emit_status("drafter", "working", "正在整合最终 OA 交付包...");
             const finalPackage = await runJsonStage(
+                "final_package",
                 buildOAFinalPackagePrompt(),
                 {
                     ...payloadBase,

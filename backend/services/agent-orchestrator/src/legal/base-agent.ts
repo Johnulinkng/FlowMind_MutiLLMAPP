@@ -251,6 +251,7 @@ export class DeepAgent {
 
         let didEmitStatus = false;
         let drewDraftFile = false;
+        let didAttemptOaDraft = false;
         // Track whether the current iteration is a tool-call turn
         let inToolCallTurn = false;
         // Set to true when translate_document tool is called — used to correctly
@@ -356,8 +357,21 @@ export class DeepAgent {
                         }
                     }
 
+                    if (toolFnName === "draft_oa_reply") {
+                        if (didAttemptOaDraft) {
+                            const message = "OA formal drafting already failed once in this turn; stopping instead of retrying the same drafting pipeline.";
+                            console.warn(`[BaseAgent] ${message}`);
+                            bus?.emit_tool(toolFnName, "error", undefined, 0);
+                            bus?.emit_status("drafter", "error", "OA 正式起草没有完成，我已经停止自动重试，避免反复回到策略选择。请稍后重试或让我继续排查后台阶段错误。");
+                            bus?.emit_reply_chunk("这次 OA 正式起草没有完整生成，我已经停止自动重试，避免反复回到策略选择。后台会记录具体失败阶段，方便继续排查。");
+                            return;
+                        }
+                        didAttemptOaDraft = true;
+                    }
+
                     bus?.emit_tool(toolFnName, "running", tc.function.arguments);
                     const startTime = Date.now();
+                    console.log(`[BaseAgent] Tool start: ${toolFnName}`);
 
                     if (toolFn) {
                         let args: any = {};
@@ -535,7 +549,20 @@ export class DeepAgent {
                         toolResult = { error: `Unknown tool: ${tc.function.name}` };
                     }
                     
-                    bus?.emit_tool(toolFnName, toolResult.error ? "error" : "success", undefined, Date.now() - startTime);
+                    const latencyMs = Date.now() - startTime;
+                    if (toolResult?.error) {
+                        console.error(`[BaseAgent] Tool failed: ${toolFnName} latencyMs=${latencyMs} error=${toolResult.error}`);
+                    } else {
+                        console.log(`[BaseAgent] Tool success: ${toolFnName} latencyMs=${latencyMs}`);
+                    }
+
+                    bus?.emit_tool(toolFnName, toolResult.error ? "error" : "success", undefined, latencyMs);
+
+                    if (toolFnName === "draft_oa_reply" && toolResult?.error) {
+                        bus?.emit_status("drafter", "error", "OA 正式起草没有完成，我已经停止自动重试，避免反复回到策略选择。请稍后重试或让我继续排查后台阶段错误。");
+                        bus?.emit_reply_chunk("这次 OA 正式起草没有完整生成，我已经停止自动重试，避免反复回到策略选择。后台会记录具体失败阶段，方便继续排查。");
+                        return;
+                    }
 
                     messages.push({
                         role: "tool",
