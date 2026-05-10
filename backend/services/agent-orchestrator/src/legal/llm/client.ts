@@ -73,11 +73,9 @@ function buildRequestParams(
     maxTokens = 4096,
     options?: LLMCallOptions
 ) {
-    // Anthropic's extended output limit is 8192 for Sonnet 3.5/3.7. 
-    // Passing > 8192 (like 16384) causes proxy fallbacks that truncate output.
-    const safeMaxTokens = typeof model === "string" && (model.includes("sonnet") || model.includes("claude"))
-        ? Math.min(maxTokens || 8192, 8192)
-        : maxTokens || 4096;
+    // Modern Claude models (e.g., Opus 4.6, Sonnet 4.6) support 64k - 128k output tokens.
+    // We no longer hard-cap them at 8192, allowing the requested maxTokens to pass through.
+    const safeMaxTokens = maxTokens || 4096;
     const body: Record<string, any> = {
         model,
         messages,
