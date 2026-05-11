@@ -139,7 +139,7 @@ export class AgentClientService implements OnModuleDestroy {
   async extractUserPreferences(lawyerId: string, conversation: string, existingPrefs: string): Promise<string> {
     try {
       return await firstValueFrom(
-        this.client.send("agent.memory.analyze", { lawyerId, conversation, existingPrefs }).pipe(timeout(30000))
+        this.client.send("agent.memory.analyze", { lawyerId, conversation, existingPrefs }).pipe(timeout(120000))
       );
     } catch (err: any) {
       console.error("[AgentClientService] Memory analysis failed:", err);
@@ -150,7 +150,7 @@ export class AgentClientService implements OnModuleDestroy {
   async classifyLegalIntent(query: string): Promise<LegalIntentClassification> {
     try {
       return await firstValueFrom(
-        this.client.send<LegalIntentClassification>("agent.legal.intent", { query }).pipe(timeout(30000))
+        this.client.send<LegalIntentClassification>("agent.legal.intent", { query }).pipe(timeout(120000))
       );
     } catch (err: any) {
       const payload = err?.error;
@@ -171,7 +171,7 @@ export class AgentClientService implements OnModuleDestroy {
   async generateSessionTitle(query: string): Promise<SessionTitleGenerationResult> {
     try {
       return await firstValueFrom(
-        this.client.send<SessionTitleGenerationResult>("agent.session.title", { query }).pipe(timeout(30000))
+        this.client.send<SessionTitleGenerationResult>("agent.session.title", { query }).pipe(timeout(120000))
       );
     } catch (err: any) {
       const payload = err?.error;
