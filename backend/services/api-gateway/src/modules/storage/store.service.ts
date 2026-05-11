@@ -80,7 +80,16 @@ export interface StoredMessage {
   sessionId: string;
   role: "user" | "assistant" | "system" | "tool";
   content: string;
+  attachments?: StoredMessageAttachment[];
   createdAt: string;
+}
+
+export interface StoredMessageAttachment {
+  uri: string;
+  caseId: string;
+  docId: string;
+  filename?: string;
+  mimeType?: string;
 }
 
 export interface StoredUserPreference {

@@ -10,7 +10,7 @@ import { TermsService } from "../terminology/terms.service";
 import { createBus, destroyBus } from "../../stream/agent-bus";
 import { AgentClientService } from "../agent/agent.service";
 import { DocumentsService } from "../cases/documents.service";
-import { StoreService } from "../storage/store.service";
+import { StoreService, type StoredMessageAttachment } from "../storage/store.service";
 import { deleteGeminiFile, uploadToGemini } from "../cases/gemini-file";
 import type { ParseMode } from "../cases/parse-mode";
 import { ARTIFACT_VFS_PATHS, CANVAS_PERSISTED_VFS_PATHS } from "./canvas-vfs-paths";
@@ -24,7 +24,33 @@ const MAX_FILES_PER_REQUEST = 8;
 const MAX_TOTAL_DOCUMENT_CHARS = 300_000;
 const MAX_SESSION_TITLE_CHARS = 60;
 const PARSE_MODE_STRATEGY_VERSION = "ziwen-intent-hard-fail-v2";
+const STORAGE_URI_REGEX = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
 let didLogParseModeStrategy = false;
+
+type ParsedStorageAttachment = {
+    uri: string;
+    caseId: string;
+    docId: string;
+};
+
+function extractStorageAttachments(text: string): ParsedStorageAttachment[] {
+    const attachments: ParsedStorageAttachment[] = [];
+    const seen = new Set<string>();
+    let match: RegExpExecArray | null;
+    const regex = new RegExp(STORAGE_URI_REGEX);
+
+    while ((match = regex.exec(text)) !== null) {
+        const caseId = match[1];
+        const docId = match[2];
+        if (!caseId || !docId) continue;
+        const uri = `storage://${caseId}/${docId}`;
+        if (seen.has(uri)) continue;
+        seen.add(uri);
+        attachments.push({ uri, caseId, docId });
+    }
+
+    return attachments;
+}
 
 function encodeCanvasFiles(files: Record<string, string>) {
     return Buffer.from(JSON.stringify(files), "utf8").toString("base64");
@@ -64,6 +90,27 @@ export class LegalStreamController {
         private readonly storeService: StoreService
     ) { }
 
+    private async buildMessageAttachments(queryAttachments: ParsedStorageAttachment[]): Promise<StoredMessageAttachment[]> {
+        if (queryAttachments.length === 0) return [];
+
+        const resolved = await Promise.all(
+            queryAttachments.map(async (attachment) => {
+                try {
+                    const docRecord = await this.documentsService.getDocumentRecord(attachment.docId);
+                    return {
+                        ...attachment,
+                        filename: docRecord.filename,
+                        mimeType: docRecord.mimeType
+                    };
+                } catch {
+                    return attachment;
+                }
+            })
+        );
+
+        return resolved;
+    }
+
     @Get("stream")
     async stream(
         @Req() request: FastifyRequest,
@@ -82,6 +129,9 @@ export class LegalStreamController {
         const startMs = Date.now();
 
         const normalizedQuery = query.trim();
+        const queryAttachments = extractStorageAttachments(normalizedQuery);
+        const attachmentDocIds: string[] = [...new Set(queryAttachments.map((attachment) => attachment.docId))];
+        const exceedsAttachmentLimit = attachmentDocIds.length > MAX_FILES_PER_REQUEST;
         let currentSessionId = sessionId;
         let isNewSession = false;
         let fallbackSessionTitle = "新对话";
@@ -156,8 +206,16 @@ export class LegalStreamController {
                 currentSessionId = (await this.casesService.createSession(targetCaseId, user.id, fallbackSessionTitle)).id;
             }
 
-            // Always save user's current query
-            await this.casesService.saveMessage(currentSessionId, "user", normalizedQuery);
+            // Always save user's current query with structured attachment metadata.
+            const userAttachments = exceedsAttachmentLimit
+                ? queryAttachments.map(({ uri, caseId, docId }) => ({ uri, caseId, docId }))
+                : await this.buildMessageAttachments(queryAttachments);
+            await this.casesService.saveMessage(
+                currentSessionId,
+                "user",
+                normalizedQuery,
+                userAttachments.length > 0 ? userAttachments : undefined
+            );
 
             if (isNewSession && currentSessionId) {
                 const sessionIdForTitle = currentSessionId;
@@ -186,12 +244,9 @@ export class LegalStreamController {
         let expandedQuery = normalizedQuery;
         let parseMode: ParseMode = "default";
         let isTranslationIntent = false;
-        const docRegex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
-        let match;
         const imageBase64Uris: string[] = [];
         const geminiFileRefs: { uri: string; name: string; mimeType: string; displayName: string }[] = [];
         const textDocBlocks: string[] = [];
-        const attachmentDocIds: string[] = [];
 
         // Track the first resolved docId for canvas metadata persistence
         let resolvedDocId: string | null = null;
@@ -254,14 +309,6 @@ export class LegalStreamController {
                     intent: isTranslationIntent ? "translation" : "other"
                 }
             });
-
-            while ((match = docRegex.exec(query.trim())) !== null) {
-                const docId = match[2];
-                if (!docId) continue;
-                if (!attachmentDocIds.includes(docId)) {
-                    attachmentDocIds.push(docId);
-                }
-            }
 
             // Guard: limit file count per request
             if (attachmentDocIds.length > MAX_FILES_PER_REQUEST) {
@@ -345,17 +392,14 @@ export class LegalStreamController {
             // Re-hydrate documents from previous turns: scan history for storage:// URIs
             // that were uploaded in earlier messages. The DB only stores normalizedQuery
             // (with storage:// URIs, not the actual text), so we need to re-fetch.
-            const historyDocRegex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
             const hydratedDocIds = new Set<string>(attachmentDocIds);
             const historicDocIdsToFetch: string[] = [];
             for (const msg of rawMsgs) {
-                let m: RegExpExecArray | null;
-                while ((m = historyDocRegex.exec(msg.content)) !== null) {
-                    const historicDocId = m[2];
-                    if (historicDocId && !hydratedDocIds.has(historicDocId)) {
-                        hydratedDocIds.add(historicDocId);
-                        historicDocIdsToFetch.push(historicDocId);
-                    }
+                const historicAttachments = extractStorageAttachments(msg.content);
+                for (const attachment of historicAttachments) {
+                    if (hydratedDocIds.has(attachment.docId)) continue;
+                    hydratedDocIds.add(attachment.docId);
+                    historicDocIdsToFetch.push(attachment.docId);
                 }
             }
 

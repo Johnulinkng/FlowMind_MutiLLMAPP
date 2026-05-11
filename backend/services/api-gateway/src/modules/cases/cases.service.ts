@@ -1,6 +1,13 @@
 import { Injectable, NotFoundException, ForbiddenException } from "@nestjs/common";
 import * as crypto from "node:crypto";
-import { StoreService, type StoredCase, type StoredSession, type StoredMessage, type StoredUserPreference } from "../storage/store.service";
+import {
+    StoreService,
+    type StoredCase,
+    type StoredSession,
+    type StoredMessage,
+    type StoredMessageAttachment,
+    type StoredUserPreference
+} from "../storage/store.service";
 
 @Injectable()
 export class CasesService {
@@ -82,13 +89,19 @@ export class CasesService {
 
     // --- Messages ---
 
-    async saveMessage(sessionId: string, role: "user" | "assistant" | "system" | "tool", content: string) {
+    async saveMessage(
+        sessionId: string,
+        role: "user" | "assistant" | "system" | "tool",
+        content: string,
+        attachments?: StoredMessageAttachment[]
+    ) {
         const msg: StoredMessage = {
             id: this.createId("msg"),
             sessionId,
             role,
             content,
-            createdAt: new Date().toISOString()
+            createdAt: new Date().toISOString(),
+            ...(attachments && attachments.length > 0 ? { attachments } : {})
         };
         await this.store.messages.insertOne(msg);
         return msg;

@@ -6,6 +6,7 @@ import remarkGfm from "remark-gfm";
 import type { AgentStatusEvent, AgentStatus, ToolEvent, OaOptionsEvent, OaOptionItem } from "@/hooks/useAgentStream";
 import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { extractOaOptionsFromText } from "@/lib/oa-options";
+import type { ChatMsg } from "./chat-types";
 
 interface Suggestion { label: string; body: string; }
 
@@ -81,23 +82,6 @@ interface ChatColumnProps {
   oaOptionsLoading?: boolean;
   text: ChatColumnText;
 }
-
-type ChatMsg = {
-  id: string;
-  role: "user" | "assistant";
-  text: string;
-  files?: string[];
-  storageUris?: string[];
-  /** Canvas content bound to this message (for assistant messages with artifacts) */
-  canvasContent?: {
-    intent: string;
-    draft: string;
-    sourceDocText?: string;
-    vfsFiles?: Record<string, string>;
-    segments?: { id: string; order: number; type: "heading" | "paragraph" | "list_item" | "table_row"; source?: string }[];
-    draftSegments?: Record<string, { id: string; order: number; target: string; batchId: string }>;
-  };
-};
 
 type AgentThought = {
   id: string;
