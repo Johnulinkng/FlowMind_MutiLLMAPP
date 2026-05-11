@@ -1445,6 +1445,7 @@ Historical canvas restore may include hidden assistant-message metadata:
 - `__VFS_FILES__:<base64-json>`
 
 These markers are persistence-only and must never be rendered in normal chat text.
+If the live stream state has been reset by a later non-canvas chat turn, `WorkbenchPage` falls back to the latest historical message that carries `canvasContent` so the canvas panel opens with the last valid artifact instead of an empty shell.
 
 **Skeleton loading** renders while `isGenerating && !draft`.
 

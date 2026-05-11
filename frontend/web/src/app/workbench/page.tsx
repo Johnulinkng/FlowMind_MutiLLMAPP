@@ -618,17 +618,26 @@ export default function WorkbenchPage() {
     if (!activeCanvasMsgId) return null;
     return chatMessages.find(m => m.id === activeCanvasMsgId)?.canvasContent ?? null;
   }, [activeCanvasMsgId, chatMessages]);
+  const latestHistoryCanvasContent = useMemo(() => {
+    for (let i = chatMessages.length - 1; i >= 0; i -= 1) {
+      const canvasContent = chatMessages[i]?.canvasContent;
+      if (canvasContent) return canvasContent;
+    }
+    return null;
+  }, [chatMessages]);
 
   const normalizedStateIntent = normalizeCanvasIntent(state.canvasIntent);
   const effectiveDraft = selectCanvasDraftFromVfs(state.vfsFiles, normalizedStateIntent, state.draft);
   const pendingDraftMarkerId = useMemo(() => findLastUnboundDraftReadyMessageId(chatMessages), [chatMessages]);
-  const hasHistoryCanvas = chatMessages.some((m) => !!m.canvasContent);
+  const hasHistoryCanvas = latestHistoryCanvasContent !== null;
   const hasStreamingCanvasSignal = state.isStreaming && (
     !!state.canvasIntent || !!effectiveDraft || state.agentStatus === "drafter"
   );
   const hasDoneCanvasSignal = !state.isStreaming && state.agentStatus === "done" && (
     !!state.canvasIntent || !!effectiveDraft
   );
+  const hasLiveCanvasSignal = hasStreamingCanvasSignal || hasDoneCanvasSignal;
+  const displayedCanvasContent = activeCanvasContent ?? (hasLiveCanvasSignal ? null : latestHistoryCanvasContent);
   const hasCanvasAvailable = hasStreamingCanvasSignal || hasDoneCanvasSignal || activeCanvasMsgId !== null || hasHistoryCanvas;
   const showCanvas = !canvasDismissed && hasCanvasAvailable;
   const sourcesContent = state.vfsFiles["facts.txt"] ?? "";
@@ -1061,17 +1070,17 @@ export default function WorkbenchPage() {
               {showCanvas && (
                 <ArtifactsPanel
                   caseId={activeCaseId}
-                  draft={activeCanvasContent?.draft ?? effectiveDraft}
+                  draft={displayedCanvasContent?.draft ?? effectiveDraft}
                   sources={sourcesContent}
-                  sourceDocText={activeCanvasContent?.sourceDocText ?? sourceDocText}
-                  segments={activeCanvasContent?.segments ?? state.segments}
-                  draftSegments={activeCanvasContent?.draftSegments ?? state.draftSegments}
+                  sourceDocText={displayedCanvasContent?.sourceDocText ?? sourceDocText}
+                  segments={displayedCanvasContent?.segments ?? state.segments}
+                  draftSegments={displayedCanvasContent?.draftSegments ?? state.draftSegments}
                   translationProgress={state.translationProgress}
                   isGenerating={state.isStreaming}
                   syncHeight={chatHeight}
-                  canvasIntent={normalizeCanvasIntent(activeCanvasContent?.intent ?? state.canvasIntent)}
+                  canvasIntent={normalizeCanvasIntent(displayedCanvasContent?.intent ?? state.canvasIntent)}
                   onClose={handleCloseCanvas}
-                  vfsFiles={activeCanvasContent?.vfsFiles ?? state.vfsFiles}
+                  vfsFiles={displayedCanvasContent?.vfsFiles ?? state.vfsFiles}
                   onDiscuss={handleCanvasDiscuss}
                 />
               )}
