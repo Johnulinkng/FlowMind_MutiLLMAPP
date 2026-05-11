@@ -99,7 +99,7 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY}
       LEGAL_MODEL_UNIFIED: legal-claude-core
       LEGAL_MODEL_SUPERVISOR: legal-claude-core
-      LEGAL_MODEL_INTENT: legal-claude-core
+      LEGAL_MODEL_INTENT: openai/gpt-5.4
       LEGAL_MODEL_RESEARCH: legal-claude-core
       LEGAL_MODEL_DRAFTING: legal-claude-core
       LEGAL_MODEL_REVIEW: legal-claude-core
