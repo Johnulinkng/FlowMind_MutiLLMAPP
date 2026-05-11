@@ -97,12 +97,12 @@ services:
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-openai-embedding}
       EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-1536}
       GEMINI_API_KEY: ${GEMINI_API_KEY}
-      LEGAL_MODEL_UNIFIED: legal-claude-core
-      LEGAL_MODEL_SUPERVISOR: legal-claude-core
+      LEGAL_MODEL_UNIFIED: openai/gpt-5.4
+      LEGAL_MODEL_SUPERVISOR: openai/gpt-5.4
       LEGAL_MODEL_INTENT: openai/gpt-5.4
-      LEGAL_MODEL_RESEARCH: legal-claude-core
-      LEGAL_MODEL_DRAFTING: legal-claude-core
-      LEGAL_MODEL_REVIEW: legal-claude-core
+      LEGAL_MODEL_RESEARCH: openai/gpt-5.4
+      LEGAL_MODEL_DRAFTING: openai/gpt-5.4
+      LEGAL_MODEL_REVIEW: openai/gpt-5.4
       API_GATEWAY_URL: http://api-gateway:4300
       REDIS_URL: redis://redis:6379
     ports:
