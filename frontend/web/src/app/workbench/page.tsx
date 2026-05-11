@@ -427,17 +427,19 @@ export default function WorkbenchPage() {
   }, [state.sessionId, activeSessionId, activeCaseId, chatMessages, text.newSession]);
 
   const handleSubmit = useCallback((query: string, caseId?: string) => {
-    collapseCanvas();
+    setCanvasDismissed(false);
+    setActiveCanvasMsgId(null);
     if (caseId) setActiveCaseId(caseId);
     void run(query, activeSessionId ?? undefined, caseId ?? activeCaseId ?? undefined);
-  }, [collapseCanvas, run, activeSessionId, activeCaseId]);
+  }, [run, activeSessionId, activeCaseId]);
 
   const handleCanvasDiscuss = useCallback((paragraphText: string) => {
     const paragraph = paragraphText.trim();
     if (!paragraph) return;
 
     const query = `我们只讨论画布里的这一段：\n\n${paragraph}\n\n请先说说这段在 OA 答复里的作用、风险和可优化方向。`;
-    collapseCanvas();
+    setCanvasDismissed(false);
+    setActiveCanvasMsgId(null);
     setChatMessages(prev => [
       ...prev,
       {
@@ -447,7 +449,7 @@ export default function WorkbenchPage() {
       },
     ]);
     void run(query, activeSessionId ?? undefined, activeCaseId ?? undefined);
-  }, [collapseCanvas, run, activeSessionId, activeCaseId]);
+  }, [run, activeSessionId, activeCaseId]);
 
   const handleNewChat = useCallback(() => {
     collapseCanvas();
