@@ -1097,11 +1097,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
  * ARTIFACTS PANEL 鈥?EXPANDED (fullscreen overlay, Claude-style)
  * =================================================================== */
 .artifacts-panel {
-  transition:
-    width var(--t-slow) var(--ease-out),
-    flex var(--t-slow) var(--ease-out),
-    max-width var(--t-slow) var(--ease-out),
-    border-radius var(--t-slow) var(--ease-out);
+  transition: border-radius var(--t-slow) var(--ease-out);
 }
 
 .artifacts-panel.expanded {
