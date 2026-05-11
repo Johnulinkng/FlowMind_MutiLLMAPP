@@ -185,13 +185,16 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
   public fileRegistry!: Collection<StoredFileRegistry>;
 
   async onModuleInit() {
+    console.log("[StoreService] onModuleInit:start");
     this.client = new MongoClient(env.MONGODB_URI, {
       connectTimeoutMS: 15000,
       serverSelectionTimeoutMS: 15000,
       socketTimeoutMS: 15000
     });
 
+    console.log("[StoreService] onModuleInit:connecting-mongo");
     await this.client.connect();
+    console.log("[StoreService] onModuleInit:mongo-connected");
 
     const db = this.client.db(env.MONGODB_DB_NAME);
     this.users = db.collection<StoredUser>("users");
@@ -207,7 +210,9 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
     this.terms = db.collection<StoredTerm>("terms");
     this.fileRegistry = db.collection<StoredFileRegistry>("file_registry");
 
+    console.log("[StoreService] onModuleInit:normalize-legacy-users");
     await this.normalizeLegacyUserIdentifiers();
+    console.log("[StoreService] onModuleInit:creating-indexes");
     await Promise.all([
       this.users.createIndex({ id: 1 }, { unique: true }),
       this.smsCodes.createIndex({ id: 1 }, { unique: true }),
@@ -246,6 +251,7 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
       this.fileRegistry.createIndex({ doc_id: 1 })
     ]);
 
+    console.log("[StoreService] onModuleInit:ensuring-optional-indexes");
     await Promise.all([
       this.ensureOptionalUniqueIndex({
         name: "email_1",
@@ -263,6 +269,7 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
         partialFilterExpression: { username: { $type: "string" } }
       })
     ]);
+    console.log("[StoreService] onModuleInit:done");
   }
 
   async onModuleDestroy() {

@@ -1,4 +1,5 @@
-﻿﻿import { HttpException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
+﻿﻿import { HttpException, HttpStatus, Injectable, NotFoundException, Inject } from "@nestjs/common";
+import { ModuleRef } from "@nestjs/core";
 import { execFile } from "node:child_process";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
@@ -9,9 +10,8 @@ import { StoreService, type StoredDocument } from "../storage/store.service";
 import { AgentClientService } from "../agent/agent.service";
 import { DocumentProcessingCancelledError } from "./ark-file";
 import * as mammoth from "mammoth";
-import { forwardRef, Inject } from "@nestjs/common";
 import { XMLParser } from "fast-xml-parser";
-import { DocumentProcessor } from "./document.processor";
+import type { ProcessDocumentJob } from "./document.processor";
 import { extractTextWithDocumentOcr, getDocumentOcrProvider } from "./ocr-provider";
 import { ParserRouter, type ParseStrategy } from "./parser-router";
 import type { ParseErrorByMode, ParseMode, ParseStatus, ParseStatusByMode } from "./parse-mode";
@@ -95,19 +95,32 @@ function sleep(ms: number): Promise<void> {
     return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+interface DocumentProcessorFacade {
+    addEmbeddingJob(data: ProcessDocumentJob): Promise<unknown>;
+    requestCancellation(docId: string, parseMode: ParseMode, reason?: string): Promise<void>;
+    isCancellationRequested(docId: string, parseMode: ParseMode): Promise<boolean>;
+    removeQueuedJob(docId: string, parseMode: ParseMode): Promise<boolean>;
+}
 
 @Injectable()
 export class DocumentsService {
     private readonly uploadDir = path.join(process.cwd(), "uploads");
+    private documentProcessor: DocumentProcessorFacade | null = null;
 
     constructor(
         private readonly store: StoreService,
         private readonly agentClientService: AgentClientService,
-        @Inject(forwardRef(() => DocumentProcessor)) private readonly documentProcessor: DocumentProcessor
-    ) { }
+        @Inject(ModuleRef) private readonly moduleRef: ModuleRef
+    ) {
+        console.log("[DocumentsService] constructor");
+    }
 
     async onModuleInit() {
+        console.log("[DocumentsService] onModuleInit:start");
         await fs.mkdir(this.uploadDir, { recursive: true });
+        const { DocumentProcessor } = await import("./document.processor");
+        this.documentProcessor = this.moduleRef.get(DocumentProcessor, { strict: false }) ?? null;
+        console.log(`[DocumentsService] onModuleInit:processor=${this.documentProcessor ? "yes" : "no"}`);
     }
 
     private createId(prefix: string) {
@@ -223,13 +236,22 @@ export class DocumentsService {
         if (shouldQueue) {
             await this.setModeStatus(id, "default", "pending");
             await this.clearModeError(id, "default");
-
-            this.documentProcessor.addEmbeddingJob({
-                docId: id, caseId, storagePath, filename, docType, parseMode: "default"
-            }).catch((err: any) => {
-                console.error(`Failed to process document ${id}`, err);
-                this.setModeFailed(id, "default", err?.message || "Failed to enqueue document processing job").catch(() => { });
-            });
+            const processor = this.documentProcessor;
+            if (processor) {
+                processor.addEmbeddingJob({
+                    docId: id, caseId, storagePath, filename, docType, parseMode: "default"
+                }).catch((err: any) => {
+                    console.error(`Failed to process document ${id}`, err);
+                    this.setModeFailed(id, "default", err?.message || "Failed to enqueue document processing job").catch(() => { });
+                });
+            } else {
+                // Fallback path when queue processor is unavailable during bootstrap.
+                this.processDocumentInternal(id, caseId, storagePath, filename, docType, "default")
+                    .catch((err: any) => {
+                        console.error(`Failed to process document ${id} without queue`, err);
+                        this.setModeFailed(id, "default", err?.message || "Failed to process document").catch(() => { });
+                    });
+            }
         }
 
         const finalDoc = await this.store.documents.findOne({ id, caseId });
@@ -402,14 +424,25 @@ export class DocumentsService {
         await this.clearModeError(docId, parseMode);
 
         try {
-            await this.documentProcessor.addEmbeddingJob({
-                docId: doc.id,
-                caseId: doc.caseId,
-                storagePath: doc.storagePath,
-                filename: doc.filename,
-                docType: doc.type ?? this.inferTypeFromFilename(doc.filename),
-                parseMode
-            });
+            if (this.documentProcessor) {
+                await this.documentProcessor.addEmbeddingJob({
+                    docId: doc.id,
+                    caseId: doc.caseId,
+                    storagePath: doc.storagePath,
+                    filename: doc.filename,
+                    docType: doc.type ?? this.inferTypeFromFilename(doc.filename),
+                    parseMode
+                });
+            } else {
+                await this.processDocumentInternal(
+                    doc.id,
+                    doc.caseId,
+                    doc.storagePath,
+                    doc.filename,
+                    doc.type ?? this.inferTypeFromFilename(doc.filename),
+                    parseMode
+                );
+            }
         } catch (err: any) {
             const message = String(err?.message || "");
             const duplicateJob = message.toLowerCase().includes("job") && message.toLowerCase().includes("exists");

@@ -1,4 +1,4 @@
-import { Injectable, OnModuleInit, OnModuleDestroy, forwardRef, Inject } from "@nestjs/common";
+import { Injectable, OnModuleInit, OnModuleDestroy } from "@nestjs/common";
 import { Queue, Worker, Job } from "bullmq";
 import * as Redis from "ioredis";
 import * as path from "node:path";
@@ -24,16 +24,21 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
     private connection: Redis.Redis;
 
     constructor(
-        @Inject(forwardRef(() => DocumentsService))
         private readonly documentsService: DocumentsService
     ) {
+        console.log("[DocumentProcessor] constructor:start");
         this.connection = new Redis.default(process.env.REDIS_URL || "redis://localhost:6379", {
              maxRetriesPerRequest: null,
+             // Redis Stack deployments may not emit the exact ready-state sequence BullMQ expects.
+             // Disabling ready-check avoids startup deadlocks while keeping reconnect behavior.
+             enableReadyCheck: false,
         });
         this.embeddingQueue = new Queue("embeddingQueue", { connection: this.connection });
+        console.log("[DocumentProcessor] constructor:done");
     }
 
     async onModuleInit() {
+        console.log("[DocumentProcessor] onModuleInit:start");
         this.worker = new Worker(
             "embeddingQueue",
             async (job: Job<ProcessDocumentJob>) => {
@@ -52,6 +57,7 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
         this.worker.on("failed", (job, err) => {
             console.error(`[DocumentProcessor] Job ${job?.id} failed:`, err.message);
         });
+        console.log("[DocumentProcessor] onModuleInit:done");
     }
 
     async onModuleDestroy() {
