@@ -190,6 +190,7 @@ function stableJsonParse(raw: string): any {
     try {
         return JSON.parse(candidate);
     } catch {
+        // Phase 1: escape unescaped control characters inside JSON strings
         let escaped = "";
         let inString = false;
         let backslash = false;
@@ -217,7 +218,39 @@ function stableJsonParse(raw: string): any {
             }
             escaped += ch;
         }
-        return JSON.parse(escaped);
+
+        try {
+            return JSON.parse(escaped);
+        } catch {
+            // Phase 2: attempt to repair truncated JSON by closing open strings/brackets
+            let repaired = escaped;
+            if (inString) repaired += '"';
+            // Count open brackets and close them
+            let openBraces = 0;
+            let openBrackets = 0;
+            let inStr = false;
+            let esc = false;
+            for (const c of repaired) {
+                if (esc) { esc = false; continue; }
+                if (c === '\\') { esc = true; continue; }
+                if (c === '"') { inStr = !inStr; continue; }
+                if (inStr) continue;
+                if (c === '{') openBraces++;
+                else if (c === '}') openBraces--;
+                else if (c === '[') openBrackets++;
+                else if (c === ']') openBrackets--;
+            }
+            for (let i = 0; i < openBrackets; i++) repaired += ']';
+            for (let i = 0; i < openBraces; i++) repaired += '}';
+
+            try {
+                return JSON.parse(repaired);
+            } catch (finalErr: any) {
+                console.error(`[stableJsonParse] All parse attempts failed. Raw length=${raw.length}, last error: ${finalErr?.message}`);
+                console.error(`[stableJsonParse] Raw tail: ${raw.substring(raw.length - 200)}`);
+                throw new Error(`JSON parse failed after repair attempts: ${finalErr?.message}`);
+            }
+        }
     }
 }
 
@@ -256,12 +289,14 @@ function detectTargetLanguage(sourceText: string): "zh" | "en" {
     return cjk > ascii ? "en" : "zh";
 }
 
-async function translateBatch(
+const TRANSLATE_BATCH_MAX_RETRIES = 2;
+const TRANSLATE_BATCH_RETRY_DELAY_MS = 1500;
+
+async function translateBatchOnce(
     batch: TranslationBatch,
-    segmentMap: Map<string, TranslationSegment>,
+    batchSegments: TranslationSegment[],
     targetLanguage: "zh" | "en"
 ): Promise<Record<string, string>> {
-    const batchSegments = batch.segmentIds.map((id) => segmentMap.get(id)).filter((v): v is TranslationSegment => Boolean(v));
     const messages: LLMMessage[] = [
         { role: "system", content: translationSystemPrompt(targetLanguage) },
         { role: "user", content: JSON.stringify(batchPromptPayload(batchSegments, batch)) },
@@ -291,6 +326,28 @@ async function translateBatch(
         out[row.id] = row.target.trim();
     }
     return out;
+}
+
+async function translateBatch(
+    batch: TranslationBatch,
+    segmentMap: Map<string, TranslationSegment>,
+    targetLanguage: "zh" | "en"
+): Promise<Record<string, string>> {
+    const batchSegments = batch.segmentIds.map((id) => segmentMap.get(id)).filter((v): v is TranslationSegment => Boolean(v));
+
+    let lastError: Error | null = null;
+    for (let attempt = 0; attempt <= TRANSLATE_BATCH_MAX_RETRIES; attempt++) {
+        try {
+            return await translateBatchOnce(batch, batchSegments, targetLanguage);
+        } catch (err: any) {
+            lastError = err;
+            console.warn(`[translateBatch] ${batch.batchId} attempt ${attempt + 1}/${TRANSLATE_BATCH_MAX_RETRIES + 1} failed: ${err?.message}`);
+            if (attempt < TRANSLATE_BATCH_MAX_RETRIES) {
+                await new Promise((r) => setTimeout(r, TRANSLATE_BATCH_RETRY_DELAY_MS));
+            }
+        }
+    }
+    throw lastError ?? new Error(`translateBatch failed for ${batch.batchId} after retries`);
 }
 
 async function runWithConcurrency<T>(
