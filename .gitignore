@@ -45,6 +45,8 @@ rag_qa/
 
 # ─── 运行时文件 ────────────────────────────────────────────────
 runtime/llm-smoke/
+benchmarks/results/*
+!benchmarks/results/.gitkeep
 
 # ─── IDE & 系统文件 ────────────────────────────────────────────
 .idea/

@@ -316,6 +316,8 @@ export default function WorkbenchPage() {
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [canvasDismissed, setCanvasDismissed] = useState(false);
+  /** Currently selected canvas message ID — when set, ArtifactsPanel shows that message's canvasContent */
+  const [activeCanvasMsgId, setActiveCanvasMsgId] = useState<string | null>(null);
   const router = useRouter();
 
   const chatColumnRef = useRef<HTMLDivElement>(null);
@@ -326,6 +328,16 @@ export default function WorkbenchPage() {
     { label: text.intent2Label, body: text.intent2Body },
     { label: text.intent3Label, body: text.intent3Body },
   ];
+
+  const collapseCanvas = useCallback(() => {
+    setCanvasDismissed(true);
+    setActiveCanvasMsgId(null);
+  }, []);
+
+  const switchSidebarView = useCallback((nextView: SidebarView) => {
+    collapseCanvas();
+    setSidebarView(nextView);
+  }, [collapseCanvas]);
 
   const handleLogout = async () => {
     try {
@@ -415,20 +427,17 @@ export default function WorkbenchPage() {
   }, [state.sessionId, activeSessionId, activeCaseId, chatMessages, text.newSession]);
 
   const handleSubmit = useCallback((query: string, caseId?: string) => {
-    setCanvasDismissed(false);
-    // Clear the pinned canvas so the new stream's content is shown, not the previous message's
-    setActiveCanvasMsgId(null);
+    collapseCanvas();
     if (caseId) setActiveCaseId(caseId);
     void run(query, activeSessionId ?? undefined, caseId ?? activeCaseId ?? undefined);
-  }, [run, activeSessionId, activeCaseId]);
+  }, [collapseCanvas, run, activeSessionId, activeCaseId]);
 
   const handleCanvasDiscuss = useCallback((paragraphText: string) => {
     const paragraph = paragraphText.trim();
     if (!paragraph) return;
 
     const query = `我们只讨论画布里的这一段：\n\n${paragraph}\n\n请先说说这段在 OA 答复里的作用、风险和可优化方向。`;
-    setCanvasDismissed(false);
-    setActiveCanvasMsgId(null);
+    collapseCanvas();
     setChatMessages(prev => [
       ...prev,
       {
@@ -438,16 +447,18 @@ export default function WorkbenchPage() {
       },
     ]);
     void run(query, activeSessionId ?? undefined, activeCaseId ?? undefined);
-  }, [run, activeSessionId, activeCaseId]);
+  }, [collapseCanvas, run, activeSessionId, activeCaseId]);
 
   const handleNewChat = useCallback(() => {
+    collapseCanvas();
     abort();
     reset();
     setActiveSessionId(null);
     setChatMessages([]);
-  }, [abort, reset]);
+  }, [collapseCanvas, abort, reset]);
 
   const handleSelectSession = useCallback(async (sessionId: string) => {
+    collapseCanvas();
     abort();
     reset();
     setActiveSessionId(sessionId);
@@ -563,11 +574,13 @@ export default function WorkbenchPage() {
         }
 
         setChatMessages(hydratedMessages);
+        const lastCanvasMessage = [...hydratedMessages].reverse().find((msg) => !!msg.canvasContent);
+        setActiveCanvasMsgId(lastCanvasMessage?.id ?? null);
       }
     } catch {
       // non-blocking
     }
-  }, [abort, reset, sessions]);
+  }, [collapseCanvas, abort, reset, sessions]);
 
   const handleNewCase = useCallback(async () => {
     try {
@@ -589,6 +602,7 @@ export default function WorkbenchPage() {
   }, [text.newCase]);
 
   const handleSelectCase = useCallback(async (caseId: string) => {
+    collapseCanvas();
     setActiveCaseId(caseId);
     try {
       const res = await fetch(`/api/v1/cases/${encodeURIComponent(caseId)}`, { credentials: "include" });
@@ -599,7 +613,7 @@ export default function WorkbenchPage() {
     } catch {
       // non-blocking
     }
-  }, []);
+  }, [collapseCanvas]);
 
   useEffect(() => {
     const el = chatColumnRef.current;
@@ -612,8 +626,6 @@ export default function WorkbenchPage() {
     return () => observer.disconnect();
   }, []);
 
-  /** Currently selected canvas message ID — when set, ArtifactsPanel shows that message's canvasContent */
-  const [activeCanvasMsgId, setActiveCanvasMsgId] = useState<string | null>(null);
   const activeCanvasContent = useMemo(() => {
     if (!activeCanvasMsgId) return null;
     return chatMessages.find(m => m.id === activeCanvasMsgId)?.canvasContent ?? null;
@@ -644,10 +656,7 @@ export default function WorkbenchPage() {
   // Source document text for translation left pane (emitted by backend when doing translation)
   const sourceDocText = normalizeCanvasText(state.vfsFiles["source.txt"] ?? "");
 
-  const handleCloseCanvas = useCallback(() => {
-    setCanvasDismissed(true);
-    setActiveCanvasMsgId(null);
-  }, []);
+  const handleCloseCanvas = collapseCanvas;
 
   /** When streaming completes, bind the canvas to the latest assistant message.
    *
@@ -778,22 +787,22 @@ export default function WorkbenchPage() {
         </button>
 
         <nav className="sidebar-nav">
-          <button className={`sidebar-nav-btn${sidebarView === "runlog" ? " active" : ""}`} onClick={() => setSidebarView((v) => (v === "runlog" ? "sessions" : "runlog"))} title={text.runLog}>
+          <button className={`sidebar-nav-btn${sidebarView === "runlog" ? " active" : ""}`} onClick={() => switchSidebarView(sidebarView === "runlog" ? "sessions" : "runlog")} title={text.runLog}>
             <Activity size={16} />
             <span>{text.runLog}</span>
           </button>
-          <button className={`sidebar-nav-btn${sidebarView === "knowledge" ? " active" : ""}`} onClick={() => setSidebarView((v) => (v === "knowledge" ? "sessions" : "knowledge"))} title={text.knowledgeBase}>
+          <button className={`sidebar-nav-btn${sidebarView === "knowledge" ? " active" : ""}`} onClick={() => switchSidebarView(sidebarView === "knowledge" ? "sessions" : "knowledge")} title={text.knowledgeBase}>
             <BookOpen size={16} />
             <span style={{ flex: 1 }}>{text.knowledge}</span>
             {sidebarView === "knowledge"
               ? <ChevronDown size={13} style={{ opacity: 0.5, flexShrink: 0 }} />
               : <ChevronRight size={13} style={{ opacity: 0.35, flexShrink: 0 }} />}
           </button>
-          <button className={`sidebar-nav-btn${sidebarView === "cases" ? " active" : ""}`} onClick={() => setSidebarView((v) => (v === "cases" ? "sessions" : "cases"))} title={text.cases}>
+          <button className={`sidebar-nav-btn${sidebarView === "cases" ? " active" : ""}`} onClick={() => switchSidebarView(sidebarView === "cases" ? "sessions" : "cases")} title={text.cases}>
             <FolderOpen size={16} />
             <span>{text.cases}</span>
           </button>
-          <button className={`sidebar-nav-btn${sidebarView === "sessions" ? " active" : ""}`} onClick={() => setSidebarView("sessions")} title={text.sessionHistory}>
+          <button className={`sidebar-nav-btn${sidebarView === "sessions" ? " active" : ""}`} onClick={() => switchSidebarView("sessions")} title={text.sessionHistory}>
             <MessageSquare size={16} />
             <span>{text.history}</span>
           </button>
@@ -956,7 +965,7 @@ export default function WorkbenchPage() {
             <button
               className="sidebar-dashboard-btn"
               title={text.dashboardBtn}
-              onClick={(e) => { e.stopPropagation(); setSidebarView("dashboard"); }}
+              onClick={(e) => { e.stopPropagation(); switchSidebarView("dashboard"); }}
               style={{
                 marginLeft: "auto",
                 background: sidebarView === "dashboard" ? "var(--brand-soft)" : "rgba(255,255,255,0.04)",
@@ -995,7 +1004,7 @@ export default function WorkbenchPage() {
           </div>
           {sidebarView === "dashboard" && (
             <DashboardInline
-              onClose={() => setSidebarView("sessions")}
+              onClose={() => switchSidebarView("sessions")}
               text={{
                 dashboardTitle: text.dashboardTitle,
                 loading: text.loading,
