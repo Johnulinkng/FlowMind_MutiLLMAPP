@@ -306,7 +306,7 @@ async function translateBatchOnce(
         resolveModelByRole("drafting"),
         messages,
         undefined,
-        4096,
+        8192,
         0,
         { responseFormat: { type: "json_object" } }
     );
@@ -387,7 +387,8 @@ export async function runSegmentedTranslation(sourceText: string, threadId: stri
             const target = (results[segmentId] ?? "").trim();
             if (!target) {
                 failedIds.add(segmentId);
-                throw new Error(`Missing translated segment: ${segmentId} in ${batch.batchId}`);
+                console.warn(`[runBatch] Missing translated segment: ${segmentId} in ${batch.batchId}, marking as failed`);
+                continue;
             }
             draftSegments[segmentId] = {
                 target,
