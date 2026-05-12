@@ -94,7 +94,7 @@ litellm_settings:
   drop_params: true
   telemetry: false
   num_retries: 2
-  request_timeout: 180
+  request_timeout: 360
   modify_params: true
 
 router_settings:

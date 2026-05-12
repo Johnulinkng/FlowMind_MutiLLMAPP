@@ -18,7 +18,7 @@ function getMaxDocumentContextChars(): number {
 }
 
 const MAX_HISTORY_CONTEXT_CHARS = 20_000;
-const OA_STAGE_TIMEOUT_MS = Number(process.env.OA_STAGE_TIMEOUT_MS || 240_000);
+const OA_STAGE_TIMEOUT_MS = Number(process.env.OA_STAGE_TIMEOUT_MS || 360_000);
 const OA_OPTIONS_BLOCK_PATTERN = /```json\s*:\s*oa_options\s*\n[\s\S]*?\n?\s*```/gi;
 const OA_DRAFT_FAILURE_TEXT = "这次 OA 正式起草没有完整生成";
 
@@ -404,7 +404,7 @@ export const draft_oa_reply = {
             };
 
             bus?.emit_status("drafter", "working", "正在起草 OA 争辩理由...");
-            const argumentDraft = await runJsonStage("argument_draft", buildOAArgumentDraftPrompt(), payloadBase, 16384);
+            const argumentDraft = await runJsonStage("argument_draft", buildOAArgumentDraftPrompt(), payloadBase, 32768);
             globalVFS.write("oa_argument_draft.json", JSON.stringify(argumentDraft, null, 2));
 
             bus?.emit_status("drafter", "working", "正在核查权利要求修改方案...");
@@ -415,7 +415,7 @@ export const draft_oa_reply = {
                     ...payloadBase,
                     argumentDraft,
                 },
-                16384
+                32768
             );
             globalVFS.write("oa_claim_amendment_plan.json", JSON.stringify(amendmentPlan, null, 2));
 
@@ -428,7 +428,7 @@ export const draft_oa_reply = {
                     argumentDraft,
                     amendmentPlan,
                 },
-                24576
+                65536
             );
             globalVFS.write("oa_final_package.json", JSON.stringify(finalPackage, null, 2));
 
