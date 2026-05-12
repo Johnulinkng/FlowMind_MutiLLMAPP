@@ -349,6 +349,30 @@ function detectTargetLanguage(sourceText: string): "zh" | "en" {
 
 const TRANSLATE_BATCH_MAX_RETRIES = 2;
 const TRANSLATE_BATCH_RETRY_DELAY_MS = 1500;
+const TRANSLATE_REPAIR_CHUNK_SIZE = Number(process.env.TRANSLATION_REPAIR_CHUNK_SIZE || 4);
+const TRANSLATE_REPAIR_MAX_ROUNDS = Number(process.env.TRANSLATION_REPAIR_MAX_ROUNDS || 2);
+
+function missingSegmentIds(batch: TranslationBatch, results: Record<string, string>): string[] {
+    return batch.segmentIds.filter((segmentId) => !(results[segmentId] ?? "").trim());
+}
+
+function chunkIds(ids: string[], size: number): string[][] {
+    const chunks: string[][] = [];
+    const boundedSize = Math.max(1, size);
+    for (let i = 0; i < ids.length; i += boundedSize) {
+        chunks.push(ids.slice(i, i + boundedSize));
+    }
+    return chunks;
+}
+
+function buildRepairBatch(batch: TranslationBatch, segmentIds: string[], repairRound: number, chunkIndex: number): TranslationBatch {
+    return {
+        ...batch,
+        batchId: `${batch.batchId}_repair_${String(repairRound).padStart(2, "0")}_${String(chunkIndex).padStart(2, "0")}`,
+        segmentIds,
+        tokenEstimate: 0,
+    };
+}
 
 async function translateBatchOnce(
     batch: TranslationBatch,
@@ -394,18 +418,50 @@ async function translateBatch(
     const batchSegments = batch.segmentIds.map((id) => segmentMap.get(id)).filter((v): v is TranslationSegment => Boolean(v));
 
     let lastError: Error | null = null;
+    let results: Record<string, string> = {};
     for (let attempt = 0; attempt <= TRANSLATE_BATCH_MAX_RETRIES; attempt++) {
         try {
-            return await translateBatchOnce(batch, batchSegments, targetLanguage);
+            results = await translateBatchOnce(batch, batchSegments, targetLanguage);
+            const missing = missingSegmentIds(batch, results);
+            if (missing.length === 0) return results;
+
+            lastError = new Error(`Incomplete translation payload for ${batch.batchId}: missing ${missing.join(", ")}`);
+            console.warn(`[translateBatch] ${lastError.message}`);
         } catch (err: any) {
             lastError = err;
             console.warn(`[translateBatch] ${batch.batchId} attempt ${attempt + 1}/${TRANSLATE_BATCH_MAX_RETRIES + 1} failed: ${err?.message}`);
-            if (attempt < TRANSLATE_BATCH_MAX_RETRIES) {
-                await new Promise((r) => setTimeout(r, TRANSLATE_BATCH_RETRY_DELAY_MS));
+        }
+
+        if (attempt < TRANSLATE_BATCH_MAX_RETRIES) {
+            await new Promise((r) => setTimeout(r, TRANSLATE_BATCH_RETRY_DELAY_MS));
+        }
+    }
+
+    for (let repairRound = 1; repairRound <= TRANSLATE_REPAIR_MAX_ROUNDS; repairRound++) {
+        const missing = missingSegmentIds(batch, results);
+        if (missing.length === 0) return results;
+
+        console.warn(`[translateBatch] Repairing ${missing.length} missing segments for ${batch.batchId}`);
+        const chunks = chunkIds(missing, TRANSLATE_REPAIR_CHUNK_SIZE);
+
+        for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
+            const segmentIds = chunks[chunkIndex]!;
+            const repairBatch = buildRepairBatch(batch, segmentIds, repairRound, chunkIndex + 1);
+            const repairSegments = segmentIds.map((id) => segmentMap.get(id)).filter((v): v is TranslationSegment => Boolean(v));
+            try {
+                const repaired = await translateBatchOnce(repairBatch, repairSegments, targetLanguage);
+                results = { ...results, ...repaired };
+            } catch (err: any) {
+                lastError = err;
+                console.warn(`[translateBatch] ${repairBatch.batchId} failed: ${err?.message}`);
             }
         }
     }
-    throw lastError ?? new Error(`translateBatch failed for ${batch.batchId} after retries`);
+
+    const remaining = missingSegmentIds(batch, results);
+    if (remaining.length === 0) return results;
+
+    throw lastError ?? new Error(`translateBatch failed for ${batch.batchId}; missing ${remaining.join(", ")}`);
 }
 
 async function runWithConcurrency<T>(
