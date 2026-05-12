@@ -35,6 +35,7 @@ interface SourceBlock {
 const DEFAULT_MAX_INPUT_TOKENS = Number(process.env.TRANSLATION_MAX_INPUT_TOKENS || 6000);
 const DEFAULT_RESERVED_OUTPUT_TOKENS = Number(process.env.TRANSLATION_RESERVED_OUTPUT_TOKENS || 2000);
 const DEFAULT_CONCURRENCY = Number(process.env.TRANSLATION_BATCH_CONCURRENCY || 3);
+const DEFAULT_MAX_SEGMENTS_PER_BATCH = Number(process.env.TRANSLATION_MAX_SEGMENTS_PER_BATCH || 12);
 const PAGE_BREAK_RE = /<§§FM_PAGE:(\d+)§§>/g;
 
 function normalizeText(text: string): string {
@@ -193,9 +194,11 @@ function buildSectionCatalog(segments: TranslationSegment[]): string[] {
 export function buildBatches(
     segments: TranslationSegment[],
     maxInputTokens = DEFAULT_MAX_INPUT_TOKENS,
-    reservedOutputTokens = DEFAULT_RESERVED_OUTPUT_TOKENS
+    reservedOutputTokens = DEFAULT_RESERVED_OUTPUT_TOKENS,
+    maxSegmentsPerBatch = DEFAULT_MAX_SEGMENTS_PER_BATCH
 ): TranslationBatch[] {
     const budget = Math.max(500, maxInputTokens - reservedOutputTokens);
+    const segmentLimit = Math.max(1, maxSegmentsPerBatch);
     const batches: TranslationBatch[] = [];
     const sectionCatalog = buildSectionCatalog(segments);
 
@@ -209,6 +212,7 @@ export function buildBatches(
         while (cursor < segments.length) {
             const seg = segments[cursor]!;
             const next = estimateTokens(seg.source) + 48;
+            if (ids.length >= segmentLimit) break;
             if (ids.length > 0 && tokenSum + next > budget) break;
             ids.push(seg.id);
             tokenSum += next;

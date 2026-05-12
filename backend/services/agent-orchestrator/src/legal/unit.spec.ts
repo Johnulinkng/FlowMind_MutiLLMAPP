@@ -92,9 +92,10 @@ test("Segmented translation: segmentation and batching", async (t) => {
     await t.test("batches preserve order and stay non-empty", () => {
         const input = Array.from({ length: 16 }, (_, i) => `Paragraph ${i + 1}: this is sample content.`).join("\n\n");
         const segments = buildSegments(input);
-        const batches = buildBatches(segments, 800, 200);
+        const batches = buildBatches(segments, 800, 200, 5);
         assert.ok(batches.length > 1, "Should split into multiple batches under small budget");
         assert.ok(batches.every((b: any) => b.segmentIds.length > 0), "Every batch should contain at least one segment");
+        assert.ok(batches.every((b: any) => b.segmentIds.length <= 5), "Every batch should respect the segment count cap");
         const flattened = batches.flatMap((b: any) => b.segmentIds);
         assert.strictEqual(flattened.length, segments.length, "All segments should be covered");
         assert.strictEqual(new Set(flattened).size, segments.length, "No segment should be duplicated");
