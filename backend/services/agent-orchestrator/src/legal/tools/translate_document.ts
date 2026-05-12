@@ -59,6 +59,9 @@ export const translate_document: Tool = {
         const result = await runSegmentedTranslation(source, __threadId);
         globalVFS.write("draft_segments.json", JSON.stringify(result.draftSegments, null, 2));
         globalVFS.write("draft.txt", result.draft);
+        bus?.emit_vfs("draft_segments.json", JSON.stringify(result.draftSegments, null, 2));
+        bus?.emit_vfs("draft.txt", result.draft);
+        bus?.emit_draft_snapshot(result.draft);
 
         return {
             status: "translated",
