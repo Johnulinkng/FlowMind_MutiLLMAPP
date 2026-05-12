@@ -99,6 +99,7 @@ function sleep(ms: number): Promise<void> {
 @Injectable()
 export class DocumentsService {
     private readonly uploadDir = path.join(process.cwd(), "uploads");
+    private readonly previewWarmups = new Set<string>();
 
     constructor(
         private readonly store: StoreService,
@@ -273,6 +274,80 @@ export class DocumentsService {
             return doc.parseErrorByMode?.default ?? doc.parseError;
         }
         return doc.parseErrorByMode?.exact;
+    }
+
+    private async readBestAvailableText(
+        doc: StoredDocument,
+        parseMode: ParseMode
+    ): Promise<{ text: string; sourceParseMode: ParseMode }> {
+        const ext = path.extname(doc.filename).toLowerCase();
+
+        if ((ext === ".txt" || ext === ".md" || ext === ".csv") && parseMode === "default") {
+            try {
+                const rawText = await fs.readFile(doc.storagePath, "utf-8");
+                if (rawText.trim()) return { text: rawText, sourceParseMode: "default" };
+            } catch {
+                // Fall through to cached text.
+            }
+        }
+
+        const requested = await this.readCachedText(this.getTextCachePath(doc.storagePath, parseMode));
+        if (requested) return { text: requested, sourceParseMode: parseMode };
+
+        if (parseMode === "default") {
+            const exact = await this.readCachedText(this.getTextCachePath(doc.storagePath, "exact"));
+            if (exact) return { text: exact, sourceParseMode: "exact" };
+        }
+
+        return { text: "", sourceParseMode: parseMode };
+    }
+
+    private canWarmupPreviewText(filename: string): boolean {
+        const strategy = ParserRouter.resolve(path.extname(filename), "default");
+        return strategy === "read_text" || strategy === "docx_mammoth" || strategy === "xml_native";
+    }
+
+    private schedulePreviewTextWarmup(doc: StoredDocument): void {
+        if (!this.canWarmupPreviewText(doc.filename)) return;
+
+        const key = `${doc.id}:default`;
+        if (this.previewWarmups.has(key)) return;
+        this.previewWarmups.add(key);
+
+        void this.warmupPreviewText(doc).catch((err: any) => {
+            console.warn(`[DocumentService] Preview warmup failed for ${doc.filename}: ${err?.message || err}`);
+        }).finally(() => {
+            this.previewWarmups.delete(key);
+        });
+    }
+
+    private async warmupPreviewText(doc: StoredDocument): Promise<void> {
+        if (await this.readCachedText(this.getTextCachePath(doc.storagePath, "default"))) return;
+
+        await this.setModeStatus(doc.id, "default", "processing");
+        await this.clearModeError(doc.id, "default");
+
+        try {
+            const strategy = ParserRouter.resolve(path.extname(doc.filename), "default");
+            const text = await this.extractTextByStrategy(strategy, {
+                docId: doc.id,
+                filePath: doc.storagePath,
+                filename: doc.filename,
+                parseMode: "default"
+            });
+
+            if (!text || !text.trim()) {
+                throw new Error("Extracted preview text is empty");
+            }
+
+            await fs.writeFile(this.getTextCachePath(doc.storagePath, "default"), text, "utf-8");
+            await this.setModeStatus(doc.id, "default", "completed");
+            await this.clearModeError(doc.id, "default");
+            console.log(`[DocumentService] Preview text warmed for ${doc.filename} (${text.length} chars)`);
+        } catch (err: any) {
+            await this.setModeFailed(doc.id, "default", err?.message || "Preview text extraction failed");
+            throw err;
+        }
     }
 
     private async setModeStatus(docId: string, parseMode: ParseMode, status: ParseStatus): Promise<void> {
@@ -968,40 +1043,79 @@ export class DocumentsService {
         return { status: "saved", updatedCount: sections.length };
     }
 
-    async getCachedDocumentInfo(docId: string, parseMode: ParseMode = "default"): Promise<{ filename: string; text: string; parseStatus?: StoredDocument["parseStatus"] }> {
+    async getCachedDocumentInfo(
+        docId: string,
+        parseMode: ParseMode = "default"
+    ): Promise<{ filename: string; text: string; parseStatus?: StoredDocument["parseStatus"]; sourceParseMode: ParseMode }> {
         const doc = await this.store.documents.findOne({ id: docId });
         if (!doc) throw new NotFoundException("Document not found");
 
-        const ext = path.extname(doc.filename).toLowerCase();
-        const txtPath = this.getTextCachePath(doc.storagePath, parseMode);
-        let text = "";
+        const { text, sourceParseMode } = await this.readBestAvailableText(doc, parseMode);
+        const parseStatus = text ? "completed" : this.getModeStatus(doc, parseMode);
 
-        if (ext === ".txt" || ext === ".md") {
-            try {
-                text = await fs.readFile(doc.storagePath, "utf-8");
-            } catch {
-                text = "";
-            }
+        return { filename: doc.filename, text, parseStatus, sourceParseMode };
+    }
+
+    async getDocumentTextPayload(
+        docId: string,
+        parseMode: ParseMode = "default"
+    ): Promise<{
+        filename: string;
+        text: string;
+        parseStatus?: StoredDocument["parseStatus"];
+        ready: boolean;
+        parseMode: ParseMode;
+        sourceParseMode: ParseMode;
+    }> {
+        const doc = await this.store.documents.findOne({ id: docId });
+        if (!doc) throw new NotFoundException("Document not found");
+
+        const { text, sourceParseMode } = await this.readBestAvailableText(doc, parseMode);
+        if (text) {
+            return {
+                filename: doc.filename,
+                text,
+                parseStatus: "completed",
+                ready: true,
+                parseMode,
+                sourceParseMode
+            };
         }
 
-        if (!text) {
-            try {
-                text = await fs.readFile(txtPath, "utf-8");
-            } catch {
-                text = "";
-            }
+        const modeStatus = this.getModeStatus(doc, parseMode);
+        const modeError = this.getModeError(doc, parseMode);
+
+        if (modeStatus === "failed") {
+            throw new HttpException(
+                {
+                    code: "TEXT_EXTRACTION_FAILED",
+                    message: modeError || "Document text extraction failed",
+                    parseMode
+                },
+                HttpStatus.UNPROCESSABLE_ENTITY
+            );
         }
 
-        return { filename: doc.filename, text, parseStatus: this.getModeStatus(doc, parseMode) };
+        if (parseMode === "default") {
+            this.schedulePreviewTextWarmup(doc);
+        }
+
+        return {
+            filename: doc.filename,
+            text: "",
+            parseStatus: modeStatus || "pending",
+            ready: false,
+            parseMode,
+            sourceParseMode: parseMode
+        };
     }
 
     async getDocumentText(docId: string, parseMode: ParseMode = "default"): Promise<string> {
         const doc = await this.store.documents.findOne({ id: docId });
         if (!doc) throw new NotFoundException("Document not found");
 
-        const txtPath = this.getTextCachePath(doc.storagePath, parseMode);
-        const cached = await this.readCachedText(txtPath);
-        if (cached) return cached;
+        const { text } = await this.readBestAvailableText(doc, parseMode);
+        if (text) return text;
 
         const modeStatus = this.getModeStatus(doc, parseMode);
         const modeError = this.getModeError(doc, parseMode);

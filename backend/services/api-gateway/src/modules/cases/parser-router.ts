@@ -48,7 +48,7 @@ export class ParserRouter {
     }
 
     private static resolveDefault(ext: string): ParseStrategy {
-        if (ext === ".txt" || ext === ".md") return "read_text";
+        if (ext === ".txt" || ext === ".md" || ext === ".csv") return "read_text";
         if (ext === ".docx") return "docx_mammoth";
         if (ext === ".doc") return "doc_mammoth_or_ocr";
         if (ext === ".pdf") return "pdf_ocr";
@@ -58,7 +58,8 @@ export class ParserRouter {
     }
 
     private static resolveExact(ext: string): ParseStrategy {
-        if (ext === ".txt" || ext === ".md") return "read_text";
+        if (ext === ".txt" || ext === ".md" || ext === ".csv") return "read_text";
+        if (ext === ".xml") return "xml_native";
         if (ext === ".doc" || ext === ".docx") return "doc_or_docx_to_pdf_paged_ocr";
         if (ext === ".pdf") return "pdf_paged_ocr";
         if (IMAGE_EXTENSIONS.has(ext)) return "image_ocr";

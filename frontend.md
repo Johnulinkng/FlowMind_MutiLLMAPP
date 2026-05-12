@@ -601,7 +601,7 @@ Update document review status (human review workflow).
 ```
 
 ### GET /api/v1/internal/documents/:docId/text
-Lightweight cached-text endpoint used by file previews, history hydration, and agent helpers. This endpoint does not start PDF/OCR parsing. If background parsing is still running, the response is fast and `ready` is `false`.
+Lightweight cached-text endpoint used by file previews, history hydration, and agent helpers. The endpoint returns cached text plus readiness metadata. For default previews it may reuse an already-completed `exact` cache, and for lightweight text formats such as DOCX/TXT/CSV/XML it can start a background preview-text warmup that only writes the text cache. It does not start PDF/page OCR from the preview click path.
 
 ```typescript
 // Response 200
@@ -609,7 +609,9 @@ Lightweight cached-text endpoint used by file previews, history hydration, and a
   "filename": "office-action.pdf",
   "text": "",
   "parseStatus": "processing", // "pending" | "processing" | "completed" | "failed"
-  "ready": false
+  "ready": false,
+  "parseMode": "default",       // requested mode: "default" | "exact"
+  "sourceParseMode": "default"  // actual text source; may be "exact" when default reuses exact cache
 }
 ```
 

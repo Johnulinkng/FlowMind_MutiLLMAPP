@@ -206,9 +206,19 @@ export class CasesController {
 
     // INTERNAL endpoint for the AI Agent Orchestrator to fetch documents attached in context
     @Get("internal/documents/:docId/text")
-    async getDocumentText(@Param("docId") docId: string, @Query("parseMode") parseMode?: "default" | "exact") {
-        const text = await this.documentsService.getDocumentText(docId, parseMode === "exact" ? "exact" : "default");
-        return { text };
+    async getDocumentText(
+        @Param("docId") docId: string,
+        @Query("parseMode") parseMode: "default" | "exact" | undefined,
+        @Res({ passthrough: true }) reply: FastifyReply
+    ) {
+        const payload = await this.documentsService.getDocumentTextPayload(
+            docId,
+            parseMode === "exact" ? "exact" : "default"
+        );
+        if (!payload.ready) {
+            reply.status(202);
+        }
+        return payload;
     }
 
     @Get("internal/documents/:docId/raw")
