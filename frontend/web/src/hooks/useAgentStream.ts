@@ -8,6 +8,7 @@ export interface TranslationSegmentMeta {
     order: number;
     type: "heading" | "paragraph" | "list_item" | "table_row";
     source?: string;
+    pageNumber?: number;
 }
 
 export interface TranslationSegmentEvent {

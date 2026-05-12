@@ -65,6 +65,30 @@ test("Segmented translation: segmentation and batching", async (t) => {
         assert.strictEqual(segments[0]?.id, "seg_0001");
     });
 
+    await t.test("buildSegments extracts page markers as metadata", () => {
+        const input = [
+            "<§§FM_PAGE:1§§>",
+            "First paragraph.",
+            "",
+            "<§§FM_PAGE:2§§> Second paragraph.",
+            "",
+            "<§§FM_PAGE:3§§>",
+            "- list item one",
+            "- list item two",
+        ].join("\n");
+        const segments = buildSegments(input);
+        assert.equal(segments.length, 4);
+        assert.equal(segments[0]?.source, "First paragraph.");
+        assert.equal(segments[1]?.source, "Second paragraph.");
+        assert.equal(segments[2]?.source, "- list item one");
+        assert.equal(segments[0]?.pageNumber, 1);
+        assert.equal(segments[1]?.pageNumber, 2);
+        assert.equal(segments[2]?.pageNumber, 3);
+        assert.equal(segments[3]?.pageNumber, 3);
+        assert.equal(segments.every((s: any) => typeof s.pageNumber === "number"), true);
+        assert.ok(!segments.some((s: any) => s.source.includes("FM_PAGE")));
+    });
+
     await t.test("batches preserve order and stay non-empty", () => {
         const input = Array.from({ length: 16 }, (_, i) => `Paragraph ${i + 1}: this is sample content.`).join("\n\n");
         const segments = buildSegments(input);

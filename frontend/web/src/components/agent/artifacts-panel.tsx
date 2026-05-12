@@ -6,9 +6,16 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
+import type { TranslationSegmentMeta } from "@/hooks/useAgentStream";
 import { isOaDraftingIntent, parseCanvasArtifacts, resolveOaDualDocsFromVfs } from "@/lib/canvas-artifacts";
 import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
-import { parsePageBreakAnnotatedText, stripPageBreakMarkers, type ParsedPageBreak } from "@/lib/page-breaks";
+import {
+    derivePageBreaksFromSegments,
+    formatPageBreakLabel,
+    parsePageBreakAnnotatedText,
+    stripPageBreakMarkers,
+    type ParsedPageBreak,
+} from "@/lib/page-breaks";
 import { ChevronDown, ChevronUp, Download, EyeOff, MessageSquare, Star } from "lucide-react";
 
 const riskSanitizeSchema = {
@@ -45,7 +52,7 @@ interface ArtifactsPanelProps {
     /** Intent signal from backend — "translation" triggers dual-pane view */
     canvasIntent?: string | null;
     /** Structured source segments emitted by backend segmented translation pipeline */
-    segments?: { id: string; order: number; type: "heading" | "paragraph" | "list_item" | "table_row"; source?: string }[];
+    segments?: TranslationSegmentMeta[];
     /** Structured translated segments emitted by backend segmented translation pipeline */
     draftSegments?: Record<string, { id: string; order: number; target: string; batchId: string }>;
     /** Translation progress for segmented pipeline */
@@ -172,10 +179,17 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         return t;
     };
 
-    function cleanTranslationText(text: string): string {
+    function normalizeTranslationText(text: string): string {
         if (!text) return "";
-        const withoutLineNumbers = text.replace(/^(?:\s*\d+[\s:\|]+)(.*)/gm, "$1").replace(/^(?:\s*\d+\s+)(.*)/gm, "$1");
-        return normalizeSpacing(withoutLineNumbers);
+        return normalizeSpacing(
+            text
+                .replace(/^(?:\s*\d+[\s:\|]+)(.*)/gm, "$1")
+                .replace(/^(?:\s*\d+\s+)(.*)/gm, "$1"),
+        );
+    }
+
+    function cleanTranslationText(text: string): string {
+        return stripPageBreakMarkers(normalizeTranslationText(text));
     }
 
     function sameStringArray(a: string[], b: string[]): boolean {
@@ -196,9 +210,18 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     }
 
     const parsedDraft = useMemo(() => {
-        const cleanedDraft = cleanTranslationText(draft);
-        return parsePageBreakAnnotatedText(cleanedDraft);
+        const parsedDraftText = normalizeTranslationText(draft);
+        return parsePageBreakAnnotatedText(parsedDraftText);
     }, [draft]);
+
+    const sourceBreaks = useMemo((): ParsedPageBreak[] => {
+        if (segmentedMode) {
+            return derivePageBreaksFromSegments(orderedSegments);
+        }
+        if (!sourceDocText) return [];
+        const normalized = normalizeSpacing(sourceDocText);
+        return parsePageBreakAnnotatedText(normalized).breaks;
+    }, [orderedSegments, sourceDocText, segmentedMode]);
 
     // Sync editable translation text state; render path uses parsedDraft/displayParagraphs.
     useEffect(() => {
@@ -207,16 +230,16 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
         if (segmentedMode) {
             const translated = orderedSegments.map((seg) => {
-                return stripPageBreakMarkers(cleanTranslationText(draftSegments?.[seg.id]?.target ?? ""));
+                return cleanTranslationText(draftSegments?.[seg.id]?.target ?? "");
             });
             setTranslatedParas((prev) => sameStringArray(prev, translated) ? prev : translated);
-            setTranslatedBreaks([]);
+            setTranslatedBreaks(sourceBreaks);
             return;
         }
 
         setTranslatedParas((prev) => sameStringArray(prev, parsedDraft.paragraphs) ? prev : parsedDraft.paragraphs);
-        setTranslatedBreaks(parsedDraft.breaks);
-    }, [draftSegments, isTranslation, editingParagraph, segmentedMode, orderedSegments, parsedDraft]);
+        setTranslatedBreaks(sourceBreaks);
+    }, [draftSegments, isTranslation, editingParagraph, segmentedMode, orderedSegments, parsedDraft, sourceBreaks]);
 
     // Split source doc into paragraphs (by blank line or heading boundary)
     const sourceParagraphs = useMemo((): string[] => {
@@ -228,12 +251,6 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         return parsePageBreakAnnotatedText(normalized).paragraphs;
     }, [sourceDocText, segmentedMode, orderedSegments]);
 
-    const sourceBreaks = useMemo((): ParsedPageBreak[] => {
-        if (segmentedMode || !sourceDocText) return [];
-        const normalized = normalizeSpacing(sourceDocText);
-        return parsePageBreakAnnotatedText(normalized).breaks;
-    }, [sourceDocText, segmentedMode]);
-
     const displayParagraphs = useMemo((): string[] => {
         if (segmentedMode || editingParagraph !== null) {
             return translatedParas.map((p) => stripPageBreakMarkers(p));
@@ -242,10 +259,10 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     }, [segmentedMode, editingParagraph, translatedParas, parsedDraft]);
 
     const displayBreaks = useMemo((): ParsedPageBreak[] => {
-        if (segmentedMode) return [];
+        if (isTranslation) return sourceBreaks;
         if (editingParagraph !== null) return translatedBreaks;
-        return parsedDraft.breaks;
-    }, [segmentedMode, editingParagraph, translatedBreaks, parsedDraft]);
+        return sourceBreaks;
+    }, [segmentedMode, editingParagraph, translatedBreaks, parsedDraft, sourceBreaks, isTranslation]);
 
     function buildRenderBlocks(paragraphs: string[], breaks: ParsedPageBreak[]): RenderBlock[] {
         if (paragraphs.length === 0 && breaks.length === 0) return [];
@@ -273,19 +290,21 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             <div
                 style={{
                     margin: "16px 0 18px",
-                    padding: "10px 14px",
-                    borderRadius: "10px",
-                    border: "1px solid rgba(180, 140, 80, 0.28)",
-                    background: "linear-gradient(180deg, #fdf7ea 0%, #f7efe0 100%)",
+                    display: "grid",
+                    gridTemplateColumns: "1fr auto 1fr",
+                    alignItems: "center",
+                    columnGap: "10px",
                     color: "var(--ink-muted)",
-                    fontSize: "0.76rem",
-                    fontWeight: 700,
-                    letterSpacing: "0.06em",
-                    textTransform: "uppercase",
-                    boxShadow: "0 1px 0 rgba(120, 90, 40, 0.06)",
+                    fontSize: "0.78rem",
+                    fontWeight: 600,
+                    letterSpacing: "0.01em",
                 }}
             >
-                {pageNumber ? `Page ${pageNumber}` : "Page Break"}
+                <div style={{ borderTop: "1px solid rgba(180, 140, 80, 0.4)" }} />
+                <span style={{ color: "var(--ink-faint)", whiteSpace: "nowrap" }}>
+                    {formatPageBreakLabel(pageNumber)}
+                </span>
+                <div style={{ borderTop: "1px solid rgba(180, 140, 80, 0.4)" }} />
             </div>
         );
     }

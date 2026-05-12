@@ -27,9 +27,15 @@ interface TranslationBatch {
     };
 }
 
+interface SourceBlock {
+    text: string;
+    pageNumber: number | null;
+}
+
 const DEFAULT_MAX_INPUT_TOKENS = Number(process.env.TRANSLATION_MAX_INPUT_TOKENS || 6000);
 const DEFAULT_RESERVED_OUTPUT_TOKENS = Number(process.env.TRANSLATION_RESERVED_OUTPUT_TOKENS || 2000);
 const DEFAULT_CONCURRENCY = Number(process.env.TRANSLATION_BATCH_CONCURRENCY || 3);
+const PAGE_BREAK_RE = /<§§FM_PAGE:(\d+)§§>/g;
 
 function normalizeText(text: string): string {
     return text.replace(/\r\n/g, "\n").trim();
@@ -53,6 +59,49 @@ function detectListKind(line: string): TranslationSegment["listKind"] | null {
 
 function isTableRow(line: string): boolean {
     return /^\s*\|.*\|\s*$/.test(line);
+}
+
+function splitSourceBlocksByPageMarker(text: string): SourceBlock[] {
+    const lines = text.replace(/\r\n/g, "\n").split("\n");
+    const blocks: SourceBlock[] = [];
+    let currentPageNumber: number | null = null;
+    let buffer: string[] = [];
+
+    const flushBuffer = () => {
+        if (buffer.length === 0) return;
+        const chunk = buffer.join("\n").trim();
+        buffer = [];
+        if (!chunk) return;
+        for (const paragraph of chunk.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)) {
+            blocks.push({ text: paragraph, pageNumber: currentPageNumber });
+        }
+    };
+
+    for (const line of lines) {
+        let cursor = 0;
+        while (cursor < line.length) {
+            PAGE_BREAK_RE.lastIndex = cursor;
+            const match = PAGE_BREAK_RE.exec(line);
+            if (!match) break;
+
+            const before = line.slice(cursor, match.index);
+            if (before) buffer.push(before);
+            flushBuffer();
+
+            const parsed = Number.parseInt(match[1] ?? "", 10);
+            currentPageNumber = Number.isFinite(parsed) ? parsed : null;
+            cursor = match.index + match[0].length;
+        }
+
+        if (cursor < line.length) {
+            buffer.push(line.slice(cursor));
+        } else if (cursor === 0) {
+            buffer.push(line);
+        }
+    }
+
+    flushBuffer();
+    return blocks;
 }
 
 function estimateTokens(text: string): number {
@@ -82,17 +131,20 @@ export function buildSegments(sourceText: string): TranslationSegment[] {
     const text = normalizeText(sourceText);
     if (!text) return [];
 
-    const blocks = text.split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
+    const blocks = splitSourceBlocksByPageMarker(text);
     const segments: TranslationSegment[] = [];
     let order = 0;
 
     for (const block of blocks) {
-        const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
+        const lines = block.text.split("\n").map((l) => l.trim()).filter(Boolean);
         if (lines.length === 0) continue;
 
         if (lines.every(isTableRow)) {
             for (let i = 0; i < lines.length; i++) {
-                segments.push(createSegment(lines[i]!, order++, "table_row", { tableRowIndex: i }));
+                segments.push(createSegment(lines[i]!, order++, "table_row", {
+                    tableRowIndex: i,
+                    pageNumber: block.pageNumber ?? undefined,
+                }));
             }
             continue;
         }
@@ -100,7 +152,10 @@ export function buildSegments(sourceText: string): TranslationSegment[] {
         if (lines.length === 1) {
             const heading = isHeading(lines[0]!);
             if (heading.yes) {
-                segments.push(createSegment(lines[0]!, order++, "heading", { headingLevel: heading.level }));
+                segments.push(createSegment(lines[0]!, order++, "heading", {
+                    headingLevel: heading.level,
+                    pageNumber: block.pageNumber ?? undefined,
+                }));
                 continue;
             }
         }
@@ -108,12 +163,15 @@ export function buildSegments(sourceText: string): TranslationSegment[] {
         const allList = lines.every((line) => detectListKind(line));
         if (allList) {
             for (const line of lines) {
-                segments.push(createSegment(line, order++, "list_item", { listKind: detectListKind(line) ?? undefined }));
+                segments.push(createSegment(line, order++, "list_item", {
+                    listKind: detectListKind(line) ?? undefined,
+                    pageNumber: block.pageNumber ?? undefined,
+                }));
             }
             continue;
         }
 
-        segments.push(createSegment(lines.join("\n"), order++, "paragraph"));
+        segments.push(createSegment(lines.join("\n"), order++, "paragraph", { pageNumber: block.pageNumber ?? undefined }));
     }
 
     return segments;
@@ -376,7 +434,13 @@ export async function runSegmentedTranslation(sourceText: string, threadId: stri
     const segmentMap = new Map(segments.map((s) => [s.id, s]));
     const draftSegments: Record<string, DraftSegmentValue> = {};
 
-    const meta: TranslationSegmentMeta[] = segments.map((s) => ({ id: s.id, order: s.order, type: s.type, source: s.source }));
+    const meta: TranslationSegmentMeta[] = segments.map((s) => ({
+        id: s.id,
+        order: s.order,
+        type: s.type,
+        source: s.source,
+        pageNumber: s.pageNumber,
+    }));
     bus?.emit_segment_parsed(segments.length, meta);
 
     let done = 0;
