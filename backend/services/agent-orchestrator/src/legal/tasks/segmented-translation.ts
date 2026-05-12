@@ -16,6 +16,10 @@ export interface SegmentedTranslationResult {
     draft: string;
 }
 
+export interface SegmentedTranslationOptions {
+    scopeInstruction?: string;
+}
+
 interface TranslationBatch {
     batchId: string;
     segmentIds: string[];
@@ -317,6 +321,7 @@ function stableJsonParse(raw: string): any {
 }
 
 function batchPromptPayload(batchSegments: TranslationSegment[], batch: TranslationBatch) {
+    const translationsShape = Object.fromEntries(batch.segmentIds.map((id) => [id, "..."]));
     return {
         task: "Translate each segment into target language while preserving one-to-one alignment.",
         currentBatch: {
@@ -328,7 +333,7 @@ function batchPromptPayload(batchSegments: TranslationSegment[], batch: Translat
         previousContext: batch.contextWindow.prevSummaries,
         nextContext: batch.contextWindow.nextSummaries,
         segments: batchSegments.map((s) => ({ id: s.id, order: s.order, type: s.type, source: s.source })),
-        outputSchema: { segments: [{ id: "seg_0001", target: "..." }] },
+        outputSchema: { translations: translationsShape },
     };
 }
 
@@ -337,7 +342,8 @@ function translationSystemPrompt(targetLanguage: "zh" | "en"): string {
         "You are a strict legal translator.",
         "Translate segment-by-segment with exact 1:1 alignment.",
         "Do not merge or split segments.",
-        "Output valid JSON only: {\"segments\":[{\"id\":\"...\",\"target\":\"...\"}]}",
+        "Output valid JSON only: {\"translations\":{\"seg_0001\":\"...\"}}.",
+        "Every requested segment id must be present exactly once as a key.",
         "Preserve markdown markers and table row structure exactly.",
         targetLanguage === "zh"
             ? "Target language is Chinese."
@@ -349,6 +355,80 @@ function detectTargetLanguage(sourceText: string): "zh" | "en" {
     const cjk = (sourceText.match(/[\u3400-\u9fff]/g) ?? []).length;
     const ascii = (sourceText.match(/[A-Za-z]/g) ?? []).length;
     return cjk > ascii ? "en" : "zh";
+}
+
+function scopeSelectionSystemPrompt(): string {
+    return [
+        "You select which document segments should be translated.",
+        "Default to all segments unless the user's request clearly asks for a subset.",
+        "Return JSON only: {\"mode\":\"all\"} or {\"mode\":\"selected\",\"segmentIds\":[\"seg_0001\"]}.",
+        "If unsure, use mode all.",
+    ].join(" ");
+}
+
+function scopeSelectionPayload(segments: TranslationSegment[], scopeInstruction: string) {
+    return {
+        userRequest: scopeInstruction,
+        segments: segments.map((s) => ({
+            id: s.id,
+            order: s.order,
+            type: s.type,
+            pageNumber: s.pageNumber,
+            sourcePreview: truncateForSummary(s.source, 220),
+        })),
+    };
+}
+
+function normalizeSelectedSegments(
+    segments: TranslationSegment[],
+    selectedIds: unknown
+): TranslationSegment[] | null {
+    if (!Array.isArray(selectedIds)) return null;
+
+    const requested = new Set(
+        selectedIds
+            .map((id) => (typeof id === "string" ? id.trim() : ""))
+            .filter(Boolean)
+    );
+    if (requested.size === 0) return null;
+
+    const selected = segments.filter((segment) => requested.has(segment.id));
+    if (selected.length === 0 || selected.length === segments.length) return null;
+    return selected;
+}
+
+async function selectSegmentsForTranslation(
+    segments: TranslationSegment[],
+    scopeInstruction?: string
+): Promise<TranslationSegment[]> {
+    const instruction = String(scopeInstruction || "").trim();
+    if (!instruction || segments.length <= 1) return segments;
+
+    try {
+        const response = await chatCompletion(
+            resolveModelByRole("translation"),
+            [
+                { role: "system", content: scopeSelectionSystemPrompt() },
+                { role: "user", content: JSON.stringify(scopeSelectionPayload(segments, instruction)) },
+            ],
+            undefined,
+            4096,
+            0,
+            { responseFormat: { type: "json_object" } }
+        );
+        const raw = response.choices[0]?.message?.content;
+        const parsed = typeof raw === "string" ? stableJsonParse(raw) : null;
+        const mode = String(parsed?.mode || "all").toLowerCase();
+        if (mode !== "selected") return segments;
+
+        const selected = normalizeSelectedSegments(segments, parsed?.segmentIds);
+        if (!selected) return segments;
+        console.log(`[SegmentedTranslation] Scope selected ${selected.length}/${segments.length} segments for translation.`);
+        return selected;
+    } catch (err: any) {
+        console.warn(`[SegmentedTranslation] Scope selection failed; translating all segments. error=${err?.message || err}`);
+        return segments;
+    }
 }
 
 const TRANSLATE_BATCH_MAX_RETRIES = 2;
@@ -389,7 +469,7 @@ async function translateBatchOnce(
     ];
 
     const response = await chatCompletion(
-        resolveModelByRole("drafting"),
+        resolveModelByRole("translation"),
         messages,
         undefined,
         8192,
@@ -401,6 +481,18 @@ async function translateBatchOnce(
         throw new Error(`Empty translation response for ${batch.batchId}`);
     }
     const parsed = stableJsonParse(raw);
+    const translations = parsed?.translations;
+    if (translations && typeof translations === "object" && !Array.isArray(translations)) {
+        const out: Record<string, string> = {};
+        for (const segmentId of batch.segmentIds) {
+            const target = translations[segmentId];
+            if (typeof target === "string") {
+                out[segmentId] = target.trim();
+            }
+        }
+        return out;
+    }
+
     const rows = parsed?.segments;
     if (!Array.isArray(rows)) {
         throw new Error(`Invalid translation payload for ${batch.batchId}`);
@@ -486,10 +578,16 @@ async function runWithConcurrency<T>(
     await Promise.all(slots);
 }
 
-export async function runSegmentedTranslation(sourceText: string, threadId: string): Promise<SegmentedTranslationResult> {
+export async function runSegmentedTranslation(
+    sourceText: string,
+    threadId: string,
+    options: SegmentedTranslationOptions = {}
+): Promise<SegmentedTranslationResult> {
     const bus = getBus(threadId);
-    const segments = buildSegments(sourceText);
-    const targetLanguage = detectTargetLanguage(sourceText);
+    const sourceSegments = buildSegments(sourceText);
+    const segments = await selectSegmentsForTranslation(sourceSegments, options.scopeInstruction);
+    const selectedSourceText = segments.map((segment) => segment.source).join("\n\n");
+    const targetLanguage = detectTargetLanguage(selectedSourceText || sourceText);
     const batches = buildBatches(segments);
     const segmentMap = new Map(segments.map((s) => [s.id, s]));
     const draftSegments: Record<string, DraftSegmentValue> = {};

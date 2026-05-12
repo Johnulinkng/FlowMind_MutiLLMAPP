@@ -19,6 +19,7 @@ export interface PromptContext {
    geminiFileRefs?: { uri: string; name: string; mimeType: string; displayName: string }[];
    attachmentDocIds?: string[];
    documentParseMode?: "default" | "exact";
+   translationSourceParseModeByDocId?: Record<string, "default" | "exact">;
    classifiedIntent?: "translation" | "other";
    orgId?: string;
 }

@@ -192,6 +192,7 @@ export class LegalStreamController {
         const geminiFileRefs: { uri: string; name: string; mimeType: string; displayName: string }[] = [];
         const textDocBlocks: string[] = [];
         const attachmentDocIds: string[] = [];
+        const translationSourceParseModeByDocId: Record<string, ParseMode> = {};
 
         // Track the first resolved docId for canvas metadata persistence
         let resolvedDocId: string | null = null;
@@ -251,7 +252,8 @@ export class LegalStreamController {
                 type: "document_parse_mode",
                 data: {
                     parseMode,
-                    intent: isTranslationIntent ? "translation" : "other"
+                    intent: isTranslationIntent ? "translation" : "other",
+                    sourceParseModeByDocId: translationSourceParseModeByDocId
                 }
             });
 
@@ -281,8 +283,10 @@ export class LegalStreamController {
                 if (!resolvedDocId) resolvedDocId = docId;
 
                 if (isWordDocument) {
+                    const sourceParseMode: ParseMode = isTranslationIntent ? "default" : parseMode;
+                    translationSourceParseModeByDocId[docId] = sourceParseMode;
                     const { filename, text } = await this.documentsService.ensureDocumentText(docId, {
-                        parseMode,
+                        parseMode: sourceParseMode,
                         maxWaitMs: 300_000,
                         pollMs: 1_000,
                         cancelOnTimeout: true
@@ -321,8 +325,12 @@ export class LegalStreamController {
                     }
 
                     if (decision.shouldInjectText) {
+                        const sourceParseMode: ParseMode = parseMode;
+                        if (isTranslationIntent) {
+                            translationSourceParseModeByDocId[docId] = sourceParseMode;
+                        }
                         const { filename, text } = await this.documentsService.ensureDocumentText(docId, {
-                            parseMode,
+                            parseMode: sourceParseMode,
                             maxWaitMs: 300_000,
                             pollMs: 1_000,
                             cancelOnTimeout: true
@@ -408,6 +416,7 @@ export class LegalStreamController {
                 fileUris: imageBase64Uris,   // vision images
                 attachmentDocIds,
                 documentParseMode: parseMode,
+                translationSourceParseModeByDocId,
                 classifiedIntent: isTranslationIntent ? "translation" : "other",
                 orgId: user.orgId,
             };

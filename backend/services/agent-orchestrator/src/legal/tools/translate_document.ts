@@ -56,7 +56,19 @@ export const translate_document: Tool = {
             return { error: `source.txt wait timeout (${SOURCE_WAIT_TIMEOUT_MS}ms). Cannot start segmented translation pipeline.` };
         }
 
-        const result = await runSegmentedTranslation(source, __threadId);
+        const result = await runSegmentedTranslation(source, __threadId, {
+            scopeInstruction: typeof args.__currentUserQuery === "string" ? args.__currentUserQuery : undefined,
+        });
+        const selectedSource = result.segments
+            .slice()
+            .sort((a, b) => a.order - b.order)
+            .map((segment) => segment.source)
+            .join("\n\n")
+            .trim();
+        if (selectedSource) {
+            globalVFS.write("source.txt", selectedSource);
+            bus?.emit_vfs("source.txt", selectedSource);
+        }
         globalVFS.write("draft_segments.json", JSON.stringify(result.draftSegments, null, 2));
         globalVFS.write("draft.txt", result.draft);
         bus?.emit_vfs("draft_segments.json", JSON.stringify(result.draftSegments, null, 2));

@@ -310,6 +310,23 @@ type ToolExecutionEvent = {
 | `generate_oa_reply` | Generate Office Action reply draft |
 | `translate_document` | Translate document with terminology glossary |
 
+### Translation Events
+
+`document_parse_mode` is emitted after LLM intent classification and before document hydration starts. Translation requests use `parseMode: "exact"` as the user-facing intent, but `sourceParseModeByDocId` may tell the frontend/diagnostics that specific Word documents were hydrated through `default` mammoth text for speed.
+
+```typescript
+type DocumentParseModeEvent = {
+  type: "document_parse_mode";
+  data: {
+    parseMode: "default" | "exact";
+    intent: "translation" | "other";
+    sourceParseModeByDocId?: Record<string, "default" | "exact">;
+  };
+};
+```
+
+Translation fast path still emits the normal canvas events: `canvas_intent: "translation"`, `vfs_update` for `source.txt`, `segment_parsed`, repeated `segment_translated` / `translation_progress`, `vfs_update` for `draft_segments.json` and `draft.txt`, `draft_snapshot`, then `done`.
+
 ### D. `vfs_update`
 Fires whenever an agent writes a file to the Virtual Filesystem.
 Use this to refresh panel contents in real-time **without polling**.

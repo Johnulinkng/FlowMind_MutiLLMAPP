@@ -62,7 +62,7 @@ export async function generateSessionTitle(query: string): Promise<SessionTitleG
     }
 
     const fallback = buildFallbackSessionTitle(prompt);
-    const model = resolveModelByRole("intent");
+    const model = resolveModelByRole("sessionTitle");
 
     try {
         const response = await chatCompletion(
