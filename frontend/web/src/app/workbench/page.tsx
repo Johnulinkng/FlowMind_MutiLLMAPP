@@ -1174,6 +1174,7 @@ export default function WorkbenchPage() {
                   canvasDismissed={canvasDismissed}
                   oaOptions={state.oaOptions}
                   oaOptionsLoading={state.oaOptionsLoading}
+                  currentStage={state.currentStage}
                   text={messages.chatColumn}
                 />
               </div>
