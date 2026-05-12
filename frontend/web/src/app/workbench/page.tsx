@@ -17,6 +17,7 @@ import { useI18n } from "@/components/providers/i18n-provider";
 import {
   MessageSquare, BookOpen, FolderOpen, Plus, ChevronDown, ChevronRight, Activity, LogOut,
 } from "lucide-react";
+import type { TranslationSegmentMeta } from "@/hooks/useAgentStream";
 
 interface DashboardSummary {
   requestCount: number;
@@ -57,15 +58,15 @@ type ChatMsg = {
   text: string;
   files?: string[];
   /** Canvas content bound to this message (for assistant messages with artifacts) */
-  canvasContent?: {
-    intent: string;
-    draft: string;
-    sourceDocText?: string;
-    vfsFiles?: Record<string, string>;
-    segments?: { id: string; order: number; type: "heading" | "paragraph" | "list_item" | "table_row"; source?: string }[];
-    draftSegments?: Record<string, { id: string; order: number; target: string; batchId: string }>;
+    canvasContent?: {
+      intent: string;
+      draft: string;
+      sourceDocText?: string;
+      vfsFiles?: Record<string, string>;
+      segments?: TranslationSegmentMeta[];
+      draftSegments?: Record<string, { id: string; order: number; target: string; batchId: string }>;
+    };
   };
-};
 type SidebarView = "sessions" | "runlog" | "knowledge" | "cases" | "dashboard";
 
 function extractStorageDocId(text: string): string | null {

@@ -20,6 +20,17 @@ function splitParagraphs(text: string): string[] {
     .filter(Boolean);
 }
 
+function dedupeConsecutivePageBreaks(breaks: ParsedPageBreak[]): ParsedPageBreak[] {
+  const result: ParsedPageBreak[] = [];
+  let prevPageNumber: number | null | undefined;
+  for (const br of breaks) {
+    if (br.pageNumber === prevPageNumber) continue;
+    result.push(br);
+    prevPageNumber = br.pageNumber;
+  }
+  return result;
+}
+
 export function parsePageBreakAnnotatedText(text: string): ParsedPageBreakText {
   if (!text) return { paragraphs: [], breaks: [] };
 
@@ -74,7 +85,7 @@ export function parsePageBreakAnnotatedText(text: string): ParsedPageBreakText {
   }
 
   flushBuffer();
-  return { paragraphs, breaks };
+  return { paragraphs, breaks: dedupeConsecutivePageBreaks(breaks) };
 }
 
 export function stripPageBreakMarkers(text: string): string {
@@ -84,4 +95,18 @@ export function stripPageBreakMarkers(text: string): string {
     .replace(LEGACY_PAGE_BREAK_STRIP_RE, "")
     .replace(/[ \t]+\n/g, "\n")
     .trim();
+}
+
+export function formatPageBreakLabel(pageNumber: number | null): string {
+  return pageNumber == null ? "分页" : `第 ${pageNumber} 页`;
+}
+
+export function derivePageBreaksFromSegments(segments: ReadonlyArray<{ pageNumber?: number | null }>): ParsedPageBreak[] {
+  const breaks: ParsedPageBreak[] = [];
+  for (let index = 0; index < segments.length; index++) {
+    const pageNumber = segments[index]?.pageNumber;
+    if (pageNumber == null) continue;
+    breaks.push({ index, pageNumber });
+  }
+  return dedupeConsecutivePageBreaks(breaks);
 }
