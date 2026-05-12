@@ -8,7 +8,6 @@ export interface TranslationSegmentMeta {
     order: number;
     type: "heading" | "paragraph" | "list_item" | "table_row";
     source?: string;
-    pageNumber?: number;
 }
 
 export interface TranslationSegmentEvent {
@@ -38,6 +37,22 @@ export interface TranslationProgressEvent {
 }
 
 export type AgentStatus = "idle" | "supervisor" | "researcher" | "drafter" | "assistant" | "done" | "error";
+
+export type ProcessingStageCode =
+    | "intent_classifying"
+    | "file_parsing"
+    | "business_processing"
+    | "translation"
+    | "oa_planning"
+    | "reply_generation";
+
+export interface ProcessingStageEvent {
+    stage: ProcessingStageCode;
+    status: "running" | "done" | "error";
+    done?: number;
+    total?: number;
+    ts: number;
+}
 
 export interface ToolEvent {
     tool_name: string;
@@ -78,6 +93,8 @@ export interface AgentStreamState {
     draftSegments: Record<string, TranslationSegmentEvent>;
     translationProgress: TranslationProgressEvent | null;
     translationError: { reason: string; failedSegmentIds: string[] } | null;
+    currentStage: ProcessingStageEvent | null;
+    hasStructuredProcessingStage: boolean;
     /** OA interactive strategy options from the LLM */
     oaOptions: OaOptionsEvent | null;
     /** True while streaming is collecting an oa_options JSON block */
@@ -102,6 +119,8 @@ const INITIAL_STATE: AgentStreamState = {
     draftSegments: {},
     translationProgress: null,
     translationError: null,
+    currentStage: null,
+    hasStructuredProcessingStage: false,
     oaOptions: null,
     oaOptionsLoading: false,
 };
@@ -255,6 +274,22 @@ export function useAgentStream() {
 
 function applyEvent(prev: AgentStreamState, event: { type: string; data: any }): AgentStreamState {
     switch (event.type) {
+        case "processing_stage": {
+            const stage = toProcessingStageCode(event.data?.stage);
+            if (!stage) return prev;
+            const status = toProcessingStageStatus(event.data?.status);
+            return {
+                ...prev,
+                hasStructuredProcessingStage: true,
+                currentStage: {
+                    stage,
+                    status,
+                    ...(typeof event.data?.done === "number" ? { done: event.data.done } : {}),
+                    ...(typeof event.data?.total === "number" ? { total: event.data.total } : {}),
+                    ts: typeof event.data?.ts === "number" ? event.data.ts : Date.now(),
+                },
+            };
+        }
         case "agent_status": {
             const ev: AgentStatusEvent = event.data;
             const agentStatus: AgentStatus =
@@ -274,6 +309,20 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
         }
         case "tool_execution": {
             const ev: ToolEvent = event.data;
+            if (!prev.hasStructuredProcessingStage) {
+                const fallbackStage = stageFromToolName(ev.tool_name);
+                if (fallbackStage) {
+                    return {
+                        ...prev,
+                        toolEvents: [...prev.toolEvents, ev],
+                        currentStage: {
+                            stage: fallbackStage,
+                            status: ev.status === "running" ? "running" : ev.status === "success" ? "done" : "error",
+                            ts: typeof ev.ts === "number" ? ev.ts : Date.now(),
+                        },
+                    };
+                }
+            }
             return { ...prev, toolEvents: [...prev.toolEvents, ev] };
         }
         case "vfs_update": {
@@ -283,6 +332,20 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
             };
         }
         case "canvas_intent": {
+            if (!prev.hasStructuredProcessingStage) {
+                const inferredStage = stageFromCanvasIntent(event.data.intent);
+                if (inferredStage) {
+                    return {
+                        ...prev,
+                        canvasIntent: event.data.intent,
+                        currentStage: {
+                            stage: inferredStage,
+                            status: "running",
+                            ts: Date.now(),
+                        },
+                    };
+                }
+            }
             return { ...prev, canvasIntent: event.data.intent };
         }
         case "segment_parsed": {
@@ -311,16 +374,37 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
             };
         }
         case "translation_progress": {
+            if (!prev.hasStructuredProcessingStage) {
+                return {
+                    ...prev,
+                    translationProgress: event.data,
+                    currentStage: {
+                        stage: "translation",
+                        status: "running",
+                        ...(typeof event.data?.done === "number" ? { done: event.data.done } : {}),
+                        ...(typeof event.data?.total === "number" ? { total: event.data.total } : {}),
+                        ts: Date.now(),
+                    },
+                };
+            }
             return { ...prev, translationProgress: event.data };
         }
         case "translation_failed": {
-            return {
+            const nextState: AgentStreamState = {
                 ...prev,
                 translationError: {
                     reason: event.data.reason ?? "Translation failed",
                     failedSegmentIds: event.data.failedSegmentIds ?? [],
                 },
             };
+            if (!prev.hasStructuredProcessingStage) {
+                nextState.currentStage = {
+                    stage: "translation",
+                    status: "error",
+                    ts: Date.now(),
+                };
+            }
+            return nextState;
         }
         case "intent_classification_failed": {
             return {
@@ -328,6 +412,13 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
                 error: event.data?.message ?? "Intent classification failed",
                 isStreaming: false,
                 agentStatus: "error",
+                currentStage: prev.hasStructuredProcessingStage
+                    ? prev.currentStage
+                    : {
+                        stage: "intent_classifying",
+                        status: "error",
+                        ts: Date.now(),
+                    },
             };
         }
         case "content_chunk": {
@@ -392,14 +483,50 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
             return { ...prev, oaOptions: event.data };
         }
         case "done": {
+            const fallbackDoneStage =
+                !prev.hasStructuredProcessingStage && prev.currentStage?.status === "running"
+                    ? { ...prev.currentStage, status: "done" as const, ts: Date.now() }
+                    : prev.currentStage;
             return {
                 ...prev,
                 isStreaming: false,
                 agentStatus: prev.agentStatus === "error" ? "error" : "done",
                 oaOptionsLoading: false,
+                currentStage: fallbackDoneStage,
             };
         }
         default:
             return prev;
     }
+}
+
+function toProcessingStageCode(value: unknown): ProcessingStageCode | null {
+    switch (String(value || "")) {
+        case "intent_classifying":
+        case "file_parsing":
+        case "business_processing":
+        case "translation":
+        case "oa_planning":
+        case "reply_generation":
+            return String(value) as ProcessingStageCode;
+        default:
+            return null;
+    }
+}
+
+function toProcessingStageStatus(value: unknown): ProcessingStageEvent["status"] {
+    return value === "done" || value === "error" ? value : "running";
+}
+
+function stageFromToolName(toolName: string): ProcessingStageCode | null {
+    if (toolName === "translate_document") return "translation";
+    if (toolName === "draft_oa_reply") return "oa_planning";
+    return null;
+}
+
+function stageFromCanvasIntent(intent: string): ProcessingStageCode | null {
+    const normalized = String(intent || "").trim().toLowerCase();
+    if (normalized.includes("translat")) return "translation";
+    if (normalized.includes("oa")) return "oa_planning";
+    return null;
 }

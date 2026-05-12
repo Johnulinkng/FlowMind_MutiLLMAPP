@@ -6,6 +6,7 @@ import { useAgentStream } from "@/hooks/useAgentStream";
 import { ChatColumn } from "@/components/agent/chat-column";
 import { ArtifactsPanel } from "@/components/agent/artifacts-panel";
 import { RunLog } from "@/components/agent/run-log";
+import type { ChatMsg } from "@/components/agent/chat-types";
 import TerminologyPanel from "@/components/knowledge/TerminologyPanel";
 import CasePrecedentsPanel from "@/components/knowledge/CasePrecedentsPanel";
 import PatentIPPanel from "@/components/knowledge/PatentIPPanel";
@@ -17,7 +18,6 @@ import { useI18n } from "@/components/providers/i18n-provider";
 import {
   MessageSquare, BookOpen, FolderOpen, Plus, ChevronDown, ChevronRight, Activity, LogOut,
 } from "lucide-react";
-import type { TranslationSegmentMeta } from "@/hooks/useAgentStream";
 
 interface DashboardSummary {
   requestCount: number;
@@ -52,26 +52,108 @@ interface Case {
   deadlineAt?: string;  // OA reply deadline (ISO 8601)
 }
 
-type ChatMsg = {
-  id: string;
-  role: "user" | "assistant";
-  text: string;
-  files?: string[];
-  /** Canvas content bound to this message (for assistant messages with artifacts) */
-    canvasContent?: {
-      intent: string;
-      draft: string;
-      sourceDocText?: string;
-      vfsFiles?: Record<string, string>;
-      segments?: TranslationSegmentMeta[];
-      draftSegments?: Record<string, { id: string; order: number; target: string; batchId: string }>;
-    };
-  };
 type SidebarView = "sessions" | "runlog" | "knowledge" | "cases" | "dashboard";
+
+type StoredMessageAttachment = {
+  uri: string;
+  caseId: string;
+  docId: string;
+  filename?: string;
+  mimeType?: string;
+};
+
+type SessionMessagePayload = {
+  role: string;
+  content: string;
+  attachments?: StoredMessageAttachment[];
+};
+
+const ATTACHMENT_BLOCK_REGEX = /(?:^|\n\n)\[(?:Attached documents|附加文档)\]:[\s\S]*/m;
+const STORAGE_URI_REGEX = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
 
 function extractStorageDocId(text: string): string | null {
   const match = text.match(/storage:\/\/[^/\s]+\/([^\s\n]+)/);
   return match?.[1] ?? null;
+}
+
+function extractStorageAttachments(text: string): StoredMessageAttachment[] {
+  const attachments: StoredMessageAttachment[] = [];
+  const seen = new Set<string>();
+  let match: RegExpExecArray | null;
+  const regex = new RegExp(STORAGE_URI_REGEX);
+
+  while ((match = regex.exec(text)) !== null) {
+    const caseId = match[1];
+    const docId = match[2];
+    if (!caseId || !docId) continue;
+    const uri = `storage://${caseId}/${docId}`;
+    if (seen.has(uri)) continue;
+    seen.add(uri);
+    attachments.push({ uri, caseId, docId });
+  }
+
+  return attachments;
+}
+
+function normalizeStoredAttachments(attachments?: StoredMessageAttachment[]): StoredMessageAttachment[] {
+  if (!attachments || attachments.length === 0) return [];
+
+  const normalized: StoredMessageAttachment[] = [];
+  const seen = new Set<string>();
+
+  for (const attachment of attachments) {
+    const rawUri = (attachment.uri ?? "").trim();
+    let uri = rawUri;
+    let caseId = (attachment.caseId ?? "").trim();
+    let docId = (attachment.docId ?? "").trim();
+
+    if ((!caseId || !docId) && rawUri) {
+      const parsed = extractStorageAttachments(rawUri)[0];
+      if (parsed) {
+        caseId ||= parsed.caseId;
+        docId ||= parsed.docId;
+        uri ||= parsed.uri;
+      }
+    }
+
+    if (!uri && caseId && docId) {
+      uri = `storage://${caseId}/${docId}`;
+    }
+    if (!uri || !caseId || !docId || seen.has(uri)) continue;
+
+    seen.add(uri);
+    normalized.push({
+      ...attachment,
+      uri,
+      caseId,
+      docId
+    });
+  }
+
+  return normalized;
+}
+
+function stripAttachmentBlock(content: string): string {
+  return content.replace(ATTACHMENT_BLOCK_REGEX, "").trim();
+}
+
+function parseLegacyAttachments(content: string): { cleanText: string; attachments: StoredMessageAttachment[] } {
+  const blockMatch = content.match(ATTACHMENT_BLOCK_REGEX);
+  if (!blockMatch) return { cleanText: content.trim(), attachments: [] };
+
+  const block = blockMatch[0];
+  const cleanText = content.slice(0, blockMatch.index).trim();
+  return {
+    cleanText,
+    attachments: extractStorageAttachments(block)
+  };
+}
+
+function toAttachmentFilename(attachment: StoredMessageAttachment): string {
+  const filename = (attachment.filename ?? "").trim();
+  if (filename) return filename;
+  const shortDocId = attachment.docId.slice(0, 8);
+  return shortDocId ? `doc_${shortDocId}` : "document";
 }
 
 function normalizeCanvasIntent(intent?: string | null): string {
@@ -303,6 +385,7 @@ export default function WorkbenchPage() {
   const { state, run, abort, reset } = useAgentStream();
   const { messages } = useI18n();
   const text = messages.workbench;
+  const attachmentOnlyPlaceholder = messages.chatColumn.filesAttached;
 
   const [sessions, setSessions] = useState<Session[]>([]);
   const [cases, setCases] = useState<Case[]>([]);
@@ -475,7 +558,7 @@ export default function WorkbenchPage() {
     try {
       const res = await fetch(`/api/v1/sessions/${sessionId}/messages`, { credentials: "include" });
       if (res.ok) {
-        const data: { role: string; content: string }[] = await res.json();
+        const data: SessionMessagePayload[] = await res.json();
         const documentTextCache = new Map<string, Promise<string>>();
         const getDocumentText = (docId: string, parseMode: "default" | "exact" = "default") => {
           const cacheKey = `${docId}:${parseMode}`;
@@ -498,6 +581,17 @@ export default function WorkbenchPage() {
         for (let i = 0; i < data.length; i++) {
           const m = data[i]!;
           let text = m.content;
+          let messageAttachments = normalizeStoredAttachments(m.attachments);
+          if (messageAttachments.length === 0) {
+            const legacy = parseLegacyAttachments(text);
+            messageAttachments = legacy.attachments;
+            text = legacy.cleanText;
+          } else {
+            text = stripAttachmentBlock(text);
+          }
+          if (!text && messageAttachments.length > 0) {
+            text = attachmentOnlyPlaceholder;
+          }
 
           // Backward/forward-compatible parser:
           // "__DRAFT_READY__" may appear as the whole assistant message OR as a tail block
@@ -538,13 +632,16 @@ export default function WorkbenchPage() {
             const fallbackDraft = lines.slice(draftStartIdx).join("\n").trim();
 
             // Resolve docId: prefer embedded, fall back to scanning previous user message
-            const previousUserText = ([...data.slice(0, i)]
+            const previousUserEntry = ([...data.slice(0, i)]
               .reverse()
-              .find((entry) => entry.role === "user")?.content ?? "");
+              .find((entry) => entry.role === "user"));
+            const previousUserText = previousUserEntry?.content ?? "";
+            const previousUserAttachments = normalizeStoredAttachments(previousUserEntry?.attachments);
+            const fallbackDocIdFromAttachment = previousUserAttachments[0]?.docId ?? null;
             const canvasIntent = embeddedIntent ?? inferCanvasIntent(previousUserText);
             const normalizedIntent = normalizeCanvasIntent(canvasIntent);
             const draft = selectCanvasDraftFromVfs(embeddedVfsFiles, normalizedIntent, fallbackDraft);
-            const docId = embeddedDocId ?? extractStorageDocId(previousUserText);
+            const docId = embeddedDocId ?? fallbackDocIdFromAttachment ?? extractStorageDocId(previousUserText);
             const sourceDocText = embeddedVfsFiles["source.txt"] || (docId ? await getDocumentText(docId) : "");
 
             if (plainReply) {
@@ -573,6 +670,8 @@ export default function WorkbenchPage() {
             id: `hist_${i}`,
             role: m.role as "user" | "assistant",
             text,
+            files: messageAttachments.length > 0 ? messageAttachments.map(toAttachmentFilename) : undefined,
+            storageUris: messageAttachments.length > 0 ? messageAttachments.map((attachment) => attachment.uri) : undefined,
           });
         }
 
@@ -583,7 +682,7 @@ export default function WorkbenchPage() {
     } catch {
       // non-blocking
     }
-  }, [collapseCanvas, abort, reset, sessions]);
+  }, [collapseCanvas, abort, reset, sessions, attachmentOnlyPlaceholder]);
 
   const handleNewCase = useCallback(async () => {
     try {
@@ -1075,6 +1174,7 @@ export default function WorkbenchPage() {
                   canvasDismissed={canvasDismissed}
                   oaOptions={state.oaOptions}
                   oaOptionsLoading={state.oaOptionsLoading}
+                  currentStage={state.currentStage}
                   text={messages.chatColumn}
                 />
               </div>

@@ -3,9 +3,10 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { AgentStatusEvent, AgentStatus, ToolEvent, OaOptionsEvent, OaOptionItem, TranslationSegmentMeta } from "@/hooks/useAgentStream";
+import type { AgentStatusEvent, AgentStatus, ToolEvent, OaOptionsEvent, OaOptionItem, ProcessingStageEvent } from "@/hooks/useAgentStream";
 import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { extractOaOptionsFromText } from "@/lib/oa-options";
+import type { ChatMsg } from "./chat-types";
 
 interface Suggestion { label: string; body: string; }
 
@@ -46,6 +47,12 @@ type ChatColumnText = {
   thinkingProcessing: string;
   progressWorking: string;
   progressOrganizing: string;
+  progressIntentClassifying: string;
+  progressFileParsing: string;
+  progressTranslation: string;
+  progressOaPlanning: string;
+  progressBusinessProcessing: string;
+  progressReplyGeneration: string;
   progressTranslationDone: string;
   progressGenerationDone: string;
   progressFailed: string;
@@ -79,25 +86,9 @@ interface ChatColumnProps {
   oaOptions?: OaOptionsEvent | null;
   /** True while the oa_options JSON block is still being streamed */
   oaOptionsLoading?: boolean;
+  currentStage?: ProcessingStageEvent | null;
   text: ChatColumnText;
 }
-
-type ChatMsg = {
-  id: string;
-  role: "user" | "assistant";
-  text: string;
-  files?: string[];
-  storageUris?: string[];
-  /** Canvas content bound to this message (for assistant messages with artifacts) */
-    canvasContent?: {
-      intent: string;
-      draft: string;
-      sourceDocText?: string;
-      vfsFiles?: Record<string, string>;
-      segments?: TranslationSegmentMeta[];
-      draftSegments?: Record<string, { id: string; order: number; target: string; batchId: string }>;
-    };
-};
 
 type AgentThought = {
   id: string;
@@ -132,7 +123,7 @@ function stripInternalDraftBlock(text: string): string {
   if (markerIdx < 0) return text;
   return text.slice(0, markerIdx).trim();
 }
-export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, visibleReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, oaOptionsLoading, text }: ChatColumnProps) {
+export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, visibleReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, oaOptionsLoading, currentStage, text }: ChatColumnProps) {
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
@@ -675,7 +666,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
               <ThinkingTrace
                 thought={thought ? { ...thought, tools: toolEvents } : undefined}
                 agentStatus={agentStatus}
-                stepLabels={stepLabels}
+                currentStage={currentStage}
                 text={text}
               />
             )}
@@ -955,10 +946,10 @@ function EmptyState({ suggestions, onSuggest, text, onFileDrop, onTranslationDro
   );
 }
 
-function ThinkingTrace({ thought, agentStatus, stepLabels, text }: {
+function ThinkingTrace({ thought, agentStatus, currentStage, text }: {
   thought?: AgentThought;
   agentStatus: AgentStatus;
-  stepLabels: Record<string, string>;
+  currentStage?: ProcessingStageEvent | null;
   text: ChatColumnText;
 }) {
   const tools = thought?.tools ?? [];
@@ -966,9 +957,32 @@ function ThinkingTrace({ thought, agentStatus, stepLabels, text }: {
   const hasTranslationActivity = tools.some((t) => t.tool_name === "translate_document");
   const hasCompletedStep = steps.some((s) => s.state === "done");
 
-  const summaryLabel = hasCompletedStep || agentStatus === "assistant" || agentStatus === "drafter" || hasTranslationActivity
+  let summaryLabel = hasCompletedStep || agentStatus === "assistant" || agentStatus === "drafter" || hasTranslationActivity
     ? text.progressOrganizing
     : text.progressWorking;
+
+  if (currentStage) {
+    if (currentStage.status === "error") {
+      summaryLabel = text.progressFailed;
+    } else if (currentStage.stage === "intent_classifying") {
+      summaryLabel = text.progressIntentClassifying;
+    } else if (currentStage.stage === "file_parsing") {
+      const done = typeof currentStage.done === "number" ? currentStage.done : undefined;
+      const total = typeof currentStage.total === "number" ? currentStage.total : undefined;
+      summaryLabel =
+        typeof done === "number" && typeof total === "number" && total > 0
+          ? `${text.progressFileParsing} (${Math.min(done, total)}/${total})`
+          : text.progressFileParsing;
+    } else if (currentStage.stage === "translation") {
+      summaryLabel = text.progressTranslation;
+    } else if (currentStage.stage === "oa_planning") {
+      summaryLabel = text.progressOaPlanning;
+    } else if (currentStage.stage === "reply_generation") {
+      summaryLabel = text.progressReplyGeneration;
+    } else if (currentStage.stage === "business_processing") {
+      summaryLabel = text.progressBusinessProcessing;
+    }
+  }
 
   return (
     <div className="thinking-trace">

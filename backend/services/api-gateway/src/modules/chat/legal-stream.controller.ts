@@ -198,8 +198,41 @@ export class LegalStreamController {
         let resolvedDocId: string | null = null;
 
         // Create and subscribe to the bus BEFORE runLegalStream so events are captured
+        let lastRunningProcessingStage: string | null = null;
+        let didEmitReplyGenerationStage = false;
+        const emitProcessingStage = (stage: string, status: "running" | "done" | "error", extra?: { done?: number; total?: number }) => {
+            if (status === "running") lastRunningProcessingStage = stage;
+            write({ type: "processing_stage", data: { stage, status, ...extra, ts: Date.now() } });
+        };
+
         const bus = createBus(threadId);
-        bus.on("event", write);
+        bus.on("event", (event: any) => {
+            if (event.type === "tool_execution") {
+                const toolName = event.data?.tool_name;
+                const toolStatus = event.data?.status;
+                if (toolName === "translate_document") {
+                    if (toolStatus === "running") emitProcessingStage("translation", "running");
+                    if (toolStatus === "success") emitProcessingStage("translation", "done");
+                    if (toolStatus === "error") emitProcessingStage("translation", "error");
+                } else if (toolName === "draft_oa_reply") {
+                    if (toolStatus === "running") emitProcessingStage("oa_planning", "running");
+                    if (toolStatus === "success") emitProcessingStage("oa_planning", "done");
+                    if (toolStatus === "error") emitProcessingStage("oa_planning", "error");
+                }
+            } else if (event.type === "reply_chunk") {
+                if (!didEmitReplyGenerationStage) {
+                    didEmitReplyGenerationStage = true;
+                    emitProcessingStage("reply_generation", "running");
+                }
+            } else if (event.type === "done") {
+                if (didEmitReplyGenerationStage) {
+                    emitProcessingStage("reply_generation", "done");
+                } else if (lastRunningProcessingStage) {
+                    emitProcessingStage(lastRunningProcessingStage, "done");
+                }
+            }
+            write(event);
+        });
 
         // Start heartbeat IMMEDIATELY using data: format (not SSE comment)
         // so that proxies and browsers treat it as real traffic.
@@ -216,8 +249,10 @@ export class LegalStreamController {
             }
 
             try {
+                emitProcessingStage("intent_classifying", "running");
                 const intent = await this.agentClientService.classifyLegalIntent(query.trim());
                 isTranslationIntent = Boolean(intent?.isTranslation);
+                emitProcessingStage("intent_classifying", "done");
             } catch (err: any) {
                 const code =
                     err?.code ||
@@ -232,6 +267,7 @@ export class LegalStreamController {
                     type: "intent_classification_failed",
                     data: { code: "INTENT_CLASSIFICATION_FAILED", detailCode: code, message }
                 });
+                emitProcessingStage("intent_classifying", "error");
                 write({
                     type: "agent_status",
                     data: {
@@ -275,6 +311,10 @@ export class LegalStreamController {
                 return;
             }
 
+            if (attachmentDocIds.length > 0) {
+                emitProcessingStage("file_parsing", "running", { done: 0, total: attachmentDocIds.length });
+            }
+            let parsedAttachmentCount = 0;
             for (const docId of attachmentDocIds) {
                 const docRecord = await this.documentsService.getDocumentRecord(docId);
                 const extension = path.extname(docRecord.filename).toLowerCase();
@@ -340,7 +380,17 @@ export class LegalStreamController {
                         }
                     }
                 }
+                
+                parsedAttachmentCount += 1;
+                if (attachmentDocIds.length > 0) {
+                    emitProcessingStage("file_parsing", "running", { done: parsedAttachmentCount, total: attachmentDocIds.length });
+                }
             }
+            if (attachmentDocIds.length > 0) {
+                emitProcessingStage("file_parsing", "done", { done: attachmentDocIds.length, total: attachmentDocIds.length });
+            }
+
+            emitProcessingStage("business_processing", "running");
 
             // Strip storage:// URI block from query — content is now inline above
             expandedQuery = expandedQuery.replace(/\n\n\[(?:Attached documents|附加文档)\]:[\s\S]*/m, "").trim();
@@ -495,6 +545,7 @@ export class LegalStreamController {
             this.memoryService.extractUserPreferences(user.id, currentSessionId).catch(() => { });
 
         } catch (err: any) {
+            emitProcessingStage(lastRunningProcessingStage ?? "business_processing", "error");
             const responseBody = typeof err?.getResponse === "function" ? err.getResponse() : null;
             const responseMessage =
                 typeof responseBody === "string"

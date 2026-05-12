@@ -1,0 +1,17 @@
+export type CanvasContent = {
+  intent: string;
+  draft: string;
+  sourceDocText?: string;
+  vfsFiles?: Record<string, string>;
+  segments?: { id: string; order: number; type: "heading" | "paragraph" | "list_item" | "table_row"; source?: string }[];
+  draftSegments?: Record<string, { id: string; order: number; target: string; batchId: string }>;
+};
+
+export type ChatMsg = {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  files?: string[];
+  storageUris?: string[];
+  canvasContent?: CanvasContent;
+};
