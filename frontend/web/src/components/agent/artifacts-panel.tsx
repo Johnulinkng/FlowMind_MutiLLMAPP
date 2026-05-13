@@ -114,6 +114,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     // Which paragraph is currently being edited in textarea
     const [editingParagraph, setEditingParagraph] = useState<number | null>(null);
     const [editStartSnapshots, setEditStartSnapshots] = useState<Record<number, string>>({});
+    const [translationOverrides, setTranslationOverrides] = useState<Record<number, string>>({});
     const [termSuggestions, setTermSuggestions] = useState<Record<number, ParagraphTermSuggestion>>({});
     const [openSuggestionIndex, setOpenSuggestionIndex] = useState<number | null>(null);
     const [savedTermParaIndices, setSavedTermParaIndices] = useState<Set<number>>(new Set());
@@ -227,23 +228,19 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         return parsePageBreakAnnotatedText(cleanedDraft);
     }, [draft]);
 
-    // Sync editable translation text state; render path uses parsedDraft/displayParagraphs.
+    // Sync editable translation text state while preserving user paragraph edits.
     useEffect(() => {
         if (!isTranslation) return;
         if (editingParagraph !== null) return; // Pause sync while editing
 
-        if (segmentedMode) {
-            const translated = orderedSegments.map((seg) => {
-                return stripPageBreakMarkers(cleanTranslationText(draftSegments?.[seg.id]?.target ?? ""));
-            });
-            setTranslatedParas((prev) => sameStringArray(prev, translated) ? prev : translated);
-            setTranslatedBreaks([]);
-            return;
-        }
+        const baseParagraphs = segmentedMode
+            ? orderedSegments.map((seg) => stripPageBreakMarkers(cleanTranslationText(draftSegments?.[seg.id]?.target ?? "")))
+            : parsedDraft.paragraphs.map((para) => stripPageBreakMarkers(para));
+        const translated = baseParagraphs.map((para, idx) => translationOverrides[idx] ?? para);
 
-        setTranslatedParas((prev) => sameStringArray(prev, parsedDraft.paragraphs) ? prev : parsedDraft.paragraphs);
-        setTranslatedBreaks(parsedDraft.breaks);
-    }, [draftSegments, isTranslation, editingParagraph, segmentedMode, orderedSegments, parsedDraft]);
+        setTranslatedParas((prev) => sameStringArray(prev, translated) ? prev : translated);
+        setTranslatedBreaks(segmentedMode ? [] : parsedDraft.breaks);
+    }, [draftSegments, isTranslation, editingParagraph, segmentedMode, orderedSegments, parsedDraft, translationOverrides]);
 
     // Split source doc into paragraphs (by blank line or heading boundary)
     const sourceParagraphs = useMemo((): string[] => {
@@ -262,17 +259,17 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     }, [sourceDocText, segmentedMode]);
 
     const displayParagraphs = useMemo((): string[] => {
-        if (segmentedMode || editingParagraph !== null) {
+        if (isTranslation) {
             return translatedParas.map((p) => stripPageBreakMarkers(p));
         }
         return parsedDraft.paragraphs.map((p) => stripPageBreakMarkers(p));
-    }, [segmentedMode, editingParagraph, translatedParas, parsedDraft]);
+    }, [isTranslation, translatedParas, parsedDraft]);
 
     const displayBreaks = useMemo((): ParsedPageBreak[] => {
         if (segmentedMode) return [];
-        if (editingParagraph !== null) return translatedBreaks;
+        if (isTranslation) return translatedBreaks;
         return parsedDraft.breaks;
-    }, [segmentedMode, editingParagraph, translatedBreaks, parsedDraft]);
+    }, [isTranslation, segmentedMode, translatedBreaks, parsedDraft]);
 
     const sourceLooksChinese = useMemo(() => {
         const sample = sourceParagraphs.join("\n").slice(0, 8000);
@@ -433,8 +430,11 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             const entry = searchEntries[i]!;
             if (entry.foundIdx < cursor) continue;
             if (entry.foundIdx > cursor) parts.push(text.slice(cursor, entry.foundIdx));
-            parts.push(<span key={`del-${i}`} className="diff-deleted">{entry.before}</span>);
-            parts.push(<span key={`ins-${i}`} className="diff-inserted">{entry.after}</span>);
+            parts.push(
+                <span key={`ins-${i}`} className="diff-inserted" title={`原译: ${entry.before}`}>
+                    {entry.after}
+                </span>
+            );
             cursor = entry.foundIdx + entry.after.length;
         }
         if (cursor < text.length) parts.push(text.slice(cursor));
@@ -491,7 +491,6 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 ...prev,
                 [idx]: { ...pending, candidates, loading: false },
             }));
-            if (candidates.length > 0) setOpenSuggestionIndex(idx);
         } catch (err: any) {
             setTermSuggestions(prev => ({
                 ...prev,
@@ -524,12 +523,25 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         const nextParas = [...displayParagraphs];
         nextParas[idx] = cleanedTarget;
         setTranslatedParas(nextParas);
+        setTranslationOverrides(prev => ({ ...prev, [idx]: cleanedTarget }));
         setEditingParagraph(null);
         setEditedParaIndices(prev => new Set(prev).add(idx));
+        setSavedTermParaIndices(prev => {
+            const next = new Set(prev);
+            next.delete(idx);
+            return next;
+        });
+        setOpenSuggestionIndex(null);
 
         const diffs = buildWordDiffs(originalTarget, cleanedTarget);
         if (diffs.length > 0) {
             void extractTermsForEditedParagraph(idx, originalTarget, cleanedTarget, diffs);
+        } else {
+            setTermSuggestions(prev => {
+                const next = { ...prev };
+                delete next[idx];
+                return next;
+            });
         }
     }
 
@@ -1576,10 +1588,10 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 <div className="artifacts-toolbar">
                     {isTranslation && (
                         <button
-                            className="art-tool-btn"
+                            className={`art-tool-btn${pendingSuggestionCount() > 0 ? " art-tool-btn-accent" : ""}`}
                             disabled={pendingSuggestionCount() === 0 || bulkSavingTerms}
                             onClick={() => void saveAllSuggestedTerms()}
-                            title="Save all suggested translation terms"
+                            title="保存所有检测到的术语修改"
                         >
                             <BookOpen size={12} style={{ marginRight: 6 }} />
                             {bulkSavingTerms ? "保存中..." : `保存术语${pendingSuggestionCount() > 0 ? ` (${pendingSuggestionCount()})` : ""}`}
@@ -1669,18 +1681,6 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                             </div>
                         )}
                     </div>
-
-                    {isTranslation && pendingSuggestionCount() > 0 && (
-                        <button
-                            className="art-tool-btn art-tool-btn-accent"
-                            disabled={bulkSavingTerms}
-                            onClick={() => void saveAllSuggestedTerms()}
-                            title="将所有检测到的术语修改一键保存到词库"
-                        >
-                            <BookOpen size={12} style={{ marginRight: 4 }} />
-                            {bulkSavingTerms ? "保存中..." : `全部保存到术语库 (${pendingSuggestionCount()})`}
-                        </button>
-                    )}
 
                     <div style={{ flex: 1 }} />
                 </div>

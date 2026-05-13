@@ -1165,6 +1165,19 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 .art-tool-btn.primary:hover { background: #d9a67e; }
 .art-tool-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
+.art-tool-btn-accent:not(:disabled) {
+  background: #2563eb;
+  border-color: #1d4ed8;
+  color: #fff;
+  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.22);
+}
+
+.art-tool-btn-accent:not(:disabled):hover {
+  background: #1d4ed8;
+  border-color: #1e40af;
+  color: #fff;
+}
+
 .artifacts-body {
   flex: 1;
   overflow-y: auto;
