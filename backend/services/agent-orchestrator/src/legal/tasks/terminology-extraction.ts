@@ -50,6 +50,7 @@ function normalizeCandidate(value: any): TerminologyEditTermCandidate | null {
 export async function extractTerminologyFromEdit(
     payload: TerminologyEditExtractionRequest
 ): Promise<{ terms: TerminologyEditTermCandidate[] }> {
+    console.log(`[TerminologyExtraction] Received request for source: ${payload.sourceParagraph.substring(0, 30)}...`);
     const sourceParagraph = truncate(payload.sourceParagraph);
     const originalTarget = truncate(payload.originalTarget);
     const revisedTarget = truncate(payload.revisedTarget);
@@ -61,10 +62,12 @@ export async function extractTerminologyFromEdit(
         : [];
 
     if (!sourceParagraph || !originalTarget || !revisedTarget || originalTarget === revisedTarget) {
+        console.log(`[TerminologyExtraction] Skipping request due to missing/identical inputs`);
         return { terms: [] };
     }
 
     try {
+        console.log(`[TerminologyExtraction] Calling LLM with model: ${resolveModelByRole("extraction")}`);
         const response = await chatCompletion(
             resolveModelByRole("extraction"),
             [
