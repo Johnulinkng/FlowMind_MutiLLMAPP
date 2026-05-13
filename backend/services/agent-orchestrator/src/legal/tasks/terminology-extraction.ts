@@ -47,6 +47,51 @@ function normalizeCandidate(value: any): TerminologyEditTermCandidate | null {
     };
 }
 
+function looksChinese(text: string): boolean {
+    return /[\u3400-\u9fff]/.test(text);
+}
+
+function looksEnglishTerm(text: string): boolean {
+    return /[A-Za-z]/.test(text) && text.length <= 120;
+}
+
+function extractNearbyChineseTerm(sourceParagraph: string): string {
+    const matches = sourceParagraph.match(/[\u3400-\u9fff][\u3400-\u9fffA-Za-z0-9（）()·\-]{1,30}/g) ?? [];
+    return (matches[0] || "").trim();
+}
+
+function fallbackTermsFromDiff(
+    sourceParagraph: string,
+    edits: { before: string; after: string }[]
+): TerminologyEditTermCandidate[] {
+    const terms: TerminologyEditTermCandidate[] = [];
+    const fallbackZh = extractNearbyChineseTerm(sourceParagraph);
+    const seen = new Set<string>();
+
+    for (const edit of edits) {
+        const before = String(edit.before || "").trim();
+        const after = String(edit.after || "").trim();
+        if (!after || before === after) continue;
+        if (!looksEnglishTerm(after)) continue;
+
+        const zh = looksChinese(before) ? before : fallbackZh;
+        if (!zh) continue;
+
+        const key = `${zh}\u0000${after}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        terms.push({
+            zh,
+            en: after,
+            ...(before && before !== after && !looksChinese(before) ? { previousEn: before } : {}),
+            confidence: 0.45,
+            note: "由段落修改自动兜底提取，请确认后保存。",
+        });
+    }
+
+    return terms.slice(0, 3);
+}
+
 export async function extractTerminologyFromEdit(
     payload: TerminologyEditExtractionRequest
 ): Promise<{ terms: TerminologyEditTermCandidate[] }> {
@@ -84,10 +129,13 @@ export async function extractTerminologyFromEdit(
             ],
             undefined,
             2048,
-            0
+            0,
+            { responseFormat: { type: "json_object" } }
         );
         const raw = response.choices[0]?.message?.content;
-        if (typeof raw !== "string" || !raw.trim()) return { terms: [] };
+        if (typeof raw !== "string" || !raw.trim()) {
+            return { terms: fallbackTermsFromDiff(sourceParagraph, edits) };
+        }
 
         const parsed = parseJsonObject(raw);
         const rows: any[] = Array.isArray(parsed?.terms) ? parsed.terms : [];
@@ -95,9 +143,9 @@ export async function extractTerminologyFromEdit(
             .map(normalizeCandidate)
             .filter((term): term is TerminologyEditTermCandidate => Boolean(term))
             .slice(0, 5);
-        return { terms };
+        return { terms: terms.length > 0 ? terms : fallbackTermsFromDiff(sourceParagraph, edits) };
     } catch (err: any) {
         console.warn(`[TerminologyExtraction] failed: ${err?.message || err}`);
-        return { terms: [] };
+        return { terms: fallbackTermsFromDiff(sourceParagraph, edits) };
     }
 }

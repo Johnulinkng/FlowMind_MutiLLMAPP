@@ -199,7 +199,7 @@ export class AgentClientService implements OnModuleDestroy {
   async extractTerminologyFromEdit(payload: TerminologyEditExtractionRequest): Promise<any> {
     try {
       return await firstValueFrom(
-        this.client.send("agent.terminology.extract_edit", payload).pipe(timeout(120000))
+        this.client.send("agent.terminology.extract_edit", payload).pipe(timeout(30000))
       );
     } catch (err: any) {
       console.error("[AgentClientService] Terminology edit extraction failed:", err?.message || err);

@@ -802,6 +802,8 @@ Save multiple terms for the current user. Used by the translation canvas "save a
 ### POST /api/v1/terminology/extract-edit
 Extract reusable terminology from a paragraph edit. The frontend computes word-level diffs and sends the source paragraph plus original/revised target paragraph; the agent service returns candidate `zh` / `en` glossary pairs for user confirmation.
 
+This endpoint is designed as a non-blocking translation UX helper: if the source paragraph is unavailable, the model response is malformed, or extraction times out, it returns `200` with an empty or conservative low-confidence candidate list instead of interrupting the reading flow.
+
 ```typescript
 // Request
 {

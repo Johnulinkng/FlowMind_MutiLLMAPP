@@ -21,7 +21,7 @@ const BulkTermSchema = z.object({
 });
 
 const ExtractEditTermSchema = z.object({
-  sourceParagraph: z.string().min(1),
+  sourceParagraph: z.string().optional().default(""),
   originalTarget: z.string().min(1),
   revisedTarget: z.string().min(1),
   edits: z.array(z.object({
@@ -68,6 +68,7 @@ export class TermsController {
   async extractTermFromEdit(@Body() rawBody: unknown, @Req() request: FastifyRequest) {
       await this.authService.requireAuth(request);
       const parsed = ExtractEditTermSchema.parse(rawBody);
+      if (!parsed.sourceParagraph.trim()) return { terms: [] };
 
       return this.agentClientService.extractTerminologyFromEdit(parsed);
   }

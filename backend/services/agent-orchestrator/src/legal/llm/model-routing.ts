@@ -18,7 +18,7 @@ const CORE_ROLE_MODEL_MAP: Record<LegalModelRole, string> = {
   translation: process.env.LEGAL_MODEL_TRANSLATION || process.env.LEGAL_MODEL_DRAFTING || "legal-drafting",
   review: process.env.LEGAL_MODEL_REVIEW || "legal-review",
   unified: process.env.LEGAL_MODEL_UNIFIED || "legal-supervisor",
-  extraction: process.env.LEGAL_MODEL_EXTRACTION || "legal-supervisor"
+  extraction: process.env.LEGAL_MODEL_EXTRACTION || process.env.LEGAL_MODEL_INTENT || process.env.LEGAL_MODEL_TRANSLATION || "openai/gpt-5.4"
 };
 
 export function resolveModelByRole(role: LegalModelRole): string {
