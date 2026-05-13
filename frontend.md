@@ -735,10 +735,10 @@ Request body is identical to DOCX:
 
 ## 9. Terminology Management API
 
-All endpoints under `/api/v1/terminology`. Tenant-isolated by `orgId`.
+All endpoints under `/api/v1/terminology`. Terms are isolated by both `orgId` and the authenticated `user.id`; users in the same organization do not share personal translation glossary entries.
 
 ### GET /api/v1/terminology
-List all terms for current user's organization.
+List all terms for the current user.
 
 ```typescript
 // Response 200
@@ -779,6 +779,52 @@ Add a single term.
 }
 ```
 
+### POST /api/v1/terminology/bulk
+Save multiple terms for the current user. Used by the translation canvas "save all glossary suggestions" action.
+
+```typescript
+// Request
+{
+  "terms": [
+    { "zh": "related feature", "en": "pertains to", "domain": "translation", "source": "translation" }
+  ]
+}
+
+// Response 200
+{
+  "saved": 1,
+  "terms": [
+    { "id": "term_x", "orgId": "default", "userId": "user_123", "zh": "related feature", "en": "pertains to", "domain": "translation", "source": "translation" }
+  ]
+}
+```
+
+### POST /api/v1/terminology/extract-edit
+Extract reusable terminology from a paragraph edit. The frontend computes word-level diffs and sends the source paragraph plus original/revised target paragraph; the agent service returns candidate `zh` / `en` glossary pairs for user confirmation.
+
+```typescript
+// Request
+{
+  "sourceParagraph": "source paragraph...",
+  "originalTarget": "The feature relates to signal processing.",
+  "revisedTarget": "The feature pertains to signal processing.",
+  "edits": [{ "before": "relates", "after": "pertains" }]
+}
+
+// Response 200
+{
+  "terms": [
+    {
+      "zh": "source term",
+      "en": "pertains to",
+      "previousEn": "relates to",
+      "confidence": 0.86,
+      "note": "User changed the recurring legal/technical expression."
+    }
+  ]
+}
+```
+
 ### POST /api/v1/terminology/import
 Bulk import terms from an Excel file (.xlsx).
 
@@ -795,7 +841,7 @@ Bulk import terms from an Excel file (.xlsx).
 }
 ```
 
-**Excel format expected:** Columns: `zh` (Chinese term), `en` (English term), `domain` (optional), with header row.
+**Excel format expected:** Columns: `zh` (Chinese term), `en` (English term), `domain` (optional), with header row. Imported rows are written to the current user's personal glossary.
 
 ### DELETE /api/v1/terminology/:id
 Delete a single term.
@@ -1488,8 +1534,10 @@ Redirects to `/workbench` on success.
 **Layout:** Full page Knowledge Base Data Table with a left sidebar navigation.
 
 ### API Hooks:
-- `GET /api/v1/terminology`: Fetches array of institution terms.
+- `GET /api/v1/terminology`: Fetches the current user's personal terms.
 - `POST /api/v1/terminology`: Adds a single term via an inline form row.
+- `POST /api/v1/terminology/bulk`: Saves multiple user-confirmed translation terms.
+- `POST /api/v1/terminology/extract-edit`: Extracts candidate glossary pairs from one edited translation paragraph.
 - `POST /api/v1/terminology/import`: Uploads base64 encoded Excel via drag-and-drop.
 - `DELETE /api/v1/terminology/:id`: Deletes a term.
 
@@ -1498,21 +1546,25 @@ Redirects to `/workbench` on success.
 - `TerminologyTable`: Paginated table showing `zh`, `en`, `domain`, `source`.
 - `TerminologyUploader`: Drag-Drop area, parses `.xlsx` to base64.
 
-### T1C — Translation Selection Floating Menu (in `ArtifactsPanel`)
-When `canvasIntent === "translation"`, the translation dual-pane view supports text selection:
-- User selects text in either source or target pane → `mouseup` fires `handleTranslationMouseUp`
-- A floating menu appears near the cursor with a "📚 存入知识库" button
-- Clicking saves via `POST /api/v1/terminology` with `{ zh, en, source: "translation" }`
-  - Both `zh` and `en` are set to the selected text (user can edit later in the KB panel)
-- On success: shows "✓ 已存入知识库" for 1.2s then dismisses
-- Menu dismissed on: save success, close button click, or new selection with < 2 chars
+### T1C Translation Edit-to-Glossary Flow (in `ArtifactsPanel`)
+When `canvasIntent === "translation"`, the dual-pane translation view supports paragraph editing and personal glossary capture:
+- Target paragraphs enter `contentEditable` mode on click. The original source paragraph is highlighted and remains read-only.
+- On edit start, the frontend stores an `editStart` snapshot. On blur, it computes word-level diffs between the original target paragraph and the revised paragraph.
+- If a meaningful diff is found, the frontend calls `POST /api/v1/terminology/extract-edit` with the source paragraph, original target, revised target, and diff hunks.
+- A lightweight badge appears below the paragraph. Expanding it shows extracted `zh` / `en` term candidates. The user can confirm, edit, or skip each candidate.
+- Confirming a candidate writes to the authenticated user's glossary via `POST /api/v1/terminology/bulk`. The paragraph receives a thin side marker after a term is saved.
+- The translation toolbar can save every pending badge candidate in one action.
+- Future translations for the same user receive these terms through `promptContext.translationTerminology`, and matching source/target terms render with a blue underline plus hover tooltip.
 
 ```typescript
-// POST /api/v1/terminology — save selected term
+// POST /api/v1/terminology/bulk - save confirmed paragraph terms
 {
-  zh: string;       // selected text
-  en: string;       // same as zh (user edits in KB panel later)
-  source: "translation";
+  terms: Array<{
+    zh: string;
+    en: string;
+    domain?: "translation";
+    source: "translation";
+  }>;
 }
 ```
 
@@ -1561,9 +1613,11 @@ When `canvasIntent === "translation"`, the translation dual-pane view supports t
 | `GET` | `/api/v1/internal/documents/:docId/text` | No | Get cached document text and parse readiness |
 | `GET` | `/api/v1/terminology` | Yes | List terms |
 | `POST` | `/api/v1/terminology` | Yes | Add term |
+| `POST` | `/api/v1/terminology/bulk` | Yes | Add multiple personal glossary terms |
+| `POST` | `/api/v1/terminology/extract-edit` | Yes | Extract glossary candidates from a paragraph edit |
 | `POST` | `/api/v1/terminology/import` | Yes | Import Excel terms |
 | `DELETE` | `/api/v1/terminology/:id` | Yes | Delete term |
-| `GET` | `/api/v1/terminology/internal` | No | List terms by orgId (agent use) |
+| `GET` | `/api/v1/terminology/internal` | No | List terms by orgId and userId (agent use) |
 | `GET` | `/api/v1/knowledge/search` | Yes | RAG vector search |
 | `GET` | `/api/v1/knowledge/health` | Yes | Vector DB health |
 | `POST` | `/api/chat` | Yes | Simple single-turn chat |

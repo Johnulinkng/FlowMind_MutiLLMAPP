@@ -138,10 +138,13 @@ export interface StoredTranslation {
 export interface StoredTerm {
   id: string;
   orgId: string;
+  userId?: string;
   zh: string;
   en: string;
   domain: string;
-  source: "system" | "import" | "manual";
+  source: "system" | "import" | "manual" | "translation";
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface StoredFileRegistry {
@@ -231,7 +234,7 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
       this.translations.createIndex({ documentId: 1, version: -1 }),
 
       this.terms.createIndex({ id: 1 }, { unique: true }),
-      this.terms.createIndex({ orgId: 1, zh: 1 }),
+      this.terms.createIndex({ orgId: 1, userId: 1, zh: 1, en: 1 }),
 
       this.fileRegistry.createIndex({ raw_hash: 1 }, { unique: true }),
       this.fileRegistry.createIndex({ doc_id: 1 })

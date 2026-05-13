@@ -15,6 +15,7 @@ export interface PromptContext {
    inlineDocumentBlocks?: string[];
    userPreferences?: string;
    customTerminology?: string;
+   translationTerminology?: TranslationTerminologyEntry[];
    fileUris?: string[];
    geminiFileRefs?: { uri: string; name: string; mimeType: string; displayName: string }[];
    attachmentDocIds?: string[];
@@ -22,6 +23,14 @@ export interface PromptContext {
    translationSourceParseModeByDocId?: Record<string, "default" | "exact">;
    classifiedIntent?: "translation" | "other";
    orgId?: string;
+   userId?: string;
+}
+
+export interface TranslationTerminologyEntry {
+   zh: string;
+   en: string;
+   domain?: string;
+   source?: string;
 }
 
 function injectContext(basePrompt: string, ctx?: PromptContext): string {
@@ -36,7 +45,7 @@ function injectContext(basePrompt: string, ctx?: PromptContext): string {
    }
 
    if (ctx?.customTerminology && ctx.customTerminology.trim() !== "") {
-      prompt += `\n\n[MANDATORY TERMINOLOGY DICTIONARY]\nYou MUST adhere to the following terminology translations when analyzing or drafting documents:\n${ctx.customTerminology}`;
+      prompt += `\n\n[USER TERMINOLOGY]\nWhen these glossary pairs fit the document, keep the user's preferred wording consistent:\n${ctx.customTerminology}`;
    }
 
    // NOTE: conversationHistory and inlineDocumentBlocks are NO LONGER injected
@@ -53,6 +62,31 @@ function injectContext(basePrompt: string, ctx?: PromptContext): string {
    }
 
    return prompt;
+}
+
+export function buildTranslationSystemPrompt(targetLanguage: "zh" | "en", glossaryText = ""): string {
+   const lines = [
+      "You are FlowMind's legal translator.",
+      "Translate each segment with exact 1:1 alignment and keep the original document structure.",
+      "Return JSON only in this shape: {\"translations\":{\"seg_0001\":\"...\"}}.",
+      "Every requested segment id appears once, and segment boundaries stay unchanged.",
+      "Preserve markdown markers and table row structure.",
+      targetLanguage === "zh" ? "Target language is Chinese." : "Target language is English.",
+   ];
+   if (glossaryText.trim()) {
+      lines.push(`Use these user glossary preferences where they match the source:\n${glossaryText.trim()}`);
+   }
+   return lines.join("\n");
+}
+
+export function buildTerminologyEditExtractionPrompt(): string {
+   return [
+      "You help maintain a lawyer's personal translation glossary.",
+      "Compare the original translation, the user's revised translation, and the source paragraph.",
+      "Extract only clear terminology preferences created by the edit, with a Chinese term and its English wording.",
+      "Return JSON only: {\"terms\":[{\"zh\":\"中文术语\",\"en\":\"English wording\",\"previousEn\":\"old wording\",\"confidence\":0.0,\"note\":\"short reason\"}]}",
+      "If the edit is just grammar, punctuation, or style without a reusable term, return {\"terms\":[]}.",
+   ].join("\n");
 }
 
 // ---------------------------------------------------------------------------

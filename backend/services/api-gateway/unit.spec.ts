@@ -19,13 +19,18 @@ function makeMockStore() {
         terms: {
             find: (query: any) => ({
                 limit: (_n: number) => ({
-                    toArray: async () => mem.filter(t => t.orgId === query.orgId)
+                    toArray: async () => mem.filter(t =>
+                        t.orgId === query.orgId &&
+                        (query.userId === undefined || t.userId === query.userId) &&
+                        (query.zh === undefined || t.zh === query.zh) &&
+                        (query.en === undefined || t.en === query.en)
+                    )
                 })
             }),
             insertOne: async (doc: any) => { mem.push(doc); return { insertedId: doc.id }; },
             insertMany: async (docs: any[]) => { mem.push(...docs); return { insertedCount: docs.length }; },
             deleteOne: async (query: any) => {
-                const idx = mem.findIndex(t => t.id === query.id && t.orgId === query.orgId);
+                const idx = mem.findIndex(t => t.id === query.id && t.orgId === query.orgId && t.userId === query.userId);
                 if (idx !== -1) { mem.splice(idx, 1); return { deletedCount: 1 }; }
                 return { deletedCount: 0 };
             },
@@ -41,42 +46,44 @@ test("TermsService: addTerm / listTerms / tenant isolation", async (t) => {
     const svc = new TermsService(store);
 
     await t.test("addTerm stores a term with correct fields", async () => {
-        const term = await svc.addTerm("org_A", { zh: "专利", en: "Patent", domain: "legal" });
+        const term = await svc.addTerm("org_A", "user_1", { zh: "专利", en: "Patent", domain: "legal" });
         assert.strictEqual(term.zh, "专利");
         assert.strictEqual(term.en, "Patent");
         assert.strictEqual(term.orgId, "org_A");
+        assert.strictEqual(term.userId, "user_1");
         assert.ok(term.id.startsWith("term_"), "id should start with term_");
     });
 
-    await t.test("listTerms returns only terms for the given org", async () => {
-        await svc.addTerm("org_A", { zh: "权利要求", en: "Claim" });
-        await svc.addTerm("org_B", { zh: "发明", en: "Invention" });
+    await t.test("listTerms returns only terms for the given user", async () => {
+        await svc.addTerm("org_A", "user_1", { zh: "权利要求", en: "Claim" });
+        await svc.addTerm("org_A", "user_2", { zh: "发明", en: "Invention" });
+        await svc.addTerm("org_B", "user_1", { zh: "合同", en: "Contract" });
 
-        const orgATerms = await svc.listTerms("org_A");
-        const orgBTerms = await svc.listTerms("org_B");
+        const user1Terms = await svc.listTerms("org_A", "user_1");
+        const user2Terms = await svc.listTerms("org_A", "user_2");
 
-        assert.ok(orgATerms.every(t => t.orgId === "org_A"), "org_A terms should only contain org_A");
-        assert.ok(orgBTerms.every(t => t.orgId === "org_B"), "org_B terms should only contain org_B");
+        assert.ok(user1Terms.every(t => t.orgId === "org_A" && t.userId === "user_1"), "user_1 terms should be personal");
+        assert.ok(user2Terms.every(t => t.orgId === "org_A" && t.userId === "user_2"), "user_2 terms should be personal");
     });
 
     await t.test("addTerm throws when zh or en is missing", async () => {
         await assert.rejects(
-            () => svc.addTerm("org_A", { zh: "", en: "Patent" }),
+            () => svc.addTerm("org_A", "user_1", { zh: "", en: "Patent" }),
             /required/i
         );
         await assert.rejects(
-            () => svc.addTerm("org_A", { zh: "专利", en: "" }),
+            () => svc.addTerm("org_A", "user_1", { zh: "专利", en: "" }),
             /required/i
         );
     });
 
     await t.test("listTerms returns empty array for unknown org", async () => {
-        const terms = await svc.listTerms("org_unknown_xyz");
+        const terms = await svc.listTerms("org_unknown_xyz", "user_1");
         assert.strictEqual(terms.length, 0);
     });
 
     await t.test("addTerm defaults domain to 'general'", async () => {
-        const term = await svc.addTerm("org_A", { zh: "合同", en: "Contract" });
+        const term = await svc.addTerm("org_A", "user_1", { zh: "合同", en: "Contract" });
         assert.strictEqual(term.domain, "general");
     });
 });

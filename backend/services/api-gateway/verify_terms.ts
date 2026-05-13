@@ -11,7 +11,12 @@ async function verifyTermsModule() {
         terms = {
             find: (query: any) => ({
                 limit: () => ({
-                    toArray: async () => this.termsData.filter(d => d.orgId === query.orgId)
+                    toArray: async () => this.termsData.filter(d =>
+                        d.orgId === query.orgId &&
+                        (query.userId === undefined || d.userId === query.userId) &&
+                        (query.zh === undefined || d.zh === query.zh) &&
+                        (query.en === undefined || d.en === query.en)
+                    )
                 })
             }),
             insertOne: async (doc: any) => { this.termsData.push(doc); },
@@ -21,6 +26,7 @@ async function verifyTermsModule() {
     
     const store = new MockStore() as any;
     const service = new TermsService(store);
+    const userId = "user_A";
     
     // Create an Excel Sheet mock
     console.log("[1] Generating terminology payload (XLSX Base64)...");
@@ -32,22 +38,22 @@ async function verifyTermsModule() {
 
     // Perform Import
     console.log("[2] Emulating Layer 6 API Import...");
-    const result = await service.importFromExcel("tenant_A", b64);
+    const result = await service.importDictionary("tenant_A", userId, b64);
     if(result.imported !== 1) throw new Error("Import count mismatch!");
     
     // Perform List
     console.log("[3] Emulating Layer 6 Validated Fetch...");
-    const list = await service.listTerms("tenant_A");
+    const list = await service.listTerms("tenant_A", userId);
     if(list.length !== 1 || list[0].zh !== "实施例") throw new Error("Data corruption during fetch");
     
     // Add manual
-    await service.addTerm("tenant_A", { zh: "权利要求", en: "Claims", domain: "patent" });
-    const list2 = await service.listTerms("tenant_A");
+    await service.addTerm("tenant_A", userId, { zh: "权利要求", en: "Claims", domain: "patent" });
+    const list2 = await service.listTerms("tenant_A", userId);
     if(list2.length !== 2) throw new Error("Add term failed");
     
-    // Ensure tenant B gets none
-    const listB = await service.listTerms("tenant_B");
-    if(listB.length !== 0) throw new Error("Tenant isolation failed!");
+    // Ensure another user gets none
+    const listOtherUser = await service.listTerms("tenant_A", "user_B");
+    if(listOtherUser.length !== 0) throw new Error("User isolation failed!");
     
     console.log(">> INTEGRATION TESTS PASSED FOR LAYER 6");
 }

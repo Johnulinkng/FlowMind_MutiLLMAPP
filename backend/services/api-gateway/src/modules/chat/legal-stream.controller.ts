@@ -452,10 +452,13 @@ export class LegalStreamController {
             // Memory: Long-Term (Preferences)
             const prefs = await this.casesService.getUserPreferences(user.id);
 
-            // M4 Dictionary: Enforce unified terminology translations
-            const terms = await this.termsService.listTerms(user.orgId);
+            // Personal terminology glossary: isolated per user inside the org.
+            const terms = await this.termsService.listTerms(user.orgId, user.id);
             const formattedTerms = terms.length > 0 
-                ? terms.map(t => `- ${t.zh} -> ${t.en}`).join("\n") 
+                ? terms.map(t => {
+                    const meta = [t.domain, t.source].filter(Boolean).join(", ");
+                    return `- ${t.zh} -> ${t.en}${meta ? ` (${meta})` : ""}`;
+                }).join("\n")
                 : "";
 
             const promptContext: Record<string, any> = {
@@ -463,12 +466,19 @@ export class LegalStreamController {
                 inlineDocumentBlocks: textDocBlocks,
                 userPreferences: prefs?.preferences,
                 customTerminology: formattedTerms,
+                translationTerminology: terms.map(t => ({
+                    zh: t.zh,
+                    en: t.en,
+                    domain: t.domain,
+                    source: t.source
+                })),
                 fileUris: imageBase64Uris,   // vision images
                 attachmentDocIds,
                 documentParseMode: parseMode,
                 translationSourceParseModeByDocId,
                 classifiedIntent: isTranslationIntent ? "translation" : "other",
                 orgId: user.orgId,
+                userId: user.id,
             };
 
             // Pass Gemini File API references for real-time inference

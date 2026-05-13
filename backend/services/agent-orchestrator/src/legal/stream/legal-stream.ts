@@ -115,6 +115,7 @@ async function runTranslationFastPath(
         __parseMode: "exact",
         __intent: "translation",
         __attachmentDocIds: promptContext?.attachmentDocIds ?? [],
+        __translationTerminology: promptContext?.translationTerminology ?? [],
         __currentUserQuery: userQuery,
     });
     const latencyMs = Date.now() - startedAt;

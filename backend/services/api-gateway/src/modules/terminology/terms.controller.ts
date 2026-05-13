@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Delete, Param, Body, Req, Query } from "@nestjs/common";
 import { TermsService } from "./terms.service";
 import { AuthService } from "../auth/auth.service";
+import { AgentClientService } from "../agent/agent.service";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 
@@ -15,18 +16,32 @@ const ImportExcelSchema = z.object({
   base64Content: z.string().min(1)
 });
 
+const BulkTermSchema = z.object({
+  terms: z.array(AddTermSchema).min(1).max(100)
+});
+
+const ExtractEditTermSchema = z.object({
+  sourceParagraph: z.string().min(1),
+  originalTarget: z.string().min(1),
+  revisedTarget: z.string().min(1),
+  edits: z.array(z.object({
+    before: z.string(),
+    after: z.string()
+  })).max(20).optional()
+});
+
 @Controller("api/v1/terminology")
 export class TermsController {
   constructor(
       private readonly termsService: TermsService,
-      private readonly authService: AuthService
+      private readonly authService: AuthService,
+      private readonly agentClientService: AgentClientService
   ) {}
 
   @Get()
   async getTerms(@Req() request: FastifyRequest) {
       const user = await this.authService.requireAuth(request);
-      // user.orgId enforces Tenant Isolation for fetching terminology
-      return { terms: await this.termsService.listTerms(user.orgId) };
+      return { terms: await this.termsService.listTerms(user.orgId, user.id) };
   }
 
   @Post()
@@ -34,7 +49,27 @@ export class TermsController {
       const user = await this.authService.requireAuth(request);
       const parsed = AddTermSchema.parse(rawBody);
 
-      return this.termsService.addTerm(user.orgId, parsed);
+      return this.termsService.addTerm(user.orgId, user.id, parsed);
+  }
+
+  @Post("bulk")
+  async createTermsBulk(@Body() rawBody: unknown, @Req() request: FastifyRequest) {
+      const user = await this.authService.requireAuth(request);
+      const parsed = BulkTermSchema.parse(rawBody);
+
+      const terms = [];
+      for (const term of parsed.terms) {
+          terms.push(await this.termsService.addTerm(user.orgId, user.id, term));
+      }
+      return { terms, saved: terms.length };
+  }
+
+  @Post("extract-edit")
+  async extractTermFromEdit(@Body() rawBody: unknown, @Req() request: FastifyRequest) {
+      await this.authService.requireAuth(request);
+      const parsed = ExtractEditTermSchema.parse(rawBody);
+
+      return this.agentClientService.extractTerminologyFromEdit(parsed);
   }
 
   @Post("import")
@@ -42,19 +77,20 @@ export class TermsController {
       const user = await this.authService.requireAuth(request);
       const parsed = ImportExcelSchema.parse(rawBody);
 
-      return this.termsService.importDictionary(user.orgId, parsed.base64Content);
+      return this.termsService.importDictionary(user.orgId, user.id, parsed.base64Content);
   }
 
   @Delete(":id")
   async deleteTerm(@Param("id") id: string, @Req() request: FastifyRequest) {
       const user = await this.authService.requireAuth(request);
-      return this.termsService.deleteTerm(user.orgId, id);
+      return this.termsService.deleteTerm(user.orgId, user.id, id);
   }
 
-  // INTERNAL endpoint for agent-orchestrator to fetch terminology without user auth
+  // INTERNAL endpoint for agent-orchestrator to fetch terminology without user auth.
+  // Requires userId so a personal glossary never leaks across users in the same org.
   @Get("internal")
-  async getTermsInternal(@Query("orgId") orgId: string) {
-      if (!orgId) return { terms: [] };
-      return { terms: await this.termsService.listTerms(orgId) };
+  async getTermsInternal(@Query("orgId") orgId: string, @Query("userId") userId: string) {
+      if (!orgId || !userId) return { terms: [] };
+      return { terms: await this.termsService.listTerms(orgId, userId) };
   }
 }

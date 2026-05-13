@@ -424,6 +424,7 @@ export class DeepAgent {
                             if (opts.promptContext?.documentParseMode) args.__parseMode = opts.promptContext.documentParseMode;
                             if (opts.promptContext?.classifiedIntent) args.__intent = opts.promptContext.classifiedIntent;
                             if (opts.promptContext?.attachmentDocIds) args.__attachmentDocIds = opts.promptContext.attachmentDocIds;
+                            if (opts.promptContext?.translationTerminology) args.__translationTerminology = opts.promptContext.translationTerminology;
                             if (docBlocks.length > 0) args.__documentContext = docBlocks.join("\n\n");
                             if (opts.promptContext?.structuredHistory) args.__structuredHistory = opts.promptContext.structuredHistory;
                             args.__currentUserQuery = Array.isArray(currentInput)

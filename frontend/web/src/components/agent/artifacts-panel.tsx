@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo } from "react";
+import { cloneElement, isValidElement, useState, useEffect, useRef, useMemo, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -9,7 +9,7 @@ import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import { isOaDraftingIntent, parseCanvasArtifacts, resolveOaDualDocsFromVfs } from "@/lib/canvas-artifacts";
 import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
 import { parsePageBreakAnnotatedText, stripPageBreakMarkers, type ParsedPageBreak } from "@/lib/page-breaks";
-import { ChevronDown, ChevronUp, Download, EyeOff, MessageSquare, Star } from "lucide-react";
+import { BookOpen, Check, ChevronDown, ChevronUp, Download, EyeOff, MessageSquare, Pencil, Star, X } from "lucide-react";
 
 const riskSanitizeSchema = {
     ...defaultSchema,
@@ -61,6 +61,27 @@ interface ArtifactsPanelProps {
 type ParagraphBlock = { kind: "paragraph"; paragraphIndex: number; text: string };
 type PageBreakBlock = { kind: "page_break"; pageNumber: number | null; position: number };
 type RenderBlock = ParagraphBlock | PageBreakBlock;
+type TermEntry = { id?: string; _id?: string; zh: string; en: string; domain?: string; source?: string };
+type EditDiff = { before: string; after: string };
+type TermCandidate = {
+    id: string;
+    zh: string;
+    en: string;
+    previousEn?: string;
+    confidence?: number;
+    note?: string;
+    status: "suggested" | "saved" | "skipped";
+};
+type ParagraphTermSuggestion = {
+    paragraphIndex: number;
+    sourceParagraph: string;
+    originalTarget: string;
+    revisedTarget: string;
+    diffs: EditDiff[];
+    candidates: TermCandidate[];
+    loading: boolean;
+    error?: string;
+};
 
 export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose, vfsFiles, onDiscuss }: ArtifactsPanelProps) {
     const MAX_TRANSLATION_EDIT_HEIGHT = 320;
@@ -92,22 +113,28 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     const [transToSrcMap, setTransToSrcMap] = useState<number[]>([]);
     // Which paragraph is currently being edited in textarea
     const [editingParagraph, setEditingParagraph] = useState<number | null>(null);
+    const [editStartSnapshots, setEditStartSnapshots] = useState<Record<number, string>>({});
+    const [termSuggestions, setTermSuggestions] = useState<Record<number, ParagraphTermSuggestion>>({});
+    const [openSuggestionIndex, setOpenSuggestionIndex] = useState<number | null>(null);
+    const [savedTermParaIndices, setSavedTermParaIndices] = useState<Set<number>>(new Set());
+    const [bulkSavingTerms, setBulkSavingTerms] = useState(false);
 
     // Track which paragraphs have been edited to highlight them
     const [editedParaIndices, setEditedParaIndices] = useState<Set<number>>(new Set());
 
-    // Terminology count state
-    const [terminologyCount, setTerminologyCount] = useState<number>(0);
+    // Personal terminology glossary.
+    const [terminologyTerms, setTerminologyTerms] = useState<TermEntry[]>([]);
     useEffect(() => {
         fetch("/api/v1/terminology", { credentials: "include" })
             .then(res => res.json())
             .then(data => {
                 if (data && data.terms) {
-                    setTerminologyCount(data.terms.length);
+                    setTerminologyTerms(data.terms);
                 }
             })
             .catch(() => {});
     }, []);
+    const terminologyCount = terminologyTerms.length;
 
     // Export dropdown state
     const [exportFormatMenuOpen, setExportFormatMenuOpen] = useState(false);
@@ -246,6 +273,437 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         if (editingParagraph !== null) return translatedBreaks;
         return parsedDraft.breaks;
     }, [segmentedMode, editingParagraph, translatedBreaks, parsedDraft]);
+
+    const sourceLooksChinese = useMemo(() => {
+        const sample = sourceParagraphs.join("\n").slice(0, 8000);
+        const cjk = (sample.match(/[\u3400-\u9fff]/g) ?? []).length;
+        const latin = (sample.match(/[A-Za-z]/g) ?? []).length;
+        return cjk >= latin;
+    }, [sourceParagraphs]);
+
+    function termForSide(term: TermEntry, side: "source" | "target"): string {
+        const sourceField = sourceLooksChinese ? "zh" : "en";
+        const targetField = sourceField === "zh" ? "en" : "zh";
+        return side === "source" ? term[sourceField] : term[targetField];
+    }
+
+    function termTooltip(term: TermEntry): string {
+        const meta = [term.domain, term.source].filter(Boolean).join(" / ");
+        return `${term.zh} -> ${term.en}${meta ? ` (${meta})` : ""}`;
+    }
+
+    function renderTextWithTerminology(text: string, side: "source" | "target"): ReactNode {
+        const entries = terminologyTerms
+            .map((term) => ({ term, text: termForSide(term, side) }))
+            .filter((entry) => entry.text && entry.text.trim().length > 0)
+            .sort((a, b) => b.text.length - a.text.length);
+        if (entries.length === 0) return text;
+
+        const parts: ReactNode[] = [];
+        let cursor = 0;
+        while (cursor < text.length) {
+            let best: { term: TermEntry; text: string; index: number } | null = null;
+            for (const entry of entries) {
+                const haystack = /[A-Za-z]/.test(entry.text) ? text.toLowerCase() : text;
+                const needle = /[A-Za-z]/.test(entry.text) ? entry.text.toLowerCase() : entry.text;
+                const index = haystack.indexOf(needle, cursor);
+                if (index < 0) continue;
+                if (!best || index < best.index || (index === best.index && entry.text.length > best.text.length)) {
+                    best = { term: entry.term, text: text.slice(index, index + entry.text.length), index };
+                }
+            }
+
+            if (!best) {
+                parts.push(text.slice(cursor));
+                break;
+            }
+            if (best.index > cursor) parts.push(text.slice(cursor, best.index));
+            parts.push(
+                <span key={`${best.index}-${best.text}`} className="term-underline" title={termTooltip(best.term)}>
+                    {best.text}
+                </span>
+            );
+            cursor = best.index + best.text.length;
+        }
+        return parts;
+    }
+
+    function enhanceTerminologyChildren(children: ReactNode, side: "source" | "target"): ReactNode {
+        if (typeof children === "string") return renderTextWithTerminology(children, side);
+        if (Array.isArray(children)) {
+            return children.map((child, index) => (
+                <span key={index}>{enhanceTerminologyChildren(child, side)}</span>
+            ));
+        }
+        if (isValidElement(children)) {
+            return cloneElement(children as React.ReactElement<any>, {}, enhanceTerminologyChildren((children.props as any)?.children, side));
+        }
+        return children;
+    }
+
+    function renderTerminologyMarkdown(content: string, side: "source" | "target") {
+        return (
+            <ReactMarkdown
+                remarkPlugins={[remarkGfm]}
+                components={{
+                    p: ({ children }) => <p>{enhanceTerminologyChildren(children, side)}</p>,
+                    li: ({ children }) => <li>{enhanceTerminologyChildren(children, side)}</li>,
+                    span: ({ children }) => <span>{enhanceTerminologyChildren(children, side)}</span>,
+                    strong: ({ children }) => <strong>{enhanceTerminologyChildren(children, side)}</strong>,
+                    em: ({ children }) => <em>{enhanceTerminologyChildren(children, side)}</em>,
+                    td: ({ children }) => <td>{enhanceTerminologyChildren(children, side)}</td>,
+                    th: ({ children }) => <th>{enhanceTerminologyChildren(children, side)}</th>,
+                }}
+            >
+                {content}
+            </ReactMarkdown>
+        );
+    }
+
+    function tokenizeDiffText(text: string): string[] {
+        return text.match(/[\u3400-\u9fff]|[A-Za-z0-9]+(?:[-'][A-Za-z0-9]+)?|[^\s]/g) ?? [];
+    }
+
+    function isMeaningfulDiffText(text: string): boolean {
+        return /[\u3400-\u9fffA-Za-z0-9]/.test(text);
+    }
+
+    function buildWordDiffs(beforeText: string, afterText: string): EditDiff[] {
+        const before = tokenizeDiffText(beforeText);
+        const after = tokenizeDiffText(afterText);
+        if (before.length === 0 || after.length === 0) return [];
+
+        const dp = Array.from({ length: before.length + 1 }, () => Array(after.length + 1).fill(0) as number[]);
+        for (let i = before.length - 1; i >= 0; i--) {
+            for (let j = after.length - 1; j >= 0; j--) {
+                dp[i]![j] = before[i] === after[j]
+                    ? (dp[i + 1]![j + 1] ?? 0) + 1
+                    : Math.max(dp[i + 1]![j] ?? 0, dp[i]![j + 1] ?? 0);
+            }
+        }
+
+        const diffs: EditDiff[] = [];
+        let i = 0;
+        let j = 0;
+        let oldChunk: string[] = [];
+        let newChunk: string[] = [];
+        const flush = () => {
+            const oldText = oldChunk.join(" ").replace(/\s+([,.;:!?，。；：！？、])/g, "$1").trim();
+            const newText = newChunk.join(" ").replace(/\s+([,.;:!?，。；：！？、])/g, "$1").trim();
+            oldChunk = [];
+            newChunk = [];
+            if (!oldText || !newText || oldText === newText) return;
+            if (!isMeaningfulDiffText(oldText) || !isMeaningfulDiffText(newText)) return;
+            if (oldText.length > 160 || newText.length > 160) return;
+            diffs.push({ before: oldText, after: newText });
+        };
+
+        while (i < before.length && j < after.length) {
+            if (before[i] === after[j]) {
+                flush();
+                i++;
+                j++;
+            } else if ((dp[i + 1]![j] ?? 0) >= (dp[i]![j + 1] ?? 0)) {
+                oldChunk.push(before[i]!);
+                i++;
+            } else {
+                newChunk.push(after[j]!);
+                j++;
+            }
+        }
+        while (i < before.length) oldChunk.push(before[i++]!);
+        while (j < after.length) newChunk.push(after[j++]!);
+        flush();
+        return diffs.slice(0, 8);
+    }
+
+    function mergeTerminologyTerms(current: TermEntry[], incoming: TermEntry[]): TermEntry[] {
+        const seen = new Set(current.map((term) => `${term.zh}\u0000${term.en}`));
+        const next = [...current];
+        for (const term of incoming) {
+            const key = `${term.zh}\u0000${term.en}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            next.push(term);
+        }
+        return next;
+    }
+
+    async function extractTermsForEditedParagraph(idx: number, originalTarget: string, revisedTarget: string, diffs: EditDiff[]) {
+        const sourceParagraph = sourceParagraphs[transToSrcMap[idx] ?? idx] ?? sourceParagraphs[idx] ?? "";
+        const pending: ParagraphTermSuggestion = {
+            paragraphIndex: idx,
+            sourceParagraph,
+            originalTarget,
+            revisedTarget,
+            diffs,
+            candidates: [],
+            loading: true,
+        };
+        setTermSuggestions(prev => ({ ...prev, [idx]: pending }));
+
+        try {
+            const res = await fetch("/api/v1/terminology/extract-edit", {
+                method: "POST",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ sourceParagraph, originalTarget, revisedTarget, edits: diffs }),
+            });
+            if (!res.ok) throw new Error("Term extraction failed");
+            const data = await res.json();
+            const candidates: TermCandidate[] = (Array.isArray(data?.terms) ? data.terms : [])
+                .map((term: any, candIndex: number) => ({
+                    id: `${idx}-${Date.now()}-${candIndex}`,
+                    zh: String(term.zh || "").trim(),
+                    en: String(term.en || "").trim(),
+                    previousEn: typeof term.previousEn === "string" ? term.previousEn : undefined,
+                    confidence: typeof term.confidence === "number" ? term.confidence : undefined,
+                    note: typeof term.note === "string" ? term.note : undefined,
+                    status: "suggested" as const,
+                }))
+                .filter((term: TermCandidate) => term.zh && term.en);
+
+            setTermSuggestions(prev => ({
+                ...prev,
+                [idx]: { ...pending, candidates, loading: false },
+            }));
+            if (candidates.length > 0) setOpenSuggestionIndex(idx);
+        } catch (err: any) {
+            setTermSuggestions(prev => ({
+                ...prev,
+                [idx]: { ...pending, loading: false, error: err?.message || "Term extraction failed" },
+            }));
+        }
+    }
+
+    function startParagraphEdit(idx: number, para: string) {
+        setEditStartSnapshots(prev => ({ ...prev, [idx]: para }));
+        setActiveTransIndex(idx);
+        setEditingParagraph(idx);
+        const mappedSourceIdx = transToSrcMap[idx] ?? -1;
+        setActiveSourceIndex(mappedSourceIdx >= 0 ? mappedSourceIdx : null);
+    }
+
+    function finishParagraphEdit(idx: number, revisedTarget: string) {
+        const originalTarget = editStartSnapshots[idx] ?? displayParagraphs[idx] ?? "";
+        const cleanedTarget = revisedTarget.trim();
+        setEditStartSnapshots(prev => {
+            const next = { ...prev };
+            delete next[idx];
+            return next;
+        });
+        if (!cleanedTarget || cleanedTarget === originalTarget.trim()) {
+            setEditingParagraph(null);
+            return;
+        }
+
+        const nextParas = [...displayParagraphs];
+        nextParas[idx] = cleanedTarget;
+        setTranslatedParas(nextParas);
+        setEditingParagraph(null);
+        setEditedParaIndices(prev => new Set(prev).add(idx));
+
+        const diffs = buildWordDiffs(originalTarget, cleanedTarget);
+        if (diffs.length > 0) {
+            void extractTermsForEditedParagraph(idx, originalTarget, cleanedTarget, diffs);
+        }
+    }
+
+    function updateCandidate(idx: number, candidateId: string, field: "zh" | "en", value: string) {
+        setTermSuggestions(prev => {
+            const suggestion = prev[idx];
+            if (!suggestion) return prev;
+            return {
+                ...prev,
+                [idx]: {
+                    ...suggestion,
+                    candidates: suggestion.candidates.map(candidate =>
+                        candidate.id === candidateId ? { ...candidate, [field]: value } : candidate
+                    ),
+                },
+            };
+        });
+    }
+
+    function markCandidateSkipped(idx: number, candidateId: string) {
+        setTermSuggestions(prev => {
+            const suggestion = prev[idx];
+            if (!suggestion) return prev;
+            return {
+                ...prev,
+                [idx]: {
+                    ...suggestion,
+                    candidates: suggestion.candidates.map(candidate =>
+                        candidate.id === candidateId ? { ...candidate, status: "skipped" } : candidate
+                    ),
+                },
+            };
+        });
+    }
+
+    async function saveCandidatesForParagraph(idx: number, candidateIds?: string[]) {
+        const suggestion = termSuggestions[idx];
+        if (!suggestion) return;
+        const idSet = candidateIds ? new Set(candidateIds) : null;
+        const candidates = suggestion.candidates.filter(candidate =>
+            candidate.status === "suggested" &&
+            (!idSet || idSet.has(candidate.id)) &&
+            candidate.zh.trim() &&
+            candidate.en.trim()
+        );
+        if (candidates.length === 0) return;
+
+        const res = await fetch("/api/v1/terminology/bulk", {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                terms: candidates.map(candidate => ({
+                    zh: candidate.zh.trim(),
+                    en: candidate.en.trim(),
+                    domain: "translation",
+                    source: "translation",
+                })),
+            }),
+        });
+        if (!res.ok) throw new Error("Failed to save terminology");
+        const data = await res.json();
+        setTerminologyTerms(prev => mergeTerminologyTerms(prev, data.terms ?? []));
+        setSavedTermParaIndices(prev => new Set(prev).add(idx));
+        setTermSuggestions(prev => {
+            const current = prev[idx];
+            if (!current) return prev;
+            const savedIds = new Set(candidates.map(candidate => candidate.id));
+            return {
+                ...prev,
+                [idx]: {
+                    ...current,
+                    candidates: current.candidates.map(candidate =>
+                        savedIds.has(candidate.id) ? { ...candidate, status: "saved" } : candidate
+                    ),
+                },
+            };
+        });
+    }
+
+    async function saveAllSuggestedTerms() {
+        const entries = Object.entries(termSuggestions)
+            .filter(([, suggestion]) => suggestion.candidates.some(candidate => candidate.status === "suggested"));
+        if (entries.length === 0) return;
+        setBulkSavingTerms(true);
+        try {
+            for (const [idx] of entries) {
+                await saveCandidatesForParagraph(Number(idx));
+            }
+        } finally {
+            setBulkSavingTerms(false);
+        }
+    }
+
+    function pendingSuggestionCount(): number {
+        return Object.values(termSuggestions).reduce((sum, suggestion) =>
+            sum + suggestion.candidates.filter(candidate => candidate.status === "suggested").length,
+            0
+        );
+    }
+
+    function renderTermSuggestion(idx: number) {
+        const suggestion = termSuggestions[idx];
+        if (!suggestion) return null;
+        const pending = suggestion.candidates.filter(candidate => candidate.status === "suggested");
+        const saved = suggestion.candidates.filter(candidate => candidate.status === "saved");
+        const isOpen = openSuggestionIndex === idx;
+        const badgeLabel = suggestion.loading
+            ? "提取术语中"
+            : pending.length > 0
+                ? `${pending.length} 个术语建议`
+                : saved.length > 0
+                    ? "术语已保存"
+                    : suggestion.error
+                        ? "术语提取失败"
+                        : "";
+        if (!badgeLabel) return null;
+
+        return (
+            <div className="term-suggestion-wrap">
+                <button
+                    type="button"
+                    className={`term-suggestion-badge${saved.length > 0 ? " saved" : ""}`}
+                    onClick={() => setOpenSuggestionIndex(prev => prev === idx ? null : idx)}
+                >
+                    <BookOpen size={12} />
+                    {badgeLabel}
+                </button>
+
+                {isOpen && (
+                    <div className="term-suggestion-popover" onMouseDown={(e) => e.stopPropagation()}>
+                        <div className="term-suggestion-head">
+                            <span>术语候选</span>
+                            <button type="button" onClick={() => setOpenSuggestionIndex(null)} aria-label="Close">
+                                <X size={13} />
+                            </button>
+                        </div>
+                        {suggestion.error && <div className="term-suggestion-error">{suggestion.error}</div>}
+                        {suggestion.loading && <div className="term-suggestion-empty">正在从修改中提取可复用表达...</div>}
+                        {!suggestion.loading && suggestion.candidates.length === 0 && (
+                            <div className="term-suggestion-empty">这次修改更像语气或格式调整，暂未生成词库项。</div>
+                        )}
+                        {suggestion.candidates.map(candidate => (
+                            <div key={candidate.id} className={`term-candidate-row ${candidate.status}`}>
+                                <div className="term-candidate-inputs">
+                                    <label>
+                                        <span>中文源词</span>
+                                        <input
+                                            value={candidate.zh}
+                                            disabled={candidate.status !== "suggested"}
+                                            onChange={(e) => updateCandidate(idx, candidate.id, "zh", e.target.value)}
+                                        />
+                                    </label>
+                                    <label>
+                                        <span>规范译法</span>
+                                        <input
+                                            value={candidate.en}
+                                            disabled={candidate.status !== "suggested"}
+                                            onChange={(e) => updateCandidate(idx, candidate.id, "en", e.target.value)}
+                                        />
+                                    </label>
+                                </div>
+                                {candidate.previousEn && (
+                                    <div className="term-candidate-diff">
+                                        <Pencil size={12} />
+                                        {candidate.previousEn} {" -> "} {candidate.en}
+                                    </div>
+                                )}
+                                {candidate.note && <div className="term-candidate-note">{candidate.note}</div>}
+                                <div className="term-candidate-actions">
+                                    {candidate.status === "saved" ? (
+                                        <span className="term-saved-label"><Check size={12} /> 已保存</span>
+                                    ) : candidate.status === "skipped" ? (
+                                        <span className="term-skipped-label">已跳过</span>
+                                    ) : (
+                                        <>
+                                            <button type="button" onClick={() => void saveCandidatesForParagraph(idx, [candidate.id])}>
+                                                <Check size={12} />
+                                                确认
+                                            </button>
+                                            <button type="button" onClick={() => markCandidateSkipped(idx, candidate.id)}>
+                                                跳过
+                                            </button>
+                                        </>
+                                    )}
+                                </div>
+                            </div>
+                        ))}
+                        {pending.length > 1 && (
+                            <button className="term-save-all-popover" type="button" onClick={() => void saveCandidatesForParagraph(idx)}>
+                                保存本段全部
+                            </button>
+                        )}
+                    </div>
+                )}
+            </div>
+        );
+    }
 
     function buildRenderBlocks(paragraphs: string[], breaks: ParsedPageBreak[]): RenderBlock[] {
         if (paragraphs.length === 0 && breaks.length === 0) return [];
@@ -817,7 +1275,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                             <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "var(--ink-faint)" }} />
                             原文 Source
                         </div>
-                        {sourceDocText ? (
+                        {sourceParagraphs.length > 0 ? (
                             <div style={{ flex: 1, overflowX: "hidden" }}>
                                 {sourceRenderBlocks.map((block, blockIndex) => {
                                     if (block.kind === "page_break") {
@@ -852,7 +1310,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                 color: "var(--ink)",
                                             }}
                                         >
-                                            <ReactMarkdown remarkPlugins={[remarkGfm]}>{stripPageBreakMarkers(para)}</ReactMarkdown>
+                                            {renderTerminologyMarkdown(stripPageBreakMarkers(para), "source")}
                                         </div>
                                     );
                                 })}
@@ -896,6 +1354,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         borderLeft: activeTransIndex === idx
                                             ? "4px solid var(--brand)"
                                             : (editedParaIndices.has(idx) ? "3px solid #EAB308" : "4px solid transparent"),
+                                        borderRight: savedTermParaIndices.has(idx)
+                                            ? "3px solid #38bdf8"
+                                            : "3px solid transparent",
                                         background: activeTransIndex === idx
                                             ? "var(--bg-elevated)"
                                             : (editedParaIndices.has(idx) ? "rgba(234, 179, 8, 0.05)" : "transparent"),
@@ -913,72 +1374,44 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                 >
                                     {editingParagraph === idx ? (
                                         <>
-                                        <textarea
-                                            className="translation-edit-textarea"
-                                            ref={(el) => autoSizeTranslationTextarea(el)}
-                                            value={para}
-                                            autoFocus
-                                            style={{
-                                                width: "100%",
-                                                minHeight: "100px",
-                                                maxHeight: `${MAX_TRANSLATION_EDIT_HEIGHT}px`,
-                                                padding: "12px",
-                                                fontFamily: "inherit",
-                                                fontSize: "0.88rem",
-                                                lineHeight: 1.85,
-                                                border: "1px dashed var(--brand)",
-                                                borderRadius: "4px",
-                                                resize: "none",
-                                                outline: "none",
-                                                background: "var(--bg-elevated)",
-                                                color: "var(--ink)",
-                                                boxShadow: "0 0 0 2px rgba(99,102,241,0.15)"
-                                            }}
-                                            onChange={(e) => {
-                                                const newParas = [...displayParagraphs];
-                                                newParas[idx] = e.target.value;
-                                                setTranslatedParas(newParas);
-                                                autoSizeTranslationTextarea(e.currentTarget);
+                                        <div
+                                            className="translation-edit-surface"
+                                            contentEditable
+                                            suppressContentEditableWarning
+                                            ref={(el) => {
+                                                if (!el) return;
+                                                window.requestAnimationFrame(() => {
+                                                    el.focus();
+                                                    const range = document.createRange();
+                                                    range.selectNodeContents(el);
+                                                    range.collapse(false);
+                                                    const selection = window.getSelection();
+                                                    selection?.removeAllRanges();
+                                                    selection?.addRange(range);
+                                                });
                                             }}
                                             onFocus={() => {
+                                                setEditStartSnapshots(prev => ({ ...prev, [idx]: para }));
                                                 setActiveTransIndex(idx);
                                                 const mappedSourceIdx = transToSrcMap[idx] ?? -1;
                                                 setActiveSourceIndex(mappedSourceIdx >= 0 ? mappedSourceIdx : null);
                                             }}
                                             onBlur={(e) => {
-                                                // Prevent blurring if clicking the Save button which is right below
-                                                if (e.relatedTarget && (e.relatedTarget as HTMLElement).id === "save-para-btn") return;
-                                                setEditingParagraph(null);
+                                                finishParagraphEdit(idx, e.currentTarget.innerText);
                                             }}
-                                        />
-                                        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 8 }}>
-                                            <button 
-                                                id="save-para-btn"
-                                                onMouseDown={(e) => { 
-                                                    e.preventDefault(); 
-                                                    e.stopPropagation(); 
-                                                    setEditingParagraph(null);
-                                                    setEditedParaIndices(prev => new Set(prev).add(idx));
-                                                }}
-                                                style={{ padding: "4px 12px", background: "var(--brand)", color: "white", border: "none", borderRadius: "4px", fontSize: "0.8rem", cursor: "pointer", transition: "opacity 0.2s" }}
-                                                onMouseOver={(e) => (e.currentTarget.style.opacity = "0.85")}
-                                                onMouseOut={(e) => (e.currentTarget.style.opacity = "1")}
-                                            >保存修改</button>
+                                        >
+                                            {para}
                                         </div>
                                         </>
                                      ) : (
                                         <div 
-                                            onClick={() => {
-                                                setActiveTransIndex(idx);
-                                                setEditingParagraph(idx);
-                                                const mappedSourceIdx = transToSrcMap[idx] ?? -1;
-                                                setActiveSourceIndex(mappedSourceIdx >= 0 ? mappedSourceIdx : null);
-                                            }}
+                                            onClick={() => startParagraphEdit(idx, para)}
                                             style={{ cursor: "text" }}
                                         >
-                                            <ReactMarkdown remarkPlugins={[remarkGfm]}>{stripPageBreakMarkers(para)}</ReactMarkdown>
+                                            {renderTerminologyMarkdown(stripPageBreakMarkers(para), "target")}
                                         </div>
                                     )}
+                                    {renderTermSuggestion(idx)}
                                 </div>
                             )})}
                         </div>
@@ -1114,6 +1547,17 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             {/* Toolbar */}
             {activeTab === "document" && (
                 <div className="artifacts-toolbar">
+                    {isTranslation && (
+                        <button
+                            className="art-tool-btn"
+                            disabled={pendingSuggestionCount() === 0 || bulkSavingTerms}
+                            onClick={() => void saveAllSuggestedTerms()}
+                            title="Save all suggested translation terms"
+                        >
+                            <BookOpen size={12} style={{ marginRight: 6 }} />
+                            {bulkSavingTerms ? "保存中..." : `保存术语${pendingSuggestionCount() > 0 ? ` (${pendingSuggestionCount()})` : ""}`}
+                        </button>
+                    )}
                     <div style={{ position: "relative" }}>
                         <button 
                             className="art-tool-btn" 
@@ -1318,6 +1762,166 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             </div>
 
             <style jsx>{`
+                .term-underline {
+                    color: #1d4ed8;
+                    border-bottom: 1px solid rgba(37, 99, 235, 0.65);
+                    text-decoration: none;
+                    cursor: help;
+                    background: rgba(219, 234, 254, 0.35);
+                    border-radius: 2px;
+                    padding: 0 1px;
+                }
+                .translation-edit-surface {
+                    width: 100%;
+                    min-height: 96px;
+                    max-height: 320px;
+                    overflow-y: auto;
+                    padding: 12px;
+                    font-family: inherit;
+                    font-size: 0.88rem;
+                    line-height: 1.85;
+                    border: 1px solid rgba(37, 99, 235, 0.55);
+                    border-radius: 6px;
+                    outline: none;
+                    background: var(--bg-elevated);
+                    color: var(--ink);
+                    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+                    white-space: pre-wrap;
+                }
+                .term-suggestion-wrap {
+                    position: relative;
+                    margin: 8px 0 2px 8px;
+                }
+                .term-suggestion-badge {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 5px;
+                    border: 1px solid rgba(37, 99, 235, 0.22);
+                    background: rgba(239, 246, 255, 0.95);
+                    color: #1d4ed8;
+                    border-radius: 999px;
+                    padding: 4px 9px;
+                    font-size: 0.74rem;
+                    line-height: 1;
+                    cursor: pointer;
+                }
+                .term-suggestion-badge.saved {
+                    border-color: rgba(20, 184, 166, 0.28);
+                    background: rgba(240, 253, 250, 0.95);
+                    color: #0f766e;
+                }
+                .term-suggestion-popover {
+                    position: absolute;
+                    left: 0;
+                    top: calc(100% + 8px);
+                    z-index: 60;
+                    width: min(520px, calc(100vw - 80px));
+                    border: 1px solid rgba(15, 23, 42, 0.12);
+                    background: #fff;
+                    border-radius: 8px;
+                    box-shadow: 0 18px 48px rgba(15, 23, 42, 0.16);
+                    padding: 10px;
+                }
+                .term-suggestion-head {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    font-size: 0.78rem;
+                    font-weight: 700;
+                    color: var(--ink);
+                    margin-bottom: 8px;
+                }
+                .term-suggestion-head button {
+                    border: none;
+                    background: transparent;
+                    color: var(--ink-muted);
+                    cursor: pointer;
+                    padding: 2px;
+                }
+                .term-suggestion-empty,
+                .term-suggestion-error,
+                .term-candidate-note,
+                .term-candidate-diff {
+                    font-size: 0.74rem;
+                    color: var(--ink-muted);
+                }
+                .term-suggestion-error { color: #b91c1c; }
+                .term-candidate-row {
+                    border: 1px solid rgba(15, 23, 42, 0.08);
+                    border-radius: 7px;
+                    padding: 9px;
+                    margin-top: 8px;
+                    background: #fffdf8;
+                }
+                .term-candidate-row.saved {
+                    background: rgba(240, 253, 250, 0.8);
+                }
+                .term-candidate-row.skipped {
+                    opacity: 0.62;
+                }
+                .term-candidate-inputs {
+                    display: grid;
+                    grid-template-columns: 1fr 1fr;
+                    gap: 8px;
+                }
+                .term-candidate-inputs label {
+                    display: flex;
+                    flex-direction: column;
+                    gap: 4px;
+                    font-size: 0.7rem;
+                    color: var(--ink-muted);
+                    font-weight: 600;
+                }
+                .term-candidate-inputs input {
+                    border: 1px solid var(--border);
+                    border-radius: 6px;
+                    padding: 6px 8px;
+                    font-size: 0.78rem;
+                    color: var(--ink);
+                    background: #fff;
+                }
+                .term-candidate-diff {
+                    display: flex;
+                    align-items: center;
+                    gap: 5px;
+                    margin-top: 7px;
+                }
+                .term-candidate-note {
+                    margin-top: 5px;
+                }
+                .term-candidate-actions {
+                    display: flex;
+                    justify-content: flex-end;
+                    align-items: center;
+                    gap: 8px;
+                    margin-top: 8px;
+                }
+                .term-candidate-actions button,
+                .term-save-all-popover {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 5px;
+                    border: 1px solid rgba(37, 99, 235, 0.22);
+                    background: rgba(239, 246, 255, 0.92);
+                    color: #1d4ed8;
+                    border-radius: 6px;
+                    padding: 5px 8px;
+                    font-size: 0.74rem;
+                    cursor: pointer;
+                }
+                .term-save-all-popover {
+                    width: 100%;
+                    justify-content: center;
+                    margin-top: 8px;
+                }
+                .term-saved-label,
+                .term-skipped-label {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 5px;
+                    font-size: 0.74rem;
+                    color: #0f766e;
+                }
                 .dropdown-item {
                     display: block; width: 100%; text-align: left; padding: 6px 10px; background: none; border: none; font-size: 0.8rem; color: var(--ink); cursor: pointer; border-radius: 4px; transition: background 0.15s;
                 }

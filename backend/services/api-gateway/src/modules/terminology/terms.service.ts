@@ -7,27 +7,34 @@ import * as xlsx from "xlsx";
 export class TermsService {
     constructor(private readonly store: StoreService) { }
 
-    async listTerms(orgId: string, limit = 100) {
-        return this.store.terms.find({ orgId }).limit(limit).toArray();
+    async listTerms(orgId: string, userId: string, limit = 1000) {
+        return this.store.terms.find({ orgId, userId }).limit(limit).toArray();
     }
 
-    async addTerm(orgId: string, data: { zh: string; en: string; domain?: string; source?: string }) {
-        if (!data.zh || !data.en) throw new BadRequestException("Chinese and English terms are required");
+    async addTerm(orgId: string, userId: string, data: { zh: string; en: string; domain?: string; source?: string }) {
+        const zh = String(data.zh || "").trim();
+        const en = String(data.en || "").trim();
+        if (!zh || !en) throw new BadRequestException("Chinese and English terms are required");
+
+        const existing = await this.store.terms.find({ orgId, userId, zh, en }).limit(1).toArray();
+        if (existing[0]) return existing[0];
 
         const term: StoredTerm = {
             id: `term_${crypto.randomUUID().replace(/-/g, "")}`,
             orgId,
-            zh: data.zh,
-            en: data.en,
+            userId,
+            zh,
+            en,
             domain: data.domain || "general",
-            source: (data.source as any) || "manual"
+            source: (data.source as any) || "manual",
+            createdAt: new Date().toISOString(),
         };
         
         await this.store.terms.insertOne(term);
         return term;
     }
 
-    async importDictionary(orgId: string, base64Content: string) {
+    async importDictionary(orgId: string, userId: string, base64Content: string) {
         try {
             const buffer = Buffer.from(base64Content, 'base64');
             const workbook = xlsx.read(buffer, { type: 'buffer' });
@@ -47,19 +54,26 @@ export class TermsService {
             for (let i = 1; i < rows.length; i++) {
                 const row = rows[i];
                 if (row[0] == null || row[1] == null) continue; // Skip invalid rows
+                const zh = String(row[0]).trim();
+                const en = String(row[1]).trim();
+                if (!zh || !en) continue;
                 
                 termsToInsert.push({
                     id: `term_${crypto.randomUUID().replace(/-/g, "")}`,
                     orgId,
-                    zh: String(row[0]).trim(),
-                    en: String(row[1]).trim(),
+                    userId,
+                    zh,
+                    en,
                     domain: row[2] != null ? String(row[2]).trim() : "general",
-                    source: "import"
+                    source: "import",
+                    createdAt: new Date().toISOString(),
                 });
             }
 
             if (termsToInsert.length > 0) {
-                await this.store.terms.insertMany(termsToInsert);
+                for (const term of termsToInsert) {
+                    await this.addTerm(orgId, userId, term);
+                }
             }
 
             return { imported: termsToInsert.length };
@@ -68,8 +82,8 @@ export class TermsService {
         }
     }
 
-    async deleteTerm(orgId: string, termId: string) {
-        const result = await this.store.terms.deleteOne({ id: termId, orgId });
+    async deleteTerm(orgId: string, userId: string, termId: string) {
+        const result = await this.store.terms.deleteOne({ id: termId, orgId, userId });
         if (result.deletedCount === 0) {
             throw new BadRequestException(`Term not found or access denied`);
         }

@@ -58,6 +58,7 @@ export const translate_document: Tool = {
 
         const result = await runSegmentedTranslation(source, __threadId, {
             scopeInstruction: typeof args.__currentUserQuery === "string" ? args.__currentUserQuery : undefined,
+            glossary: Array.isArray(args.__translationTerminology) ? args.__translationTerminology : [],
         });
         const selectedSource = result.segments
             .slice()
@@ -79,6 +80,7 @@ export const translate_document: Tool = {
             status: "translated",
             artifact: "draft.txt",
             segmentCount: result.segments.length,
+            draft: result.draft,
             pipeline: "segmented_translation",
         };
     }

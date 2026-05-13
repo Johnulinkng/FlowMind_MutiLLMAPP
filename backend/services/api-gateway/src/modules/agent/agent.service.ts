@@ -15,6 +15,13 @@ export interface SessionTitleGenerationResult {
   title: string;
 }
 
+export interface TerminologyEditExtractionRequest {
+  sourceParagraph: string;
+  originalTarget: string;
+  revisedTarget: string;
+  edits?: { before: string; after: string }[];
+}
+
 @Injectable()
 export class AgentClientService implements OnModuleDestroy {
   private readonly client: ClientProxy = ClientProxyFactory.create({
@@ -186,6 +193,17 @@ export class AgentClientService implements OnModuleDestroy {
       const normalized = new Error(message) as Error & { code?: string };
       normalized.code = String(code);
       throw normalized;
+    }
+  }
+
+  async extractTerminologyFromEdit(payload: TerminologyEditExtractionRequest): Promise<any> {
+    try {
+      return await firstValueFrom(
+        this.client.send("agent.terminology.extract_edit", payload).pipe(timeout(120000))
+      );
+    } catch (err: any) {
+      console.error("[AgentClientService] Terminology edit extraction failed:", err?.message || err);
+      return { terms: [] };
     }
   }
 
