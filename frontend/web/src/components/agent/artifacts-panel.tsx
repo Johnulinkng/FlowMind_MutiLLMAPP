@@ -417,6 +417,30 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         return diffs.slice(0, 8);
     }
 
+    function renderParagraphWithDiffs(text: string, diffs: EditDiff[]): ReactNode {
+        if (!diffs || diffs.length === 0) return text;
+        const searchEntries = diffs
+            .map(d => {
+                const foundIdx = text.toLowerCase().indexOf(d.after.toLowerCase());
+                return { ...d, foundIdx };
+            })
+            .filter(d => d.foundIdx >= 0)
+            .sort((a, b) => a.foundIdx - b.foundIdx);
+        if (searchEntries.length === 0) return text;
+        const parts: ReactNode[] = [];
+        let cursor = 0;
+        for (let i = 0; i < searchEntries.length; i++) {
+            const entry = searchEntries[i]!;
+            if (entry.foundIdx < cursor) continue;
+            if (entry.foundIdx > cursor) parts.push(text.slice(cursor, entry.foundIdx));
+            parts.push(<span key={`del-${i}`} className="diff-deleted">{entry.before}</span>);
+            parts.push(<span key={`ins-${i}`} className="diff-inserted">{entry.after}</span>);
+            cursor = entry.foundIdx + entry.after.length;
+        }
+        if (cursor < text.length) parts.push(text.slice(cursor));
+        return <p style={{ margin: "0 0 10px 0", lineHeight: 1.85 }}>{parts}</p>;
+    }
+
     function mergeTerminologyTerms(current: TermEntry[], incoming: TermEntry[]): TermEntry[] {
         const seen = new Set(current.map((term) => `${term.zh}\u0000${term.en}`));
         const next = [...current];
@@ -570,6 +594,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         const data = await res.json();
         setTerminologyTerms(prev => mergeTerminologyTerms(prev, data.terms ?? []));
         setSavedTermParaIndices(prev => new Set(prev).add(idx));
+        setOpenSuggestionIndex(null);
         setTermSuggestions(prev => {
             const current = prev[idx];
             if (!current) return prev;
@@ -597,6 +622,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             }
         } finally {
             setBulkSavingTerms(false);
+            setOpenSuggestionIndex(null);
         }
     }
 
@@ -610,17 +636,30 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     function renderTermSuggestion(idx: number) {
         const suggestion = termSuggestions[idx];
         if (!suggestion) return null;
-        const pending = suggestion.candidates.filter(candidate => candidate.status === "suggested");
-        const saved = suggestion.candidates.filter(candidate => candidate.status === "saved");
+        const pending = suggestion.candidates.filter(c => c.status === "suggested");
+        const saved = suggestion.candidates.filter(c => c.status === "saved");
+        const allCandidates = suggestion.candidates;
         const isOpen = openSuggestionIndex === idx;
+        const diffCount = suggestion.diffs?.length || allCandidates.length;
+
+        // After save: show applied-terms badge only
+        if (savedTermParaIndices.has(idx) && saved.length > 0 && pending.length === 0) {
+            return (
+                <div className="term-applied-badge">
+                    <Check size={12} />
+                    <span>{saved.length} 个词库词已自动应用</span>
+                </div>
+            );
+        }
+
         const badgeLabel = suggestion.loading
-            ? "提取术语中"
-            : pending.length > 0
-                ? `${pending.length} 个术语建议`
-                : saved.length > 0
-                    ? "术语已保存"
-                    : suggestion.error
-                        ? "术语提取失败"
+            ? "提取术语中..."
+            : suggestion.error
+                ? "术语提取失败"
+                : pending.length > 0
+                    ? `检测到 ${diffCount} 处术语修改`
+                    : saved.length > 0
+                        ? `✓ ${saved.length} 个术语已保存`
                         : "";
         if (!badgeLabel) return null;
 
@@ -628,53 +667,34 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             <div className="term-suggestion-wrap">
                 <button
                     type="button"
-                    className={`term-suggestion-badge${saved.length > 0 ? " saved" : ""}`}
+                    className={`term-suggestion-badge${saved.length > 0 && pending.length === 0 ? " saved" : ""}`}
                     onClick={() => setOpenSuggestionIndex(prev => prev === idx ? null : idx)}
                 >
-                    <BookOpen size={12} />
+                    <span className="term-badge-sparkle">✦</span>
                     {badgeLabel}
+                    {isOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
                 </button>
 
                 {isOpen && (
                     <div className="term-suggestion-popover" onMouseDown={(e) => e.stopPropagation()}>
-                        <div className="term-suggestion-head">
-                            <span>术语候选</span>
-                            <button type="button" onClick={() => setOpenSuggestionIndex(null)} aria-label="Close">
-                                <X size={13} />
-                            </button>
-                        </div>
                         {suggestion.error && <div className="term-suggestion-error">{suggestion.error}</div>}
                         {suggestion.loading && <div className="term-suggestion-empty">正在从修改中提取可复用表达...</div>}
-                        {!suggestion.loading && suggestion.candidates.length === 0 && (
+                        {!suggestion.loading && allCandidates.length === 0 && (
                             <div className="term-suggestion-empty">这次修改更像语气或格式调整，暂未生成词库项。</div>
                         )}
-                        {suggestion.candidates.map(candidate => (
-                            <div key={candidate.id} className={`term-candidate-row ${candidate.status}`}>
-                                <div className="term-candidate-inputs">
-                                    <label>
-                                        <span>中文源词</span>
-                                        <input
-                                            value={candidate.zh}
-                                            disabled={candidate.status !== "suggested"}
-                                            onChange={(e) => updateCandidate(idx, candidate.id, "zh", e.target.value)}
-                                        />
-                                    </label>
-                                    <label>
-                                        <span>规范译法</span>
-                                        <input
-                                            value={candidate.en}
-                                            disabled={candidate.status !== "suggested"}
-                                            onChange={(e) => updateCandidate(idx, candidate.id, "en", e.target.value)}
-                                        />
-                                    </label>
+                        {allCandidates.map(candidate => (
+                            <div key={candidate.id} className={`term-flow-card ${candidate.status}`}>
+                                <div className="term-flow-row">
+                                    <span className="term-flow-chip zh">{candidate.zh}</span>
+                                    <span className="term-flow-arrow">→</span>
+                                    <span className="term-flow-chip old">{candidate.previousEn || candidate.en}</span>
+                                    {candidate.previousEn && (
+                                        <>
+                                            <span className="term-flow-arrow">→</span>
+                                            <span className="term-flow-chip new">{candidate.en}</span>
+                                        </>
+                                    )}
                                 </div>
-                                {candidate.previousEn && (
-                                    <div className="term-candidate-diff">
-                                        <Pencil size={12} />
-                                        {candidate.previousEn} {" -> "} {candidate.en}
-                                    </div>
-                                )}
-                                {candidate.note && <div className="term-candidate-note">{candidate.note}</div>}
                                 <div className="term-candidate-actions">
                                     {candidate.status === "saved" ? (
                                         <span className="term-saved-label"><Check size={12} /> 已保存</span>
@@ -682,11 +702,16 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         <span className="term-skipped-label">已跳过</span>
                                     ) : (
                                         <>
-                                            <button type="button" onClick={() => void saveCandidatesForParagraph(idx, [candidate.id])}>
-                                                <Check size={12} />
-                                                确认
+                                            <button type="button" className="term-action-save" onClick={() => void saveCandidatesForParagraph(idx, [candidate.id])}>
+                                                <Check size={12} /> 保存到词库
                                             </button>
-                                            <button type="button" onClick={() => markCandidateSkipped(idx, candidate.id)}>
+                                            <button type="button" className="term-action-edit" onClick={() => {
+                                                setOpenSuggestionIndex(null);
+                                                startParagraphEdit(idx, displayParagraphs[idx] ?? "");
+                                            }}>
+                                                编辑
+                                            </button>
+                                            <button type="button" className="term-action-skip" onClick={() => markCandidateSkipped(idx, candidate.id)}>
                                                 跳过
                                             </button>
                                         </>
@@ -696,7 +721,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         ))}
                         {pending.length > 1 && (
                             <button className="term-save-all-popover" type="button" onClick={() => void saveCandidatesForParagraph(idx)}>
-                                保存本段全部
+                                全部保存到词库
                             </button>
                         )}
                     </div>
@@ -1353,13 +1378,13 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         transition: "background 0.25s, border-left 0.25s",
                                         borderLeft: activeTransIndex === idx
                                             ? "4px solid var(--brand)"
-                                            : (editedParaIndices.has(idx) ? "3px solid #EAB308" : "4px solid transparent"),
+                                            : (editedParaIndices.has(idx) ? "3px solid #22c55e" : "4px solid transparent"),
                                         borderRight: savedTermParaIndices.has(idx)
                                             ? "3px solid #38bdf8"
                                             : "3px solid transparent",
                                         background: activeTransIndex === idx
                                             ? "var(--bg-elevated)"
-                                            : (editedParaIndices.has(idx) ? "rgba(234, 179, 8, 0.05)" : "transparent"),
+                                            : (editedParaIndices.has(idx) ? "rgba(34, 197, 94, 0.06)" : "transparent"),
                                     }}
                                     onMouseEnter={(e) => {
                                         if (editingParagraph !== idx && activeTransIndex !== idx) {
@@ -1368,7 +1393,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                     }}
                                     onMouseLeave={(e) => {
                                         if (editingParagraph !== idx && activeTransIndex !== idx) {
-                                            e.currentTarget.style.backgroundColor = editedParaIndices.has(idx) ? "rgba(234, 179, 8, 0.05)" : "transparent";
+                                            e.currentTarget.style.backgroundColor = editedParaIndices.has(idx) ? "rgba(34, 197, 94, 0.06)" : "transparent";
                                         }
                                     }}
                                 >
@@ -1408,7 +1433,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             onClick={() => startParagraphEdit(idx, para)}
                                             style={{ cursor: "text" }}
                                         >
-                                            {renderTerminologyMarkdown(stripPageBreakMarkers(para), "target")}
+                                            {editedParaIndices.has(idx) && termSuggestions[idx]?.diffs && !savedTermParaIndices.has(idx)
+                                                ? renderParagraphWithDiffs(stripPageBreakMarkers(para), termSuggestions[idx]!.diffs)
+                                                : renderTerminologyMarkdown(stripPageBreakMarkers(para), "target")}
                                         </div>
                                     )}
                                     {renderTermSuggestion(idx)}
@@ -1643,6 +1670,18 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         )}
                     </div>
 
+                    {isTranslation && pendingSuggestionCount() > 0 && (
+                        <button
+                            className="art-tool-btn art-tool-btn-accent"
+                            disabled={bulkSavingTerms}
+                            onClick={() => void saveAllSuggestedTerms()}
+                            title="将所有检测到的术语修改一键保存到词库"
+                        >
+                            <BookOpen size={12} style={{ marginRight: 4 }} />
+                            {bulkSavingTerms ? "保存中..." : `全部保存到术语库 (${pendingSuggestionCount()})`}
+                        </button>
+                    )}
+
                     <div style={{ flex: 1 }} />
                 </div>
             )}
@@ -1788,6 +1827,19 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
                     white-space: pre-wrap;
                 }
+                .diff-deleted {
+                    background-color: rgba(239, 68, 68, 0.15);
+                    color: #b91c1c;
+                    text-decoration: line-through;
+                    padding: 0 2px;
+                    border-radius: 3px;
+                }
+                .diff-inserted {
+                    background-color: rgba(34, 197, 94, 0.18);
+                    color: #15803d;
+                    padding: 0 2px;
+                    border-radius: 3px;
+                }
                 .term-suggestion-wrap {
                     position: relative;
                     margin: 8px 0 2px 8px;
@@ -1795,132 +1847,139 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 .term-suggestion-badge {
                     display: inline-flex;
                     align-items: center;
-                    gap: 5px;
-                    border: 1px solid rgba(37, 99, 235, 0.22);
-                    background: rgba(239, 246, 255, 0.95);
-                    color: #1d4ed8;
+                    gap: 6px;
+                    border: 1px solid rgba(139, 92, 246, 0.25);
+                    background: rgba(243, 232, 255, 0.6);
+                    color: #6d28d9;
                     border-radius: 999px;
-                    padding: 4px 9px;
+                    padding: 4px 10px;
                     font-size: 0.74rem;
                     line-height: 1;
                     cursor: pointer;
+                    transition: all 0.2s;
+                }
+                .term-suggestion-badge:hover {
+                    background: rgba(243, 232, 255, 0.9);
                 }
                 .term-suggestion-badge.saved {
                     border-color: rgba(20, 184, 166, 0.28);
                     background: rgba(240, 253, 250, 0.95);
                     color: #0f766e;
                 }
+                .term-badge-sparkle {
+                    color: #8b5cf6;
+                    font-size: 0.8rem;
+                }
+                .term-applied-badge {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 5px;
+                    padding: 4px 10px;
+                    margin: 8px 0 2px 8px;
+                    background: rgba(34, 197, 94, 0.08);
+                    border: 1px solid rgba(34, 197, 94, 0.2);
+                    border-radius: 999px;
+                    color: #15803d;
+                    font-size: 0.74rem;
+                    font-weight: 500;
+                }
                 .term-suggestion-popover {
                     position: absolute;
                     left: 0;
                     top: calc(100% + 8px);
                     z-index: 60;
-                    width: min(520px, calc(100vw - 80px));
-                    border: 1px solid rgba(15, 23, 42, 0.12);
+                    width: min(480px, calc(100vw - 80px));
+                    border: 1px solid var(--border);
                     background: #fff;
-                    border-radius: 8px;
-                    box-shadow: 0 18px 48px rgba(15, 23, 42, 0.16);
-                    padding: 10px;
-                }
-                .term-suggestion-head {
-                    display: flex;
-                    align-items: center;
-                    justify-content: space-between;
-                    font-size: 0.78rem;
-                    font-weight: 700;
-                    color: var(--ink);
-                    margin-bottom: 8px;
-                }
-                .term-suggestion-head button {
-                    border: none;
-                    background: transparent;
-                    color: var(--ink-muted);
-                    cursor: pointer;
-                    padding: 2px;
+                    border-radius: 12px;
+                    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+                    padding: 12px;
                 }
                 .term-suggestion-empty,
-                .term-suggestion-error,
-                .term-candidate-note,
-                .term-candidate-diff {
+                .term-suggestion-error {
                     font-size: 0.74rem;
                     color: var(--ink-muted);
+                    padding: 8px;
+                    text-align: center;
                 }
                 .term-suggestion-error { color: #b91c1c; }
-                .term-candidate-row {
-                    border: 1px solid rgba(15, 23, 42, 0.08);
-                    border-radius: 7px;
-                    padding: 9px;
-                    margin-top: 8px;
-                    background: #fffdf8;
-                }
-                .term-candidate-row.saved {
-                    background: rgba(240, 253, 250, 0.8);
-                }
-                .term-candidate-row.skipped {
-                    opacity: 0.62;
-                }
-                .term-candidate-inputs {
-                    display: grid;
-                    grid-template-columns: 1fr 1fr;
-                    gap: 8px;
-                }
-                .term-candidate-inputs label {
-                    display: flex;
-                    flex-direction: column;
-                    gap: 4px;
-                    font-size: 0.7rem;
-                    color: var(--ink-muted);
-                    font-weight: 600;
-                }
-                .term-candidate-inputs input {
+                .term-flow-card {
                     border: 1px solid var(--border);
-                    border-radius: 6px;
-                    padding: 6px 8px;
-                    font-size: 0.78rem;
-                    color: var(--ink);
-                    background: #fff;
+                    border-radius: 8px;
+                    padding: 10px;
+                    margin-bottom: 8px;
+                    background: #fafafa;
                 }
-                .term-candidate-diff {
+                .term-flow-card.saved { background: rgba(240, 253, 250, 0.6); }
+                .term-flow-card.skipped { opacity: 0.6; }
+                .term-flow-row {
                     display: flex;
                     align-items: center;
-                    gap: 5px;
-                    margin-top: 7px;
+                    flex-wrap: wrap;
+                    gap: 6px;
+                    margin-bottom: 12px;
                 }
-                .term-candidate-note {
-                    margin-top: 5px;
+                .term-flow-chip {
+                    padding: 3px 8px;
+                    border-radius: 6px;
+                    font-size: 0.78rem;
+                    font-weight: 500;
+                }
+                .term-flow-chip.zh { background: rgba(59, 130, 246, 0.1); color: #1d4ed8; }
+                .term-flow-chip.old { background: rgba(239, 68, 68, 0.1); color: #b91c1c; text-decoration: line-through; }
+                .term-flow-chip.new { background: rgba(34, 197, 94, 0.1); color: #15803d; }
+                .term-flow-arrow {
+                    color: var(--ink-faint);
+                    font-size: 0.8rem;
                 }
                 .term-candidate-actions {
                     display: flex;
                     justify-content: flex-end;
-                    align-items: center;
-                    gap: 8px;
-                    margin-top: 8px;
+                    gap: 6px;
                 }
-                .term-candidate-actions button,
-                .term-save-all-popover {
+                .term-candidate-actions button {
                     display: inline-flex;
                     align-items: center;
-                    gap: 5px;
-                    border: 1px solid rgba(37, 99, 235, 0.22);
-                    background: rgba(239, 246, 255, 0.92);
-                    color: #1d4ed8;
+                    gap: 4px;
+                    border: none;
                     border-radius: 6px;
-                    padding: 5px 8px;
-                    font-size: 0.74rem;
+                    padding: 4px 10px;
+                    font-size: 0.72rem;
+                    font-weight: 500;
                     cursor: pointer;
                 }
+                .term-action-save { background: #3b82f6; color: white; }
+                .term-action-save:hover { background: #2563eb; }
+                .term-action-edit { background: var(--bg-elevated); color: var(--ink); }
+                .term-action-edit:hover { background: var(--bg-hover); }
+                .term-action-skip { background: transparent; color: var(--ink-muted); }
+                .term-action-skip:hover { background: var(--bg-elevated); color: var(--ink); }
                 .term-save-all-popover {
+                    display: block;
                     width: 100%;
-                    justify-content: center;
+                    text-align: center;
+                    border: 1px solid #3b82f6;
+                    background: rgba(59, 130, 246, 0.05);
+                    color: #3b82f6;
+                    border-radius: 6px;
+                    padding: 6px;
+                    font-size: 0.78rem;
+                    cursor: pointer;
                     margin-top: 8px;
+                    transition: all 0.2s;
+                }
+                .term-save-all-popover:hover {
+                    background: #3b82f6;
+                    color: white;
                 }
                 .term-saved-label,
                 .term-skipped-label {
                     display: inline-flex;
                     align-items: center;
-                    gap: 5px;
-                    font-size: 0.74rem;
+                    gap: 4px;
+                    font-size: 0.72rem;
                     color: #0f766e;
+                    padding: 4px 8px;
                 }
                 .dropdown-item {
                     display: block; width: 100%; text-align: left; padding: 6px 10px; background: none; border: none; font-size: 0.8rem; color: var(--ink); cursor: pointer; border-radius: 4px; transition: background 0.15s;
