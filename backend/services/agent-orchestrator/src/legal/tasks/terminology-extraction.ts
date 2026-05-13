@@ -84,8 +84,7 @@ export async function extractTerminologyFromEdit(
             ],
             undefined,
             2048,
-            0,
-            { responseFormat: { type: "json_object" } }
+            0
         );
         const raw = response.choices[0]?.message?.content;
         if (typeof raw !== "string" || !raw.trim()) return { terms: [] };
