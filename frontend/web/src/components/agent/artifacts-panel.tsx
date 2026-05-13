@@ -137,6 +137,15 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     }, []);
     const terminologyCount = terminologyTerms.length;
 
+    useEffect(() => {
+        setTranslationOverrides({});
+        setEditStartSnapshots({});
+        setTermSuggestions({});
+        setOpenSuggestionIndex(null);
+        setSavedTermParaIndices(new Set());
+        setEditedParaIndices(new Set());
+    }, [caseId, sourceDocText, canvasIntent]);
+
     // Export dropdown state
     const [exportFormatMenuOpen, setExportFormatMenuOpen] = useState(false);
 
