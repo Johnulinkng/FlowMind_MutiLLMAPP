@@ -367,9 +367,20 @@ function glossaryTargetTerm(entry: TranslationTerminologyEntry, targetLanguage: 
 
 function sourceContainsTerm(sourceText: string, term: string, targetLanguage: "zh" | "en"): boolean {
     if (!term) return false;
-    return targetLanguage === "en"
-        ? sourceText.includes(term)
-        : sourceText.toLowerCase().includes(term.toLowerCase());
+    if (targetLanguage === "en") return sourceText.includes(term);
+
+    const lowerSource = sourceText.toLowerCase();
+    const lowerTerm = term.toLowerCase();
+    let cursor = 0;
+    while (cursor < lowerSource.length) {
+        const index = lowerSource.indexOf(lowerTerm, cursor);
+        if (index < 0) return false;
+        const before = index > 0 ? sourceText[index - 1] : "";
+        const after = index + term.length < sourceText.length ? sourceText[index + term.length] : "";
+        if (!/[A-Za-z0-9]/.test(before || "") && !/[A-Za-z0-9]/.test(after || "")) return true;
+        cursor = index + 1;
+    }
+    return false;
 }
 
 function formatGlossaryForBatch(

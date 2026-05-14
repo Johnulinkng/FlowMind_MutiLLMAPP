@@ -1746,18 +1746,6 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             {/* Toolbar */}
             {activeTab === "document" && (
                 <div className="artifacts-toolbar">
-                    <div style={{ flex: 1 }} />
-                    {isTranslation && (
-                        <button
-                            className={`art-tool-btn${pendingSuggestionCount() > 0 ? " art-tool-btn-accent" : ""}`}
-                            disabled={pendingSuggestionCount() === 0 || bulkSavingTerms}
-                            onClick={() => void saveAllSuggestedTerms()}
-                            title="保存所有检测到的术语修改"
-                        >
-                            <BookOpen size={12} style={{ marginRight: 6 }} />
-                            {bulkSavingTerms ? "保存中..." : `保存术语${pendingSuggestionCount() > 0 ? ` (${pendingSuggestionCount()})` : ""}`}
-                        </button>
-                    )}
                     <div style={{ position: "relative" }}>
                         <button 
                             className="art-tool-btn" 
@@ -1844,6 +1832,17 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     </div>
 
                     <div style={{ flex: 1 }} />
+                    {isTranslation && (
+                        <button
+                            className={`art-tool-btn${pendingSuggestionCount() > 0 ? " art-tool-btn-accent" : ""}`}
+                            disabled={pendingSuggestionCount() === 0 || bulkSavingTerms}
+                            onClick={() => void saveAllSuggestedTerms()}
+                            title="保存所有检测到的术语修改"
+                        >
+                            <BookOpen size={12} style={{ marginRight: 6 }} />
+                            {bulkSavingTerms ? "保存中..." : `保存术语${pendingSuggestionCount() > 0 ? ` (${pendingSuggestionCount()})` : ""}`}
+                        </button>
+                    )}
                 </div>
             )}
 

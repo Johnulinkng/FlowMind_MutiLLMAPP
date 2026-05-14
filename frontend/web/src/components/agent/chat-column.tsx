@@ -123,6 +123,41 @@ function stripInternalDraftBlock(text: string): string {
   if (markerIdx < 0) return text;
   return text.slice(0, markerIdx).trim();
 }
+
+function normalizeAssistantVisibleText(text: string): string {
+  const safeText = stripInternalDraftBlock(text);
+  const { cleanText } = extractOaOptions(safeText);
+  return cleanText.replace(/\s+/g, " ").trim();
+}
+
+function latestUserMessageIndex(messages: ChatMsg[]): number {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i]?.role === "user") return i;
+  }
+  return -1;
+}
+
+function hasDraftAfterLatestUser(messages: ChatMsg[], draft: string): boolean {
+  const after = messages.slice(latestUserMessageIndex(messages) + 1);
+  return after.some((m) =>
+    m.role === "assistant" &&
+    (
+      m.text === "__DRAFT_READY__" ||
+      m.text.includes("__DRAFT_READY__") ||
+      (typeof m.canvasContent?.draft === "string" && m.canvasContent.draft.trim() === draft.trim())
+    )
+  );
+}
+
+function hasReplyAfterLatestUser(messages: ChatMsg[], normalizedReply: string): boolean {
+  if (!normalizedReply) return false;
+  const after = messages.slice(latestUserMessageIndex(messages) + 1);
+  return after.some((m) =>
+    m.role === "assistant" &&
+    normalizeAssistantVisibleText(m.text) === normalizedReply
+  );
+}
+
 export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, visibleReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, oaOptionsLoading, currentStage, text }: ChatColumnProps) {
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
@@ -330,6 +365,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
         const draftId = currentReplyRef.current ? `${currentReplyRef.current}_draft` : `draft_${Date.now()}`;
         const already = prev.some((m) => m.id === draftId);
         if (already) return prev;
+        if (!currentReplyRef.current && hasDraftAfterLatestUser(prev, draft)) return prev;
         return [...prev, { id: draftId, role: "assistant", text: "__DRAFT_READY__" }];
       });
     }
@@ -345,6 +381,10 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
         const replyId = currentReplyRef.current ? `${currentReplyRef.current}_reply` : `reply_${Date.now()}`;
         const already = prev.some((m) => m.id === replyId);
         if (already) return prev.map((m) => (m.id === replyId ? { ...m, text: displayReply } : m));
+        if (!currentReplyRef.current) {
+          const normalizedReply = normalizeAssistantVisibleText(displayReply);
+          if (hasReplyAfterLatestUser(prev, normalizedReply)) return prev;
+        }
         return [...prev, { id: replyId, role: "assistant", text: displayReply }];
       });
     }
