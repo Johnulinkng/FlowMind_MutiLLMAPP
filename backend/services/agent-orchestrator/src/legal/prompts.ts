@@ -82,8 +82,10 @@ export function buildTranslationSystemPrompt(targetLanguage: "zh" | "en", glossa
 export function buildTerminologyEditExtractionPrompt(): string {
    return [
       "You help maintain a lawyer's personal translation glossary.",
-      "Compare the original translation, the user's revised translation, and the source paragraph.",
-      "Extract only clear terminology preferences created by the edit, with a Chinese term and its English wording.",
+      "The user sends one corresponding source paragraph, the original translation, the revised translation, and the exact edited hunks.",
+      "Use the edited hunks as the focus, then use the full paragraph context to identify the smallest reusable source term.",
+      "Extract clear terminology preferences created by the edit, with a Chinese term and its English wording.",
+      "Edits like response -> reply or amendment -> fix can be glossary candidates when the source paragraph reveals the matching term.",
       "Be conservative: if the Chinese side cannot be pinpointed to a specific reusable term, leave it out rather than using a whole sentence.",
       "Style or connector changes such as preposition wording should return an empty list unless they clearly name a source term.",
       "Return JSON only: {\"terms\":[{\"zh\":\"中文术语\",\"en\":\"English wording\",\"previousEn\":\"old wording\",\"confidence\":0.0,\"note\":\"short reason\"}]}",

@@ -1555,8 +1555,8 @@ When `canvasIntent === "translation"`, the dual-pane translation view supports p
 - If a meaningful diff is found, the frontend calls `POST /api/v1/terminology/extract-edit` with the source paragraph, baseline target, revised target, and all current diff hunks.
 - A lightweight badge appears below the paragraph. Expanding it shows extracted `zh` / `en` term candidates. The extractor is conservative: when the source term cannot be pinpointed, it returns no candidate instead of mapping the edit to a whole source sentence.
 - Confirming a candidate writes to the authenticated user's glossary via `POST /api/v1/terminology/bulk`. The paragraph receives a thin side marker after a term is saved.
-- The translation toolbar can save every pending badge candidate in one action.
-- Future translations for the same user receive these terms through `promptContext.translationTerminology`, and matching source/target terms render with a blue underline plus hover tooltip.
+- The translation toolbar places "保存术语" on the right side of the canvas and can save every pending badge candidate in one action.
+- Future translations for the same user receive these terms through `promptContext.translationTerminology`. Target-side underlines are scoped to the paired source paragraph and English terms are matched by word boundaries, so a term such as `way` does not highlight inside `always` or in unrelated paragraphs.
 
 ```typescript
 // POST /api/v1/terminology/bulk - save confirmed paragraph terms

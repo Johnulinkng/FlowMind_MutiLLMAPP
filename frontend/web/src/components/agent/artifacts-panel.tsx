@@ -301,10 +301,42 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         return `${term.zh} -> ${term.en}${meta ? ` (${meta})` : ""}`;
     }
 
-    function renderTextWithTerminology(text: string, side: "source" | "target"): ReactNode {
+    function isLatinTerm(text: string): boolean {
+        return /[A-Za-z0-9]/.test(text);
+    }
+
+    function isLatinWordChar(ch: string): boolean {
+        return /[A-Za-z0-9]/.test(ch);
+    }
+
+    function hasWordBoundary(text: string, index: number, length: number): boolean {
+        const before = index > 0 ? text[index - 1] : "";
+        const after = index + length < text.length ? text[index + length] : "";
+        return (!before || !isLatinWordChar(before)) && (!after || !isLatinWordChar(after));
+    }
+
+    function findTerminologyIndex(text: string, termText: string, cursor: number): number {
+        const latin = isLatinTerm(termText);
+        const haystack = latin ? text.toLowerCase() : text;
+        const needle = latin ? termText.toLowerCase() : termText;
+        let from = cursor;
+        while (from < text.length) {
+            const index = haystack.indexOf(needle, from);
+            if (index < 0) return -1;
+            if (!latin || hasWordBoundary(text, index, termText.length)) return index;
+            from = index + 1;
+        }
+        return -1;
+    }
+
+    function renderTextWithTerminology(text: string, side: "source" | "target", sourceContext = ""): ReactNode {
         const entries = terminologyTerms
-            .map((term) => ({ term, text: termForSide(term, side) }))
+            .map((term) => ({ term, text: termForSide(term, side), sourceText: termForSide(term, "source") }))
             .filter((entry) => entry.text && entry.text.trim().length > 0)
+            .filter((entry) => {
+                if (side !== "target" || !sourceContext.trim()) return true;
+                return findTerminologyIndex(sourceContext, entry.sourceText, 0) >= 0;
+            })
             .sort((a, b) => b.text.length - a.text.length);
         if (entries.length === 0) return text;
 
@@ -313,9 +345,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         while (cursor < text.length) {
             let best: { term: TermEntry; text: string; index: number } | null = null;
             for (const entry of entries) {
-                const haystack = /[A-Za-z]/.test(entry.text) ? text.toLowerCase() : text;
-                const needle = /[A-Za-z]/.test(entry.text) ? entry.text.toLowerCase() : entry.text;
-                const index = haystack.indexOf(needle, cursor);
+                const index = findTerminologyIndex(text, entry.text, cursor);
                 if (index < 0) continue;
                 if (!best || index < best.index || (index === best.index && entry.text.length > best.text.length)) {
                     best = { term: entry.term, text: text.slice(index, index + entry.text.length), index };
@@ -337,31 +367,31 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         return parts;
     }
 
-    function enhanceTerminologyChildren(children: ReactNode, side: "source" | "target"): ReactNode {
-        if (typeof children === "string") return renderTextWithTerminology(children, side);
+    function enhanceTerminologyChildren(children: ReactNode, side: "source" | "target", sourceContext = ""): ReactNode {
+        if (typeof children === "string") return renderTextWithTerminology(children, side, sourceContext);
         if (Array.isArray(children)) {
             return children.map((child, index) => (
-                <span key={index}>{enhanceTerminologyChildren(child, side)}</span>
+                <span key={index}>{enhanceTerminologyChildren(child, side, sourceContext)}</span>
             ));
         }
         if (isValidElement(children)) {
-            return cloneElement(children as React.ReactElement<any>, {}, enhanceTerminologyChildren((children.props as any)?.children, side));
+            return cloneElement(children as React.ReactElement<any>, {}, enhanceTerminologyChildren((children.props as any)?.children, side, sourceContext));
         }
         return children;
     }
 
-    function renderTerminologyMarkdown(content: string, side: "source" | "target") {
+    function renderTerminologyMarkdown(content: string, side: "source" | "target", sourceContext = "") {
         return (
             <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
                 components={{
-                    p: ({ children }) => <p>{enhanceTerminologyChildren(children, side)}</p>,
-                    li: ({ children }) => <li>{enhanceTerminologyChildren(children, side)}</li>,
-                    span: ({ children }) => <span>{enhanceTerminologyChildren(children, side)}</span>,
-                    strong: ({ children }) => <strong>{enhanceTerminologyChildren(children, side)}</strong>,
-                    em: ({ children }) => <em>{enhanceTerminologyChildren(children, side)}</em>,
-                    td: ({ children }) => <td>{enhanceTerminologyChildren(children, side)}</td>,
-                    th: ({ children }) => <th>{enhanceTerminologyChildren(children, side)}</th>,
+                    p: ({ children }) => <p>{enhanceTerminologyChildren(children, side, sourceContext)}</p>,
+                    li: ({ children }) => <li>{enhanceTerminologyChildren(children, side, sourceContext)}</li>,
+                    span: ({ children }) => <span>{enhanceTerminologyChildren(children, side, sourceContext)}</span>,
+                    strong: ({ children }) => <strong>{enhanceTerminologyChildren(children, side, sourceContext)}</strong>,
+                    em: ({ children }) => <em>{enhanceTerminologyChildren(children, side, sourceContext)}</em>,
+                    td: ({ children }) => <td>{enhanceTerminologyChildren(children, side, sourceContext)}</td>,
+                    th: ({ children }) => <th>{enhanceTerminologyChildren(children, side, sourceContext)}</th>,
                 }}
             >
                 {content}
@@ -1507,6 +1537,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                 }
                                 const para = block.text;
                                 const idx = block.paragraphIndex;
+                                const sourceContext = sourceParagraphs[transToSrcMap[idx] ?? idx] ?? sourceParagraphs[idx] ?? "";
                                 return (
                                 <div 
                                     key={`trans-para-${idx}`}
@@ -1576,7 +1607,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         >
                                             {editedParaIndices.has(idx) && termSuggestions[idx]?.diffs && !savedTermParaIndices.has(idx)
                                                 ? renderParagraphWithDiffs(stripPageBreakMarkers(para), termSuggestions[idx]!.diffs)
-                                                : renderTerminologyMarkdown(stripPageBreakMarkers(para), "target")}
+                                                : renderTerminologyMarkdown(stripPageBreakMarkers(para), "target", sourceContext)}
                                         </div>
                                     )}
                                     {renderTermSuggestion(idx)}
@@ -1715,6 +1746,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             {/* Toolbar */}
             {activeTab === "document" && (
                 <div className="artifacts-toolbar">
+                    <div style={{ flex: 1 }} />
                     {isTranslation && (
                         <button
                             className={`art-tool-btn${pendingSuggestionCount() > 0 ? " art-tool-btn-accent" : ""}`}

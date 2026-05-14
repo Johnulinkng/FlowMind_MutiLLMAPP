@@ -159,7 +159,7 @@ export async function extractTerminologyFromEdit(
             .map(normalizeCandidate)
             .filter((term): term is TerminologyEditTermCandidate => Boolean(term))
             .slice(0, 5);
-        return { terms: terms.length > 0 ? terms : fallbackTermsFromDiff(sourceParagraph, edits) };
+        return { terms };
     } catch (err: any) {
         console.warn(`[TerminologyExtraction] failed: ${err?.message || err}`);
         return { terms: fallbackTermsFromDiff(sourceParagraph, edits) };
