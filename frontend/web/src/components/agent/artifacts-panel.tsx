@@ -116,6 +116,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     const [editStartSnapshots, setEditStartSnapshots] = useState<Record<number, string>>({});
     const [translationOverrides, setTranslationOverrides] = useState<Record<number, string>>({});
     const [termSuggestions, setTermSuggestions] = useState<Record<number, ParagraphTermSuggestion>>({});
+    const termExtractionSeqRef = useRef(0);
+    const latestTermExtractionRef = useRef<Record<number, number>>({});
     const [openSuggestionIndex, setOpenSuggestionIndex] = useState<number | null>(null);
     const [savedTermParaIndices, setSavedTermParaIndices] = useState<Set<number>>(new Set());
     const [bulkSavingTerms, setBulkSavingTerms] = useState(false);
@@ -141,6 +143,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         setTranslationOverrides({});
         setEditStartSnapshots({});
         setTermSuggestions({});
+        latestTermExtractionRef.current = {};
         setOpenSuggestionIndex(null);
         setSavedTermParaIndices(new Set());
         setEditedParaIndices(new Set());
@@ -469,13 +472,21 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     function isReusableChineseTerm(value: string): boolean {
         const text = String(value || "").trim();
         if (!/[\u3400-\u9fff]/.test(text)) return false;
-        if (text.length === 0 || text.length > 24) return false;
+        if (text.length === 0 || text.length > 16) return false;
         return !/[。！？!?；;\n\r]/.test(text);
     }
 
     function looksEnglishTerm(value: string): boolean {
         const text = String(value || "").trim();
-        return /[A-Za-z]/.test(text) && text.length <= 120;
+        if (!/[A-Za-z]/.test(text) || text.length > 120) return false;
+        const words = text.toLowerCase().match(/[a-z]+/g) ?? [];
+        if (words.length === 0) return false;
+        const functionWords = new Set([
+            "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "if", "in", "into", "is", "of", "on",
+            "or", "per", "than", "that", "the", "then", "to", "was", "were", "when", "where", "which", "with",
+            "according", "based", "following", "pursuant", "said", "such",
+        ]);
+        return words.some((word) => !functionWords.has(word));
     }
 
     function splitParallelTermParts(value: string): string[] {
@@ -544,6 +555,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     async function extractTermsForEditedParagraph(idx: number, originalTarget: string, revisedTarget: string, diffs: EditDiff[]) {
         const sourceParagraph = sourceParagraphs[transToSrcMap[idx] ?? idx] ?? sourceParagraphs[idx] ?? "";
         const anchoredCandidates = buildAnchoredTermCandidates(sourceParagraph, originalTarget, diffs);
+        const requestId = ++termExtractionSeqRef.current;
+        latestTermExtractionRef.current[idx] = requestId;
         const pending: ParagraphTermSuggestion = {
             paragraphIndex: idx,
             sourceParagraph,
@@ -576,7 +589,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     confidence: typeof term.confidence === "number" ? term.confidence : undefined,
                     note: typeof term.note === "string" ? term.note : undefined,
                 }))
-                .filter((term: Omit<TermCandidate, "id" | "status">) => term.zh && term.en);
+                .filter((term: Omit<TermCandidate, "id" | "status">) => isReusableChineseTerm(term.zh) && looksEnglishTerm(term.en));
             const merged = [...anchoredCandidates];
             const seen = new Set(merged.map(term => `${normalizeTermText(term.zh)}\u0000${normalizeTermText(term.en)}`));
             for (const term of remoteCandidates) {
@@ -585,6 +598,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 seen.add(key);
                 merged.push(term);
             }
+            if (latestTermExtractionRef.current[idx] !== requestId) return;
             setTermSuggestions(prev => ({
                 ...prev,
                 [idx]: {
@@ -598,6 +612,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 },
             }));
         } catch (err: any) {
+            if (latestTermExtractionRef.current[idx] !== requestId) return;
             setTermSuggestions(prev => ({
                 ...prev,
                 [idx]: {
@@ -618,14 +633,16 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     }
 
     function finishParagraphEdit(idx: number, revisedTarget: string) {
-        const originalTarget = editStartSnapshots[idx] ?? displayParagraphs[idx] ?? "";
+        const currentTarget = editStartSnapshots[idx] ?? displayParagraphs[idx] ?? "";
+        const existingSuggestion = savedTermParaIndices.has(idx) ? undefined : termSuggestions[idx];
+        const originalTarget = existingSuggestion?.originalTarget ?? currentTarget;
         const cleanedTarget = revisedTarget.trim();
         setEditStartSnapshots(prev => {
             const next = { ...prev };
             delete next[idx];
             return next;
         });
-        if (!cleanedTarget || cleanedTarget === originalTarget.trim()) {
+        if (!cleanedTarget || cleanedTarget === currentTarget.trim()) {
             setEditingParagraph(null);
             return;
         }

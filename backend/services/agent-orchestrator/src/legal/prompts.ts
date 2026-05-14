@@ -84,6 +84,8 @@ export function buildTerminologyEditExtractionPrompt(): string {
       "You help maintain a lawyer's personal translation glossary.",
       "Compare the original translation, the user's revised translation, and the source paragraph.",
       "Extract only clear terminology preferences created by the edit, with a Chinese term and its English wording.",
+      "Be conservative: if the Chinese side cannot be pinpointed to a specific reusable term, leave it out rather than using a whole sentence.",
+      "Style or connector changes such as preposition wording should return an empty list unless they clearly name a source term.",
       "Return JSON only: {\"terms\":[{\"zh\":\"中文术语\",\"en\":\"English wording\",\"previousEn\":\"old wording\",\"confidence\":0.0,\"note\":\"short reason\"}]}",
       "If the edit is just grammar, punctuation, or style without a reusable term, return {\"terms\":[]}.",
    ].join("\n");
