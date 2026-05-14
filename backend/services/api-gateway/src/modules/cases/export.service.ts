@@ -1,7 +1,12 @@
 import { Injectable, InternalServerErrorException } from "@nestjs/common";
 import { Document, Packer, Paragraph, TextRun } from "docx";
 import PDFDocument = require("pdfkit");
+import { execFile } from "node:child_process";
 import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 
 type ExportLine = {
     text: string;
@@ -9,16 +14,16 @@ type ExportLine = {
     bullet: boolean;
 };
 
-const PDF_FONT_CANDIDATES = [
+const execFileAsync = promisify(execFile);
+const PDFKIT_FONT_CANDIDATES = [
     process.env.FLOWMIND_PDF_FONT_PATH,
     "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
     "/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf",
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
     "C:/Windows/Fonts/Deng.ttf",
     "C:/Windows/Fonts/simhei.ttf",
     "C:/Windows/Fonts/simsunb.ttf",
-    "/System/Library/Fonts/PingFang.ttc",
 ].filter(Boolean) as string[];
+const LIBREOFFICE_BINARIES = ["libreoffice", "soffice"];
 
 @Injectable()
 export class ExportService {
@@ -61,6 +66,64 @@ export class ExportService {
 
     async exportPdf(caseId: string, draftContent: string): Promise<Buffer> {
         try {
+            const officePdf = await this.tryExportPdfViaLibreOffice(caseId, draftContent);
+            if (officePdf) return officePdf;
+
+            console.warn("[ExportService] LibreOffice PDF conversion unavailable; falling back to pdfkit.");
+            return await this.exportPdfWithPdfKit(caseId, draftContent);
+        } catch (error) {
+            console.error("[ExportService] Failed to generate PDF:", error);
+            throw new InternalServerErrorException("Failed to generate PDF");
+        }
+    }
+
+    private async tryExportPdfViaLibreOffice(caseId: string, draftContent: string): Promise<Buffer | null> {
+        const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "flowmind-export-"));
+        const inputPath = path.join(tempDir, "flowmind-export.docx");
+        const outputPath = path.join(tempDir, "flowmind-export.pdf");
+        const profileDir = path.join(tempDir, "lo-profile");
+        let lastError: unknown = null;
+
+        try {
+            await fs.promises.mkdir(profileDir, { recursive: true });
+            await fs.promises.writeFile(inputPath, await this.exportDocx(caseId, draftContent));
+
+            for (const binary of LIBREOFFICE_BINARIES) {
+                try {
+                    await execFileAsync(binary, [
+                        "--headless",
+                        "--nologo",
+                        "--nofirststartwizard",
+                        "--nodefault",
+                        "--nolockcheck",
+                        `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
+                        "--convert-to",
+                        "pdf:writer_pdf_Export",
+                        "--outdir",
+                        tempDir,
+                        inputPath,
+                    ], {
+                        timeout: 120_000,
+                        windowsHide: true,
+                    });
+
+                    const pdf = await fs.promises.readFile(outputPath);
+                    if (pdf.length > 0) return pdf;
+                } catch (err) {
+                    lastError = err;
+                }
+            }
+
+            if (lastError) {
+                console.warn("[ExportService] LibreOffice PDF conversion failed:", lastError);
+            }
+            return null;
+        } finally {
+            await fs.promises.rm(tempDir, { recursive: true, force: true });
+        }
+    }
+
+    private async exportPdfWithPdfKit(caseId: string, draftContent: string): Promise<Buffer> {
             const lines = this.toExportLines(draftContent);
 
             return await new Promise<Buffer>((resolve, reject) => {
@@ -114,14 +177,10 @@ export class ExportService {
 
                 doc.end();
             });
-        } catch (error) {
-            console.error("[ExportService] Failed to generate PDF:", error);
-            throw new InternalServerErrorException("Failed to generate PDF");
-        }
     }
 
     private resolvePdfFontPath(): string | null {
-        return PDF_FONT_CANDIDATES.find(candidate => {
+        return PDFKIT_FONT_CANDIDATES.find(candidate => {
             try {
                 return fs.existsSync(candidate);
             } catch {

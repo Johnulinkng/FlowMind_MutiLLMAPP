@@ -1079,18 +1079,32 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   justify-content: center;
   padding: 4px 8px;
   min-height: 26px;
-  border: none;
+  border: 1px solid transparent;
   border-radius: var(--r-xs);
   background: transparent;
   color: var(--ink-muted);
   cursor: pointer;
   flex-shrink: 0;
   margin-left: 2px;
-  transition: background var(--t-fast), color var(--t-fast);
+  transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast), box-shadow var(--t-fast);
 }
 .art-expand-btn:hover {
   background: var(--bg-elevated);
   color: var(--brand);
+}
+.art-expand-btn.translation-compare-ready {
+  background: linear-gradient(135deg, rgba(30, 58, 138, 0.13), rgba(200, 147, 108, 0.16));
+  color: var(--brand);
+  border-color: rgba(30, 58, 138, 0.24);
+  box-shadow: 0 0 0 3px rgba(30, 58, 138, 0.08);
+  font-weight: 700;
+}
+.art-expand-btn.translation-compare-ready:hover,
+.art-expand-btn.translation-compare-ready.active {
+  background: var(--brand);
+  color: #fff;
+  border-color: var(--brand);
+  box-shadow: 0 8px 18px rgba(30, 58, 138, 0.22);
 }
 
 /* ===================================================================

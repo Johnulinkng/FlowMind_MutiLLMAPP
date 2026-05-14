@@ -1170,6 +1170,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             : hasCanvasArtifacts
                 ? (activeArtifact?.content || "")
                 : (editedDraft || draft);
+    const translationCompareReady = isTranslation && !isGenerating && displayParagraphs.some((paragraph) => paragraph.trim().length > 0);
 
     function getParagraphKey(idx: number, para: string) {
         return `${oaActiveDoc}:${idx}:${para.slice(0, 80)}`;
@@ -1764,7 +1765,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
                 {/* Expand / Collapse button */}
                 <button
-                    className="art-expand-btn"
+                    className={`art-expand-btn${translationCompareReady ? " translation-compare-ready" : ""}${isExpanded ? " active" : ""}`}
                     onClick={() => setIsExpanded(v => !v)}
                     title={isExpanded ? "Restore panel" : "Expand to full screen"}
                     aria-label={isExpanded ? "Restore panel" : "Expand to full screen"}
