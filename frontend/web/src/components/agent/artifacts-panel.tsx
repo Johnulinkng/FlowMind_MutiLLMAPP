@@ -541,7 +541,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         return candidates.slice(0, 5);
     }
 
-    function extractTermsForEditedParagraph(idx: number, originalTarget: string, revisedTarget: string, diffs: EditDiff[]) {
+    async function extractTermsForEditedParagraph(idx: number, originalTarget: string, revisedTarget: string, diffs: EditDiff[]) {
         const sourceParagraph = sourceParagraphs[transToSrcMap[idx] ?? idx] ?? sourceParagraphs[idx] ?? "";
         const anchoredCandidates = buildAnchoredTermCandidates(sourceParagraph, originalTarget, diffs);
         const pending: ParagraphTermSuggestion = {
@@ -555,9 +555,58 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 ...term,
                 status: "suggested" as const,
             })),
-            loading: false,
+            loading: true,
         };
         setTermSuggestions(prev => ({ ...prev, [idx]: pending }));
+
+        try {
+            const res = await fetch("/api/v1/terminology/extract-edit", {
+                method: "POST",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ sourceParagraph, originalTarget, revisedTarget, edits: diffs }),
+            });
+            if (!res.ok) throw new Error("Term extraction failed");
+            const data = await res.json();
+            const remoteCandidates: Omit<TermCandidate, "id" | "status">[] = (Array.isArray(data?.terms) ? data.terms : [])
+                .map((term: any) => ({
+                    zh: String(term.zh || "").trim(),
+                    en: String(term.en || "").trim(),
+                    previousEn: typeof term.previousEn === "string" ? term.previousEn : undefined,
+                    confidence: typeof term.confidence === "number" ? term.confidence : undefined,
+                    note: typeof term.note === "string" ? term.note : undefined,
+                }))
+                .filter((term: Omit<TermCandidate, "id" | "status">) => term.zh && term.en);
+            const merged = [...anchoredCandidates];
+            const seen = new Set(merged.map(term => `${normalizeTermText(term.zh)}\u0000${normalizeTermText(term.en)}`));
+            for (const term of remoteCandidates) {
+                const key = `${normalizeTermText(term.zh)}\u0000${normalizeTermText(term.en)}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                merged.push(term);
+            }
+            setTermSuggestions(prev => ({
+                ...prev,
+                [idx]: {
+                    ...pending,
+                    candidates: merged.slice(0, 5).map((term, candIndex) => ({
+                        id: `${idx}-${Date.now()}-${candIndex}`,
+                        ...term,
+                        status: "suggested" as const,
+                    })),
+                    loading: false,
+                },
+            }));
+        } catch (err: any) {
+            setTermSuggestions(prev => ({
+                ...prev,
+                [idx]: {
+                    ...pending,
+                    loading: false,
+                    error: err?.message || "Term extraction failed",
+                },
+            }));
+        }
     }
 
     function startParagraphEdit(idx: number, para: string) {
@@ -596,7 +645,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
         const diffs = buildWordDiffs(originalTarget, cleanedTarget);
         if (diffs.length > 0) {
-            extractTermsForEditedParagraph(idx, originalTarget, cleanedTarget, diffs);
+            void extractTermsForEditedParagraph(idx, originalTarget, cleanedTarget, diffs);
         } else {
             setTermSuggestions(prev => {
                 const next = { ...prev };
@@ -726,14 +775,16 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         }
 
         const badgeLabel = suggestion.loading
-            ? "提取术语中..."
-            : suggestion.error
-                ? "术语提取失败"
-                : pending.length > 0
-                    ? `检测到 ${diffCount} 处术语修改`
+            ? (pending.length > 0 ? `检测到 ${diffCount} 处术语修改` : "检测术语修改中...")
+            : pending.length > 0
+                ? `检测到 ${diffCount} 处术语修改`
+                : suggestion.error
+                    ? "术语提取失败"
                     : saved.length > 0
                         ? `✓ ${saved.length} 个术语已保存`
-                        : "";
+                        : suggestion.diffs?.length
+                            ? `已检查 ${diffCount} 处修改`
+                            : "";
         if (!badgeLabel) return null;
 
         return (
