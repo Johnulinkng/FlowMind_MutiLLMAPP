@@ -462,50 +462,102 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         return next;
     }
 
-    async function extractTermsForEditedParagraph(idx: number, originalTarget: string, revisedTarget: string, diffs: EditDiff[]) {
+    function normalizeTermText(value: string): string {
+        return String(value || "").trim().replace(/\s+/g, " ").toLowerCase();
+    }
+
+    function isReusableChineseTerm(value: string): boolean {
+        const text = String(value || "").trim();
+        if (!/[\u3400-\u9fff]/.test(text)) return false;
+        if (text.length === 0 || text.length > 24) return false;
+        return !/[。！？!?；;\n\r]/.test(text);
+    }
+
+    function looksEnglishTerm(value: string): boolean {
+        const text = String(value || "").trim();
+        return /[A-Za-z]/.test(text) && text.length <= 120;
+    }
+
+    function splitParallelTermParts(value: string): string[] {
+        return String(value || "")
+            .split(/[,\uFF0C、/|()（）\[\]【】]+/g)
+            .map((part) => part.trim())
+            .filter(Boolean);
+    }
+
+    function inferSourceTermFromParallelParts(sourceParagraph: string, originalTarget: string, before: string): string | null {
+        const sourceParts = splitParallelTermParts(sourceParagraph);
+        const targetParts = splitParallelTermParts(originalTarget);
+        if (sourceParts.length < 2 || sourceParts.length !== targetParts.length) return null;
+
+        const beforeNorm = normalizeTermText(before);
+        const targetIndex = targetParts.findIndex((part) => normalizeTermText(part) === beforeNorm);
+        if (targetIndex < 0) return null;
+
+        const sourceTerm = sourceParts[targetIndex] ?? "";
+        return isReusableChineseTerm(sourceTerm) ? sourceTerm : null;
+    }
+
+    function buildAnchoredTermCandidates(
+        sourceParagraph: string,
+        originalTarget: string,
+        diffs: EditDiff[],
+    ): Omit<TermCandidate, "id" | "status">[] {
+        if (!sourceLooksChinese) return [];
+        const seen = new Set<string>();
+        const candidates: Omit<TermCandidate, "id" | "status">[] = [];
+
+        for (const diff of diffs) {
+            const before = diff.before.trim();
+            const after = diff.after.trim();
+            if (!before || !after || before === after || !looksEnglishTerm(after)) continue;
+
+            const existingTerm = terminologyTerms.find((term) => {
+                const sourceTerm = termForSide(term, "source").trim();
+                const targetTerm = termForSide(term, "target").trim();
+                return sourceTerm &&
+                    targetTerm &&
+                    normalizeTermText(targetTerm) === normalizeTermText(before) &&
+                    sourceParagraph.includes(sourceTerm);
+            });
+            const inferredSourceTerm = existingTerm
+                ? termForSide(existingTerm, "source").trim()
+                : inferSourceTermFromParallelParts(sourceParagraph, originalTarget, before);
+            if (!isReusableChineseTerm(inferredSourceTerm || "")) continue;
+
+            const zh = inferredSourceTerm!;
+            const key = `${zh}\u0000${after}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            candidates.push({
+                zh,
+                en: after,
+                previousEn: before,
+                confidence: existingTerm ? 0.96 : 0.78,
+                note: existingTerm ? "已按现有术语库匹配原文术语。" : "已按原文/译文并列位置匹配。",
+            });
+        }
+
+        return candidates.slice(0, 5);
+    }
+
+    function extractTermsForEditedParagraph(idx: number, originalTarget: string, revisedTarget: string, diffs: EditDiff[]) {
         const sourceParagraph = sourceParagraphs[transToSrcMap[idx] ?? idx] ?? sourceParagraphs[idx] ?? "";
+        const anchoredCandidates = buildAnchoredTermCandidates(sourceParagraph, originalTarget, diffs);
         const pending: ParagraphTermSuggestion = {
             paragraphIndex: idx,
             sourceParagraph,
             originalTarget,
             revisedTarget,
             diffs,
-            candidates: [],
-            loading: true,
+            candidates: anchoredCandidates.map((term, candIndex) => ({
+                id: `${idx}-${Date.now()}-${candIndex}`,
+                ...term,
+                status: "suggested" as const,
+            })),
+            loading: false,
         };
         setTermSuggestions(prev => ({ ...prev, [idx]: pending }));
-
-        try {
-            const res = await fetch("/api/v1/terminology/extract-edit", {
-                method: "POST",
-                credentials: "include",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ sourceParagraph, originalTarget, revisedTarget, edits: diffs }),
-            });
-            if (!res.ok) throw new Error("Term extraction failed");
-            const data = await res.json();
-            const candidates: TermCandidate[] = (Array.isArray(data?.terms) ? data.terms : [])
-                .map((term: any, candIndex: number) => ({
-                    id: `${idx}-${Date.now()}-${candIndex}`,
-                    zh: String(term.zh || "").trim(),
-                    en: String(term.en || "").trim(),
-                    previousEn: typeof term.previousEn === "string" ? term.previousEn : undefined,
-                    confidence: typeof term.confidence === "number" ? term.confidence : undefined,
-                    note: typeof term.note === "string" ? term.note : undefined,
-                    status: "suggested" as const,
-                }))
-                .filter((term: TermCandidate) => term.zh && term.en);
-
-            setTermSuggestions(prev => ({
-                ...prev,
-                [idx]: { ...pending, candidates, loading: false },
-            }));
-        } catch (err: any) {
-            setTermSuggestions(prev => ({
-                ...prev,
-                [idx]: { ...pending, loading: false, error: err?.message || "Term extraction failed" },
-            }));
-        }
     }
 
     function startParagraphEdit(idx: number, para: string) {
@@ -544,7 +596,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
         const diffs = buildWordDiffs(originalTarget, cleanedTarget);
         if (diffs.length > 0) {
-            void extractTermsForEditedParagraph(idx, originalTarget, cleanedTarget, diffs);
+            extractTermsForEditedParagraph(idx, originalTarget, cleanedTarget, diffs);
         } else {
             setTermSuggestions(prev => {
                 const next = { ...prev };
