@@ -74,7 +74,7 @@ export function buildTranslationSystemPrompt(targetLanguage: "zh" | "en", glossa
       targetLanguage === "zh" ? "Target language is Chinese." : "Target language is English.",
    ];
    if (glossaryText.trim()) {
-      lines.push(`Use these user glossary preferences where they match the source:\n${glossaryText.trim()}`);
+      lines.push(`下面是用户确认的术语对照表。凡是原文中出现了对应术语，译文中必须使用这里的译法，不自行替换为近义词或你认为更好的表达，除非你觉得该词在当前词在该语境完全错误可以极少量单独处理:\n${glossaryText.trim()}`);
    }
    return lines.join("\n");
 }

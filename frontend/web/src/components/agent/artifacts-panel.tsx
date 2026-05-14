@@ -132,6 +132,18 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     const [savedTermParaIndices, setSavedTermParaIndices] = useState<Set<number>>(new Set());
     const [bulkSavingTerms, setBulkSavingTerms] = useState(false);
 
+    // Click-outside to close term suggestion popover
+    useEffect(() => {
+        if (openSuggestionIndex === null) return;
+        const handler = (e: MouseEvent) => {
+            const target = e.target as HTMLElement;
+            if (target.closest(".term-suggestion-wrap")) return;
+            setOpenSuggestionIndex(null);
+        };
+        document.addEventListener("mousedown", handler, true);
+        return () => document.removeEventListener("mousedown", handler, true);
+    }, [openSuggestionIndex]);
+
     // Track which paragraphs have been edited to highlight them
     const [editedParaIndices, setEditedParaIndices] = useState<Set<number>>(new Set());
 
@@ -893,11 +905,11 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 </button>
 
                 {isOpen && (
-                    <div className="term-suggestion-popover" onMouseDown={(e) => e.stopPropagation()}>
+                    <div className="term-suggestion-popover">
                         {suggestion.error && <div className="term-suggestion-error">{suggestion.error}</div>}
                         {suggestion.loading && <div className="term-suggestion-empty">正在从修改中提取可复用表达...</div>}
                         {!suggestion.loading && allCandidates.length === 0 && (
-                            <div className="term-suggestion-empty">这次修改更像语气或格式调整，暂未生成词库项。</div>
+                            <div className="term-suggestion-empty">{suggestion.diffs && suggestion.diffs.length > 0 ? "检测到修改内容，但未能匹配到原文对应术语。" : "这次修改更像语气或格式调整，暂未生成词库项。"}</div>
                         )}
                         {allCandidates.map(candidate => (
                             <div key={candidate.id} className={`term-flow-card ${candidate.status}`}>
@@ -2001,7 +2013,10 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 fontSize: "0.75rem", color: "var(--ink-faint)"
             }}>
                 <div style={{ display: "flex", gap: "16px" }}>
-                    <span>术语库: <strong style={{ color: "var(--ink-muted)" }}>{terminologyCount}</strong> 条</span>
+                    <span className={isTranslation && terminologyCount > 0 ? "term-status-active" : ""}>
+                        {isTranslation && terminologyCount > 0 && <BookOpen size={11} style={{ marginRight: 4, verticalAlign: "-1px" }} />}
+                        术语库: <strong style={{ color: isTranslation && terminologyCount > 0 ? "#6d28d9" : "var(--ink-muted)" }}>{terminologyCount}</strong> 条{isTranslation && terminologyCount > 0 && " 已启用"}
+                    </span>
                 </div>
                 <span>{draft ? `${draft.split(/\s+/).filter(Boolean).length} 字` : "0 字"}</span>
             </div>

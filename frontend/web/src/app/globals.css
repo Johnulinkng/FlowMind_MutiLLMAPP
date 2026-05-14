@@ -3859,7 +3859,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 /* --- Term Suggestion Wrapper --- */
 .term-suggestion-wrap {
     position: relative;
-    margin: 10px 0 4px 8px;
+    margin: 6px 0 2px 8px;
 }
 
 /* --- Sparkle Badge --- */
@@ -3914,14 +3914,14 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 .term-suggestion-popover {
     position: absolute;
     left: 0;
-    top: calc(100% + 10px);
+    top: calc(100% + 6px);
     z-index: 60;
-    width: min(500px, calc(100vw - 80px));
+    width: min(340px, calc(100vw - 80px));
     border: 1px solid var(--border);
     background: var(--bg-panel);
-    border-radius: 14px;
-    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.06);
-    padding: 14px;
+    border-radius: 10px;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.10), 0 2px 6px rgba(0, 0, 0, 0.05);
+    padding: 10px;
     animation: popover-in 0.18s ease-out;
 }
 @keyframes popover-in {
@@ -3941,9 +3941,9 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 /* --- Flow Card (per candidate) --- */
 .term-flow-card {
     border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 12px 14px;
-    margin-bottom: 10px;
+    border-radius: 8px;
+    padding: 8px 10px;
+    margin-bottom: 6px;
     background: linear-gradient(180deg, #fafafa 0%, #f5f5f5 100%);
     transition: all 0.2s;
 }
@@ -3962,13 +3962,13 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 8px;
-    margin-bottom: 12px;
+    gap: 5px;
+    margin-bottom: 8px;
 }
 .term-flow-chip {
-    padding: 4px 10px;
-    border-radius: 6px;
-    font-size: 0.8rem;
+    padding: 2px 8px;
+    border-radius: 5px;
+    font-size: 0.75rem;
     font-weight: 600;
     letter-spacing: 0.01em;
 }
@@ -4081,4 +4081,17 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 .term-skipped-label {
     color: var(--ink-muted);
     background: var(--bg-elevated);
+}
+
+/* --- Term Status Active (status bar) --- */
+.term-status-active {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    color: #6d28d9;
+    font-weight: 600;
+    background: linear-gradient(135deg, rgba(243, 232, 255, 0.6), rgba(233, 213, 255, 0.35));
+    padding: 2px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(139, 92, 246, 0.18);
 }
