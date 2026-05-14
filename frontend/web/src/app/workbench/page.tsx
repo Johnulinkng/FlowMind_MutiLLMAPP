@@ -6,7 +6,7 @@ import { useAgentStream } from "@/hooks/useAgentStream";
 import { ChatColumn } from "@/components/agent/chat-column";
 import { ArtifactsPanel } from "@/components/agent/artifacts-panel";
 import { RunLog } from "@/components/agent/run-log";
-import type { ChatMsg } from "@/components/agent/chat-types";
+import type { CanvasContent, ChatMsg } from "@/components/agent/chat-types";
 import TerminologyPanel from "@/components/knowledge/TerminologyPanel";
 import CasePrecedentsPanel from "@/components/knowledge/CasePrecedentsPanel";
 import PatentIPPanel from "@/components/knowledge/PatentIPPanel";
@@ -33,6 +33,12 @@ interface DashboardSummary {
   averageDurationMs: number;
   lastSeen: string | null;
 }
+
+type TranslationCanvasPatch = {
+  draft: string;
+  draftSegments?: CanvasContent["draftSegments"];
+  vfsFiles?: Record<string, string>;
+};
 interface UserDashboard {
   summary: DashboardSummary;
 }
@@ -402,6 +408,7 @@ export default function WorkbenchPage() {
   const [canvasDismissed, setCanvasDismissed] = useState(false);
   /** Currently selected canvas message ID — when set, ArtifactsPanel shows that message's canvasContent */
   const [activeCanvasMsgId, setActiveCanvasMsgId] = useState<string | null>(null);
+  const [canvasContentOverrides, setCanvasContentOverrides] = useState<Record<string, CanvasContent>>({});
   const router = useRouter();
 
   const chatColumnRef = useRef<HTMLDivElement>(null);
@@ -541,6 +548,7 @@ export default function WorkbenchPage() {
     reset();
     setActiveSessionId(null);
     setChatMessages([]);
+    setCanvasContentOverrides({});
   }, [collapseCanvas, abort, reset]);
 
   const handleSelectSession = useCallback(async (sessionId: string) => {
@@ -732,13 +740,14 @@ export default function WorkbenchPage() {
     if (!activeCanvasMsgId) return null;
     return chatMessages.find(m => m.id === activeCanvasMsgId)?.canvasContent ?? null;
   }, [activeCanvasMsgId, chatMessages]);
-  const latestHistoryCanvasContent = useMemo(() => {
+  const latestHistoryCanvasMessage = useMemo(() => {
     for (let i = chatMessages.length - 1; i >= 0; i -= 1) {
-      const canvasContent = chatMessages[i]?.canvasContent;
-      if (canvasContent) return canvasContent;
+      const message = chatMessages[i];
+      if (message?.canvasContent) return message;
     }
     return null;
   }, [chatMessages]);
+  const latestHistoryCanvasContent = latestHistoryCanvasMessage?.canvasContent ?? null;
 
   const normalizedStateIntent = normalizeCanvasIntent(state.canvasIntent);
   const effectiveDraft = selectCanvasDraftFromVfs(state.vfsFiles, normalizedStateIntent, state.draft);
@@ -751,12 +760,60 @@ export default function WorkbenchPage() {
     !!state.canvasIntent || !!effectiveDraft
   );
   const hasLiveCanvasSignal = hasStreamingCanvasSignal || hasDoneCanvasSignal;
-  const displayedCanvasContent = activeCanvasContent ?? (hasLiveCanvasSignal ? null : latestHistoryCanvasContent);
   const hasCanvasAvailable = hasStreamingCanvasSignal || hasDoneCanvasSignal || activeCanvasMsgId !== null || hasHistoryCanvas;
   const showCanvas = !canvasDismissed && hasCanvasAvailable;
   const sourcesContent = state.vfsFiles["facts.txt"] ?? "";
   // Source document text for translation left pane (emitted by backend when doing translation)
   const sourceDocText = normalizeCanvasText(state.vfsFiles["source.txt"] ?? "");
+  const liveCanvasContent: CanvasContent = {
+    intent: normalizeCanvasIntent(state.canvasIntent ?? ""),
+    draft: effectiveDraft,
+    sourceDocText,
+    vfsFiles: state.vfsFiles,
+    segments: state.segments,
+    draftSegments: state.draftSegments,
+  };
+  const baseCanvasContent = activeCanvasContent ?? (hasLiveCanvasSignal ? liveCanvasContent : latestHistoryCanvasContent);
+  const currentCanvasKey =
+    activeCanvasMsgId ??
+    pendingDraftMarkerId ??
+    (!state.isStreaming ? latestHistoryCanvasMessage?.id ?? null : null) ??
+    (hasLiveCanvasSignal ? "__live__" : null);
+  const canvasStorageKey = currentCanvasKey
+    ? `${activeSessionId ?? state.sessionId ?? activeCaseId ?? "local"}:${currentCanvasKey}`
+    : null;
+  const canvasOverride = canvasStorageKey ? canvasContentOverrides[canvasStorageKey] : null;
+  const canvasPanelContent: CanvasContent = canvasOverride ?? baseCanvasContent ?? liveCanvasContent;
+
+  const handleTranslationDraftChange = useCallback((patch: TranslationCanvasPatch) => {
+    if (!currentCanvasKey || !canvasStorageKey) return;
+
+    setCanvasContentOverrides(prev => {
+      const previous = prev[canvasStorageKey] ?? canvasPanelContent;
+      return {
+        ...prev,
+        [canvasStorageKey]: {
+          ...previous,
+          draft: patch.draft,
+          draftSegments: patch.draftSegments ?? previous.draftSegments,
+          vfsFiles: patch.vfsFiles ?? previous.vfsFiles,
+        },
+      };
+    });
+
+    setChatMessages(prev => prev.map((message) => {
+      if (message.id !== currentCanvasKey || !message.canvasContent) return message;
+      return {
+        ...message,
+        canvasContent: {
+          ...message.canvasContent,
+          draft: patch.draft,
+          draftSegments: patch.draftSegments ?? message.canvasContent.draftSegments,
+          vfsFiles: patch.vfsFiles ?? message.canvasContent.vfsFiles,
+        },
+      };
+    }));
+  }, [currentCanvasKey, canvasStorageKey, canvasPanelContent]);
 
   const handleCloseCanvas = collapseCanvas;
 
@@ -1182,18 +1239,19 @@ export default function WorkbenchPage() {
               {showCanvas && (
                 <ArtifactsPanel
                   caseId={activeCaseId}
-                  draft={displayedCanvasContent?.draft ?? effectiveDraft}
+                  draft={canvasPanelContent.draft}
                   sources={sourcesContent}
-                  sourceDocText={displayedCanvasContent?.sourceDocText ?? sourceDocText}
-                  segments={displayedCanvasContent?.segments ?? state.segments}
-                  draftSegments={displayedCanvasContent?.draftSegments ?? state.draftSegments}
+                  sourceDocText={canvasPanelContent.sourceDocText ?? sourceDocText}
+                  segments={canvasPanelContent.segments ?? state.segments}
+                  draftSegments={canvasPanelContent.draftSegments ?? state.draftSegments}
                   translationProgress={state.translationProgress}
                   isGenerating={state.isStreaming}
                   syncHeight={chatHeight}
-                  canvasIntent={normalizeCanvasIntent(displayedCanvasContent?.intent ?? state.canvasIntent)}
+                  canvasIntent={normalizeCanvasIntent(canvasPanelContent.intent ?? state.canvasIntent)}
                   onClose={handleCloseCanvas}
-                  vfsFiles={displayedCanvasContent?.vfsFiles ?? state.vfsFiles}
+                  vfsFiles={canvasPanelContent.vfsFiles ?? state.vfsFiles}
                   onDiscuss={handleCanvasDiscuss}
+                  onTranslationDraftChange={handleTranslationDraftChange}
                 />
               )}
             </div>

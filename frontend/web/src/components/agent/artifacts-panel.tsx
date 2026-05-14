@@ -33,6 +33,15 @@ const MonacoDiffEditor = dynamic(() => import('@monaco-editor/react').then(mod =
     loading: () => <div style={{padding: '20px', textAlign: 'center', color: 'var(--ink-muted)'}}><span className="spin">↻</span> Loading Monaco Diff...</div>
 });
 
+type SourceSegment = { id: string; order: number; type: "heading" | "paragraph" | "list_item" | "table_row"; source?: string };
+type DraftSegment = { id: string; order: number; target: string; batchId: string };
+type DraftSegments = Record<string, DraftSegment>;
+type TranslationDraftPatch = {
+    draft: string;
+    draftSegments?: DraftSegments;
+    vfsFiles?: Record<string, string>;
+};
+
 interface ArtifactsPanelProps {
     caseId?: string | null;
     draft: string;
@@ -45,9 +54,9 @@ interface ArtifactsPanelProps {
     /** Intent signal from backend — "translation" triggers dual-pane view */
     canvasIntent?: string | null;
     /** Structured source segments emitted by backend segmented translation pipeline */
-    segments?: { id: string; order: number; type: "heading" | "paragraph" | "list_item" | "table_row"; source?: string }[];
+    segments?: SourceSegment[];
     /** Structured translated segments emitted by backend segmented translation pipeline */
-    draftSegments?: Record<string, { id: string; order: number; target: string; batchId: string }>;
+    draftSegments?: DraftSegments;
     /** Translation progress for segmented pipeline */
     translationProgress?: { done: number; total: number; percent: number } | null;
     /** Close handler — allows user to dismiss the canvas */
@@ -56,6 +65,7 @@ interface ArtifactsPanelProps {
     vfsFiles?: Record<string, string>;
     /** Callback when user clicks "Discuss" on a paragraph — sends text to chat input */
     onDiscuss?: (paragraphText: string) => void;
+    onTranslationDraftChange?: (patch: TranslationDraftPatch) => void;
 }
 
 type ParagraphBlock = { kind: "paragraph"; paragraphIndex: number; text: string };
@@ -83,7 +93,7 @@ type ParagraphTermSuggestion = {
     error?: string;
 };
 
-export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose, vfsFiles, onDiscuss }: ArtifactsPanelProps) {
+export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose, vfsFiles, onDiscuss, onTranslationDraftChange }: ArtifactsPanelProps) {
     const MAX_TRANSLATION_EDIT_HEIGHT = 320;
     const [activeTab, setActiveTab] = useState<"document" | "sources">("document");
     const [editorMode, setEditorMode] = useState<"preview" | "monaco" | "diff">("preview");
@@ -662,6 +672,41 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         setActiveSourceIndex(mappedSourceIdx >= 0 ? mappedSourceIdx : null);
     }
 
+    function persistEditedTranslation(idx: number, nextParas: string[]) {
+        if (!onTranslationDraftChange) return;
+
+        const nextDraft = nextParas.join("\n\n");
+        let nextDraftSegments = draftSegments;
+        if (segmentedMode) {
+            const segment = orderedSegments[idx];
+            if (segment?.id) {
+                const current = draftSegments?.[segment.id] ?? {
+                    id: segment.id,
+                    order: segment.order,
+                    target: "",
+                    batchId: "manual-edit",
+                };
+                nextDraftSegments = {
+                    ...(draftSegments ?? {}),
+                    [segment.id]: {
+                        ...current,
+                        target: nextParas[idx] ?? "",
+                    },
+                };
+            }
+        }
+
+        onTranslationDraftChange({
+            draft: nextDraft,
+            draftSegments: nextDraftSegments,
+            vfsFiles: {
+                ...(vfsFiles ?? {}),
+                "draft.txt": nextDraft,
+                ...(nextDraftSegments ? { "draft_segments.json": JSON.stringify(nextDraftSegments, null, 2) } : {}),
+            },
+        });
+    }
+
     function finishParagraphEdit(idx: number, revisedTarget: string) {
         const currentTarget = editStartSnapshots[idx] ?? displayParagraphs[idx] ?? "";
         const existingSuggestion = savedTermParaIndices.has(idx) ? undefined : termSuggestions[idx];
@@ -681,6 +726,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         nextParas[idx] = cleanedTarget;
         setTranslatedParas(nextParas);
         setTranslationOverrides(prev => ({ ...prev, [idx]: cleanedTarget }));
+        persistEditedTranslation(idx, nextParas);
         setEditingParagraph(null);
         setEditedParaIndices(prev => new Set(prev).add(idx));
         setSavedTermParaIndices(prev => {
