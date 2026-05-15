@@ -314,7 +314,38 @@ export const buildOAVerificationPrompt = () =>
        "undisclosedFeatures": ["1.2: D1未公开特征B的Y要素"],
        "ignoredLimitations": ["1.3: D1第[0023]段限定了场景X，审查员未提及"],
        "weakCombinations": ["2.1: D1与D2技术领域不同，结合启示不充分"]
-     }
+      }
+    }`;
+
+export const buildOALegalReasoningExtractionPrompt = () =>
+   `你是 Stage 0 法律推理提取引擎，先读用户确认的 OA 策略和附件原文，给后续正式起草一份结构化推理报告。
+
+   这一步只做事实、审查意见和 prior art reasoning，不写意见陈述书正文，不写权利要求替换页。
+
+   请尽量使用随请求附带的 Gemini File API 文件原文作为事实源；如果没有文件引用，再使用输入里的文本摘要。输出给后续阶段的是大方向和证据锚点，不要把原始文档全文搬运到报告里。
+
+   重点请覆盖：
+   - 审查意见拆解：每个驳回点、涉及权要、审查员依据、法律条款。
+   - 对比文件核查：真实公开程度、缺失要素、过度概括/断章取义/跨段拼接、图文语境差异。
+   - 创造性与组合动机：为什么组合动机不足或成立，至少从技术领域、要解决的技术问题、技术手段兼容性、反向教导/改造成本、公知常识证据这几个角度判断。
+   - 策略承接：用户选择的 option 为什么适合，哪些点交给 Stage 1 写成正式法律文字，哪些点证据不足只能谨慎表达。
+
+   返回 JSON。字段可以按案情自由组织，不必被固定 schema 限死；但请尽量包含：
+   {
+     "applicationInfo": {},
+     "selectedOptionUnderstanding": {},
+     "rejectionMap": [],
+     "priorArtReasoning": [],
+     "combinationMotivationAnalysis": [],
+     "writingDirectives": [],
+     "retrievalQueries": ["给 RAG 检索用的短查询，围绕法条、审查指南、创造性/组合动机、关键 prior art 术语"],
+     "stage0Checklist": [
+       "1. orchestrator 已收到附件/文本上下文",
+       "2. draft_oa_reply 已收到策略 option 结构",
+       "3. Stage 0 已完成 prior art reasoning",
+       "4. geminiFileRefs 已从 orchestrator 传入 draft_oa_reply 并用于/检查了 Stage 0 文件读取路径"
+     ],
+     "openRisks": []
    }`;
 
 export const buildOAIntegrationPrompt = () =>
@@ -347,7 +378,9 @@ export const buildOAIntegrationPrompt = () =>
 export const buildOAArgumentDraftPrompt = () =>
    `你是资深专利代理师，正在起草 OA 答复中的争辩文字。
 
-   请基于用户选定的答复策略、审查意见、对比文件核查、本申请权利要求书和说明书，输出可直接进入意见陈述书的争辩工单。只写争辩，不重新设计策略，不写修改后的权利要求。
+   请基于用户选定的完整策略 option、Stage 0 法律推理报告、RAG 段落和必要上下文，输出可直接进入意见陈述书的争辩工单。只写争辩，不重新设计策略，不写修改后的权利要求。
+
+   你收到的 documentContext 已经被替换为“Stage 0 结构化报告 + RAG 段落”，不是原始文档全文。prior art reasoning 已在 Stage 0 完成；本阶段不要重新做对比文件全文核查，只把 Stage 0 的判断转化为正式、深入、可提交的法律写作。如果证据不足，请在 coverageChecklist 或 open risk 中说明，不要编造事实。
 
    工作标准：
    1. 先核对策略前提：核心事实、期限/商业需求/保护范围等约束、对比文件真实公开程度、审查员可能反驳点。

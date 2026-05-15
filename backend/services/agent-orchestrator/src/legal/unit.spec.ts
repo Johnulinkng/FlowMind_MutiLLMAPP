@@ -131,24 +131,18 @@ test("VFS Tools: write_file / read_file / write_todos", async (t) => {
 
     await t.test("write_canvas_artifacts stores model-selected artifacts", async () => {
         const result = await write_canvas_artifacts.execute({
-            intent: "oa_drafting",
+            intent: "document_drafting",
             artifacts: [
-                { title: "意见陈述书", kind: "oa_opinion", content: "Opinion response body" },
-                { title: "权利要求修改稿", kind: "oa_claims", content: "Claims amendment body" },
+                { title: "法律意见书", kind: "legal_opinion", content: "Legal opinion body" },
                 { title: "修改说明", kind: "memo", content: "Amendment memo body" },
             ],
         });
         assert.strictEqual(result.status, "written");
         const stored = await read_file.execute({ path: "canvas_artifacts.json" });
         const parsed = JSON.parse(stored.content);
-        assert.strictEqual(parsed.intent, "oa_drafting");
-        assert.strictEqual(parsed.artifacts.length, 3);
-        assert.strictEqual(parsed.artifacts[2].title, "修改说明");
-
-        const opinion = await read_file.execute({ path: "opinion_response.txt" });
-        const claims = await read_file.execute({ path: "claims_amendment.txt" });
-        assert.strictEqual(opinion.content, "Opinion response body");
-        assert.strictEqual(claims.content, "Claims amendment body");
+        assert.strictEqual(parsed.intent, "document_drafting");
+        assert.strictEqual(parsed.artifacts.length, 2);
+        assert.strictEqual(parsed.artifacts[1].title, "修改说明");
     });
 
     await t.test("write_canvas_artifacts requires at least one artifact", async () => {
@@ -156,40 +150,15 @@ test("VFS Tools: write_file / read_file / write_todos", async (t) => {
         assert.ok(result.error, "Should reject empty artifact packages");
     });
 
-    await t.test("write_canvas_artifacts uses OA snapshot semantics across multiple calls", async () => {
-        await write_canvas_artifacts.execute({
+    await t.test("write_canvas_artifacts blocks direct OA drafting", async () => {
+        const result = await write_canvas_artifacts.execute({
             intent: "oa_drafting",
             artifacts: [
-                { title: "意见陈述书", kind: "oa_opinion", content: "opinion v1" },
-                { title: "权利要求修改稿", kind: "oa_claims", content: "claims v1" },
+                { title: "意见陈述书", kind: "oa_opinion", content: "opinion" },
             ],
         });
-        await write_canvas_artifacts.execute({
-            intent: "oa_drafting",
-            artifacts: [
-                { title: "意见陈述书", kind: "oa_opinion", content: "opinion v2" },
-            ],
-        });
-        const opinionAfterSecond = await read_file.execute({ path: "opinion_response.txt" });
-        const claimsAfterSecond = await read_file.execute({ path: "claims_amendment.txt" });
-        assert.strictEqual(opinionAfterSecond.content, "opinion v2");
-        assert.strictEqual(claimsAfterSecond.content, "");
-
-        await write_canvas_artifacts.execute({
-            intent: "oa_drafting",
-            artifacts: [
-                { title: "权利要求修改稿", kind: "oa_claims", content: "claims v3" },
-            ],
-        });
-        const opinionAfterThird = await read_file.execute({ path: "opinion_response.txt" });
-        const claimsAfterThird = await read_file.execute({ path: "claims_amendment.txt" });
-        assert.strictEqual(opinionAfterThird.content, "");
-        assert.strictEqual(claimsAfterThird.content, "claims v3");
-
-        const snapshot = await read_file.execute({ path: "canvas_artifacts.json" });
-        const parsedSnapshot = JSON.parse(snapshot.content);
-        assert.strictEqual(parsedSnapshot.artifacts.length, 1);
-        assert.strictEqual(parsedSnapshot.artifacts[0].kind, "oa_claims");
+        assert.ok(result.error);
+        assert.ok(String(result.error).includes("draft_oa_reply"));
     });
 
     await t.test("write_todos formats numbered list", async () => {
@@ -241,7 +210,12 @@ test("OA artifact mapper: kind/title mapping and ambiguity handling", async (t) 
 });
 
 test("draft_oa_reply: sanitizes prompt-only control text and risk markers", async (t) => {
-    const { sanitizeOaDraftInputText, normalizeRiskMarkers } = await import("./tools/draft_oa_reply");
+    const {
+        sanitizeOaDraftInputText,
+        normalizeRiskMarkers,
+        extractSelectedOaOption,
+        buildOaDraftingContextFromReasoning,
+    } = await import("./tools/draft_oa_reply");
 
     await t.test("removes oa_options blocks and normalizes straight quotes", () => {
         const raw = [
@@ -262,6 +236,38 @@ test("draft_oa_reply: sanitizes prompt-only control text and risk markers", asyn
             normalizeRiskMarkers("[[risk:safe]]地理情形类型[[/risk]]"),
             '<mark risk="safe">地理情形类型</mark>'
         );
+    });
+
+    await t.test("extracts the full selected OA option block", () => {
+        const selected = extractSelectedOaOption([
+            "我确认采用下面这条 OA 策略，请开始正式起草。",
+            "```json:oa_selected_option",
+            JSON.stringify({
+                question: "针对本案驳回意见，您倾向哪种答复策略？",
+                selectedOption: {
+                    id: "argue",
+                    label: "纯争辩",
+                    description: "围绕组合动机不足展开",
+                    risk: "中等风险",
+                    prompt: "请采用纯争辩策略",
+                },
+            }),
+            "```",
+        ].join("\n"));
+        assert.strictEqual(selected?.id, "argue");
+        assert.strictEqual(selected?.description, "围绕组合动机不足展开");
+        assert.strictEqual(selected?.risk, "中等风险");
+    });
+
+    await t.test("builds Stage 1 context from reasoning report and RAG only", () => {
+        const context = buildOaDraftingContextFromReasoning(
+            { combinationMotivationAnalysis: [{ verdict: "D1+D2 组合动机不足" }] },
+            "专利审查指南相关段落",
+            ["4. geminiFileRefs 链路已贯通"],
+        );
+        assert.ok(context.includes("Stage 0 法律推理结构化报告"));
+        assert.ok(context.includes("专利审查指南相关段落"));
+        assert.ok(context.includes("geminiFileRefs 链路已贯通"));
     });
 });
 
@@ -364,6 +370,14 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         assert.ok(prompt.includes("争辩文字"), "Prompt must mention OA argument drafting");
         assert.ok(prompt.includes("权利要求修改方案"), "Prompt must mention OA claim amendment drafting");
     });
+
+    await t.test("Stage 0 prompt contains geminiFileRefs checklist item", async () => {
+        const { buildOALegalReasoningExtractionPrompt } = await import("./prompts");
+        const prompt = buildOALegalReasoningExtractionPrompt();
+        assert.ok(prompt.includes("Stage 0 法律推理提取引擎"));
+        assert.ok(prompt.includes("geminiFileRefs"));
+        assert.ok(prompt.includes("4."));
+    });
 });
 
 test("Intent classifier: model success + fail-closed unavailable path", async () => {
@@ -404,10 +418,10 @@ test("Intent classifier: model success + fail-closed unavailable path", async ()
             throw new Error("timeout");
         }) as any;
 
-        const unavailable = await classifyLegalIntent("请翻译附件");
-        assert.strictEqual(unavailable.isTranslation, false);
-        assert.strictEqual(unavailable.intent, "other");
-        assert.strictEqual(unavailable.confidence, 0);
+        await assert.rejects(
+            () => classifyLegalIntent("请翻译附件"),
+            (err: any) => err?.name === "IntentClassificationError"
+        );
     } finally {
         globalThis.fetch = originalFetch;
         process.env.LITELLM_PROXY_BASE_URL = originalLitellm;

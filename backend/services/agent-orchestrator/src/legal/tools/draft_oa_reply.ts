@@ -2,12 +2,14 @@ import { globalVFS } from "../middleware/filesystem";
 import {
     buildOAArgumentDraftPrompt,
     buildOAClaimAmendmentPrompt,
+    buildOALegalReasoningExtractionPrompt,
     buildOAFinalPackagePrompt,
 } from "../prompts";
-import { chatCompletion, type LLMMessage } from "../llm/client";
+import { chatCompletion, chatCompletionStream, type LLMMessage } from "../llm/client";
 import { resolveModelByRole } from "../llm/model-routing";
 import { mapOaArtifactsToDualDocs, normalizeCanvasArtifacts, type CanvasArtifact } from "../oa-artifacts";
 import { getBus } from "../stream/agent-bus";
+import { searchKnowledgeBase } from "../rag/qdrant.service";
 
 function getMaxDocumentContextChars(): number {
     const model = resolveModelByRole("drafting").toLowerCase();
@@ -18,8 +20,12 @@ function getMaxDocumentContextChars(): number {
 }
 
 const MAX_HISTORY_CONTEXT_CHARS = 20_000;
+const MAX_STAGE0_TEXT_FALLBACK_CHARS = 120_000;
+const MAX_RAG_CONTEXT_CHARS = 45_000;
+const MAX_RETRIEVAL_QUERIES = 4;
 const OA_STAGE_TIMEOUT_MS = Number(process.env.OA_STAGE_TIMEOUT_MS || 360_000);
 const OA_OPTIONS_BLOCK_PATTERN = /```json\s*:\s*oa_options\s*\n[\s\S]*?\n?\s*```/gi;
+const OA_SELECTED_OPTION_BLOCK_PATTERN = /```json\s*:\s*oa_selected_option\s*\n([\s\S]*?)\n?\s*```/i;
 const OA_DRAFT_FAILURE_TEXT = "这次 OA 正式起草没有完整生成";
 
 const ALLOWED_OA_KINDS = new Set([
@@ -31,6 +37,22 @@ const ALLOWED_OA_KINDS = new Set([
 
 type CoercedArtifact = CanvasArtifact & {
     rawKind?: string;
+};
+
+type GeminiFileRef = {
+    uri: string;
+    name?: string;
+    mimeType: string;
+    displayName?: string;
+};
+
+type Stage0Result = {
+    report: any;
+    retrievalContext: string;
+    checklist: string[];
+    usedGeminiFileRefs: boolean;
+    geminiFileRefCount: number;
+    retrievalQueries: string[];
 };
 
 function cleanJsonText(raw: string): string {
@@ -74,6 +96,50 @@ export function sanitizeOaDraftInputText(value: unknown): string {
 
 export function normalizeRiskMarkers(text: string): string {
     return text.replace(/\[\[risk:(safe|warn|danger)\]\]([\s\S]*?)\[\[\/risk\]\]/g, '<mark risk="$1">$2</mark>');
+}
+
+function normalizeGeminiFileRefs(value: unknown): GeminiFileRef[] {
+    if (!Array.isArray(value)) return [];
+    return value
+        .map((item: any): GeminiFileRef => ({
+            uri: typeof item?.uri === "string" ? item.uri : "",
+            name: typeof item?.name === "string" ? item.name : undefined,
+            mimeType: typeof item?.mimeType === "string" ? item.mimeType : "",
+            displayName: typeof item?.displayName === "string" ? item.displayName : undefined,
+        }))
+        .filter((item) => Boolean(item.uri && item.mimeType));
+}
+
+function normalizeSelectedOaOption(value: unknown): any | null {
+    if (!value || typeof value !== "object") return null;
+    const option = value as Record<string, any>;
+    const selectedOption = option.selectedOption && typeof option.selectedOption === "object"
+        ? option.selectedOption
+        : option;
+    const label = typeof selectedOption?.label === "string" ? selectedOption.label.trim() : "";
+    const prompt = typeof selectedOption?.prompt === "string" ? selectedOption.prompt.trim() : "";
+    const description = typeof selectedOption?.description === "string" ? selectedOption.description.trim() : "";
+    if (!label && !prompt && !description) return null;
+    return {
+        question: typeof option.question === "string" ? option.question.trim() : undefined,
+        id: typeof selectedOption?.id === "string" ? selectedOption.id.trim() : undefined,
+        label,
+        description,
+        risk: typeof selectedOption?.risk === "string" ? selectedOption.risk.trim() : undefined,
+        prompt,
+    };
+}
+
+export function extractSelectedOaOption(value: unknown): any | null {
+    if (value && typeof value === "object") {
+        return normalizeSelectedOaOption(value);
+    }
+    const text = typeof value === "string" ? value : "";
+    if (!text) return null;
+    const match = text.match(OA_SELECTED_OPTION_BLOCK_PATTERN);
+    if (!match?.[1]) return null;
+    const parsed = parseJsonObject(match[1]);
+    return normalizeSelectedOaOption(parsed);
 }
 
 function clipText(value: unknown, maxChars: number): string {
@@ -164,6 +230,219 @@ async function runJsonStage(stageName: string, systemPrompt: string, payload: Re
     }
     console.log(`[draft_oa_reply] stage=${stageName} success finish_reason=${finishReason} chars=${content.length}`);
     return parsed;
+}
+
+function getStage0GeminiModel(): string {
+    const configured = process.env.LEGAL_MODEL_OA_REASONING || process.env.LEGAL_MODEL_STAGE0 || "gemini/gemini-3.1-pro";
+    return configured.startsWith("gemini/") ? configured : `gemini/${configured}`;
+}
+
+async function runStage0WithGeminiFiles(payload: Record<string, any>, geminiFileRefs: GeminiFileRef[]): Promise<any> {
+    const messages: LLMMessage[] = [
+        { role: "system", content: buildOALegalReasoningExtractionPrompt() },
+        { role: "user", content: JSON.stringify(payload, null, 2) },
+    ];
+    const response = await withStageTimeout(
+        "stage0_legal_reasoning",
+        chatCompletionStream(
+            getStage0GeminiModel(),
+            messages,
+            undefined,
+            32768,
+            undefined,
+            0,
+            { geminiFileRefs }
+        )
+    );
+    const raw = response.choices[0]?.message?.content;
+    const content = typeof raw === "string" ? raw : JSON.stringify(raw ?? "");
+    const parsed = parseJsonObject(content);
+    if (!parsed) {
+        const finishReason = String(response.choices[0]?.finish_reason || "unknown");
+        throw new Error(`stage0_legal_reasoning returned non-JSON content (finish_reason=${finishReason}, chars=${content.length})`);
+    }
+    return parsed;
+}
+
+async function runStage0WithTextFallback(payload: Record<string, any>): Promise<any> {
+    const messages: LLMMessage[] = [
+        { role: "system", content: buildOALegalReasoningExtractionPrompt() },
+        { role: "user", content: JSON.stringify(payload, null, 2) },
+    ];
+    const response = await withStageTimeout(
+        "stage0_legal_reasoning_text_fallback",
+        chatCompletion(getStage0GeminiModel(), messages, undefined, 32768)
+    );
+    const raw = response.choices[0]?.message?.content;
+    const content = typeof raw === "string" ? raw : JSON.stringify(raw ?? "");
+    const parsed = parseJsonObject(content);
+    if (!parsed) {
+        const finishReason = String(response.choices[0]?.finish_reason || "unknown");
+        throw new Error(`stage0_legal_reasoning_text_fallback returned non-JSON content (finish_reason=${finishReason}, chars=${content.length})`);
+    }
+    return parsed;
+}
+
+function fallbackStage0Report(reason: string, payload: Record<string, any>, geminiFileRefs: GeminiFileRef[]): any {
+    return {
+        stage0Fallback: true,
+        reason,
+        selectedOptionUnderstanding: payload.selectedOaOption ?? payload.strategyInstruction ?? "",
+        writingDirectives: [
+            "Stage 0 未能完整生成结构化报告，后续阶段只能基于策略指令、会话上下文和可用 RAG 段落谨慎起草。",
+            "证据不足的位置请明确标注为待核实，不要补造对比文件或说明书事实。",
+        ],
+        retrievalQueries: [
+            "专利审查指南 创造性 组合动机 技术启示",
+            "审查意见答复 创造性 区别特征 技术问题",
+        ],
+        stage0Checklist: buildStage0Checklist(geminiFileRefs, false, Boolean(payload.selectedOaOption)),
+        openRisks: ["Stage 0 reasoning fallback was used."],
+    };
+}
+
+function collectStringValues(value: unknown, out: string[] = []): string[] {
+    if (typeof value === "string") {
+        const trimmed = value.trim();
+        if (trimmed) out.push(trimmed);
+        return out;
+    }
+    if (Array.isArray(value)) {
+        for (const item of value) collectStringValues(item, out);
+        return out;
+    }
+    if (value && typeof value === "object") {
+        for (const item of Object.values(value as Record<string, unknown>)) collectStringValues(item, out);
+    }
+    return out;
+}
+
+function extractRetrievalQueries(report: any, fallbackSeed: string): string[] {
+    const rawQueries = Array.isArray(report?.retrievalQueries)
+        ? report.retrievalQueries
+        : Array.isArray(report?.retrieval_queries)
+            ? report.retrieval_queries
+            : [];
+    const explicitQueries = collectStringValues(rawQueries);
+    const candidates = explicitQueries.length > 0
+        ? explicitQueries
+        : collectStringValues(report?.combinationMotivationAnalysis).slice(0, 3)
+            .concat(collectStringValues(report?.priorArtReasoning).slice(0, 3))
+            .concat(fallbackSeed ? [fallbackSeed] : []);
+    const seen = new Set<string>();
+    const queries: string[] = [];
+    for (const candidate of candidates) {
+        const cleaned = candidate.replace(/\s+/g, " ").trim();
+        if (!cleaned || seen.has(cleaned)) continue;
+        seen.add(cleaned);
+        queries.push(cleaned.length > 220 ? cleaned.slice(0, 220) : cleaned);
+        if (queries.length >= MAX_RETRIEVAL_QUERIES) break;
+    }
+    return queries.length > 0
+        ? queries
+        : ["专利审查指南 创造性 组合动机 技术启示", "审查意见答复 区别特征 技术效果"];
+}
+
+async function collectReasoningRagContext(report: any, fallbackSeed: string): Promise<{ context: string; queries: string[] }> {
+    const queries = extractRetrievalQueries(report, fallbackSeed);
+    const blocks: string[] = [];
+    for (const query of queries) {
+        const searches = [
+            ["laws_collection", "法律/审查指南"],
+            ["patents_collection", "专利/现有技术"],
+        ] as const;
+        for (const [collection, label] of searches) {
+            try {
+                const result = await searchKnowledgeBase(collection, query, 2);
+                if (result.trim()) {
+                    blocks.push(`【${label} RAG｜${query}】\n${result.trim()}`);
+                }
+            } catch (err: any) {
+                console.warn(`[draft_oa_reply] RAG search failed collection=${collection} query=${query}: ${err?.message || err}`);
+            }
+        }
+    }
+    return {
+        queries,
+        context: clipText(blocks.join("\n\n"), MAX_RAG_CONTEXT_CHARS),
+    };
+}
+
+function buildStage0Checklist(geminiFileRefs: GeminiFileRef[], usedGeminiFileRefs: boolean, hasSelectedOption: boolean): string[] {
+    return [
+        "1. orchestrator 已收到附件/文本上下文并传入 draft_oa_reply。",
+        hasSelectedOption
+            ? "2. draft_oa_reply 已收到完整策略 option 结构。"
+            : "2. draft_oa_reply 未收到完整策略 option 结构，已使用 strategyInstruction 回退。",
+        "3. Stage 0 已在 Stage 1-3 之前完成法律推理提取。",
+        geminiFileRefs.length > 0
+            ? `4. geminiFileRefs 链路已贯通：draft_oa_reply 收到 ${geminiFileRefs.length} 个引用，Stage 0 ${usedGeminiFileRefs ? "已使用 Gemini File API" : "未能使用 Gemini File API，已回退"}。`
+            : "4. geminiFileRefs 链路检查完成：本次没有可用 Gemini 文件引用，Stage 0 使用文本回退。",
+    ];
+}
+
+export function buildOaDraftingContextFromReasoning(report: any, retrievalContext: string, checklist: string[]): string {
+    return [
+        "【Stage 0 法律推理结构化报告】",
+        JSON.stringify(report ?? {}, null, 2),
+        "",
+        "【Stage 0 链路检查清单】",
+        checklist.join("\n"),
+        "",
+        "【RAG 段落（由 Stage 0 retrievalQueries 检索，仅作法律与技术大方向参考）】",
+        retrievalContext || "未检索到可用 RAG 段落；请仅基于 Stage 0 报告谨慎起草。",
+    ].join("\n");
+}
+
+async function runStage0Reasoning(payload: Record<string, any>, geminiFileRefs: GeminiFileRef[]): Promise<Stage0Result> {
+    let report: any | null = null;
+    let usedGeminiFileRefs = false;
+    const stage0Payload = {
+        ...payload,
+        documentContextFallback: geminiFileRefs.length > 0
+            ? "(Gemini File API references are attached to this Stage 0 call; raw document text is intentionally not duplicated here.)"
+            : clipText(payload.documentContext, MAX_STAGE0_TEXT_FALLBACK_CHARS),
+        documentContext: undefined,
+        stage0InputChecklist: buildStage0Checklist(geminiFileRefs, geminiFileRefs.length > 0, Boolean(payload.selectedOaOption)),
+    };
+
+    if (geminiFileRefs.length > 0) {
+        try {
+            report = await runStage0WithGeminiFiles(stage0Payload, geminiFileRefs);
+            usedGeminiFileRefs = true;
+        } catch (err: any) {
+            console.warn(`[draft_oa_reply] Stage 0 Gemini File API failed: ${err?.message || err}`);
+        }
+    }
+
+    if (!report) {
+        try {
+            report = await runStage0WithTextFallback({
+                ...stage0Payload,
+                documentContextFallback: clipText(payload.documentContext, MAX_STAGE0_TEXT_FALLBACK_CHARS),
+            });
+        } catch (err: any) {
+            console.warn(`[draft_oa_reply] Stage 0 text fallback failed: ${err?.message || err}`);
+            report = fallbackStage0Report(err?.message || "unknown Stage 0 failure", stage0Payload, geminiFileRefs);
+        }
+    }
+
+    const retrieval = await collectReasoningRagContext(
+        report,
+        [
+            sanitizeOaDraftInputText(payload.strategyInstruction),
+            sanitizeOaDraftInputText(payload.currentUserRequest),
+        ].filter(Boolean).join(" ")
+    );
+    const checklist = buildStage0Checklist(geminiFileRefs, usedGeminiFileRefs, Boolean(payload.selectedOaOption));
+    return {
+        report,
+        retrievalContext: retrieval.context,
+        retrievalQueries: retrieval.queries,
+        checklist,
+        usedGeminiFileRefs,
+        geminiFileRefCount: geminiFileRefs.length,
+    };
 }
 
 function rowsToMarkdownTable(rows: any[]): string {
@@ -387,20 +666,52 @@ export const draft_oa_reply = {
             const attachmentDocIds = Array.isArray(args.__attachmentDocIds)
                 ? args.__attachmentDocIds.filter((id: any): id is string => typeof id === "string" && id.length > 0)
                 : [];
+            const geminiFileRefs = normalizeGeminiFileRefs(args.__geminiFileRefs);
+            const currentUserRequest = sanitizeOaDraftInputText(args.__currentUserQuery);
+            const selectedOaOption = normalizeSelectedOaOption(args.selectedOption)
+                ?? extractSelectedOaOption(args.strategyInstruction)
+                ?? extractSelectedOaOption(args.__currentUserQuery);
             const parseMode = String(args.__parseMode || "default");
             const maxDocChars = getMaxDocumentContextChars();
-            let documentContext = clipText(args.__documentContext, maxDocChars);
-            if (!documentContext && attachmentDocIds.length > 0) {
-                documentContext = await fetchDocumentContextFromIds(attachmentDocIds, parseMode, maxDocChars);
+            let rawDocumentContext = clipText(args.__documentContext, maxDocChars);
+            if (!rawDocumentContext && attachmentDocIds.length > 0) {
+                rawDocumentContext = await fetchDocumentContextFromIds(attachmentDocIds, parseMode, maxDocChars);
             }
 
-            const payloadBase = {
+            const stage0Input = {
                 strategyInstruction,
+                selectedOaOption,
                 caseNotes: sanitizeOaDraftInputText(args.caseNotes),
-                currentUserRequest: sanitizeOaDraftInputText(args.__currentUserQuery),
+                currentUserRequest,
                 conversationContext: stringifyHistory(args.__structuredHistory),
-                documentContext,
+                documentContext: rawDocumentContext,
                 today: new Date().toISOString().slice(0, 10),
+            };
+
+            bus?.emit_status("drafter", "working", "正在提取 OA 法律推理结构...");
+            console.log(`[draft_oa_reply] stage=stage0_legal_reasoning start geminiFileRefs=${geminiFileRefs.length} selectedOption=${Boolean(selectedOaOption)}`);
+            const stage0 = await runStage0Reasoning(stage0Input, geminiFileRefs);
+            console.log(`[draft_oa_reply] stage=stage0_legal_reasoning success usedGeminiFileRefs=${stage0.usedGeminiFileRefs} ragQueries=${stage0.retrievalQueries.length}`);
+            globalVFS.write("oa_stage0_reasoning_report.json", JSON.stringify(stage0.report, null, 2));
+            globalVFS.write("oa_stage0_context.json", JSON.stringify({
+                checklist: stage0.checklist,
+                usedGeminiFileRefs: stage0.usedGeminiFileRefs,
+                geminiFileRefCount: stage0.geminiFileRefCount,
+                retrievalQueries: stage0.retrievalQueries,
+                retrievalContextChars: stage0.retrievalContext.length,
+            }, null, 2));
+
+            const payloadBase = {
+                ...stage0Input,
+                legalReasoningReport: stage0.report,
+                selectedOaOption,
+                retrievalContext: stage0.retrievalContext,
+                stage0Checklist: stage0.checklist,
+                stage0GeminiFileRefs: {
+                    received: stage0.geminiFileRefCount,
+                    usedInStage0: stage0.usedGeminiFileRefs,
+                },
+                documentContext: buildOaDraftingContextFromReasoning(stage0.report, stage0.retrievalContext, stage0.checklist),
             };
 
             bus?.emit_status("drafter", "working", "正在起草 OA 争辩理由...");

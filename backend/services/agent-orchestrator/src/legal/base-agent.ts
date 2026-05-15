@@ -211,6 +211,11 @@ export class DeepAgent {
                     type: "string",
                     description: "The user's selected OA strategy and drafting preference, including route, key features to argue or amend, and any forbidden concessions.",
                 };
+                properties.selectedOption = {
+                    type: "object",
+                    description: "Optional full OA strategy option object from the user's clicked strategy card, including id, label, description, risk, and prompt.",
+                    additionalProperties: true,
+                };
                 properties.caseNotes = {
                     type: "string",
                     description: "Optional concise case notes or constraints that are not already obvious from the attached documents.",
@@ -424,6 +429,7 @@ export class DeepAgent {
                             if (opts.promptContext?.documentParseMode) args.__parseMode = opts.promptContext.documentParseMode;
                             if (opts.promptContext?.classifiedIntent) args.__intent = opts.promptContext.classifiedIntent;
                             if (opts.promptContext?.attachmentDocIds) args.__attachmentDocIds = opts.promptContext.attachmentDocIds;
+                            if (opts.promptContext?.geminiFileRefs) args.__geminiFileRefs = opts.promptContext.geminiFileRefs;
                             if (opts.promptContext?.translationTerminology) args.__translationTerminology = opts.promptContext.translationTerminology;
                             if (docBlocks.length > 0) args.__documentContext = docBlocks.join("\n\n");
                             if (opts.promptContext?.structuredHistory) args.__structuredHistory = opts.promptContext.structuredHistory;

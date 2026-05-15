@@ -130,6 +130,18 @@ function normalizeAssistantVisibleText(text: string): string {
   return cleanText.replace(/\s+/g, " ").trim();
 }
 
+function buildOaOptionSubmitPrompt(question: string, option: OaOptionItem): string {
+  return [
+    "我确认采用下面这条 OA 策略，请开始正式起草。",
+    "",
+    "```json:oa_selected_option",
+    JSON.stringify({ question, selectedOption: option }, null, 2),
+    "```",
+    "",
+    option.prompt,
+  ].join("\n");
+}
+
 function latestUserMessageIndex(messages: ChatMsg[]): number {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     if (messages[i]?.role === "user") return i;
@@ -642,7 +654,10 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                                   <button
                                     key={opt.id}
                                     className="oa-option-card"
-                                    onClick={() => { setSelectedOptions(prev => ({ ...prev, [msg.id]: opt.id })); onSubmit(opt.prompt, activeCaseId ?? undefined); }}
+                                    onClick={() => {
+                                      setSelectedOptions(prev => ({ ...prev, [msg.id]: opt.id }));
+                                      onSubmit(buildOaOptionSubmitPrompt(inlineOaOpts.question, opt), activeCaseId ?? undefined);
+                                    }}
                                   >
                                     <div className="oa-option-label">{opt.label}</div>
                                     <div className="oa-option-desc">{opt.description}</div>
@@ -777,7 +792,10 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                         <button
                           key={opt.id}
                           className="oa-option-card"
-                          onClick={() => onSubmit(opt.prompt, activeCaseId ?? undefined)}
+                          onClick={() => {
+                            setSelectedOptions(prev => ({ ...prev, stream: opt.id }));
+                            onSubmit(buildOaOptionSubmitPrompt(oaOptions.question, opt), activeCaseId ?? undefined);
+                          }}
                         >
                           <div className="oa-option-label">{opt.label}</div>
                           <div className="oa-option-desc">{opt.description}</div>
