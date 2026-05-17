@@ -21,49 +21,49 @@ model_list:
       model: claude-sonnet-4-6
       custom_llm_provider: openai
       api_key: os.environ/ANTHROPIC_API_KEY
-      api_base: https://us.novaiapi.com
+      api_base: https://us.novaiapi.com/v1
 
   - model_name: legal-research
     litellm_params:
       model: claude-sonnet-4-6
       custom_llm_provider: openai
       api_key: os.environ/ANTHROPIC_API_KEY
-      api_base: https://us.novaiapi.com
+      api_base: https://us.novaiapi.com/v1
 
   - model_name: legal-review
     litellm_params:
       model: claude-sonnet-4-6
       custom_llm_provider: openai
       api_key: os.environ/ANTHROPIC_API_KEY
-      api_base: https://us.novaiapi.com
+      api_base: https://us.novaiapi.com/v1
 
   - model_name: legal-vision
     litellm_params:
       model: claude-sonnet-4-6
       custom_llm_provider: openai
       api_key: os.environ/ANTHROPIC_API_KEY
-      api_base: https://us.novaiapi.com
+      api_base: https://us.novaiapi.com/v1
 
   - model_name: legal-supervisor
     litellm_params:
       model: claude-sonnet-4-6
       custom_llm_provider: openai
       api_key: os.environ/ANTHROPIC_API_KEY
-      api_base: https://us.novaiapi.com
+      api_base: https://us.novaiapi.com/v1
 
   - model_name: legal-intent
     litellm_params:
       model: claude-sonnet-4-6
       custom_llm_provider: openai
       api_key: os.environ/ANTHROPIC_API_KEY
-      api_base: https://us.novaiapi.com
+      api_base: https://us.novaiapi.com/v1
 
   - model_name: legal-claude-core
     litellm_params:
       model: claude-sonnet-4-6
       custom_llm_provider: openai
       api_key: os.environ/ANTHROPIC_API_KEY
-      api_base: https://us.novaiapi.com
+      api_base: https://us.novaiapi.com/v1
 
   - model_name: qwen-hf-7b
     litellm_params:
@@ -90,7 +90,7 @@ model_list:
       model: gpt-5.4
       custom_llm_provider: openai
       api_key: os.environ/ANTHROPIC_API_KEY
-      api_base: https://us.novaiapi.com
+      api_base: https://us.novaiapi.com/v1
 
   # Direct alias so callers using "openai/gpt-5.4" keep the same model choice
   - model_name: openai/gpt-5.4
@@ -98,7 +98,7 @@ model_list:
       model: gpt-5.4
       custom_llm_provider: openai
       api_key: os.environ/ANTHROPIC_API_KEY
-      api_base: https://us.novaiapi.com
+      api_base: https://us.novaiapi.com/v1
 
   # ── Embedding: OpenAI-compatible text-embedding-3-small (1536 dims) ─
   - model_name: openai-embedding
@@ -106,7 +106,7 @@ model_list:
       model: text-embedding-3-small
       custom_llm_provider: openai
       api_key: os.environ/ANTHROPIC_API_KEY
-      api_base: https://us.novaiapi.com
+      api_base: https://us.novaiapi.com/v1
 
 litellm_settings:
   drop_params: true
