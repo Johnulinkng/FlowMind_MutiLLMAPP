@@ -5,6 +5,8 @@ export const CANVAS_PERSISTED_VFS_PATHS = new Set([
     "canvas_artifacts.json",
     "opinion_response.txt",
     "claims_amendment.txt",
+    "oa_stage0_reasoning_report.json",
+    "oa_stage0_context.json",
     "source.txt",
     "facts.txt",
     "draft_segments.json"

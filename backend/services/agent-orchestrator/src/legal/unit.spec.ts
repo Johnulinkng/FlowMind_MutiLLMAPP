@@ -14,7 +14,7 @@ import assert = require("node:assert");
 
 // ─── 1. VirtualFileSystem ────────────────────────────────────────────────────
 test("VirtualFileSystem: read/write/list", async (t) => {
-    const { VirtualFileSystem } = await import("./middleware/filesystem");
+    const { FilesystemMiddleware, VirtualFileSystem } = await import("./middleware/filesystem");
     const vfs = new VirtualFileSystem();
 
     await t.test("write and read back", () => {
@@ -38,6 +38,13 @@ test("VirtualFileSystem: read/write/list", async (t) => {
         vfs.write("over.txt", "v1");
         vfs.write("over.txt", "v2");
         assert.strictEqual(vfs.read("over.txt"), "v2");
+    });
+
+    await t.test("middleware preserves string user input", async () => {
+        const mw = new FilesystemMiddleware();
+        const input = "```json:oa_selected_option\n{}\n```";
+        const processed = await mw.preProcess({ threadId: "t1", workspaceId: "w1", agentId: "a1" }, input);
+        assert.strictEqual(processed, input);
     });
 });
 

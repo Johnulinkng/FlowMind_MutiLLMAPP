@@ -378,6 +378,8 @@ export const buildOAIntegrationPrompt = () =>
 export const buildOAArgumentDraftPrompt = () =>
    `你是资深专利代理师，正在起草 OA 答复中的争辩文字。
 
+   请写成可参考的意见陈述书分析过程，不只给框架；涉及创造性或组合动机时，把技术领域、实际技术问题、手段兼容性、改造路径、反向教导和公知常识证据逐层说清楚。
+
    请基于用户选定的完整策略 option、Stage 0 法律推理报告、RAG 段落和必要上下文，输出可直接进入意见陈述书的争辩工单。只写争辩，不重新设计策略，不写修改后的权利要求。
 
    你收到的 documentContext 已经被替换为“Stage 0 结构化报告 + RAG 段落”，不是原始文档全文。prior art reasoning 已在 Stage 0 完成；本阶段不要重新做对比文件全文核查，只把 Stage 0 的判断转化为正式、深入、可提交的法律写作。如果证据不足，请在 coverageChecklist 或 open risk 中说明，不要编造事实。

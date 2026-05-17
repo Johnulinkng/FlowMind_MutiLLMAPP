@@ -26,6 +26,8 @@ const MAX_SESSION_TITLE_CHARS = 60;
 const PARSE_MODE_STRATEGY_VERSION = "ziwen-intent-hard-fail-v2";
 let didLogParseModeStrategy = false;
 
+type GeminiFileRef = { uri: string; name: string; mimeType: string; displayName: string };
+
 function encodeCanvasFiles(files: Record<string, string>) {
     return Buffer.from(JSON.stringify(files), "utf8").toString("base64");
 }
@@ -189,7 +191,7 @@ export class LegalStreamController {
         const docRegex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
         let match;
         const imageBase64Uris: string[] = [];
-        const geminiFileRefs: { uri: string; name: string; mimeType: string; displayName: string }[] = [];
+        const geminiFileRefs: GeminiFileRef[] = [];
         const textDocBlocks: string[] = [];
         const attachmentDocIds: string[] = [];
         const translationSourceParseModeByDocId: Record<string, ParseMode> = {};
@@ -421,20 +423,57 @@ export class LegalStreamController {
             if (historicDocIdsToFetch.length > 0) {
                 write({ type: "agent_status", data: { agent: "system", status: "working", message: `正在加载 ${historicDocIdsToFetch.length} 个历史文档...`, ts: Date.now() } });
                 const results = await Promise.allSettled(
-                    historicDocIdsToFetch.map(docId =>
-                        this.documentsService.ensureDocumentText(docId, {
+                    historicDocIdsToFetch.map(async (docId) => {
+                        const docRecord = await this.documentsService.getDocumentRecord(docId);
+                        const extension = path.extname(docRecord.filename).toLowerCase();
+                        let geminiRef: GeminiFileRef | null = null;
+
+                        if (!isWordDocumentExtension(extension)) {
+                            try {
+                                const uploaded = await uploadToGemini(docRecord.storagePath, docRecord.filename);
+                                geminiRef = {
+                                    uri: uploaded.uri,
+                                    name: uploaded.name,
+                                    mimeType: uploaded.mimeType,
+                                    displayName: docRecord.filename
+                                };
+                            } catch (err: any) {
+                                console.warn(
+                                    `[LegalStream] Historic Gemini file upload failed for ${docRecord.filename} (${parseMode}): ${err?.message || err}`
+                                );
+                            }
+                        }
+
+                        const textResult = await this.documentsService.ensureDocumentText(docId, {
                             parseMode,
                             maxWaitMs: 2_000,
                             pollMs: 200,
                             cancelOnTimeout: true
-                        })
-                    )
+                        });
+
+                        return {
+                            docId,
+                            textResult,
+                            geminiRef,
+                            filename: textResult.filename,
+                            text: textResult.text
+                        };
+                    })
                 );
                 let successCount = 0;
                 for (const r of results) {
-                    if (r.status === "fulfilled" && r.value.text?.trim()) {
+                    if (r.status === "fulfilled") {
+                        if (!resolvedDocId) resolvedDocId = r.value.docId;
+                        if (r.value.geminiRef) {
+                            geminiFileRefs.push(r.value.geminiRef);
+                        }
+                        if (!r.value.text?.trim()) {
+                            continue;
+                        }
                         textDocBlocks.push(`[附件文档: ${r.value.filename}]\n${r.value.text.trim().substring(0, MAX_INLINE_DOCUMENT_CHARS)}`);
                         successCount++;
+                    } else {
+                        console.warn(`[LegalStream] Historic document hydration failed: ${r.reason?.message || r.reason}`);
                     }
                 }
                 write({ type: "agent_status", data: { agent: "system", status: "working", message: `成功加载 ${successCount} 个历史文档，正在准备回复...`, ts: Date.now() } });
@@ -473,7 +512,7 @@ export class LegalStreamController {
                     source: t.source
                 })),
                 fileUris: imageBase64Uris,   // vision images
-                attachmentDocIds,
+                attachmentDocIds: Array.from(hydratedDocIds),
                 documentParseMode: parseMode,
                 translationSourceParseModeByDocId,
                 classifiedIntent: isTranslationIntent ? "translation" : "other",

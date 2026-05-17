@@ -75,6 +75,9 @@ export class FilesystemMiddleware implements Middleware {
     async preProcess(context: AgentContext, input: any) {
         // Attach the thread so VFS writes emit SSE events
         globalVFS.attachThread(context.threadId);
+        if (!input || typeof input !== "object" || Array.isArray(input)) {
+            return input;
+        }
         return {
             ...input,
             __vfs: globalVFS,
