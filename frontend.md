@@ -325,7 +325,7 @@ type DocumentParseModeEvent = {
 };
 ```
 
-Translation fast path still emits the normal canvas events: `canvas_intent: "translation"`, `vfs_update` for `source.txt`, `segment_parsed`, repeated `segment_translated` / `translation_progress`, `vfs_update` for `draft_segments.json` and `draft.txt`, `draft_snapshot`, then `done`.
+Translation fast path still emits the normal canvas events: `canvas_intent: "translation"`, `vfs_update` for `source.txt`, `segment_parsed`, repeated `segment_translated` / `translation_progress`, `vfs_update` for `draft_segments.json` and `draft.txt`, `draft_snapshot`, then `done`. When a translation request includes current attachments, `source.txt` is built from those current attachments only; hydrated historical documents remain available for OA/legal reasoning context and must not be folded into the translation source.
 
 ### D. `vfs_update`
 Fires whenever an agent writes a file to the Virtual Filesystem.

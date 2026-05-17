@@ -41,7 +41,8 @@ interface SourceBlock {
 const DEFAULT_MAX_INPUT_TOKENS = Number(process.env.TRANSLATION_MAX_INPUT_TOKENS || 6000);
 const DEFAULT_RESERVED_OUTPUT_TOKENS = Number(process.env.TRANSLATION_RESERVED_OUTPUT_TOKENS || 2000);
 const DEFAULT_CONCURRENCY = Number(process.env.TRANSLATION_BATCH_CONCURRENCY || 3);
-const DEFAULT_MAX_SEGMENTS_PER_BATCH = Number(process.env.TRANSLATION_MAX_SEGMENTS_PER_BATCH || 12);
+const DEFAULT_MAX_SEGMENTS_PER_BATCH = Number(process.env.TRANSLATION_MAX_SEGMENTS_PER_BATCH || 6);
+const DEFAULT_OUTPUT_TOKENS = Number(process.env.TRANSLATION_OUTPUT_TOKENS || 16384);
 const PAGE_BREAK_RE = /<§§FM_PAGE:(\d+)§§>/g;
 
 function normalizeText(text: string): string {
@@ -529,7 +530,7 @@ async function translateBatchOnce(
         resolveModelByRole("translation"),
         messages,
         undefined,
-        8192,
+        DEFAULT_OUTPUT_TOKENS,
         0,
         { responseFormat: { type: "json_object" } }
     );

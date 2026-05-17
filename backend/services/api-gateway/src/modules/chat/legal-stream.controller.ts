@@ -408,13 +408,16 @@ export class LegalStreamController {
             const historyDocRegex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
             const hydratedDocIds = new Set<string>(attachmentDocIds);
             const historicDocIdsToFetch: string[] = [];
-            for (const msg of rawMsgs) {
-                let m: RegExpExecArray | null;
-                while ((m = historyDocRegex.exec(msg.content)) !== null) {
-                    const historicDocId = m[2];
-                    if (historicDocId && !hydratedDocIds.has(historicDocId)) {
-                        hydratedDocIds.add(historicDocId);
-                        historicDocIdsToFetch.push(historicDocId);
+            const shouldHydrateHistoricDocs = !isTranslationIntent || attachmentDocIds.length === 0;
+            if (shouldHydrateHistoricDocs) {
+                for (const msg of rawMsgs) {
+                    let m: RegExpExecArray | null;
+                    while ((m = historyDocRegex.exec(msg.content)) !== null) {
+                        const historicDocId = m[2];
+                        if (historicDocId && !hydratedDocIds.has(historicDocId)) {
+                            hydratedDocIds.add(historicDocId);
+                            historicDocIdsToFetch.push(historicDocId);
+                        }
                     }
                 }
             }
@@ -512,7 +515,9 @@ export class LegalStreamController {
                     source: t.source
                 })),
                 fileUris: imageBase64Uris,   // vision images
-                attachmentDocIds: Array.from(hydratedDocIds),
+                attachmentDocIds: isTranslationIntent && attachmentDocIds.length > 0
+                    ? attachmentDocIds
+                    : Array.from(hydratedDocIds),
                 documentParseMode: parseMode,
                 translationSourceParseModeByDocId,
                 classifiedIntent: isTranslationIntent ? "translation" : "other",

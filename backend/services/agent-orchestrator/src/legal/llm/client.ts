@@ -5,7 +5,10 @@
 
 const LITELLM_PROXY = process.env.LITELLM_PROXY_BASE_URL || "http://127.0.0.1:4000";
 const MASTER_KEY = process.env.LITELLM_MASTER_KEY || "change-this-litellm-master-key";
-const FALLBACK_MODELS = process.env.LLM_FALLBACK_MODELS ? process.env.LLM_FALLBACK_MODELS.split(",") : ["gpt-5.4"];
+const FALLBACK_MODELS = (process.env.LLM_FALLBACK_MODELS || "openai/gpt-5.4,gemini/gemini-3.1-pro-preview")
+    .split(",")
+    .map((model) => model.trim())
+    .filter(Boolean);
 
 export interface LLMMessage {
     role: "system" | "user" | "assistant" | "tool";
@@ -207,7 +210,7 @@ export async function chatCompletionStream(
 
         if (isBalanceError && fallbackAttempts < FALLBACK_MODELS.length) {
             const nextModel = FALLBACK_MODELS[fallbackAttempts] as string;
-            return chatCompletionStream(nextModel, messages, tools, maxTokens, onChunk, fallbackAttempts + 1);
+            return chatCompletionStream(nextModel, messages, tools, maxTokens, onChunk, fallbackAttempts + 1, options);
         }
 
         throw new Error(`LiteLLM stream [${model}] error ${response.status}: ${errText}`);
