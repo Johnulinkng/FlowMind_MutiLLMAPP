@@ -69,6 +69,18 @@ export function shouldUseGeminiNativeStream(model: string, messages: LLMMessage[
     return toolCalls.every((call) => typeof call.thoughtSignature === "string" && call.thoughtSignature.length > 0);
 }
 
+function sanitizeGeminiSchema(value: any): any {
+    if (Array.isArray(value)) return value.map(sanitizeGeminiSchema);
+    if (!value || typeof value !== "object") return value;
+
+    const out: Record<string, any> = {};
+    for (const [key, child] of Object.entries(value)) {
+        if (key === "additionalProperties" || key === "$schema" || key === "strict") continue;
+        out[key] = sanitizeGeminiSchema(child);
+    }
+    return out;
+}
+
 function buildRequestParams(
     model: string,
     messages: LLMMessage[],
@@ -395,8 +407,7 @@ async function handleGeminiNativeStream(
         const functionDeclarations = tools.map((t: any) => ({
              name: t.function.name,
              description: t.function.description,
-             // Note: Gemini schema requires parameters without standard meta-tags if any, but direct passthrough of LiteLLM Object schema usually works
-             parameters: t.function.parameters
+             parameters: sanitizeGeminiSchema(t.function.parameters)
         }));
         payload.tools = [{ functionDeclarations }];
     }

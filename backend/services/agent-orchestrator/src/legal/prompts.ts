@@ -695,7 +695,9 @@ export const buildCanvasReadyReplyPrompt = () =>
 export const buildLegalIntentClassifierPrompt = () =>
    `Read the user's latest message and decide whether they are asking for translation work.
 Return only JSON in this shape: {"intent":"translation"|"other","isTranslation":boolean,"confidence":number}.
-Use "translation" when the user wants text or an uploaded document translated, including bilingual comparison output; use "other" for everything else.`;
+Use "translation" when the user wants text or an uploaded document translated, including bilingual comparison output.
+Chinese requests like “翻译”, “请翻译附件”, “中英对照”, “英译中”, or “中译英” are translation even when the message also contains storage:// attachment metadata.
+Use "other" for everything else.`;
 
 export const buildSessionTitleGeneratorPrompt = () =>
    `You generate a concise, natural conversation title from the user's first message.
