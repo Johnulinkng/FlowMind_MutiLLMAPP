@@ -70,6 +70,11 @@ model_list:
       model: gemini/gemini-3.1-pro-preview
       api_key: os.environ/GEMINI_API_KEY
 
+  - model_name: gemini-embedding
+    litellm_params:
+      model: gemini/gemini-embedding-001
+      api_key: os.environ/GEMINI_API_KEY
+
   # ── Fallback: GPT 5.4 through the same OpenAI-compatible relay ─────
   # The relay also serves Claude aliases above. Keep the public model
   # names unchanged, but avoid the expired direct OpenAI endpoint.
@@ -109,6 +114,7 @@ router_settings:
     - "gemini/gemini-3.1-flash": ["openai-fallback"]
     - "openai/gpt-5.4": ["gemini-fallback"]
     - "openai-fallback": ["gemini-fallback"]
+    - "openai-embedding": ["gemini-embedding"]
     - "legal-drafting": ["gemini-fallback"]
     - "legal-research": ["gemini-fallback"]
     - "legal-review": ["gemini-fallback"]
