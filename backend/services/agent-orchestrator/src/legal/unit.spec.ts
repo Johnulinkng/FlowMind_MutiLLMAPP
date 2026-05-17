@@ -441,12 +441,12 @@ test("Gemini native stream routing avoids unsigned tool history", async () => {
 
     const refs = [{ uri: "https://example.test/file", mimeType: "application/pdf" }];
     assert.strictEqual(
-        shouldUseGeminiNativeStream("gemini/gemini-3.1-pro", [{ role: "user", content: "read file" }], refs),
+        shouldUseGeminiNativeStream("gemini/gemini-3.1-pro-preview", [{ role: "user", content: "read file" }], refs),
         true
     );
 
     assert.strictEqual(
-        shouldUseGeminiNativeStream("gemini/gemini-3.1-pro", [
+        shouldUseGeminiNativeStream("gemini/gemini-3.1-pro-preview", [
             { role: "user", content: "read file" },
             {
                 role: "assistant",
@@ -463,7 +463,7 @@ test("Gemini native stream routing avoids unsigned tool history", async () => {
     );
 
     assert.strictEqual(
-        shouldUseGeminiNativeStream("gemini/gemini-3.1-pro", [
+        shouldUseGeminiNativeStream("gemini/gemini-3.1-pro-preview", [
             { role: "user", content: "read file" },
             {
                 role: "assistant",

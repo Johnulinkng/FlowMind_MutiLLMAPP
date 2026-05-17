@@ -104,6 +104,7 @@ services:
       LEGAL_MODEL_SESSION_TITLE: openai/gpt-5.4
       LEGAL_MODEL_RESEARCH: legal-claude-core
       LEGAL_MODEL_DRAFTING: legal-claude-core
+      LEGAL_MODEL_STAGE0: ${LEGAL_MODEL_STAGE0:-gemini/gemini-3.1-pro-preview}
       LEGAL_MODEL_TRANSLATION: ${LEGAL_MODEL_TRANSLATION:-openai/gpt-5.4}
       LEGAL_MODEL_REVIEW: legal-claude-core
       API_GATEWAY_URL: http://api-gateway:4300

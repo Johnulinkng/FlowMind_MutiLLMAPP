@@ -233,7 +233,7 @@ async function runJsonStage(stageName: string, systemPrompt: string, payload: Re
 }
 
 function getStage0GeminiModel(): string {
-    const configured = process.env.LEGAL_MODEL_OA_REASONING || process.env.LEGAL_MODEL_STAGE0 || "gemini/gemini-3.1-pro";
+    const configured = process.env.LEGAL_MODEL_OA_REASONING || process.env.LEGAL_MODEL_STAGE0 || "gemini/gemini-3.1-pro-preview";
     return configured.startsWith("gemini/") ? configured : `gemini/${configured}`;
 }
 
