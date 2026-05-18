@@ -51,6 +51,17 @@ export interface LLMCallOptions {
     responseFormat?: LLMResponseFormat;
 }
 
+export function prepareMessagesForLiteLLM(messages: LLMMessage[]): LLMMessage[] {
+    // LiteLLM router fallbacks can translate cache_control into Gemini
+    // CachedContent. That is incompatible with system instructions and tools.
+    // Keep the full text context; only drop the provider-specific hint.
+    return messages.map((message) => {
+        if (!message.cache_control) return message;
+        const { cache_control: _cacheControl, ...rest } = message;
+        return rest;
+    });
+}
+
 function hasAssistantPayload(response: LLMResponse): boolean {
     const message = response.choices[0]?.message;
     if (!message) return false;
@@ -93,7 +104,7 @@ function buildRequestParams(
     const safeMaxTokens = maxTokens || 4096;
     const body: Record<string, any> = {
         model,
-        messages,
+        messages: prepareMessagesForLiteLLM(messages),
         max_tokens: safeMaxTokens,
         temperature: 0.3,
     };

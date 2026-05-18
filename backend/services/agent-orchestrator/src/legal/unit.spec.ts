@@ -537,7 +537,7 @@ test("Intent classifier: model success + fail-closed unavailable path", async ()
 });
 
 test("Gemini native stream routing avoids unsigned tool history", async () => {
-    const { shouldUseGeminiNativeStream } = await import("./llm/client");
+    const { prepareMessagesForLiteLLM, shouldUseGeminiNativeStream } = await import("./llm/client");
 
     const refs = [{ uri: "https://example.test/file", mimeType: "application/pdf" }];
     assert.strictEqual(
@@ -579,4 +579,10 @@ test("Gemini native stream routing avoids unsigned tool history", async () => {
         ], refs),
         true
     );
+
+    const messages = prepareMessagesForLiteLLM([
+        { role: "system", content: "You are FlowMind" },
+        { role: "user", content: "full document text", cache_control: { type: "ephemeral" } },
+    ]);
+    assert.deepStrictEqual(messages[1], { role: "user", content: "full document text" });
 });
