@@ -224,6 +224,7 @@ test("draft_oa_reply: sanitizes prompt-only control text and risk markers", asyn
         buildOaDraftingContextFromReasoning,
         coerceArtifacts,
         coerceArgumentDraftFromPlainText,
+        coerceClaimAmendmentFromPlainText,
     } = await import("./tools/draft_oa_reply");
 
     await t.test("removes oa_options blocks and normalizes straight quotes", () => {
@@ -313,6 +314,13 @@ test("draft_oa_reply: sanitizes prompt-only control text and risk markers", asyn
         assert.equal(fallback?.stageFallback, true);
         assert.equal(fallback?.argumentWorksheets?.[0]?.argumentText, "Plain argument text");
         assert.equal(fallback?.needsClaimAmendment, true);
+    });
+
+    await t.test("coerces plain-text claim amendment into modified claims", () => {
+        const fallback = coerceClaimAmendmentFromPlainText("1. A fallback amended claim.");
+        assert.equal(fallback?.stageFallback, true);
+        assert.equal(fallback?.shouldAmendClaims, true);
+        assert.equal(fallback?.modifiedClaimsText, "1. A fallback amended claim.");
     });
 });
 

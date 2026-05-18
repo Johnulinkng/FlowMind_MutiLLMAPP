@@ -206,6 +206,23 @@ export function coerceArgumentDraftFromPlainText(content: string): any | null {
     };
 }
 
+export function coerceClaimAmendmentFromPlainText(content: string): any | null {
+    const text = sanitizeOaDraftInputText(content);
+    if (!text) return null;
+    return {
+        stageFallback: true,
+        fallbackReason: "claim_amendment returned plain text instead of JSON",
+        shouldAmendClaims: true,
+        amendmentRationale: "claim_amendment plain-text fallback was used",
+        basisReview: [],
+        modifiedClaimsText: text,
+        comparisonRows: [],
+        consistencyRisks: [
+            "Claim amendment stage returned plain text, so structured comparison rows were unavailable.",
+        ],
+    };
+}
+
 async function fetchDocumentContextFromIds(docIds: string[], parseMode: string, maxChars: number): Promise<string> {
     if (docIds.length === 0) return "";
 
@@ -273,6 +290,15 @@ async function runJsonStage(stageName: string, systemPrompt: string, payload: Re
     if (!parsed) {
         if (stageName === "argument_draft") {
             const fallback = coerceArgumentDraftFromPlainText(content);
+            if (fallback) {
+                console.warn(
+                    `[draft_oa_reply] stage=${stageName} returned non-JSON; continuing with plain-text fallback (finish_reason=${finishReason}, chars=${content.length})`
+                );
+                return fallback;
+            }
+        }
+        if (stageName === "claim_amendment") {
+            const fallback = coerceClaimAmendmentFromPlainText(content);
             if (fallback) {
                 console.warn(
                     `[draft_oa_reply] stage=${stageName} returned non-JSON; continuing with plain-text fallback (finish_reason=${finishReason}, chars=${content.length})`
