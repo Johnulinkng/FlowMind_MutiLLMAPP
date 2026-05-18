@@ -222,6 +222,7 @@ test("draft_oa_reply: sanitizes prompt-only control text and risk markers", asyn
         normalizeRiskMarkers,
         extractSelectedOaOption,
         buildOaDraftingContextFromReasoning,
+        buildOriginalEvidenceContext,
         coerceArtifacts,
         coerceArgumentDraftFromPlainText,
         coerceClaimAmendmentFromPlainText,
@@ -280,6 +281,23 @@ test("draft_oa_reply: sanitizes prompt-only control text and risk markers", asyn
         assert.ok(context.includes("Stage 0 法律推理结构化报告"));
         assert.ok(context.includes("专利审查指南相关段落"));
         assert.ok(context.includes("geminiFileRefs 链路已贯通"));
+    });
+
+    await t.test("builds bounded original evidence context across document blocks", () => {
+        const raw = [
+            "[附件文档: OA.pdf]",
+            `OA-HEAD ${"A".repeat(5_000)} OA-TAIL`,
+            "",
+            "[附件文档: Claims.docx]",
+            `CLAIMS-HEAD ${"B".repeat(5_000)} CLAIMS-TAIL`,
+        ].join("\n");
+
+        const evidence = buildOriginalEvidenceContext(raw, 3_000);
+        assert.ok(evidence.includes("[附件文档: OA.pdf]"));
+        assert.ok(evidence.includes("[附件文档: Claims.docx]"));
+        assert.ok(evidence.includes("OA-HEAD"));
+        assert.ok(evidence.includes("CLAIMS-TAIL"));
+        assert.ok(evidence.includes("中间内容已省略") || evidence.includes("内容过长"));
     });
 
     await t.test("builds fallback OA canvas artifacts when final package is unavailable", () => {
@@ -398,7 +416,12 @@ test("AgentBus: event emission", async (t) => {
 
 // ─── 5. prompts.ts: injectContext / buildUnifiedAgentPrompt ──────────────────
 test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
-    const { buildUnifiedAgentPrompt } = await import("./prompts");
+    const {
+        buildUnifiedAgentPrompt,
+        buildOATextArgumentDraftPrompt,
+        buildOATextClaimAmendmentPrompt,
+        buildOATextFinalOpinionPrompt,
+    } = await import("./prompts");
 
     await t.test("returns non-empty string", () => {
         const prompt = buildUnifiedAgentPrompt();
@@ -450,6 +473,17 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         assert.ok(prompt.includes("Stage 0 法律推理提取引擎"));
         assert.ok(prompt.includes("geminiFileRefs"));
         assert.ok(prompt.includes("4."));
+    });
+
+    await t.test("text-stage OA prompts treat Stage 0 as navigation and original evidence as source", () => {
+        const argumentPrompt = buildOATextArgumentDraftPrompt();
+        const amendmentPrompt = buildOATextClaimAmendmentPrompt();
+        const finalPrompt = buildOATextFinalOpinionPrompt();
+        const prompts = [argumentPrompt, amendmentPrompt, finalPrompt];
+        assert.ok(prompts.every((prompt) => prompt.includes("originalEvidenceContext")));
+        assert.ok(argumentPrompt.includes("Stage 0 是证据地图和推理导航"));
+        assert.ok(amendmentPrompt.includes("不要只根据摘要改写权利要求"));
+        assert.ok(finalPrompt.includes("再核对"));
     });
 });
 

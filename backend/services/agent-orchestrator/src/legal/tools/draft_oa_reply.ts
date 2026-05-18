@@ -14,12 +14,13 @@ import { searchKnowledgeBase } from "../rag/qdrant.service";
 function getMaxDocumentContextChars(): number {
     const model = resolveModelByRole("drafting").toLowerCase();
     if (model.includes("claude") || model.includes("sonnet")) {
-        return 100_000; // Safer margin for Claude's 200k token limit considering large output requests
+        return 90_000; // Keep a local raw-text pool, then stage payloads slice from it.
     }
     return 260_000;
 }
 
 const MAX_HISTORY_CONTEXT_CHARS = 20_000;
+const MAX_DOWNSTREAM_HISTORY_CONTEXT_CHARS = Number(process.env.OA_DOWNSTREAM_HISTORY_CONTEXT_CHARS || 8_000);
 const MAX_STAGE0_TEXT_FALLBACK_CHARS = 120_000;
 const MAX_RAG_CONTEXT_CHARS = 45_000;
 const MAX_RETRIEVAL_QUERIES = 4;
@@ -162,7 +163,17 @@ function clipText(value: unknown, maxChars: number): string {
     return `${text.slice(0, maxChars)}\n\n...(内容过长，已截断供本阶段起草使用)...`;
 }
 
-function stringifyHistory(value: unknown): string {
+function clipTextPreservingEdges(value: unknown, maxChars: number): string {
+    const text = typeof value === "string" ? value.trim() : "";
+    if (!text || text.length <= maxChars) return text;
+    const marker = "\n\n...(中间内容已省略；本阶段仍保留文档开头和末尾供核对)...\n\n";
+    const available = Math.max(0, maxChars - marker.length);
+    const headChars = Math.ceil(available * 0.68);
+    const tailChars = Math.max(0, available - headChars);
+    return `${text.slice(0, headChars)}${marker}${tailChars > 0 ? text.slice(-tailChars) : ""}`.trim();
+}
+
+function stringifyHistory(value: unknown, maxChars = MAX_HISTORY_CONTEXT_CHARS): string {
     if (!Array.isArray(value)) return "";
     const rows = value
         .map((item: any) => {
@@ -172,7 +183,59 @@ function stringifyHistory(value: unknown): string {
             return content ? `${role}: ${content}` : "";
         })
         .filter(Boolean);
-    return clipText(rows.join("\n\n"), MAX_HISTORY_CONTEXT_CHARS);
+    return clipText(rows.join("\n\n"), maxChars);
+}
+
+function isClaudeLikeDraftingModel(): boolean {
+    const model = resolveModelByRole("drafting").toLowerCase();
+    return model.includes("claude") || model.includes("sonnet");
+}
+
+function getRagContextCharBudget(): number {
+    const configured = Number(process.env.OA_RAG_CONTEXT_CHARS || 0);
+    if (configured > 0) return configured;
+    return isClaudeLikeDraftingModel() ? 10_000 : MAX_RAG_CONTEXT_CHARS;
+}
+
+function getStageSourceContextCharBudget(stageName: "argument_draft" | "claim_amendment" | "final_opinion"): number {
+    const configured = Number(process.env.OA_DOWNSTREAM_SOURCE_CONTEXT_CHARS || 0);
+    if (configured > 0) return configured;
+    if (!isClaudeLikeDraftingModel()) {
+        return stageName === "argument_draft" ? 80_000 : stageName === "claim_amendment" ? 55_000 : 45_000;
+    }
+    if (stageName === "argument_draft") return 28_000;
+    if (stageName === "claim_amendment") return 18_000;
+    return 16_000;
+}
+
+function getTextStageMaxTokens(stageName: "argument_draft" | "claim_amendment" | "final_opinion"): number {
+    const configured = Number(process.env.OA_TEXT_STAGE_MAX_TOKENS || 0);
+    if (configured > 0) return configured;
+    if (!isClaudeLikeDraftingModel()) {
+        return stageName === "final_opinion" ? 65_536 : 32_768;
+    }
+    return stageName === "claim_amendment" ? 16_384 : 24_576;
+}
+
+function splitDocumentContextBlocks(context: string): string[] {
+    const text = context.trim();
+    if (!text) return [];
+    const parts = text.split(/\n\n(?=\[[^\]\r\n]{1,240}\]\n)/g);
+    return parts.map(part => part.trim()).filter(Boolean);
+}
+
+export function buildOriginalEvidenceContext(rawDocumentContext: string, maxChars: number): string {
+    const text = rawDocumentContext.trim();
+    if (!text || maxChars <= 0) return "";
+    const blocks = splitDocumentContextBlocks(text);
+    if (blocks.length <= 1) {
+        return clipTextPreservingEdges(text, maxChars);
+    }
+
+    const separatorBudget = Math.max(0, (blocks.length - 1) * 2);
+    const perBlockBudget = Math.max(1, Math.floor((maxChars - separatorBudget) / blocks.length));
+    const clippedBlocks = blocks.map((block) => clipTextPreservingEdges(block, perBlockBudget));
+    return clippedBlocks.join("\n\n").trim();
 }
 
 export function coerceArgumentDraftFromPlainText(content: string): any | null {
@@ -670,7 +733,7 @@ async function collectReasoningRagContext(report: any, fallbackSeed: string): Pr
     }
     return {
         queries,
-        context: clipText(blocks.join("\n\n"), MAX_RAG_CONTEXT_CHARS),
+        context: clipText(blocks.join("\n\n"), getRagContextCharBudget()),
     };
 }
 
@@ -1012,16 +1075,31 @@ export const draft_oa_reply = {
             const stage0 = await runStage0Reasoning(stage0Input, geminiFileRefs);
             console.log(`[draft_oa_reply] stage=stage0_legal_reasoning success usedGeminiFileRefs=${stage0.usedGeminiFileRefs} ragQueries=${stage0.retrievalQueries.length}`);
             globalVFS.write("oa_stage0_reasoning_report.json", JSON.stringify(stage0.report, null, 2));
+            const downstreamHistoryContext = stringifyHistory(args.__structuredHistory, MAX_DOWNSTREAM_HISTORY_CONTEXT_CHARS);
+            const downstreamOriginalEvidenceContext = {
+                argument_draft: buildOriginalEvidenceContext(rawDocumentContext, getStageSourceContextCharBudget("argument_draft")),
+                claim_amendment: buildOriginalEvidenceContext(rawDocumentContext, getStageSourceContextCharBudget("claim_amendment")),
+                final_opinion: buildOriginalEvidenceContext(rawDocumentContext, getStageSourceContextCharBudget("final_opinion")),
+            };
             globalVFS.write("oa_stage0_context.json", JSON.stringify({
                 checklist: stage0.checklist,
                 usedGeminiFileRefs: stage0.usedGeminiFileRefs,
                 geminiFileRefCount: stage0.geminiFileRefCount,
                 retrievalQueries: stage0.retrievalQueries,
                 retrievalContextChars: stage0.retrievalContext.length,
+                retrievalContextBudgetChars: getRagContextCharBudget(),
+                rawDocumentContextChars: rawDocumentContext.length,
+                downstreamHistoryContextChars: downstreamHistoryContext.length,
+                downstreamOriginalEvidenceContextChars: {
+                    argument_draft: downstreamOriginalEvidenceContext.argument_draft.length,
+                    claim_amendment: downstreamOriginalEvidenceContext.claim_amendment.length,
+                    final_opinion: downstreamOriginalEvidenceContext.final_opinion.length,
+                },
             }, null, 2));
 
             const payloadBase = {
                 ...stage0Input,
+                conversationContext: downstreamHistoryContext,
                 legalReasoningReport: stage0.report,
                 selectedOaOption,
                 retrievalContext: stage0.retrievalContext,
@@ -1034,7 +1112,15 @@ export const draft_oa_reply = {
             };
 
             bus?.emit_status("drafter", "working", "正在起草 OA 争辩理由...");
-            const argumentText = await runTextStage("argument_draft", buildOATextArgumentDraftPrompt(), payloadBase, 32768);
+            const argumentText = await runTextStage(
+                "argument_draft",
+                buildOATextArgumentDraftPrompt(),
+                {
+                    ...payloadBase,
+                    originalEvidenceContext: downstreamOriginalEvidenceContext.argument_draft,
+                },
+                getTextStageMaxTokens("argument_draft")
+            );
             const argumentDraft = buildArgumentDraftFromText(argumentText);
             if (!argumentDraft) {
                 return { error: "OA argument drafting stage produced no usable text." };
@@ -1048,9 +1134,10 @@ export const draft_oa_reply = {
                 buildOATextClaimAmendmentPrompt(),
                 {
                     ...payloadBase,
+                    originalEvidenceContext: downstreamOriginalEvidenceContext.claim_amendment,
                     argumentDraft,
                 },
-                32768
+                getTextStageMaxTokens("claim_amendment")
             );
             const amendmentPlan = buildClaimAmendmentFromText(claimAmendmentText);
             globalVFS.write("oa_claim_amendment.md", claimAmendmentText);
@@ -1077,10 +1164,11 @@ export const draft_oa_reply = {
                     buildOATextFinalOpinionPrompt(),
                     {
                         ...payloadBase,
+                        originalEvidenceContext: downstreamOriginalEvidenceContext.final_opinion,
                         argumentDraft,
                         amendmentPlan,
                     },
-                    65536
+                    getTextStageMaxTokens("final_opinion")
                 );
                 integrationComplete = true;
                 globalVFS.write("oa_final_opinion.md", finalOpinionText);
