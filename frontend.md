@@ -1500,6 +1500,7 @@ Modification comparison tables are not emitted as a third OA tab/artifact. When 
 Only true OA / Office Action reply workflows should use the OA two-tab canvas. General patent Q&A, claim explanation, prior-art search, summaries, and ordinary drafting remain normal document canvases unless the backend emits `oa_drafting`.
 
 Before formal OA canvas drafting, the backend runs a Stage 0 legal reasoning extraction step. Strategy-card clicks submit the full selected option as a `json:oa_selected_option` block; `draft_oa_reply` then uses Gemini File API references when available to produce a structured reasoning report. Stage 1-3 drafting receives the Stage 0 report plus RAG snippets, not the raw full document text, so the canvas tabs preserve prior-art reasoning without re-running file-level analysis in the writing stages.
+After the argument and claim-amendment stages complete, `draft_oa_reply` may emit a fallback `oa_drafting` canvas before the final packaging pass finishes. If the final packaging LLM call times out or returns non-JSON, the backend keeps that stage-based canvas (`opinion_response.txt`, `claims_amendment.txt`, and `canvas_artifacts.json`) instead of failing the whole OA canvas.
 For diagnostics and historical canvas replay, OA drafting persists `oa_stage0_reasoning_report.json` and `oa_stage0_context.json` in the hidden VFS metadata alongside `canvas_artifacts.json`; these files are not rendered as user-facing tabs.
 
 OA paragraph actions are click-activated, not hover-activated:

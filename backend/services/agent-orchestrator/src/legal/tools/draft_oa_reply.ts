@@ -611,7 +611,7 @@ function buildFallbackOpinion(argumentText: string): CanvasArtifact | null {
     };
 }
 
-function coerceArtifacts(finalPackage: any, argumentDraft: any, amendmentPlan: any): CanvasArtifact[] {
+export function coerceArtifacts(finalPackage: any, argumentDraft: any, amendmentPlan: any): CanvasArtifact[] {
     const argumentText = extractArgumentText(argumentDraft);
     const rawArtifacts = Array.isArray(finalPackage?.artifacts) ? finalPackage.artifacts : [];
     const artifacts: CoercedArtifact[] = rawArtifacts.map((artifact: any, index: number) => {
@@ -664,6 +664,19 @@ function coerceArtifacts(finalPackage: any, argumentDraft: any, amendmentPlan: a
     }
 
     return normalizeCanvasArtifacts(injectComparisonRowsIntoOpinion(fallbackArtifacts, amendmentPlan));
+}
+
+function writeOaCanvasArtifacts(artifacts: CanvasArtifact[]) {
+    const payload = {
+        intent: "oa_drafting",
+        artifacts,
+    };
+    globalVFS.write("canvas_artifacts.json", JSON.stringify(payload, null, 2));
+
+    const mapped = mapOaArtifactsToDualDocs(artifacts);
+    globalVFS.write("opinion_response.txt", mapped.opinionResponse);
+    globalVFS.write("claims_amendment.txt", mapped.claimsAmendment);
+    return mapped;
 }
 
 export const draft_oa_reply = {
@@ -744,33 +757,47 @@ export const draft_oa_reply = {
             );
             globalVFS.write("oa_claim_amendment_plan.json", JSON.stringify(amendmentPlan, null, 2));
 
-            bus?.emit_status("drafter", "working", "正在整合最终 OA 交付包...");
-            const finalPackage = await runJsonStage(
-                "final_package",
-                buildOAFinalPackagePrompt(),
-                {
-                    ...payloadBase,
-                    argumentDraft,
-                    amendmentPlan,
-                },
-                65536
-            );
-            globalVFS.write("oa_final_package.json", JSON.stringify(finalPackage, null, 2));
+            const stageFallbackArtifacts = coerceArtifacts({}, argumentDraft, amendmentPlan);
+            if (stageFallbackArtifacts.length > 0) {
+                bus?.emit_status("drafter", "working", "已形成 OA 阶段性初稿，正在做最终整合校验...");
+                bus?.emit_canvas_intent("oa_drafting");
+                writeOaCanvasArtifacts(stageFallbackArtifacts);
+            }
 
-            const artifacts = coerceArtifacts(finalPackage, argumentDraft, amendmentPlan);
+            bus?.emit_status("drafter", "working", "正在整合最终 OA 交付包...");
+            let finalPackage: any | null = null;
+            let finalPackageFallbackReason = "";
+            try {
+                finalPackage = await runJsonStage(
+                    "final_package",
+                    buildOAFinalPackagePrompt(),
+                    {
+                        ...payloadBase,
+                        argumentDraft,
+                        amendmentPlan,
+                    },
+                    65536
+                );
+                globalVFS.write("oa_final_package.json", JSON.stringify(finalPackage, null, 2));
+            } catch (err: any) {
+                finalPackageFallbackReason = err?.message || String(err);
+                console.warn(
+                    `[draft_oa_reply] stage=final_package failed; using stage fallback canvas: ${finalPackageFallbackReason}`
+                );
+                globalVFS.write("oa_final_package.json", JSON.stringify({
+                    stageFallback: true,
+                    reason: finalPackageFallbackReason,
+                }, null, 2));
+            }
+
+            const artifacts = finalPackage
+                ? coerceArtifacts(finalPackage, argumentDraft, amendmentPlan)
+                : stageFallbackArtifacts;
             if (artifacts.length === 0) {
                 return { error: "OA drafting pipeline produced no canvas artifacts." };
             }
 
-            const payload = {
-                intent: "oa_drafting",
-                artifacts,
-            };
-            globalVFS.write("canvas_artifacts.json", JSON.stringify(payload, null, 2));
-
-            const mapped = mapOaArtifactsToDualDocs(artifacts);
-            globalVFS.write("opinion_response.txt", mapped.opinionResponse);
-            globalVFS.write("claims_amendment.txt", mapped.claimsAmendment);
+            const mapped = writeOaCanvasArtifacts(artifacts);
 
             return {
                 status: "drafted",
@@ -784,8 +811,11 @@ export const draft_oa_reply = {
                 stages: {
                     argument: true,
                     amendment: true,
-                    integration: true,
+                    integration: !finalPackageFallbackReason,
                 },
+                fallback: finalPackageFallbackReason
+                    ? { stage: "final_package", reason: finalPackageFallbackReason }
+                    : undefined,
             };
         } catch (err: any) {
             return { error: `OA drafting pipeline failed: ${err?.message || err}` };

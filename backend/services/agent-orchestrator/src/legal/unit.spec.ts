@@ -222,6 +222,7 @@ test("draft_oa_reply: sanitizes prompt-only control text and risk markers", asyn
         normalizeRiskMarkers,
         extractSelectedOaOption,
         buildOaDraftingContextFromReasoning,
+        coerceArtifacts,
     } = await import("./tools/draft_oa_reply");
 
     await t.test("removes oa_options blocks and normalizes straight quotes", () => {
@@ -275,6 +276,35 @@ test("draft_oa_reply: sanitizes prompt-only control text and risk markers", asyn
         assert.ok(context.includes("Stage 0 法律推理结构化报告"));
         assert.ok(context.includes("专利审查指南相关段落"));
         assert.ok(context.includes("geminiFileRefs 链路已贯通"));
+    });
+
+    await t.test("builds fallback OA canvas artifacts when final package is unavailable", () => {
+        const artifacts = coerceArtifacts(
+            {},
+            {
+                argumentWorksheets: [
+                    {
+                        argumentText: "Argument section one.\n\nArgument section two.",
+                    },
+                ],
+            },
+            {
+                shouldAmendClaims: true,
+                modifiedClaimsText: "1. A device comprising fallback claim text.",
+                comparisonRows: [
+                    {
+                        claimOrFeature: "claim 1",
+                        originalText: "old",
+                        modifiedText: "new",
+                        supportingReference: "spec [0020]",
+                        modificationPurpose: "clarify",
+                    },
+                ],
+            }
+        );
+        assert.equal(artifacts.some((artifact) => artifact.kind === "oa_opinion"), true);
+        assert.equal(artifacts.some((artifact) => artifact.kind === "oa_claims"), true);
+        assert.ok(artifacts.find((artifact) => artifact.kind === "oa_opinion")?.content.includes("Argument section one"));
     });
 });
 
