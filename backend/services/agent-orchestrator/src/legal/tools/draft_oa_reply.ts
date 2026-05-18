@@ -175,6 +175,37 @@ function stringifyHistory(value: unknown): string {
     return clipText(rows.join("\n\n"), MAX_HISTORY_CONTEXT_CHARS);
 }
 
+export function coerceArgumentDraftFromPlainText(content: string): any | null {
+    const text = sanitizeOaDraftInputText(content);
+    if (!text) return null;
+    return {
+        stageFallback: true,
+        fallbackReason: "argument_draft returned plain text instead of JSON",
+        strategyBrief: {
+            selectedRoute: "",
+            coreFacts: [],
+            constraints: [],
+            planB: "",
+            dependentClaimStrategy: "",
+        },
+        argumentWorksheets: [
+            {
+                claimNo: "",
+                opinionType: "",
+                feature: "",
+                strength: 3,
+                expectedExaminerReaction: "",
+                supportingFacts: [],
+                legalBasis: [],
+                avoidStatements: [],
+                argumentText: text,
+            },
+        ],
+        coverageChecklist: ["argument_draft plain-text fallback was used"],
+        needsClaimAmendment: true,
+    };
+}
+
 async function fetchDocumentContextFromIds(docIds: string[], parseMode: string, maxChars: number): Promise<string> {
     if (docIds.length === 0) return "";
 
@@ -240,6 +271,15 @@ async function runJsonStage(stageName: string, systemPrompt: string, payload: Re
     const content = typeof raw === "string" ? raw : JSON.stringify(raw ?? "");
     const parsed = parseJsonObject(content);
     if (!parsed) {
+        if (stageName === "argument_draft") {
+            const fallback = coerceArgumentDraftFromPlainText(content);
+            if (fallback) {
+                console.warn(
+                    `[draft_oa_reply] stage=${stageName} returned non-JSON; continuing with plain-text fallback (finish_reason=${finishReason}, chars=${content.length})`
+                );
+                return fallback;
+            }
+        }
         throw new Error(`${stageName} returned non-JSON content (finish_reason=${finishReason}, chars=${content.length})`);
     }
     console.log(`[draft_oa_reply] stage=${stageName} success finish_reason=${finishReason} chars=${content.length}`);

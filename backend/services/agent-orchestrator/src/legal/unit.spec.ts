@@ -223,6 +223,7 @@ test("draft_oa_reply: sanitizes prompt-only control text and risk markers", asyn
         extractSelectedOaOption,
         buildOaDraftingContextFromReasoning,
         coerceArtifacts,
+        coerceArgumentDraftFromPlainText,
     } = await import("./tools/draft_oa_reply");
 
     await t.test("removes oa_options blocks and normalizes straight quotes", () => {
@@ -305,6 +306,13 @@ test("draft_oa_reply: sanitizes prompt-only control text and risk markers", asyn
         assert.equal(artifacts.some((artifact) => artifact.kind === "oa_opinion"), true);
         assert.equal(artifacts.some((artifact) => artifact.kind === "oa_claims"), true);
         assert.ok(artifacts.find((artifact) => artifact.kind === "oa_opinion")?.content.includes("Argument section one"));
+    });
+
+    await t.test("coerces plain-text argument draft into a worksheet", () => {
+        const fallback = coerceArgumentDraftFromPlainText("Plain argument text");
+        assert.equal(fallback?.stageFallback, true);
+        assert.equal(fallback?.argumentWorksheets?.[0]?.argumentText, "Plain argument text");
+        assert.equal(fallback?.needsClaimAmendment, true);
     });
 });
 
