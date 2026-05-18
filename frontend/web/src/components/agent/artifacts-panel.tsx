@@ -9,7 +9,7 @@ import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import { isOaDraftingIntent, parseCanvasArtifacts, resolveOaDualDocsFromVfs } from "@/lib/canvas-artifacts";
 import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
 import { parsePageBreakAnnotatedText, stripPageBreakMarkers, type ParsedPageBreak } from "@/lib/page-breaks";
-import { BookOpen, Check, ChevronDown, ChevronUp, Download, EyeOff, MessageSquare, Pencil, Star, X } from "lucide-react";
+import { BookOpen, Check, ChevronDown, ChevronUp, Download, EyeOff, FileText, MessageSquare, Pencil, Star, X } from "lucide-react";
 
 const riskSanitizeSchema = {
     ...defaultSchema,
@@ -1304,6 +1304,35 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         );
     }
 
+    function renderOaProgressPlaceholder(label?: string) {
+        return (
+            <div className="oa-progress-empty">
+                <div className="oa-progress-orbit">
+                    <span />
+                </div>
+                <div className="oa-progress-copy">
+                    <strong>{label || "正在生成该文档..."}</strong>
+                    <span>生成完成后会自动填入当前 tab，不需要刷新页面。</span>
+                </div>
+                <div className="oa-progress-skeleton" aria-hidden="true">
+                    {[88, 72, 94, 58, 80].map((width, idx) => (
+                        <i key={idx} style={{ width: `${width}%`, animationDelay: `${idx * 0.12}s` }} />
+                    ))}
+                </div>
+            </div>
+        );
+    }
+
+    function renderOaProgressFooter(label?: string) {
+        if (!isGenerating) return null;
+        return (
+            <div className="oa-progress-footer">
+                <span className="spin">↻</span>
+                <span>{label || "仍在继续生成后续交付内容..."}</span>
+            </div>
+        );
+    }
+
     /** Render OA dual-document view with tabs */
     function renderOaView() {
         // If there are dynamic canvas artifacts, render them as tabs
@@ -1313,6 +1342,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             const kindLower = (activeArtifact?.kind || "").toLowerCase();
             const titleLower = (activeArtifact?.title || "").toLowerCase();
             const isClaimsTab = kindLower.includes("claim") || titleLower.includes("权利要求");
+            const activeStatus = activeArtifact?.status ?? (docText ? "complete" : "pending");
+            const activeIsStillGenerating = isGenerating && activeStatus !== "complete";
 
             return (
                 <div style={{ display: "flex", flexDirection: "column", flex: 1, overflow: "hidden" }}>
@@ -1323,16 +1354,20 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                             const artTitleLower = artifact.title.toLowerCase();
                             const isOpinion = artKindLower.includes("opinion") || artTitleLower.includes("意见陈述");
                             const isClaims = artKindLower.includes("claim") || artTitleLower.includes("权利要求");
-                            const icon = isOpinion ? "📝" : isClaims ? "📋" : "📄";
+                            const status = artifact.status ?? (artifact.content ? "complete" : "pending");
+                            const isActiveTab = activeArtifactId === artifact.id;
                             return (
                                 <button
                                     key={artifact.id}
-                                    className={`oa-tab ${activeArtifactId === artifact.id ? "active" : ""}`}
+                                    className={`oa-tab ${isActiveTab ? "active" : ""} ${status}`}
                                     onClick={() => setActiveArtifactId(artifact.id)}
                                     style={{ flexShrink: 0 }}
+                                    title={artifact.progressLabel || artifact.title}
                                 >
-                                    {icon} {artifact.title}
-                                    {artifact.content && <span className="oa-tab-dot" />}
+                                    {isOpinion ? <FileText size={14} /> : isClaims ? <Pencil size={14} /> : <Check size={14} />}
+                                    <span>{artifact.title}</span>
+                                    {status === "complete" && artifact.content && <span className="oa-tab-dot" />}
+                                    {status !== "complete" && <span className="oa-tab-live" />}
                                 </button>
                             );
                         })}
@@ -1397,13 +1432,16 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         );
                                     })()
                                 ))}
+                                {activeIsStillGenerating && renderOaProgressFooter(activeArtifact?.progressLabel)}
                             </div>
                         ) : (
-                            <div style={{ padding: "40px 0", textAlign: "center", color: "var(--ink-faint)", fontSize: "0.85rem" }}>
-                                {isGenerating ? (
-                                    <span><span className="spin">↻</span> 正在撰写文档...</span>
-                                ) : "该文档为空。"}
-                            </div>
+                            activeIsStillGenerating
+                                ? renderOaProgressPlaceholder(activeArtifact?.progressLabel)
+                                : (
+                                    <div style={{ padding: "40px 0", textAlign: "center", color: "var(--ink-faint)", fontSize: "0.85rem" }}>
+                                        该文档为空。
+                                    </div>
+                                )
                         )}
                     </div>
                 </div>

@@ -1024,7 +1024,10 @@ export function coerceArtifacts(finalPackage: any, argumentDraft: any, amendment
 function writeOaCanvasArtifacts(artifacts: CanvasArtifact[]) {
     const payload = {
         intent: "oa_drafting",
-        artifacts,
+        artifacts: artifacts.map((artifact) => ({
+            ...artifact,
+            status: artifact.status ?? "complete",
+        })),
     };
     globalVFS.write("canvas_artifacts.json", JSON.stringify(payload, null, 2));
 
@@ -1032,6 +1035,36 @@ function writeOaCanvasArtifacts(artifacts: CanvasArtifact[]) {
     globalVFS.write("opinion_response.txt", mapped.opinionResponse);
     globalVFS.write("claims_amendment.txt", mapped.claimsAmendment);
     return mapped;
+}
+
+function buildOaProgressArtifact(
+    id: string,
+    title: string,
+    kind: string,
+    content: string,
+    status: CanvasArtifact["status"],
+    progressLabel: string,
+): CanvasArtifact {
+    return {
+        id,
+        title,
+        kind,
+        content,
+        status,
+        progressLabel,
+    };
+}
+
+function buildOaStageArtifacts(
+    stageArtifacts: CanvasArtifact[],
+    statusById: Record<string, CanvasArtifact["status"]>,
+    labelById: Record<string, string>,
+): CanvasArtifact[] {
+    return stageArtifacts.map((artifact) => ({
+        ...artifact,
+        status: statusById[artifact.id] ?? "streaming",
+        progressLabel: labelById[artifact.id],
+    }));
 }
 
 export const draft_oa_reply = {
@@ -1111,6 +1144,18 @@ export const draft_oa_reply = {
                 documentContext: buildOaDraftingContextFromReasoning(stage0.report, stage0.retrievalContext, stage0.checklist),
             };
 
+            bus?.emit_canvas_intent("oa_drafting");
+            writeOaCanvasArtifacts([
+                buildOaProgressArtifact(
+                    "oa_opinion",
+                    "意见陈述书",
+                    "oa_opinion",
+                    "",
+                    "streaming",
+                    "法律推理结构已提取，正在起草意见陈述书..."
+                ),
+            ]);
+
             bus?.emit_status("drafter", "working", "正在起草 OA 争辩理由...");
             const argumentText = await runTextStage(
                 "argument_draft",
@@ -1127,6 +1172,24 @@ export const draft_oa_reply = {
             }
             globalVFS.write("oa_argument_draft.md", argumentText);
             globalVFS.write("oa_argument_draft.json", JSON.stringify(argumentDraft, null, 2));
+            writeOaCanvasArtifacts([
+                buildOaProgressArtifact(
+                    "oa_opinion",
+                    "意见陈述书",
+                    "oa_opinion",
+                    argumentText,
+                    "streaming",
+                    "争辩正文初稿已生成，正在核查权利要求修改方案..."
+                ),
+                buildOaProgressArtifact(
+                    "oa_claims",
+                    "权利要求书替换页",
+                    "oa_claims",
+                    "",
+                    "streaming",
+                    "正在判断是否需要修改权利要求..."
+                ),
+            ]);
 
             bus?.emit_status("drafter", "working", "正在核查权利要求修改方案...");
             const claimAmendmentText = await runTextStage(
@@ -1151,8 +1214,19 @@ export const draft_oa_reply = {
             );
             if (stageArtifacts.length > 0) {
                 bus?.emit_status("drafter", "working", "已形成 OA 阶段性初稿，正在做最终整合校验...");
-                bus?.emit_canvas_intent("oa_drafting");
-                writeOaCanvasArtifacts(stageArtifacts);
+                writeOaCanvasArtifacts(buildOaStageArtifacts(
+                    stageArtifacts,
+                    {
+                        oa_opinion: "streaming",
+                        oa_claims: "complete",
+                        strategy_memo: "streaming",
+                    },
+                    {
+                        oa_opinion: "意见陈述书已形成阶段性初稿，正在做最终整合校验...",
+                        oa_claims: "权利要求修改稿已完成核查。",
+                        strategy_memo: "正在生成一致性与形式合规自查。",
+                    }
+                ));
             }
 
             bus?.emit_status("drafter", "working", "正在整合最终 OA 交付包...");

@@ -3,6 +3,8 @@ export interface CanvasArtifact {
   title: string;
   kind: string;
   content: string;
+  status?: "pending" | "streaming" | "complete";
+  progressLabel?: string;
 }
 
 export interface CanvasArtifactsPayload {
@@ -93,14 +95,20 @@ export function parseCanvasArtifacts(raw: string | null | undefined): CanvasArti
             title: String(artifact?.title || `文档 ${index + 1}`).trim(),
             kind: String(artifact?.kind || "document").trim(),
             content: String(artifact?.content || "").trim(),
+            status: normalizeArtifactStatus(artifact?.status),
+            progressLabel: typeof artifact?.progressLabel === "string" ? artifact.progressLabel.trim() : undefined,
           }))
-          .filter((artifact: CanvasArtifact) => artifact.title && artifact.content)
+          .filter((artifact: CanvasArtifact) => artifact.title && (artifact.content || artifact.status === "pending" || artifact.status === "streaming"))
       : [];
     if (artifacts.length === 0) return null;
     return { intent: typeof parsed?.intent === "string" ? parsed.intent : undefined, artifacts };
   } catch {
     return null;
   }
+}
+
+function normalizeArtifactStatus(value: unknown): CanvasArtifact["status"] | undefined {
+  return value === "pending" || value === "streaming" || value === "complete" ? value : undefined;
 }
 
 export function mapOaArtifactsToDualDocs(artifacts: CanvasArtifact[]): OaDualDocs {

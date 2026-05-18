@@ -22,6 +22,26 @@ test("mapOaArtifactsToDualDocs maps dual docs by kind", () => {
   assert.equal(mapped.claimsAmendment, "claims body");
 });
 
+test("parseCanvasArtifacts keeps progressive OA tabs without content", () => {
+  const parsed = parseCanvasArtifacts(JSON.stringify({
+    intent: "oa_drafting",
+    artifacts: [
+      {
+        id: "oa_opinion",
+        title: "意见陈述书",
+        kind: "oa_opinion",
+        content: "",
+        status: "streaming",
+        progressLabel: "正在起草意见陈述书...",
+      },
+    ],
+  }));
+  assert.ok(parsed);
+  assert.equal(parsed.artifacts.length, 1);
+  assert.equal(parsed.artifacts[0]?.status, "streaming");
+  assert.equal(parsed.artifacts[0]?.progressLabel, "正在起草意见陈述书...");
+});
+
 test("resolveOaDualDocsFromVfs prioritizes explicit OA files", () => {
   const vfs = {
     "canvas_artifacts.json": JSON.stringify({

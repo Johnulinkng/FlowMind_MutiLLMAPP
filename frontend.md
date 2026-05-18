@@ -347,6 +347,7 @@ type VfsUpdateEvent = {
 | `facts.txt` | Sources/Reference tab - render as structured law/case citations |
 | `source.txt` | Source/Reference tab - original uploaded document text for translation and OA review |
 | `draft.txt` | DraftPanel/ArtifactsPanel - render as formatted legal text |
+| `canvas_artifacts.json` | Structured canvas artifacts. For progressive OA drafting, artifacts may include `status: "pending" | "streaming" | "complete"` and `progressLabel`; the frontend should render pending/streaming tabs even when `content` is temporarily empty. |
 | `opinion_response.txt` | OA canvas tab - 意见陈述书 |
 | `claims_amendment.txt` | OA canvas tab - 权利要求修改稿 |
 | `draft_segments.json` | Translation canvas - persisted segment alignment metadata |
@@ -1493,14 +1494,18 @@ Two-tab canvas:
 | `Document` | Full draft with typewriter caret, copy + export buttons | `state.draft`, `state.vfsFiles["draft.txt"]`, or OA files |
 | `Sources (N)` / `原文内容` | Original uploaded document text for translation/OA, otherwise reference citations | `sourceDocText`, `state.vfsFiles["source.txt"]`, then `state.vfsFiles["facts.txt"]` |
 
-OA drafting uses a single backend tool contract that writes two independent canvas files together:
+OA drafting uses a single backend tool contract that writes a structured artifact set to `canvas_artifacts.json`; legacy dual-file bindings are still persisted for export and history compatibility:
 - `opinion_response.txt` → `意见陈述书`
 - `claims_amendment.txt` → `权利要求修改稿`
-Modification comparison tables are not emitted as a third OA tab/artifact. When claims are amended, the backend injects the standard Markdown comparison table into the `意见陈述书` content, usually under `修改概览` / `修改依据说明`.
+The visible OA canvas renders the dynamic artifacts first. The common set is `意见陈述书`, optional `权利要求书替换页`, and `一致性与形式合规自查`. Modification comparison tables are injected into the `意见陈述书` content, usually under `修改概览` / `修改依据说明`, rather than being emitted as a standalone comparison-table artifact.
 Only true OA / Office Action reply workflows should use the OA two-tab canvas. General patent Q&A, claim explanation, prior-art search, summaries, and ordinary drafting remain normal document canvases unless the backend emits `oa_drafting`.
 
-Before formal OA canvas drafting, the backend runs a Stage 0 legal reasoning extraction step. Strategy-card clicks submit the full selected option as a `json:oa_selected_option` block; `draft_oa_reply` then uses Gemini File API references when available to produce a structured reasoning report. Stage 1-3 drafting receives the Stage 0 report plus RAG snippets, not the raw full document text, so the canvas tabs preserve prior-art reasoning without re-running file-level analysis in the writing stages.
-After Stage 0, the OA writing stages now ask the drafting model for Markdown legal prose rather than forcing long opinion text into JSON strings. The backend assembles `canvas_artifacts.json`, `opinion_response.txt`, and `claims_amendment.txt` from those prose stages, so the user-facing OA tabs contain document text rather than raw JSON. A stage-level canvas is still emitted after the argument and claim-amendment stages so the frontend has usable content while final opinion polishing continues.
+Before formal OA canvas drafting, the backend runs a Stage 0 legal reasoning extraction step. Strategy-card clicks submit the full selected option as a `json:oa_selected_option` block; `draft_oa_reply` then uses Gemini File API references when available to produce a structured reasoning report. Stage 1-3 drafting receives the Stage 0 report, RAG snippets, and a bounded `originalEvidenceContext` original-text evidence slice, so the writing stages can verify facts against source text without blowing the Claude/Sonnet context budget.
+After Stage 0, the OA writing stages ask the drafting model for Markdown legal prose rather than forcing long opinion text into JSON strings. The backend assembles `canvas_artifacts.json`, `opinion_response.txt`, and `claims_amendment.txt` from those prose stages, so the user-facing OA tabs contain document text rather than raw JSON. Progressive OA drafting must not wait for the final package before opening the canvas:
+- after Stage 0, emit `canvas_intent: "oa_drafting"` plus a `canvas_artifacts.json` snapshot containing a streaming `意见陈述书` tab, even if `content` is still empty;
+- after the argument stage, update the `意见陈述书` tab with the first prose draft and add a streaming `权利要求书替换页` tab;
+- after the claim-amendment stage, update the tab set with available claim text and a compliance/self-check artifact while final integration continues;
+- after final integration, overwrite the same artifact ids with `status: "complete"` and final content.
 For diagnostics and historical canvas replay, OA drafting persists `oa_stage0_reasoning_report.json` and `oa_stage0_context.json` in the hidden VFS metadata alongside `canvas_artifacts.json`; these files are not rendered as user-facing tabs.
 
 OA paragraph actions are click-activated, not hover-activated:

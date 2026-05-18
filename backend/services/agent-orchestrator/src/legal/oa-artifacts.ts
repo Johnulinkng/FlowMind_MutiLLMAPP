@@ -3,6 +3,8 @@ export interface CanvasArtifact {
     title: string;
     kind: string;
     content: string;
+    status?: "pending" | "streaming" | "complete";
+    progressLabel?: string;
 }
 
 const OA_OPINION_KIND_TOKENS = [
@@ -72,8 +74,14 @@ export function normalizeCanvasArtifacts(rawArtifacts: any[]): CanvasArtifact[] 
             title: String(artifact?.title || `文档 ${index + 1}`).trim(),
             kind: String(artifact?.kind || "document").trim(),
             content: String(artifact?.content || "").trim(),
+            status: normalizeArtifactStatus(artifact?.status),
+            progressLabel: typeof artifact?.progressLabel === "string" ? artifact.progressLabel.trim() : undefined,
         }))
         .filter((artifact: CanvasArtifact) => artifact.title && artifact.content);
+}
+
+function normalizeArtifactStatus(value: unknown): CanvasArtifact["status"] | undefined {
+    return value === "pending" || value === "streaming" || value === "complete" ? value : undefined;
 }
 
 export function isOaIntent(intent: string | null | undefined): boolean {
