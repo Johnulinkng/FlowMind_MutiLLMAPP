@@ -1,9 +1,9 @@
 import { globalVFS } from "../middleware/filesystem";
 import {
-    buildOAArgumentDraftPrompt,
-    buildOAClaimAmendmentPrompt,
     buildOALegalReasoningExtractionPrompt,
-    buildOAFinalPackagePrompt,
+    buildOATextArgumentDraftPrompt,
+    buildOATextClaimAmendmentPrompt,
+    buildOATextFinalOpinionPrompt,
 } from "../prompts";
 import { chatCompletion, chatCompletionStream, type LLMMessage } from "../llm/client";
 import { resolveModelByRole } from "../llm/model-routing";
@@ -223,6 +223,207 @@ export function coerceClaimAmendmentFromPlainText(content: string): any | null {
     };
 }
 
+function cleanGeneratedDraftText(value: unknown): string {
+    let text = typeof value === "string" ? value.trim() : "";
+    if (!text) return "";
+    const fenced = text.match(/^```(?:markdown|md|text)?\s*\n([\s\S]*?)\n```$/i);
+    if (fenced?.[1]) text = fenced[1].trim();
+    return stripOaOptionsBlocks(text).trim();
+}
+
+function flattenSectionList(sections: any[]): string {
+    return sections
+        .map((section: any) => {
+            const heading = String(section?.heading || section?.title || "").trim();
+            const paragraphs = Array.isArray(section?.paragraphs)
+                ? section.paragraphs.map((item: any) => String(item || "").trim()).filter(Boolean)
+                : [];
+            const body = paragraphs.join("\n\n");
+            if (!heading) return body;
+            return [`### ${heading}`, body].filter(Boolean).join("\n\n");
+        })
+        .filter(Boolean)
+        .join("\n\n");
+}
+
+function extractArtifactContentByKind(artifacts: any[], kindTokens: string[]): string {
+    for (const artifact of artifacts) {
+        const kind = String(artifact?.kind || "").toLowerCase();
+        const id = String(artifact?.id || "").toLowerCase();
+        const title = String(artifact?.title || "").toLowerCase();
+        if (kindTokens.some((token) => kind.includes(token) || id.includes(token) || title.includes(token))) {
+            const content = cleanGeneratedDraftText(artifact?.content);
+            if (content) return content;
+        }
+    }
+    return "";
+}
+
+function extractLooseStringField(raw: string, fields: string[]): string {
+    for (const field of fields) {
+        const marker = `"${field}"`;
+        const markerIdx = raw.indexOf(marker);
+        if (markerIdx === -1) continue;
+        const colonIdx = raw.indexOf(":", markerIdx + marker.length);
+        if (colonIdx === -1) continue;
+        const quoteIdx = raw.indexOf('"', colonIdx + 1);
+        if (quoteIdx === -1) continue;
+        let value = raw.slice(quoteIdx + 1).trim();
+        value = value.replace(/"\s*[,}]\s*[\s\S]*$/m, "").trim();
+        value = value.replace(/\\n/g, "\n").replace(/\\"/g, '"');
+        if (value) return value;
+    }
+    return "";
+}
+
+function extractKnownStageText(raw: string, stageName: string): string {
+    const cleaned = cleanGeneratedDraftText(raw);
+    const parsed = parseJsonObject(cleaned);
+    if (parsed) {
+        if (stageName === "argument_draft") {
+            return cleanGeneratedDraftText(
+                extractArgumentText(parsed) ||
+                flattenSectionList(parsed.argumentSections || parsed.sections || []) ||
+                parsed.argumentText ||
+                parsed.opinionText ||
+                parsed.content
+            );
+        }
+        if (stageName === "claim_amendment") {
+            return cleanGeneratedDraftText(
+                parsed.modifiedClaimsText ||
+                parsed.claimsText ||
+                parsed.claimAmendmentText ||
+                extractArtifactContentByKind(parsed.artifacts || [], ["claim", "amendment"]) ||
+                parsed.content
+            );
+        }
+        if (stageName === "final_opinion") {
+            return cleanGeneratedDraftText(
+                parsed.opinionText ||
+                parsed.finalOpinion ||
+                parsed.content ||
+                extractArtifactContentByKind(parsed.artifacts || [], ["oa_opinion", "opinion", "response", "argument"])
+            );
+        }
+    }
+
+    const loose = stageName === "argument_draft"
+        ? extractLooseStringField(cleaned, ["argumentText", "opinionText", "content"])
+        : stageName === "claim_amendment"
+            ? extractLooseStringField(cleaned, ["modifiedClaimsText", "claimsText", "content"])
+            : extractLooseStringField(cleaned, ["opinionText", "finalOpinion", "content"]);
+    return cleanGeneratedDraftText(loose || cleaned);
+}
+
+function looksLikeRawJson(text: string): boolean {
+    const trimmed = text.trim();
+    return trimmed.startsWith("{") || trimmed.startsWith("[") || trimmed.startsWith("```json");
+}
+
+export function buildArgumentDraftFromText(content: string): any | null {
+    const text = cleanGeneratedDraftText(content);
+    if (!text) return null;
+    return {
+        stageMode: "text",
+        strategyBrief: {
+            selectedRoute: "",
+            coreFacts: [],
+            constraints: [],
+            planB: "",
+            dependentClaimStrategy: "",
+        },
+        argumentWorksheets: [
+            {
+                claimNo: "",
+                opinionType: "",
+                feature: "",
+                strength: 3,
+                expectedExaminerReaction: "",
+                supportingFacts: [],
+                legalBasis: [],
+                avoidStatements: [],
+                argumentText: text,
+            },
+        ],
+        coverageChecklist: ["argument_draft text stage completed"],
+        needsClaimAmendment: true,
+    };
+}
+
+function shouldIncludeClaimAmendment(text: string): boolean {
+    const normalized = text.trim();
+    if (!normalized) return false;
+    if (/^NO_CLAIM_AMENDMENT\b/i.test(normalized)) return false;
+    if (normalized.length < 120 && /不(?:需要|作|进行)?修改|无需修改|无须修改/.test(normalized)) return false;
+    return true;
+}
+
+export function buildClaimAmendmentFromText(content: string): any {
+    const text = cleanGeneratedDraftText(content);
+    const shouldAmendClaims = shouldIncludeClaimAmendment(text);
+    return {
+        stageMode: "text",
+        shouldAmendClaims,
+        amendmentRationale: shouldAmendClaims
+            ? "Claim amendment text stage completed"
+            : cleanGeneratedDraftText(text.replace(/^NO_CLAIM_AMENDMENT\b[:：]?\s*/i, "")) || "No claim amendment is needed for this route.",
+        basisReview: [],
+        modifiedClaimsText: shouldAmendClaims ? text : "",
+        comparisonRows: [],
+        riskNotes: [],
+    };
+}
+
+function buildQualityMemo(stage0: Stage0Result, argumentDraft: any, amendmentPlan: any, integrationComplete: boolean): string {
+    const argumentChars = extractArgumentText(argumentDraft).length;
+    const claimsChars = String(amendmentPlan?.modifiedClaimsText || "").trim().length;
+    const checklist = stage0.checklist.map((item) => `- [x] ${item}`).join("\n");
+    return [
+        "## 一致性与形式合规自查",
+        "",
+        checklist,
+        "",
+        `- [x] 争辩正文已生成，约 ${argumentChars} 字符。`,
+        amendmentPlan?.shouldAmendClaims
+            ? `- [x] 权利要求修改稿已生成，约 ${claimsChars} 字符；正式提交前仍需逐字核对原说明书/原权利要求依据。`
+            : "- [x] 当前路线未生成权利要求修改稿。",
+        integrationComplete
+            ? "- [x] 最终意见陈述书整理阶段已完成。"
+            : "- [ ] 最终整理阶段未完成，当前画布保留阶段正文。",
+    ].filter(Boolean).join("\n");
+}
+
+function buildTextStageArtifacts(opinionText: string, amendmentPlan: any, qualityMemo: string): CanvasArtifact[] {
+    const artifacts: CanvasArtifact[] = [];
+    const opinion = cleanGeneratedDraftText(opinionText);
+    if (opinion) {
+        artifacts.push({
+            id: "oa_opinion",
+            title: "意见陈述书",
+            kind: "oa_opinion",
+            content: normalizeRiskMarkers(opinion),
+        });
+    }
+    if (amendmentPlan?.shouldAmendClaims && typeof amendmentPlan?.modifiedClaimsText === "string" && amendmentPlan.modifiedClaimsText.trim()) {
+        artifacts.push({
+            id: "oa_claims",
+            title: "权利要求书替换页",
+            kind: "oa_claims",
+            content: normalizeRiskMarkers(amendmentPlan.modifiedClaimsText.trim()),
+        });
+    }
+    if (qualityMemo.trim()) {
+        artifacts.push({
+            id: "strategy_memo",
+            title: "一致性与形式合规自查",
+            kind: "strategy_memo",
+            content: qualityMemo.trim(),
+        });
+    }
+    return normalizeCanvasArtifacts(artifacts);
+}
+
 async function fetchDocumentContextFromIds(docIds: string[], parseMode: string, maxChars: number): Promise<string> {
     if (docIds.length === 0) return "";
 
@@ -310,6 +511,31 @@ async function runJsonStage(stageName: string, systemPrompt: string, payload: Re
     }
     console.log(`[draft_oa_reply] stage=${stageName} success finish_reason=${finishReason} chars=${content.length}`);
     return parsed;
+}
+
+async function runTextStage(stageName: "argument_draft" | "claim_amendment" | "final_opinion", systemPrompt: string, payload: Record<string, any>, maxTokens = 16384): Promise<string> {
+    const messages: LLMMessage[] = [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: JSON.stringify(payload, null, 2) },
+    ];
+
+    const model = resolveModelByRole("drafting");
+    console.log(`[draft_oa_reply] stage=${stageName} start model=${model} maxTokens=${maxTokens} mode=text`);
+
+    const response = await withStageTimeout(
+        stageName,
+        chatCompletion(model, messages, undefined, maxTokens, 0)
+    );
+
+    const finishReason = String(response.choices[0]?.finish_reason || "unknown");
+    const raw = response.choices[0]?.message?.content;
+    const content = typeof raw === "string" ? raw : JSON.stringify(raw ?? "");
+    const text = extractKnownStageText(content, stageName);
+    if (!text || looksLikeRawJson(text)) {
+        throw new Error(`${stageName} returned JSON-like content instead of usable Markdown (finish_reason=${finishReason}, chars=${content.length})`);
+    }
+    console.log(`[draft_oa_reply] stage=${stageName} success finish_reason=${finishReason} chars=${text.length} mode=text`);
+    return text;
 }
 
 function getStage0GeminiModel(): string {
@@ -808,35 +1034,47 @@ export const draft_oa_reply = {
             };
 
             bus?.emit_status("drafter", "working", "正在起草 OA 争辩理由...");
-            const argumentDraft = await runJsonStage("argument_draft", buildOAArgumentDraftPrompt(), payloadBase, 32768);
+            const argumentText = await runTextStage("argument_draft", buildOATextArgumentDraftPrompt(), payloadBase, 32768);
+            const argumentDraft = buildArgumentDraftFromText(argumentText);
+            if (!argumentDraft) {
+                return { error: "OA argument drafting stage produced no usable text." };
+            }
+            globalVFS.write("oa_argument_draft.md", argumentText);
             globalVFS.write("oa_argument_draft.json", JSON.stringify(argumentDraft, null, 2));
 
             bus?.emit_status("drafter", "working", "正在核查权利要求修改方案...");
-            const amendmentPlan = await runJsonStage(
+            const claimAmendmentText = await runTextStage(
                 "claim_amendment",
-                buildOAClaimAmendmentPrompt(),
+                buildOATextClaimAmendmentPrompt(),
                 {
                     ...payloadBase,
                     argumentDraft,
                 },
                 32768
             );
+            const amendmentPlan = buildClaimAmendmentFromText(claimAmendmentText);
+            globalVFS.write("oa_claim_amendment.md", claimAmendmentText);
             globalVFS.write("oa_claim_amendment_plan.json", JSON.stringify(amendmentPlan, null, 2));
 
-            const stageFallbackArtifacts = coerceArtifacts({}, argumentDraft, amendmentPlan);
-            if (stageFallbackArtifacts.length > 0) {
+            let integrationComplete = false;
+            const stageArtifacts = buildTextStageArtifacts(
+                argumentText,
+                amendmentPlan,
+                buildQualityMemo(stage0, argumentDraft, amendmentPlan, false)
+            );
+            if (stageArtifacts.length > 0) {
                 bus?.emit_status("drafter", "working", "已形成 OA 阶段性初稿，正在做最终整合校验...");
                 bus?.emit_canvas_intent("oa_drafting");
-                writeOaCanvasArtifacts(stageFallbackArtifacts);
+                writeOaCanvasArtifacts(stageArtifacts);
             }
 
             bus?.emit_status("drafter", "working", "正在整合最终 OA 交付包...");
-            let finalPackage: any | null = null;
+            let finalOpinionText = "";
             let finalPackageFallbackReason = "";
             try {
-                finalPackage = await runJsonStage(
-                    "final_package",
-                    buildOAFinalPackagePrompt(),
+                finalOpinionText = await runTextStage(
+                    "final_opinion",
+                    buildOATextFinalOpinionPrompt(),
                     {
                         ...payloadBase,
                         argumentDraft,
@@ -844,21 +1082,21 @@ export const draft_oa_reply = {
                     },
                     65536
                 );
-                globalVFS.write("oa_final_package.json", JSON.stringify(finalPackage, null, 2));
+                integrationComplete = true;
+                globalVFS.write("oa_final_opinion.md", finalOpinionText);
             } catch (err: any) {
                 finalPackageFallbackReason = err?.message || String(err);
                 console.warn(
-                    `[draft_oa_reply] stage=final_package failed; using stage fallback canvas: ${finalPackageFallbackReason}`
+                    `[draft_oa_reply] stage=final_opinion failed; keeping stage text canvas: ${finalPackageFallbackReason}`
                 );
-                globalVFS.write("oa_final_package.json", JSON.stringify({
-                    stageFallback: true,
-                    reason: finalPackageFallbackReason,
-                }, null, 2));
+                finalOpinionText = argumentText;
             }
 
-            const artifacts = finalPackage
-                ? coerceArtifacts(finalPackage, argumentDraft, amendmentPlan)
-                : stageFallbackArtifacts;
+            const artifacts = buildTextStageArtifacts(
+                finalOpinionText || argumentText,
+                amendmentPlan,
+                buildQualityMemo(stage0, argumentDraft, amendmentPlan, integrationComplete)
+            );
             if (artifacts.length === 0) {
                 return { error: "OA drafting pipeline produced no canvas artifacts." };
             }
@@ -877,10 +1115,10 @@ export const draft_oa_reply = {
                 stages: {
                     argument: true,
                     amendment: true,
-                    integration: !finalPackageFallbackReason,
+                    integration: integrationComplete,
                 },
                 fallback: finalPackageFallbackReason
-                    ? { stage: "final_package", reason: finalPackageFallbackReason }
+                    ? { stage: "final_opinion", reason: finalPackageFallbackReason }
                     : undefined,
             };
         } catch (err: any) {

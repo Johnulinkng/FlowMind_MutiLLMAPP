@@ -225,6 +225,8 @@ test("draft_oa_reply: sanitizes prompt-only control text and risk markers", asyn
         coerceArtifacts,
         coerceArgumentDraftFromPlainText,
         coerceClaimAmendmentFromPlainText,
+        buildArgumentDraftFromText,
+        buildClaimAmendmentFromText,
     } = await import("./tools/draft_oa_reply");
 
     await t.test("removes oa_options blocks and normalizes straight quotes", () => {
@@ -321,6 +323,24 @@ test("draft_oa_reply: sanitizes prompt-only control text and risk markers", asyn
         assert.equal(fallback?.stageFallback, true);
         assert.equal(fallback?.shouldAmendClaims, true);
         assert.equal(fallback?.modifiedClaimsText, "1. A fallback amended claim.");
+    });
+
+    await t.test("builds normal text-stage argument draft without fallback flags", () => {
+        const draft = buildArgumentDraftFromText("### 关于权利要求1\n\n【事实对照】D1 未公开二次采样。");
+        assert.equal(draft?.stageMode, "text");
+        assert.equal(draft?.stageFallback, undefined);
+        assert.ok(draft?.argumentWorksheets?.[0]?.argumentText.includes("事实对照"));
+    });
+
+    await t.test("builds normal text-stage claim amendment and honors no-amendment marker", () => {
+        const amended = buildClaimAmendmentFromText("1. 一种巡检方法，其特征在于...");
+        assert.equal(amended.stageMode, "text");
+        assert.equal(amended.shouldAmendClaims, true);
+        assert.ok(amended.modifiedClaimsText.includes("巡检方法"));
+
+        const noAmendment = buildClaimAmendmentFromText("NO_CLAIM_AMENDMENT");
+        assert.equal(noAmendment.shouldAmendClaims, false);
+        assert.equal(noAmendment.modifiedClaimsText, "");
     });
 });
 

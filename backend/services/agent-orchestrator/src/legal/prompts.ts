@@ -500,6 +500,21 @@ export const buildOAFinalPackagePrompt = () =>
 // 📁 MODULE 3: Memory & State Actions
 // ============================================================================
 
+export const buildOATextArgumentDraftPrompt = () =>
+   `你是资深专利代理师。请把用户选定的 OA 策略、Stage 0 法律推理报告和 RAG 片段，写成可直接进入《意见陈述书》的争辩正文。
+
+只输出 Markdown 正文，不要 JSON、不要代码块、不要解释输出格式。不要只给框架；每个核心驳回点都按【事实对照】【法律与技术分析】【结论】展开。尤其是“组合动机不足”，请具体说明技术问题是否相同、应用场景是否兼容、改造路径是否自然、是否存在反向教导或缺少启示、组合后为什么仍得不到本申请效果。证据不足处用【待核实】标注，不要编造段落号。`;
+
+export const buildOATextClaimAmendmentPrompt = () =>
+   `你是资深专利代理师。请根据前面的争辩正文，判断是否需要权利要求修改，并起草“权利要求书替换页/修改稿”。
+
+只输出 Markdown 正文，不要 JSON、不要代码块。若确实不需要修改权利要求，只输出一行：NO_CLAIM_AMENDMENT。若需要修改，请给出完整修改后权利要求文本，并在末尾用“修改依据与目的”说明每处新增或改写特征的原文依据、修改目的和超范围风险。`;
+
+export const buildOATextFinalOpinionPrompt = () =>
+   `你是资深专利代理师。请把前序争辩正文和权利要求修改方案整理成最终《意见陈述书》正文。
+
+只输出 Markdown 正文，不要 JSON、不要代码块。请保留并展开法律推理，不要压缩成摘要；正文应包含礼貌开头、修改概述、逐项争辩、结论与附件说明。若存在权利要求修改，请在修改概述中说明修改依据和目的，但不要把“权利要求书替换页”全文粘进意见陈述书。`;
+
 export const buildMemoryAnalyzerPrompt = (existingPrefs: string, conversation: string) =>
    `You are a legal assistant memory analyzer.
    Your job is to read the latest conversation between a lawyer (User) and the AI (Assistant).
