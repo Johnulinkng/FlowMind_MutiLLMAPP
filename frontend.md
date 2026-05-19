@@ -1506,7 +1506,7 @@ After Stage 0, the OA writing stages ask the drafting model for Markdown legal p
 - after the argument stage, update the `意见陈述书` tab with the first prose draft and add a streaming `权利要求书替换页` tab;
 - after the claim-amendment stage, update the tab set with available claim text and a compliance/self-check artifact while final integration continues;
 - after final integration, overwrite the same artifact ids with `status: "complete"` and final content.
-For diagnostics and historical canvas replay, OA drafting persists `oa_stage0_reasoning_report.json` and `oa_stage0_context.json` in the hidden VFS metadata alongside `canvas_artifacts.json`; these files are not rendered as user-facing tabs.
+For diagnostics and historical canvas replay, OA drafting persists `oa_stage0_reasoning_report.json`, `oa_stage0_context.json`, and `oa_final_quality_review.json` in the hidden VFS metadata alongside `canvas_artifacts.json`; these files are not rendered as user-facing tabs. `oa_final_quality_review.json` records the final-opinion quality gate and any one-pass density expansion so reviewers can tell whether the final OA prose was accepted directly or expanded after checks.
 
 OA paragraph actions are click-activated, not hover-activated:
 - Clicking a paragraph sets it as the active paragraph and shows the small action bar.

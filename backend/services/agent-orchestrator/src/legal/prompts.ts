@@ -519,6 +519,31 @@ export const buildOATextFinalOpinionPrompt = () =>
 
 只输出 Markdown 正文，不要 JSON、不要代码块。请保留并展开法律推理，不要压缩成摘要；正文应包含礼貌开头、修改概述、逐项争辩、结论与附件说明。若存在权利要求修改，请在修改概述中说明修改依据和目的，但不要把“权利要求书替换页”全文粘进意见陈述书。`;
 
+export const buildOATextArgumentQualityInstructions = () =>
+   `质量要求：这一步要写“可直接进入意见陈述书”的争辩正文，不要写成提纲。每个核心驳回点至少展开事实对照、技术问题、技术手段差异、组合动机或结合启示、预期技术效果和结论。涉及 D1/D2/D3 时要逐一说明其真实公开内容、未公开内容以及为什么组合后仍得不到本申请方案。
+
+请特别避免泛泛表述。若 Stage 0 提到“目标位置 vs 当前位置”“计算主体错位”“D1 不是 GPS 定位”等红线或核心论点，正文中必须保留并展开，不得压缩成一句话。`;
+
+export const buildOATextFinalQualityInstructions = () =>
+   `最终质量要求：这不是摘要整理，而是正式《意见陈述书》正文。请保留并扩展 Stage 1 的主要论证密度，正文应明显长于普通摘要，通常不少于 6000 个中文字符；若原文证据不足，可以标【待核实】，但不要把已经形成的争辩压缩掉。
+
+必须逐项覆盖：权利要求修改概述及依据、审查员创造性逻辑、D1/D2/D3 或相应对比文件的真实公开内容、区别技术特征、实际解决的技术问题、组合动机/结合启示不足、组合后仍得不到本申请技术效果、从属权利要求/装置权利要求/介质权利要求的处理、结论与附件说明。
+
+请做术语一致性复核：如果 Stage 0 的主线是“目标地理位置/目的地”与“当前位置”之间的区别，不要把目标位置误写成拍摄者所在位置；如果 Stage 0 禁止某个事实表述，最终正文也必须避开。`;
+
+export const buildOATextFinalQualityExpansionPrompt = () =>
+   `你是资深专利代理师，正在做《意见陈述书》的质量补强。系统已经有一版 finalOpinionDraft，但质量检查发现其偏短或论证缺项。
+
+请基于 initialFinalOpinionText、argumentDraft、amendmentPlan、legalReasoningReport 和 originalEvidenceContext，重写一版更完整的最终《意见陈述书》正文。
+
+要求：
+1. 只输出 Markdown 正文，不要 JSON、不要代码块、不要解释输出格式。
+2. 不要推翻既定策略；在原有文本基础上扩写论证密度。
+3. 逐项补足 D1/D2/D3 或相应对比文件、区别技术特征、实际技术问题、组合动机/结合启示、组合后仍得不到本申请效果。
+4. 若有权利要求修改，说明修改依据、修改目的和不超范围理由，但不要把权利要求书替换页全文粘进意见陈述书。
+5. 对 qualityReview.reasons 中列出的缺陷逐条补足。
+6. 严格使用 originalEvidenceContext 核对具体事实；证据不足才标【待核实】，不要编造段落号。`;
+
 export const buildMemoryAnalyzerPrompt = (existingPrefs: string, conversation: string) =>
    `You are a legal assistant memory analyzer.
    Your job is to read the latest conversation between a lawyer (User) and the AI (Assistant).

@@ -363,6 +363,34 @@ test("draft_oa_reply: sanitizes prompt-only control text and risk markers", asyn
 });
 
 // ─── 3. translate_document input validation ──────────────────────────────────
+test("draft_oa_reply: final opinion quality gate", async (t) => {
+    const {
+        buildArgumentDraftFromText,
+        buildClaimAmendmentFromText,
+        assessFinalOpinionQuality,
+    } = await import("./tools/draft_oa_reply");
+
+    await t.test("flags sparse drafts and accepts dense drafts", () => {
+        const argumentDraft = buildArgumentDraftFromText("D1 and D3 argument. ".repeat(220));
+        const amendmentPlan = buildClaimAmendmentFromText("1. amended claim text");
+        const sparse = assessFinalOpinionQuality("### 一、结论\nD1 与 D3 不能结合。", argumentDraft, amendmentPlan);
+        assert.equal(sparse.shouldExpand, true);
+        assert.ok(sparse.reasons.some((reason: string) => reason.includes("shorter")));
+
+        const denseText = [
+            "### 一、修改概述\n修改依据、修改目的和不超范围理由。",
+            "### 二、审查意见\n审查员基于 D1、D2、D3 作出创造性评价。",
+            "### 三、区别技术特征\n本申请区别技术特征明确。",
+            "### 四、组合动机\n组合动机和结合启示不足，事后诸葛亮风险明显。",
+            "### 五、技术效果\n组合后仍得不到本申请效果。",
+            "### 六、结论\n恳请审查员认可创造性并授予专利权。",
+            "D1 D2 D3 对比文件 审查员 组合动机 结合启示 修改依据 修改目的 结论 授予专利权。".repeat(260),
+        ].join("\n\n");
+        const dense = assessFinalOpinionQuality(denseText, argumentDraft, amendmentPlan);
+        assert.equal(dense.shouldExpand, false);
+    });
+});
+
 test("translate_document: input validation", async (t) => {
     const { translate_document } = await import("./tools");
 
@@ -418,8 +446,11 @@ test("AgentBus: event emission", async (t) => {
 test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
     const {
         buildUnifiedAgentPrompt,
+        buildOATextArgumentQualityInstructions,
         buildOATextArgumentDraftPrompt,
         buildOATextClaimAmendmentPrompt,
+        buildOATextFinalQualityExpansionPrompt,
+        buildOATextFinalQualityInstructions,
         buildOATextFinalOpinionPrompt,
     } = await import("./prompts");
 
@@ -484,6 +515,14 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         assert.ok(argumentPrompt.includes("Stage 0 是证据地图和推理导航"));
         assert.ok(amendmentPrompt.includes("不要只根据摘要改写权利要求"));
         assert.ok(finalPrompt.includes("再核对"));
+    });
+    await t.test("OA quality prompts require dense final prose", () => {
+        const argumentQuality = buildOATextArgumentQualityInstructions();
+        const finalQuality = buildOATextFinalQualityInstructions();
+        const expansionPrompt = buildOATextFinalQualityExpansionPrompt();
+        assert.ok(argumentQuality.includes("D1/D2/D3"));
+        assert.ok(finalQuality.includes("不少于 6000"));
+        assert.ok(expansionPrompt.includes("qualityReview.reasons"));
     });
 });
 

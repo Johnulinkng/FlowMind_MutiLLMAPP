@@ -1,8 +1,11 @@
 import { globalVFS } from "../middleware/filesystem";
 import {
     buildOALegalReasoningExtractionPrompt,
+    buildOATextArgumentQualityInstructions,
     buildOATextArgumentDraftPrompt,
     buildOATextClaimAmendmentPrompt,
+    buildOATextFinalQualityExpansionPrompt,
+    buildOATextFinalQualityInstructions,
     buildOATextFinalOpinionPrompt,
 } from "../prompts";
 import { chatCompletion, chatCompletionStream, type LLMMessage } from "../llm/client";
@@ -25,6 +28,7 @@ const MAX_STAGE0_TEXT_FALLBACK_CHARS = 120_000;
 const MAX_RAG_CONTEXT_CHARS = 45_000;
 const MAX_RETRIEVAL_QUERIES = 4;
 const OA_STAGE_TIMEOUT_MS = Number(process.env.OA_STAGE_TIMEOUT_MS || 360_000);
+const MIN_FINAL_OPINION_CHARS = Number(process.env.OA_FINAL_OPINION_MIN_CHARS || 6_000);
 const OA_OPTIONS_BLOCK_PATTERN = /```json\s*:\s*oa_options\s*\n[\s\S]*?\n?\s*```/gi;
 const OA_SELECTED_OPTION_BLOCK_PATTERN = /```json\s*:\s*oa_selected_option\s*\n([\s\S]*?)\n?\s*```/i;
 const OA_DRAFT_FAILURE_TEXT = "这次 OA 正式起草没有完整生成";
@@ -54,6 +58,21 @@ type Stage0Result = {
     usedGeminiFileRefs: boolean;
     geminiFileRefCount: number;
     retrievalQueries: string[];
+};
+
+type OaFinalOpinionQualityReview = {
+    shouldExpand: boolean;
+    reasons: string[];
+    metrics: {
+        finalChars: number;
+        argumentChars: number;
+        headingCount: number;
+        hasPriorArtMarkers: boolean;
+        hasCombinationReasoning: boolean;
+        hasClaimAmendmentBasis: boolean;
+        hasConclusion: boolean;
+        hasCodeFence: boolean;
+    };
 };
 
 function getFlowMindToday(): string {
@@ -215,6 +234,10 @@ function getTextStageMaxTokens(stageName: "argument_draft" | "claim_amendment" |
         return stageName === "final_opinion" ? 65_536 : 32_768;
     }
     return stageName === "claim_amendment" ? 16_384 : 24_576;
+}
+
+function combinePromptParts(...parts: string[]): string {
+    return parts.map((part) => part.trim()).filter(Boolean).join("\n\n");
 }
 
 function splitDocumentContextBlocks(context: string): string[] {
@@ -457,6 +480,66 @@ function buildQualityMemo(stage0: Stage0Result, argumentDraft: any, amendmentPla
     ].filter(Boolean).join("\n");
 }
 
+function countMarkdownHeadings(text: string): number {
+    return (text.match(/^#{2,4}\s/gm) || []).length;
+}
+
+function containsAny(text: string, needles: string[]): boolean {
+    return needles.some((needle) => text.includes(needle));
+}
+
+export function assessFinalOpinionQuality(
+    finalOpinionText: string,
+    argumentDraft: any,
+    amendmentPlan: any,
+): OaFinalOpinionQualityReview {
+    const text = cleanGeneratedDraftText(finalOpinionText);
+    const argumentText = extractArgumentText(argumentDraft);
+    const shouldAmendClaims = Boolean(amendmentPlan?.shouldAmendClaims);
+    const metrics = {
+        finalChars: text.length,
+        argumentChars: argumentText.length,
+        headingCount: countMarkdownHeadings(text),
+        hasPriorArtMarkers: /\bD[1-9]\b/.test(text) || containsAny(text, ["对比文件", "审查员"]),
+        hasCombinationReasoning: containsAny(text, ["组合动机", "结合启示", "结合动机", "技术启示", "事后诸葛亮"]),
+        hasClaimAmendmentBasis: !shouldAmendClaims || containsAny(text, ["修改依据", "修改目的", "不超范围", "第三十三条", "33条"]),
+        hasConclusion: containsAny(text, ["结论", "授权", "授予专利权", "恳请审查员"]),
+        hasCodeFence: text.includes("```"),
+    };
+    const reasons: string[] = [];
+
+    if (metrics.finalChars < MIN_FINAL_OPINION_CHARS) {
+        reasons.push(`final opinion is shorter than ${MIN_FINAL_OPINION_CHARS} chars`);
+    }
+    if (metrics.argumentChars >= 3_000 && metrics.finalChars < Math.floor(metrics.argumentChars * 1.35)) {
+        reasons.push("final opinion appears to compress Stage 1 arguments");
+    }
+    if (metrics.headingCount < 6) {
+        reasons.push("final opinion has too few structured argument sections");
+    }
+    if (!metrics.hasPriorArtMarkers) {
+        reasons.push("final opinion lacks prior-art/examiner markers");
+    }
+    if (!metrics.hasCombinationReasoning) {
+        reasons.push("final opinion lacks combination-motivation reasoning");
+    }
+    if (!metrics.hasClaimAmendmentBasis) {
+        reasons.push("final opinion lacks claim-amendment basis discussion");
+    }
+    if (!metrics.hasConclusion) {
+        reasons.push("final opinion lacks conclusion/allowance request");
+    }
+    if (metrics.hasCodeFence) {
+        reasons.push("final opinion contains code fences");
+    }
+
+    return {
+        shouldExpand: reasons.length > 0,
+        reasons,
+        metrics,
+    };
+}
+
 function buildTextStageArtifacts(opinionText: string, amendmentPlan: any, qualityMemo: string): CanvasArtifact[] {
     const artifacts: CanvasArtifact[] = [];
     const opinion = cleanGeneratedDraftText(opinionText);
@@ -599,6 +682,29 @@ async function runTextStage(stageName: "argument_draft" | "claim_amendment" | "f
     }
     console.log(`[draft_oa_reply] stage=${stageName} success finish_reason=${finishReason} chars=${text.length} mode=text`);
     return text;
+}
+
+async function runFinalOpinionQualityExpansion(
+    payloadBase: Record<string, any>,
+    originalEvidenceContext: string,
+    argumentDraft: any,
+    amendmentPlan: any,
+    initialFinalOpinionText: string,
+    qualityReview: OaFinalOpinionQualityReview,
+): Promise<string> {
+    return runTextStage(
+        "final_opinion",
+        buildOATextFinalQualityExpansionPrompt(),
+        {
+            ...payloadBase,
+            originalEvidenceContext,
+            argumentDraft,
+            amendmentPlan,
+            initialFinalOpinionText,
+            qualityReview,
+        },
+        getTextStageMaxTokens("final_opinion")
+    );
 }
 
 function getStage0GeminiModel(): string {
@@ -1159,7 +1265,10 @@ export const draft_oa_reply = {
             bus?.emit_status("drafter", "working", "正在起草 OA 争辩理由...");
             const argumentText = await runTextStage(
                 "argument_draft",
-                buildOATextArgumentDraftPrompt(),
+                combinePromptParts(
+                    buildOATextArgumentDraftPrompt(),
+                    buildOATextArgumentQualityInstructions()
+                ),
                 {
                     ...payloadBase,
                     originalEvidenceContext: downstreamOriginalEvidenceContext.argument_draft,
@@ -1232,10 +1341,14 @@ export const draft_oa_reply = {
             bus?.emit_status("drafter", "working", "正在整合最终 OA 交付包...");
             let finalOpinionText = "";
             let finalPackageFallbackReason = "";
+            let finalQualityReview: OaFinalOpinionQualityReview | null = null;
             try {
                 finalOpinionText = await runTextStage(
                     "final_opinion",
-                    buildOATextFinalOpinionPrompt(),
+                    combinePromptParts(
+                        buildOATextFinalOpinionPrompt(),
+                        buildOATextFinalQualityInstructions()
+                    ),
                     {
                         ...payloadBase,
                         originalEvidenceContext: downstreamOriginalEvidenceContext.final_opinion,
@@ -1252,6 +1365,45 @@ export const draft_oa_reply = {
                     `[draft_oa_reply] stage=final_opinion failed; keeping stage text canvas: ${finalPackageFallbackReason}`
                 );
                 finalOpinionText = argumentText;
+            }
+
+            if (integrationComplete && finalOpinionText) {
+                finalQualityReview = assessFinalOpinionQuality(finalOpinionText, argumentDraft, amendmentPlan);
+                globalVFS.write("oa_final_quality_review.json", JSON.stringify(finalQualityReview, null, 2));
+                if (finalQualityReview.shouldExpand) {
+                    bus?.emit_status("drafter", "working", "正在补强意见陈述书的论证密度...");
+                    console.log(
+                        `[draft_oa_reply] stage=final_opinion quality_expand reasons=${finalQualityReview.reasons.join("; ")} metrics=${JSON.stringify(finalQualityReview.metrics)}`
+                    );
+                    try {
+                        const expandedFinalOpinionText = await runFinalOpinionQualityExpansion(
+                            payloadBase,
+                            downstreamOriginalEvidenceContext.final_opinion,
+                            argumentDraft,
+                            amendmentPlan,
+                            finalOpinionText,
+                            finalQualityReview
+                        );
+                        const expandedQualityReview = assessFinalOpinionQuality(expandedFinalOpinionText, argumentDraft, amendmentPlan);
+                        globalVFS.write("oa_final_quality_review.json", JSON.stringify({
+                            initial: finalQualityReview,
+                            expanded: expandedQualityReview,
+                        }, null, 2));
+                        if (
+                            expandedQualityReview.metrics.finalChars > finalQualityReview.metrics.finalChars &&
+                            !expandedQualityReview.metrics.hasCodeFence
+                        ) {
+                            finalOpinionText = expandedFinalOpinionText;
+                            finalQualityReview = expandedQualityReview;
+                            globalVFS.write("oa_final_opinion.md", finalOpinionText);
+                            console.log(
+                                `[draft_oa_reply] stage=final_opinion quality_expand success chars=${expandedQualityReview.metrics.finalChars}`
+                            );
+                        }
+                    } catch (err: any) {
+                        console.warn(`[draft_oa_reply] stage=final_opinion quality_expand failed: ${err?.message || err}`);
+                    }
+                }
             }
 
             const artifacts = buildTextStageArtifacts(
