@@ -12,6 +12,62 @@ export interface CanvasArtifactsPayload {
   artifacts: CanvasArtifact[];
 }
 
+function getArtifactSearchText(artifact: CanvasArtifact): string {
+  return `${artifact.id} ${artifact.kind} ${artifact.title}`.toLowerCase();
+}
+
+export function isOaComplianceArtifact(artifact: CanvasArtifact): boolean {
+  const searchText = getArtifactSearchText(artifact);
+  return (
+    searchText.includes("strategy_memo") ||
+    searchText.includes("quality_memo") ||
+    searchText.includes("compliance") ||
+    searchText.includes("self-check") ||
+    artifact.title.includes("一致性") ||
+    artifact.title.includes("形式合规") ||
+    artifact.title.includes("自查")
+  );
+}
+
+export function getOaComplianceArtifact(artifacts: CanvasArtifact[]): CanvasArtifact | null {
+  return artifacts.find(isOaComplianceArtifact) ?? null;
+}
+
+export function getVisibleCanvasArtifacts(
+  artifacts: CanvasArtifact[],
+  intent: string | null | undefined,
+): CanvasArtifact[] {
+  if (!isOaDraftingIntent(intent)) return artifacts;
+  return artifacts.filter((artifact) => !isOaComplianceArtifact(artifact));
+}
+
+export function extractOaComplianceArtifactFromVfs(
+  vfsFiles: Record<string, string> | null | undefined,
+  intent?: string | null,
+): CanvasArtifact | null {
+  const parsed = parseCanvasArtifacts(vfsFiles?.["canvas_artifacts.json"]);
+  if (!parsed || !isOaDraftingIntent(parsed.intent ?? intent)) return null;
+  return getOaComplianceArtifact(parsed.artifacts);
+}
+
+export function summarizeOaComplianceArtifact(
+  artifact: CanvasArtifact | null | undefined,
+  maxChars = 160,
+): string {
+  if (!artifact) return "";
+  const source = artifact.content || artifact.progressLabel || "";
+  const normalized = source
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/^#{1,6}\s*/gm, "")
+    .replace(/^- \[[ xX]\]\s*/gm, "")
+    .replace(/^\s*[-*+]\s*/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!normalized) return artifact.progressLabel || "";
+  const chars = Array.from(normalized);
+  return chars.length > maxChars ? `${chars.slice(0, maxChars).join("")}...` : normalized;
+}
+
 export interface OaDualDocs {
   opinionResponse: string;
   claimsAmendment: string;

@@ -6,7 +6,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
-import { isOaDraftingIntent, parseCanvasArtifacts, resolveOaDualDocsFromVfs } from "@/lib/canvas-artifacts";
+import { getVisibleCanvasArtifacts, isOaDraftingIntent, parseCanvasArtifacts, resolveOaDualDocsFromVfs } from "@/lib/canvas-artifacts";
 import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
 import { parsePageBreakAnnotatedText, stripPageBreakMarkers, type ParsedPageBreak } from "@/lib/page-breaks";
 import { BookOpen, Check, ChevronDown, ChevronUp, Download, EyeOff, FileText, MessageSquare, Pencil, Star, X } from "lucide-react";
@@ -193,10 +193,13 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
     // Detect translation intent
     const isTranslation = canvasIntent === "translation" || canvasIntent?.includes("translat");
-    // Detect OA drafting intent
-    const isOaDrafting = isOaDraftingIntent(canvasIntent);
     const parsedCanvasArtifacts = useMemo(() => parseCanvasArtifacts(vfsFiles?.["canvas_artifacts.json"]), [vfsFiles]);
-    const canvasArtifacts = parsedCanvasArtifacts?.artifacts ?? [];
+    // Detect OA drafting intent from either the stream marker or the artifact payload.
+    const isOaDrafting = isOaDraftingIntent(canvasIntent) || isOaDraftingIntent(parsedCanvasArtifacts?.intent);
+    const canvasArtifacts = useMemo(
+        () => getVisibleCanvasArtifacts(parsedCanvasArtifacts?.artifacts ?? [], isOaDrafting ? "oa_drafting" : parsedCanvasArtifacts?.intent),
+        [isOaDrafting, parsedCanvasArtifacts],
+    );
     const hasCanvasArtifacts = !isTranslation && !isOaDrafting && canvasArtifacts.length > 0;
     const activeArtifact = useMemo(() => {
         if (canvasArtifacts.length === 0) return null;

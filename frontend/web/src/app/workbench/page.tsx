@@ -11,7 +11,7 @@ import TerminologyPanel from "@/components/knowledge/TerminologyPanel";
 import CasePrecedentsPanel from "@/components/knowledge/CasePrecedentsPanel";
 import PatentIPPanel from "@/components/knowledge/PatentIPPanel";
 import RAGHealthPanel from "@/components/knowledge/RAGHealthPanel";
-import { findLastUnboundDraftReadyMessageId, selectCanvasDraftFromVfs } from "@/lib/canvas-artifacts";
+import { extractOaComplianceArtifactFromVfs, findLastUnboundDraftReadyMessageId, selectCanvasDraftFromVfs } from "@/lib/canvas-artifacts";
 import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { BookOpen as BookOpenKb, Scale, FileText as FileTextKb, Activity as ActivityKb } from "lucide-react";
 import { useI18n } from "@/components/providers/i18n-provider";
@@ -784,6 +784,10 @@ export default function WorkbenchPage() {
     : null;
   const canvasOverride = canvasStorageKey ? canvasContentOverrides[canvasStorageKey] : null;
   const canvasPanelContent: CanvasContent = canvasOverride ?? baseCanvasContent ?? liveCanvasContent;
+  const oaComplianceArtifact = extractOaComplianceArtifactFromVfs(
+    canvasPanelContent.vfsFiles ?? state.vfsFiles,
+    canvasPanelContent.intent ?? state.canvasIntent,
+  );
 
   const handleTranslationDraftChange = useCallback((patch: TranslationCanvasPatch) => {
     if (!currentCanvasKey || !canvasStorageKey) return;
@@ -971,7 +975,7 @@ export default function WorkbenchPage() {
 
         <div className="sidebar-panel">
           {sidebarView === "runlog" && (
-            <RunLog statusEvents={state.statusEvents} toolEvents={state.toolEvents} agentStatus={state.agentStatus} isStreaming={state.isStreaming} text={messages.runLog} />
+            <RunLog statusEvents={state.statusEvents} toolEvents={state.toolEvents} agentStatus={state.agentStatus} isStreaming={state.isStreaming} oaComplianceArtifact={oaComplianceArtifact} text={messages.runLog} />
           )}
 
           {/* Knowledge intro card — shows when knowledge engine is expanded */}
@@ -1232,6 +1236,7 @@ export default function WorkbenchPage() {
                   oaOptions={state.oaOptions}
                   oaOptionsLoading={state.oaOptionsLoading}
                   currentStage={state.currentStage}
+                  oaComplianceArtifact={oaComplianceArtifact}
                   text={messages.chatColumn}
                 />
               </div>

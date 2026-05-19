@@ -1,6 +1,7 @@
 ﻿"use client";
 
 import type { AgentStatusEvent, AgentStatus, ToolEvent } from "@/hooks/useAgentStream";
+import { summarizeOaComplianceArtifact, type CanvasArtifact } from "@/lib/canvas-artifacts";
 
 type RunLogText = {
   intentAnalysis: string;
@@ -18,6 +19,7 @@ interface RunLogProps {
   toolEvents: ToolEvent[];
   agentStatus: AgentStatus;
   isStreaming: boolean;
+  oaComplianceArtifact?: CanvasArtifact | null;
   text: RunLogText;
 }
 
@@ -27,8 +29,11 @@ function formatLatency(ms?: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
-export function RunLog({ statusEvents, toolEvents, agentStatus, isStreaming, text }: RunLogProps) {
+export function RunLog({ statusEvents, toolEvents, agentStatus, isStreaming, oaComplianceArtifact, text }: RunLogProps) {
   const isEmpty = statusEvents.length === 0 && toolEvents.length === 0;
+  const complianceSummary = summarizeOaComplianceArtifact(oaComplianceArtifact, 180);
+  const showComplianceMemo = Boolean(oaComplianceArtifact && (complianceSummary || oaComplianceArtifact.progressLabel));
+  const complianceStatus = oaComplianceArtifact?.status ?? (oaComplianceArtifact?.content ? "complete" : "pending");
 
   const agentLabels: Record<string, string> = {
     supervisor: text.intentAnalysis,
@@ -39,7 +44,7 @@ export function RunLog({ statusEvents, toolEvents, agentStatus, isStreaming, tex
     error: text.error,
   };
 
-  if (isEmpty && !isStreaming) {
+  if (isEmpty && !isStreaming && !showComplianceMemo) {
     return <div className="runlog-empty">{text.empty}</div>;
   }
 
@@ -73,6 +78,19 @@ export function RunLog({ statusEvents, toolEvents, agentStatus, isStreaming, tex
               )}
             </div>
           ))}
+        </div>
+      )}
+
+      {showComplianceMemo && (
+        <div className={`runlog-memo ${complianceStatus}`}>
+          <div className="runlog-memo-title">
+            <span className={complianceStatus === "complete" ? "runlog-dot" : "runlog-dot pulse"} />
+            <span>{oaComplianceArtifact?.title || "一致性与形式合规自查"}</span>
+            {complianceStatus === "complete" && <span className="runlog-check">&#10003;</span>}
+          </div>
+          <div className="runlog-memo-body">
+            {complianceSummary || oaComplianceArtifact?.progressLabel || text.processing}
+          </div>
         </div>
       )}
 

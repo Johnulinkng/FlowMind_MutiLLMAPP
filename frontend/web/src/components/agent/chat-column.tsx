@@ -4,6 +4,7 @@ import { useState, useRef, useCallback, useEffect, useMemo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { AgentStatusEvent, AgentStatus, ToolEvent, OaOptionsEvent, OaOptionItem, ProcessingStageEvent } from "@/hooks/useAgentStream";
+import { summarizeOaComplianceArtifact, type CanvasArtifact } from "@/lib/canvas-artifacts";
 import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { extractOaOptionsFromText, extractOaSelectedOptionFromText } from "@/lib/oa-options";
 import type { ChatMsg } from "./chat-types";
@@ -87,6 +88,7 @@ interface ChatColumnProps {
   /** True while the oa_options JSON block is still being streamed */
   oaOptionsLoading?: boolean;
   currentStage?: ProcessingStageEvent | null;
+  oaComplianceArtifact?: CanvasArtifact | null;
   text: ChatColumnText;
 }
 
@@ -210,7 +212,7 @@ function findSelectedOaOptionIdAfterMessage(messages: ChatMsg[], messageId: stri
   return null;
 }
 
-export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, visibleReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, oaOptionsLoading, currentStage, text }: ChatColumnProps) {
+export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, visibleReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, oaOptionsLoading, currentStage, oaComplianceArtifact, text }: ChatColumnProps) {
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
@@ -768,6 +770,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                 thought={thought ? { ...thought, tools: toolEvents } : undefined}
                 agentStatus={agentStatus}
                 currentStage={currentStage}
+                oaComplianceArtifact={oaComplianceArtifact}
                 text={text}
               />
             )}
@@ -1050,16 +1053,18 @@ function EmptyState({ suggestions, onSuggest, text, onFileDrop, onTranslationDro
   );
 }
 
-function ThinkingTrace({ thought, agentStatus, currentStage, text }: {
+function ThinkingTrace({ thought, agentStatus, currentStage, oaComplianceArtifact, text }: {
   thought?: AgentThought;
   agentStatus: AgentStatus;
   currentStage?: ProcessingStageEvent | null;
+  oaComplianceArtifact?: CanvasArtifact | null;
   text: ChatColumnText;
 }) {
   const tools = thought?.tools ?? [];
   const steps = thought?.steps ?? [];
   const hasTranslationActivity = tools.some((t) => t.tool_name === "translate_document");
   const hasCompletedStep = steps.some((s) => s.state === "done");
+  const complianceSummary = summarizeOaComplianceArtifact(oaComplianceArtifact, 110);
 
   let summaryLabel = hasCompletedStep || agentStatus === "assistant" || agentStatus === "drafter" || hasTranslationActivity
     ? text.progressOrganizing
@@ -1098,6 +1103,12 @@ function ThinkingTrace({ thought, agentStatus, currentStage, text }: {
         </span>
         <span>{summaryLabel}</span>
       </div>
+      {complianceSummary && (
+        <div className="thinking-detail">
+          <strong>{oaComplianceArtifact?.title || "一致性与形式合规自查"}：</strong>
+          <span>{complianceSummary}</span>
+        </div>
+      )}
     </div>
   );
 }

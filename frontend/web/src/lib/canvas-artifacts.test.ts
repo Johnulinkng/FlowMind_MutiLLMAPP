@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  extractOaComplianceArtifactFromVfs,
   findLastUnboundDraftReadyMessageId,
+  getVisibleCanvasArtifacts,
   mapOaArtifactsToDualDocs,
   parseCanvasArtifacts,
   resolveOaDualDocsFromVfs,
   selectCanvasDraftFromVfs,
+  summarizeOaComplianceArtifact,
 } from "./canvas-artifacts";
 
 test("mapOaArtifactsToDualDocs maps dual docs by kind", () => {
@@ -40,6 +43,53 @@ test("parseCanvasArtifacts keeps progressive OA tabs without content", () => {
   assert.equal(parsed.artifacts.length, 1);
   assert.equal(parsed.artifacts[0]?.status, "streaming");
   assert.equal(parsed.artifacts[0]?.progressLabel, "正在起草意见陈述书...");
+});
+
+test("getVisibleCanvasArtifacts hides OA compliance memo from visible tabs", () => {
+  const parsed = parseCanvasArtifacts(JSON.stringify({
+    intent: "oa_drafting",
+    artifacts: [
+      { id: "oa_opinion", title: "Opinion", kind: "oa_opinion", content: "opinion body" },
+      { id: "strategy_memo", title: "一致性与形式合规自查", kind: "strategy_memo", content: "memo body" },
+    ],
+  }));
+  assert.ok(parsed);
+  const visible = getVisibleCanvasArtifacts(parsed.artifacts, parsed.intent);
+  assert.equal(visible.length, 1);
+  assert.equal(visible[0]?.id, "oa_opinion");
+});
+
+test("getVisibleCanvasArtifacts keeps strategy-like memo for non-OA canvases", () => {
+  const parsed = parseCanvasArtifacts(JSON.stringify({
+    intent: "document_drafting",
+    artifacts: [
+      { id: "strategy_memo", title: "Strategy memo", kind: "strategy_memo", content: "memo body" },
+    ],
+  }));
+  assert.ok(parsed);
+  const visible = getVisibleCanvasArtifacts(parsed.artifacts, parsed.intent);
+  assert.equal(visible.length, 1);
+  assert.equal(visible[0]?.id, "strategy_memo");
+});
+
+test("extractOaComplianceArtifactFromVfs returns hidden OA memo for logs", () => {
+  const artifact = extractOaComplianceArtifactFromVfs({
+    "canvas_artifacts.json": JSON.stringify({
+      intent: "oa_drafting",
+      artifacts: [
+        { id: "oa_opinion", title: "Opinion", kind: "oa_opinion", content: "opinion body" },
+        {
+          id: "strategy_memo",
+          title: "一致性与形式合规自查",
+          kind: "strategy_memo",
+          content: "## 一致性与形式合规自查\n\n- [x] 已核对编号\n- [x] 已核对提交文件",
+        },
+      ],
+    }),
+  }, "oa_drafting");
+  assert.ok(artifact);
+  assert.equal(artifact.id, "strategy_memo");
+  assert.equal(summarizeOaComplianceArtifact(artifact, 20).includes("已核对编号"), true);
 });
 
 test("resolveOaDualDocsFromVfs prioritizes explicit OA files", () => {

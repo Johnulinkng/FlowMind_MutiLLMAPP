@@ -642,6 +642,24 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   opacity: 0.88;
 }
 
+.thinking-detail {
+  width: fit-content;
+  max-width: min(720px, calc(100vw - 64px));
+  margin-top: 6px;
+  padding: 7px 10px;
+  border: 1px solid var(--paper-line);
+  border-radius: var(--r-sm);
+  background: rgba(255, 250, 244, 0.72);
+  color: var(--paper-ink-soft);
+  font-size: 0.74rem;
+  line-height: 1.55;
+}
+
+.thinking-detail strong {
+  color: var(--paper-accent);
+  font-weight: 700;
+}
+
 .thinking-dots.inline {
   display: inline-flex;
   align-items: center;
@@ -1879,6 +1897,32 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 .runlog-tool-status.success { color: var(--teal); }
 .runlog-tool-status.error { color: var(--red); }
 .runlog-latency { font-size: 0.7rem; color: var(--ink-faint); margin-left: auto; }
+
+.runlog-memo {
+  margin: 4px 8px 2px 20px;
+  padding: 9px 10px;
+  border: 1px solid var(--paper-line);
+  border-radius: var(--r-sm);
+  background: rgba(255, 250, 244, 0.78);
+}
+.runlog-memo-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--paper-ink-strong);
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+.runlog-memo-body {
+  margin-top: 5px;
+  color: var(--paper-ink-soft);
+  font-size: 0.72rem;
+  line-height: 1.55;
+}
+.runlog-memo.pending,
+.runlog-memo.streaming {
+  border-color: rgba(200, 147, 108, 0.32);
+}
 
 /* ===================================================================
  * KNOWLEDGE PANEL (inline sidebar)
