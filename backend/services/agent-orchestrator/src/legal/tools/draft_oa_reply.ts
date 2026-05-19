@@ -29,6 +29,10 @@ const MAX_RAG_CONTEXT_CHARS = 45_000;
 const MAX_RETRIEVAL_QUERIES = 4;
 const OA_STAGE_TIMEOUT_MS = Number(process.env.OA_STAGE_TIMEOUT_MS || 360_000);
 const MIN_FINAL_OPINION_CHARS = Number(process.env.OA_FINAL_OPINION_MIN_CHARS || 6_000);
+const FINAL_OPINION_EXPANSION_TARGET_CHARS = Number(
+    process.env.OA_FINAL_OPINION_EXPANSION_TARGET_CHARS || Math.ceil(MIN_FINAL_OPINION_CHARS * 1.2)
+);
+const MAX_FINAL_OPINION_EXPANSION_PASSES = Math.max(1, Number(process.env.OA_FINAL_OPINION_EXPANSION_PASSES || 2) || 2);
 const OA_OPTIONS_BLOCK_PATTERN = /```json\s*:\s*oa_options\s*\n[\s\S]*?\n?\s*```/gi;
 const OA_SELECTED_OPTION_BLOCK_PATTERN = /```json\s*:\s*oa_selected_option\s*\n([\s\S]*?)\n?\s*```/i;
 const OA_DRAFT_FAILURE_TEXT = "这次 OA 正式起草没有完整生成";
@@ -694,13 +698,15 @@ async function runFinalOpinionQualityExpansion(
 ): Promise<string> {
     return runTextStage(
         "final_opinion",
-        buildOATextFinalQualityExpansionPrompt(),
+        buildOATextFinalQualityExpansionPrompt(FINAL_OPINION_EXPANSION_TARGET_CHARS),
         {
             ...payloadBase,
             originalEvidenceContext,
             argumentDraft,
             amendmentPlan,
             initialFinalOpinionText,
+            minFinalOpinionChars: MIN_FINAL_OPINION_CHARS,
+            targetFinalOpinionChars: FINAL_OPINION_EXPANSION_TARGET_CHARS,
             qualityReview,
         },
         getTextStageMaxTokens("final_opinion")
@@ -1375,34 +1381,63 @@ export const draft_oa_reply = {
                     console.log(
                         `[draft_oa_reply] stage=final_opinion quality_expand reasons=${finalQualityReview.reasons.join("; ")} metrics=${JSON.stringify(finalQualityReview.metrics)}`
                     );
-                    try {
-                        const expandedFinalOpinionText = await runFinalOpinionQualityExpansion(
-                            payloadBase,
-                            downstreamOriginalEvidenceContext.final_opinion,
-                            argumentDraft,
-                            amendmentPlan,
-                            finalOpinionText,
-                            finalQualityReview
-                        );
-                        const expandedQualityReview = assessFinalOpinionQuality(expandedFinalOpinionText, argumentDraft, amendmentPlan);
-                        globalVFS.write("oa_final_quality_review.json", JSON.stringify({
-                            initial: finalQualityReview,
-                            expanded: expandedQualityReview,
-                        }, null, 2));
-                        if (
-                            expandedQualityReview.metrics.finalChars > finalQualityReview.metrics.finalChars &&
-                            !expandedQualityReview.metrics.hasCodeFence
-                        ) {
+                    const initialQualityReview = finalQualityReview;
+                    const expansions: Array<{
+                        pass: number;
+                        adopted: boolean;
+                        passed: boolean;
+                        before: OaFinalOpinionQualityReview;
+                        after: OaFinalOpinionQualityReview;
+                    }> = [];
+
+                    for (let pass = 1; pass <= MAX_FINAL_OPINION_EXPANSION_PASSES && finalQualityReview.shouldExpand; pass += 1) {
+                        try {
+                            const expandedFinalOpinionText = await runFinalOpinionQualityExpansion(
+                                payloadBase,
+                                downstreamOriginalEvidenceContext.final_opinion,
+                                argumentDraft,
+                                amendmentPlan,
+                                finalOpinionText,
+                                finalQualityReview
+                            );
+                            const expandedQualityReview = assessFinalOpinionQuality(expandedFinalOpinionText, argumentDraft, amendmentPlan);
+                            const adopted =
+                                expandedQualityReview.metrics.finalChars > finalQualityReview.metrics.finalChars &&
+                                !expandedQualityReview.metrics.hasCodeFence;
+                            expansions.push({
+                                pass,
+                                adopted,
+                                passed: !expandedQualityReview.shouldExpand,
+                                before: finalQualityReview,
+                                after: expandedQualityReview,
+                            });
+                            globalVFS.write("oa_final_quality_review.json", JSON.stringify({
+                                initial: initialQualityReview,
+                                expansions,
+                                latest: adopted ? expandedQualityReview : finalQualityReview,
+                            }, null, 2));
+                            if (!adopted) {
+                                console.warn(
+                                    `[draft_oa_reply] stage=final_opinion quality_expand no_adopt pass=${pass} chars=${expandedQualityReview.metrics.finalChars} reasons=${expandedQualityReview.reasons.join("; ")}`
+                                );
+                                break;
+                            }
                             finalOpinionText = expandedFinalOpinionText;
                             finalQualityReview = expandedQualityReview;
                             globalVFS.write("oa_final_opinion.md", finalOpinionText);
                             console.log(
-                                `[draft_oa_reply] stage=final_opinion quality_expand success chars=${expandedQualityReview.metrics.finalChars}`
+                                `[draft_oa_reply] stage=final_opinion quality_expand ${finalQualityReview.shouldExpand ? "partial" : "success"} pass=${pass} chars=${expandedQualityReview.metrics.finalChars}`
                             );
+                        } catch (err: any) {
+                            console.warn(`[draft_oa_reply] stage=final_opinion quality_expand failed: ${err?.message || err}`);
+                            break;
                         }
-                    } catch (err: any) {
-                        console.warn(`[draft_oa_reply] stage=final_opinion quality_expand failed: ${err?.message || err}`);
                     }
+                    globalVFS.write("oa_final_quality_review.json", JSON.stringify({
+                        initial: initialQualityReview,
+                        expansions,
+                        latest: finalQualityReview,
+                    }, null, 2));
                 }
             }
 

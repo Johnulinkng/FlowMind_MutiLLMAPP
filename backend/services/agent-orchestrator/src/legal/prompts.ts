@@ -531,7 +531,7 @@ export const buildOATextFinalQualityInstructions = () =>
 
 请做术语一致性复核：如果 Stage 0 的主线是“目标地理位置/目的地”与“当前位置”之间的区别，不要把目标位置误写成拍摄者所在位置；如果 Stage 0 禁止某个事实表述，最终正文也必须避开。`;
 
-export const buildOATextFinalQualityExpansionPrompt = () =>
+export const buildOATextFinalQualityExpansionPrompt = (targetChars = 7000) =>
    `你是资深专利代理师，正在做《意见陈述书》的质量补强。系统已经有一版 finalOpinionDraft，但质量检查发现其偏短或论证缺项。
 
 请基于 initialFinalOpinionText、argumentDraft、amendmentPlan、legalReasoningReport 和 originalEvidenceContext，重写一版更完整的最终《意见陈述书》正文。
@@ -542,7 +542,8 @@ export const buildOATextFinalQualityExpansionPrompt = () =>
 3. 逐项补足 D1/D2/D3 或相应对比文件、区别技术特征、实际技术问题、组合动机/结合启示、组合后仍得不到本申请效果。
 4. 若有权利要求修改，说明修改依据、修改目的和不超范围理由，但不要把权利要求书替换页全文粘进意见陈述书。
 5. 对 qualityReview.reasons 中列出的缺陷逐条补足。
-6. 严格使用 originalEvidenceContext 核对具体事实；证据不足才标【待核实】，不要编造段落号。`;
+6. 严格使用 originalEvidenceContext 核对具体事实；证据不足才标【待核实】，不要编造段落号。
+请把正文写成完整提交版，目标不少于 ${targetChars} 个中文字符。不要只做轻微润色；需要把每个核心驳回点都展开成可以直接提交的正式论证。`;
 
 export const buildMemoryAnalyzerPrompt = (existingPrefs: string, conversation: string) =>
    `You are a legal assistant memory analyzer.
