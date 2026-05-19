@@ -32,6 +32,16 @@ type TimelineItem = {
   latency?: string;
 };
 
+const STAGE_ORDER = [
+  "intent_classifying",
+  "file_parsing",
+  "business_processing",
+  "translation",
+  "oa_planning",
+  "reply_generation",
+  "compliance_check",
+];
+
 const STAGE_LABELS: Record<ProcessingStageEvent["stage"], string> = {
   intent_classifying: "意图识别",
   file_parsing: "文件读取",
@@ -59,6 +69,7 @@ function sanitizeStatusMessage(message: string): string {
   const text = message.trim();
   if (!text) return "";
   if (/reasoning step/i.test(text) || /response complete/i.test(text) || /drafting complete/i.test(text)) return "";
+  if (/一致性与形式合规自查|geminiFileRefs|strategyInstruction|Stage\s*[0-9]/i.test(text)) return "";
   return text
     .replace(/\bdraft_oa_reply\b/g, "OA 答复生成")
     .replace(/\borchestrator\b/gi, "系统")
@@ -121,12 +132,50 @@ function toolLatencyForStage(stage: ProcessingStageEvent["stage"], toolEvents: T
   return "";
 }
 
+function complianceArtifactStatusToTimelineStatus(artifact: CanvasArtifact): TimelineItem["status"] {
+  if (artifact.status === "complete" || (!artifact.status && artifact.content.trim())) return "done";
+  return "running";
+}
+
+function completedDetailForStage(key: string, currentDetail?: string): string | undefined {
+  if (key === "intent_classifying") return "已确认任务类型和处理路线";
+  if (key === "file_parsing") return "附件文本已准备";
+  if (key === "business_processing") return "案件上下文已整理";
+  if (key === "translation") return "译文已生成";
+  if (key === "oa_planning") return "已完成法律推理、争辩正文、修改方案和最终整合";
+  if (key === "reply_generation") return "回复与画布入口已整理";
+  return currentDetail;
+}
+
+function normalizeTimelineStatuses(
+  items: TimelineItem[],
+  isStreaming: boolean,
+  agentStatus: AgentStatus,
+): TimelineItem[] {
+  const latestKnownOrder = items.reduce((latest, item) => {
+    const order = STAGE_ORDER.indexOf(item.key);
+    return order >= 0 ? Math.max(latest, order) : latest;
+  }, -1);
+
+  return items.map((item) => {
+    if (item.status !== "running") return item;
+    const order = STAGE_ORDER.indexOf(item.key);
+    const hasLaterStage = order >= 0 && order < latestKnownOrder;
+    if (hasLaterStage || (!isStreaming && agentStatus === "done")) {
+      return { ...item, status: "done" as const, detail: completedDetailForStage(item.key, item.detail) };
+    }
+    return item;
+  });
+}
+
 function buildTimelineItems(
   processingEvents: ProcessingStageEvent[],
   statusEvents: AgentStatusEvent[],
   toolEvents: ToolEvent[],
   isStreaming: boolean,
   agentStatus: AgentStatus,
+  oaComplianceArtifact?: CanvasArtifact | null,
+  processingFallback = "",
 ): TimelineItem[] {
   const items: TimelineItem[] = processingEvents.map((stage) => ({
     key: stage.stage,
@@ -135,6 +184,16 @@ function buildTimelineItems(
     status: stage.status,
     latency: toolLatencyForStage(stage.stage, toolEvents),
   }));
+
+  const complianceSummary = summarizeOaComplianceArtifact(oaComplianceArtifact, 120);
+  if (oaComplianceArtifact && (complianceSummary || oaComplianceArtifact.progressLabel)) {
+    items.push({
+      key: "compliance_check",
+      label: oaComplianceArtifact.title || "一致性与形式合规自查",
+      detail: complianceSummary || oaComplianceArtifact.progressLabel || processingFallback,
+      status: complianceArtifactStatusToTimelineStatus(oaComplianceArtifact),
+    });
+  }
 
   if (items.length === 0 && statusEvents.some((event) => event.status === "error")) {
     return [{
@@ -154,16 +213,13 @@ function buildTimelineItems(
     });
   }
 
-  return items;
+  return normalizeTimelineStatuses(items, isStreaming, agentStatus);
 }
 
 export function RunLog({ statusEvents, toolEvents, processingEvents, agentStatus, isStreaming, oaComplianceArtifact, text }: RunLogProps) {
-  const complianceSummary = summarizeOaComplianceArtifact(oaComplianceArtifact, 120);
-  const showComplianceMemo = Boolean(oaComplianceArtifact && (complianceSummary || oaComplianceArtifact.progressLabel));
-  const complianceStatus = oaComplianceArtifact?.status ?? (oaComplianceArtifact?.content ? "complete" : "pending");
-  const timelineItems = buildTimelineItems(processingEvents, statusEvents, toolEvents, isStreaming, agentStatus);
+  const timelineItems = buildTimelineItems(processingEvents, statusEvents, toolEvents, isStreaming, agentStatus, oaComplianceArtifact, text.processing);
 
-  if (timelineItems.length === 0 && !showComplianceMemo) {
+  if (timelineItems.length === 0) {
     return <div className="runlog-empty">{text.empty}</div>;
   }
 
@@ -181,19 +237,6 @@ export function RunLog({ statusEvents, toolEvents, processingEvents, agentStatus
           {item.detail && <div className="runlog-detail">{item.detail}</div>}
         </div>
       ))}
-
-      {showComplianceMemo && (
-        <div className={`runlog-memo ${complianceStatus}`}>
-          <div className="runlog-memo-title">
-            <span className={complianceStatus === "complete" ? "runlog-dot" : "runlog-dot pulse"} />
-            <span>{oaComplianceArtifact?.title || "一致性与形式合规自查"}</span>
-            {complianceStatus === "complete" && <span className="runlog-check">&#10003;</span>}
-          </div>
-          <div className="runlog-memo-body">
-            {complianceSummary || oaComplianceArtifact?.progressLabel || text.processing}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

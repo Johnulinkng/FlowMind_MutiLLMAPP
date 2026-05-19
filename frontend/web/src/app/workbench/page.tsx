@@ -1236,7 +1236,6 @@ export default function WorkbenchPage() {
                   oaOptions={state.oaOptions}
                   oaOptionsLoading={state.oaOptionsLoading}
                   currentStage={state.currentStage}
-                  oaComplianceArtifact={oaComplianceArtifact}
                   text={messages.chatColumn}
                 />
               </div>

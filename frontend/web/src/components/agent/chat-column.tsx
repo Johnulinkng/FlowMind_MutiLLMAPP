@@ -4,7 +4,6 @@ import { useState, useRef, useCallback, useEffect, useMemo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { AgentStatusEvent, AgentStatus, ToolEvent, OaOptionsEvent, OaOptionItem, ProcessingStageEvent } from "@/hooks/useAgentStream";
-import { summarizeOaComplianceArtifact, type CanvasArtifact } from "@/lib/canvas-artifacts";
 import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { extractOaOptionsFromText, extractOaSelectedOptionFromText } from "@/lib/oa-options";
 import type { ChatMsg } from "./chat-types";
@@ -88,7 +87,6 @@ interface ChatColumnProps {
   /** True while the oa_options JSON block is still being streamed */
   oaOptionsLoading?: boolean;
   currentStage?: ProcessingStageEvent | null;
-  oaComplianceArtifact?: CanvasArtifact | null;
   text: ChatColumnText;
 }
 
@@ -212,22 +210,46 @@ function findSelectedOaOptionIdAfterMessage(messages: ChatMsg[], messageId: stri
   return null;
 }
 
-export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, visibleReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, oaOptionsLoading, currentStage, oaComplianceArtifact, text }: ChatColumnProps) {
+function findSelectedOaOptionIdInMessages(messages: ChatMsg[], question: string, optionIds: string[]): string | null {
+  const normalizedQuestion = normalizeOaQuestion(question);
+  const optionIdSet = new Set(optionIds);
+
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (msg?.role !== "user") continue;
+    const selected = extractOaSelectedOptionFromText(msg.text);
+    if (!selected) continue;
+
+    const selectedId = selected.selectedOption.id;
+    const sameQuestion = normalizeOaQuestion(selected.question) === normalizedQuestion;
+    if ((sameQuestion || optionIdSet.has(selectedId)) && optionIdSet.has(selectedId)) {
+      return selectedId;
+    }
+  }
+
+  return null;
+}
+
+export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, visibleReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, oaOptionsLoading, currentStage, text }: ChatColumnProps) {
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [thought, setThought] = useState<AgentThought | null>(null);
+  const [selectedOptions, setSelectedOptions] = useState<Record<string, string>>({});
   // Display uses visibleReply, while committed chat messages keep directReply so
   // inline OA strategy cards remain parseable before a history reload.
   const displayReply = stripInternalDraftBlock(visibleReply);
   const hasCommittedOaOptions = useMemo(() => hasOaOptionsAfterLatestUser(messages), [messages]);
+  const streamSelectedOptionId = useMemo(() => {
+    if (!oaOptions) return null;
+    return selectedOptions["stream"] ?? findSelectedOaOptionIdInMessages(messages, oaOptions.question, oaOptions.options.map((opt) => opt.id));
+  }, [messages, oaOptions, selectedOptions]);
 
   // File preview floating window state
   const [filePreview, setFilePreview] = useState<{ filename: string; text: string; docId?: string; type?: 'text' | 'pdf' | 'image' } | null>(null);
   const [filePreviewLoading, setFilePreviewLoading] = useState(false);
   const [previewCache, setPreviewCache] = useState<Record<string, string>>({});
-  const [selectedOptions, setSelectedOptions] = useState<Record<string, string>>({});
   const [filePreviewStatus, setFilePreviewStatus] = useState<FilePreviewStatus>("idle");
   const filePreviewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const filePreviewRequestRef = useRef(0);
@@ -770,7 +792,6 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                 thought={thought ? { ...thought, tools: toolEvents } : undefined}
                 agentStatus={agentStatus}
                 currentStage={currentStage}
-                oaComplianceArtifact={oaComplianceArtifact}
                 text={text}
               />
             )}
@@ -783,7 +804,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
               </div>
             )}
 
-            {agentStatus === "drafter" && draft && (
+            {agentStatus === "drafter" && draft && !currentStage && (
               <div className="msg-row assistant">
                 <div className="msg-inner">
                   <div className="msg-bubble" style={{ color: "var(--ink-muted)", fontSize: "0.88rem", fontStyle: "italic" }}>
@@ -831,31 +852,38 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
             )}
 
             {/* OA interactive strategy options — from SSE event or parsed from reply */}
-            {oaOptions && !selectedOptions["stream"] && !hasCommittedOaOptions && (
+            {oaOptions && !hasCommittedOaOptions && (
               <div className="msg-row assistant">
                 <div className="msg-inner">
                   <div className="oa-options-container">
                     <div className="oa-options-question">{oaOptions.question}</div>
-                    <div className="oa-options-grid">
-                      {oaOptions.options.map((opt: OaOptionItem) => (
-                        <button
-                          key={opt.id}
-                          className="oa-option-card"
-                          onClick={() => {
-                            setSelectedOptions(prev => ({ ...prev, stream: opt.id }));
-                            onSubmit(buildOaOptionSubmitPrompt(oaOptions.question, opt), activeCaseId ?? undefined);
-                          }}
-                        >
-                          <div className="oa-option-label">{opt.label}</div>
-                          <div className="oa-option-desc">{opt.description}</div>
-                          <div className="oa-option-risk">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                            {opt.risk}
-                          </div>
-                          <div className="oa-option-cta">✅ 采用此方案</div>
-                        </button>
-                      ))}
-                    </div>
+                    {streamSelectedOptionId ? (
+                      <div className="oa-option-selected" style={{ padding: "12px", background: "var(--brand-soft)", borderRadius: "var(--r-md)", border: "1px solid var(--brand)", color: "var(--brand)", fontSize: "0.85rem", display: "flex", alignItems: "center", gap: "8px" }}>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+                        已选择策略: {oaOptions.options.find((o: OaOptionItem) => o.id === streamSelectedOptionId)?.label}
+                      </div>
+                    ) : (
+                      <div className="oa-options-grid">
+                        {oaOptions.options.map((opt: OaOptionItem) => (
+                          <button
+                            key={opt.id}
+                            className="oa-option-card"
+                            onClick={() => {
+                              setSelectedOptions(prev => ({ ...prev, stream: opt.id }));
+                              onSubmit(buildOaOptionSubmitPrompt(oaOptions.question, opt), activeCaseId ?? undefined);
+                            }}
+                          >
+                            <div className="oa-option-label">{opt.label}</div>
+                            <div className="oa-option-desc">{opt.description}</div>
+                            <div className="oa-option-risk">
+                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                              {opt.risk}
+                            </div>
+                            <div className="oa-option-cta">✅ 采用此方案</div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1053,18 +1081,16 @@ function EmptyState({ suggestions, onSuggest, text, onFileDrop, onTranslationDro
   );
 }
 
-function ThinkingTrace({ thought, agentStatus, currentStage, oaComplianceArtifact, text }: {
+function ThinkingTrace({ thought, agentStatus, currentStage, text }: {
   thought?: AgentThought;
   agentStatus: AgentStatus;
   currentStage?: ProcessingStageEvent | null;
-  oaComplianceArtifact?: CanvasArtifact | null;
   text: ChatColumnText;
 }) {
   const tools = thought?.tools ?? [];
   const steps = thought?.steps ?? [];
   const hasTranslationActivity = tools.some((t) => t.tool_name === "translate_document");
   const hasCompletedStep = steps.some((s) => s.state === "done");
-  const complianceSummary = summarizeOaComplianceArtifact(oaComplianceArtifact, 110);
 
   let summaryLabel = hasCompletedStep || agentStatus === "assistant" || agentStatus === "drafter" || hasTranslationActivity
     ? text.progressOrganizing
@@ -1085,7 +1111,7 @@ function ThinkingTrace({ thought, agentStatus, currentStage, oaComplianceArtifac
     } else if (currentStage.stage === "translation") {
       summaryLabel = text.progressTranslation;
     } else if (currentStage.stage === "oa_planning") {
-      summaryLabel = text.progressOaPlanning;
+      summaryLabel = "OA 答复生成中...";
     } else if (currentStage.stage === "reply_generation") {
       summaryLabel = text.progressReplyGeneration;
     } else if (currentStage.stage === "business_processing") {
@@ -1103,12 +1129,6 @@ function ThinkingTrace({ thought, agentStatus, currentStage, oaComplianceArtifac
         </span>
         <span>{summaryLabel}</span>
       </div>
-      {complianceSummary && (
-        <div className="thinking-detail">
-          <strong>{oaComplianceArtifact?.title || "一致性与形式合规自查"}：</strong>
-          <span>{complianceSummary}</span>
-        </div>
-      )}
     </div>
   );
 }
