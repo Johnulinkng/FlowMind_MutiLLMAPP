@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useCallback, useEffect } from "react";
+import { useState, useRef, useCallback, useEffect, useMemo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { AgentStatusEvent, AgentStatus, ToolEvent, OaOptionsEvent, OaOptionItem, ProcessingStageEvent } from "@/hooks/useAgentStream";
@@ -170,15 +170,25 @@ function hasReplyAfterLatestUser(messages: ChatMsg[], normalizedReply: string): 
   );
 }
 
+function hasOaOptionsAfterLatestUser(messages: ChatMsg[]): boolean {
+  const after = messages.slice(latestUserMessageIndex(messages) + 1);
+  return after.some((m) => {
+    if (m.role !== "assistant") return false;
+    const safeText = stripInternalDraftBlock(m.text);
+    return Boolean(extractOaOptions(safeText).options);
+  });
+}
+
 export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, visibleReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, oaOptionsLoading, currentStage, text }: ChatColumnProps) {
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [thought, setThought] = useState<AgentThought | null>(null);
-  // For display & commit: use visibleReply (oa_options JSON stripped).
-  // MongoDB stores the raw text server-side, so history extractOaOptions still works.
+  // Display uses visibleReply, while committed chat messages keep directReply so
+  // inline OA strategy cards remain parseable before a history reload.
   const displayReply = stripInternalDraftBlock(visibleReply);
+  const hasCommittedOaOptions = useMemo(() => hasOaOptionsAfterLatestUser(messages), [messages]);
 
   // File preview floating window state
   const [filePreview, setFilePreview] = useState<{ filename: string; text: string; docId?: string; type?: 'text' | 'pdf' | 'image' } | null>(null);
@@ -388,19 +398,20 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     // Only commit directReply to persistent messages AFTER streaming is fully done.
     // While isStreaming=true the reply_chunk bubble (below) handles the live display,
     // preventing a duplicate from appearing in the messages list simultaneously.
-    if (agentStatus === "done" && !isStreaming && displayReply) {
+    const replyToCommit = stripInternalDraftBlock((directReply || displayReply).trim());
+    if (agentStatus === "done" && !isStreaming && replyToCommit) {
       setMessages((prev) => {
         const replyId = currentReplyRef.current ? `${currentReplyRef.current}_reply` : `reply_${Date.now()}`;
         const already = prev.some((m) => m.id === replyId);
-        if (already) return prev.map((m) => (m.id === replyId ? { ...m, text: displayReply } : m));
+        if (already) return prev.map((m) => (m.id === replyId ? { ...m, text: replyToCommit } : m));
         if (!currentReplyRef.current) {
-          const normalizedReply = normalizeAssistantVisibleText(displayReply);
+          const normalizedReply = normalizeAssistantVisibleText(replyToCommit);
           if (hasReplyAfterLatestUser(prev, normalizedReply)) return prev;
         }
-        return [...prev, { id: replyId, role: "assistant", text: displayReply }];
+        return [...prev, { id: replyId, role: "assistant", text: replyToCommit }];
       });
     }
-  }, [agentStatus, isStreaming, displayReply, setMessages]);
+  }, [agentStatus, isStreaming, directReply, displayReply, setMessages]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -782,7 +793,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
             )}
 
             {/* OA interactive strategy options — from SSE event or parsed from reply */}
-            {oaOptions && !selectedOptions["stream"] && (
+            {oaOptions && !selectedOptions["stream"] && !hasCommittedOaOptions && (
               <div className="msg-row assistant">
                 <div className="msg-inner">
                   <div className="oa-options-container">
