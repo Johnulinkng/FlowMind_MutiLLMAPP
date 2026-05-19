@@ -93,6 +93,14 @@ type ParagraphTermSuggestion = {
     error?: string;
 };
 
+function countReadableChars(text: string): number {
+    if (!text) return 0;
+    const withoutCodeFences = text.replace(/```[\s\S]*?```/g, " ");
+    const withoutTags = withoutCodeFences.replace(/<[^>]+>/g, " ");
+    const withoutMarkdownSyntax = withoutTags.replace(/[#>*_`~\[\]()[\]{}|\\]/g, "");
+    return Array.from(withoutMarkdownSyntax.replace(/\s+/g, "")).length;
+}
+
 export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose, vfsFiles, onDiscuss, onTranslationDraftChange }: ArtifactsPanelProps) {
     const MAX_TRANSLATION_EDIT_HEIGHT = 320;
     const [activeTab, setActiveTab] = useState<"document" | "sources">("document");
@@ -1170,6 +1178,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             : hasCanvasArtifacts
                 ? (activeArtifact?.content || "")
                 : (editedDraft || draft);
+    const statusBarContent = activeTab === "sources" ? referenceContent : exportContent;
+    const statusBarCharCount = countReadableChars(statusBarContent);
     const translationCompareReady = isTranslation && !isGenerating && displayParagraphs.some((paragraph) => paragraph.trim().length > 0);
 
     function getParagraphKey(idx: number, para: string) {
@@ -2057,7 +2067,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         术语库: <strong style={{ color: isTranslation && terminologyCount > 0 ? "#6d28d9" : "var(--ink-muted)" }}>{terminologyCount}</strong> 条{isTranslation && terminologyCount > 0 && " 已启用"}
                     </span>
                 </div>
-                <span>{draft ? `${draft.split(/\s+/).filter(Boolean).length} 字` : "0 字"}</span>
+                <span>{`${statusBarCharCount} 字`}</span>
             </div>
 
             <style jsx>{`

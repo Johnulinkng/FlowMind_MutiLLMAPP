@@ -5,7 +5,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { AgentStatusEvent, AgentStatus, ToolEvent, OaOptionsEvent, OaOptionItem, ProcessingStageEvent } from "@/hooks/useAgentStream";
 import { stripPageBreakMarkers } from "@/lib/page-breaks";
-import { extractOaOptionsFromText } from "@/lib/oa-options";
+import { extractOaOptionsFromText, extractOaSelectedOptionFromText } from "@/lib/oa-options";
 import type { ChatMsg } from "./chat-types";
 
 interface Suggestion { label: string; body: string; }
@@ -177,6 +177,37 @@ function hasOaOptionsAfterLatestUser(messages: ChatMsg[]): boolean {
     const safeText = stripInternalDraftBlock(m.text);
     return Boolean(extractOaOptions(safeText).options);
   });
+}
+
+function normalizeOaQuestion(value: string): string {
+  return value.replace(/\s+/g, "").trim();
+}
+
+function findSelectedOaOptionIdAfterMessage(messages: ChatMsg[], messageId: string, question: string, optionIds: string[]): string | null {
+  const startIndex = messages.findIndex((m) => m.id === messageId);
+  if (startIndex < 0) return null;
+  const normalizedQuestion = normalizeOaQuestion(question);
+  const optionIdSet = new Set(optionIds);
+
+  for (const msg of messages.slice(startIndex + 1)) {
+    if (msg.role === "assistant") {
+      const nextOptions = extractOaOptions(stripInternalDraftBlock(msg.text)).options;
+      if (nextOptions) break;
+      continue;
+    }
+
+    if (msg.role !== "user") continue;
+    const selected = extractOaSelectedOptionFromText(msg.text);
+    if (!selected) continue;
+
+    const selectedId = selected.selectedOption.id;
+    const sameQuestion = normalizeOaQuestion(selected.question) === normalizedQuestion;
+    if ((sameQuestion || optionIdSet.has(selectedId)) && optionIdSet.has(selectedId)) {
+      return selectedId;
+    }
+  }
+
+  return null;
 }
 
 export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, visibleReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, oaOptionsLoading, currentStage, text }: ChatColumnProps) {
@@ -649,6 +680,10 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                       {(() => {
                         const safeMsgText = msg.role === "assistant" ? stripInternalDraftBlock(msg.text) : msg.text;
                         const { cleanText, options: inlineOaOpts } = msg.role === "assistant" ? extractOaOptions(safeMsgText) : { cleanText: safeMsgText, options: null };
+                        const historySelectedOptionId = inlineOaOpts
+                          ? findSelectedOaOptionIdAfterMessage(messages, msg.id, inlineOaOpts.question, inlineOaOpts.options.map((opt: any) => opt.id))
+                          : null;
+                        const selectedOptionId = selectedOptions[msg.id] ?? historySelectedOptionId;
                         const isAssistantMessage = msg.role === "assistant";
                         const isCopied = copiedMessageId === msg.id;
                         const canCopy = isAssistantMessage && cleanText.trim().length > 0;
@@ -660,7 +695,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                           {inlineOaOpts && (
                             <div className="oa-options-container">
                               <div className="oa-options-question">{inlineOaOpts.question}</div>
-                              {selectedOptions[msg.id] ? (<div className="oa-option-selected" style={{ padding: "12px", background: "var(--brand-soft)", borderRadius: "var(--r-md)", border: "1px solid var(--brand)", color: "var(--brand)", fontSize: "0.85rem", display: "flex", alignItems: "center", gap: "8px" }}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>已选择策略: {inlineOaOpts.options.find((o: any) => o.id === selectedOptions[msg.id])?.label}</div>) : (<div className="oa-options-grid">
+                              {selectedOptionId ? (<div className="oa-option-selected" style={{ padding: "12px", background: "var(--brand-soft)", borderRadius: "var(--r-md)", border: "1px solid var(--brand)", color: "var(--brand)", fontSize: "0.85rem", display: "flex", alignItems: "center", gap: "8px" }}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>已选择策略: {inlineOaOpts.options.find((o: any) => o.id === selectedOptionId)?.label}</div>) : (<div className="oa-options-grid">
                                 {inlineOaOpts.options.map((opt: any) => (
                                   <button
                                     key={opt.id}

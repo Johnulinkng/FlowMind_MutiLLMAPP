@@ -11,8 +11,14 @@ export type ParsedOaOptions = {
   options: ParsedOaOption[];
 };
 
+export type ParsedOaSelectedOption = {
+  question: string;
+  selectedOption: ParsedOaOption;
+};
+
 export const OA_OPTIONS_BLOCK_REGEX = /```json\s*:\s*oa_options\s*\n([\s\S]*?)\n?\s*```/i;
 export const OA_OPTIONS_MARKER_REGEX = /```json\s*:\s*oa_options/i;
+export const OA_SELECTED_OPTION_BLOCK_REGEX = /```json\s*:\s*oa_selected_option\s*\n([\s\S]*?)\n?\s*```/i;
 
 function repairLooseStringQuotes(raw: string): string {
   let repaired = "";
@@ -93,6 +99,37 @@ export function parseOaOptionsJson(raw: string): ParsedOaOptions | null {
   return null;
 }
 
+export function parseOaSelectedOptionJson(raw: string): ParsedOaSelectedOption | null {
+  const candidates = [raw, repairLooseStringQuotes(raw)];
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate);
+      const selected = parsed?.selectedOption;
+      if (typeof parsed?.question === "string" && selected && typeof selected === "object") {
+        const option = {
+          id: String(selected?.id || "selected_option"),
+          label: String(selected?.label || selected?.id || "已选择策略"),
+          description: String(selected?.description || ""),
+          risk: String(selected?.risk || ""),
+          prompt: String(selected?.prompt || selected?.description || ""),
+        };
+
+        if (option.label && option.prompt) {
+          return {
+            question: parsed.question,
+            selectedOption: option,
+          };
+        }
+      }
+    } catch {
+      // Try the repaired candidate.
+    }
+  }
+
+  return null;
+}
+
 export function extractOaOptionsFromText(text: string): { cleanText: string; options: ParsedOaOptions | null } {
   const match = text.match(OA_OPTIONS_BLOCK_REGEX);
   if (!match) return { cleanText: text, options: null };
@@ -104,4 +141,10 @@ export function extractOaOptionsFromText(text: string): { cleanText: string; opt
     cleanText: text.replace(OA_OPTIONS_BLOCK_REGEX, "").trim(),
     options,
   };
+}
+
+export function extractOaSelectedOptionFromText(text: string): ParsedOaSelectedOption | null {
+  const match = text.match(OA_SELECTED_OPTION_BLOCK_REGEX);
+  if (!match) return null;
+  return parseOaSelectedOptionJson(match[1] ?? "");
 }
