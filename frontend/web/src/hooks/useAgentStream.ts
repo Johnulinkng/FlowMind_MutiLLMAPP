@@ -94,6 +94,7 @@ export interface AgentStreamState {
     translationProgress: TranslationProgressEvent | null;
     translationError: { reason: string; failedSegmentIds: string[] } | null;
     currentStage: ProcessingStageEvent | null;
+    processingEvents: ProcessingStageEvent[];
     hasStructuredProcessingStage: boolean;
     /** OA interactive strategy options from the LLM */
     oaOptions: OaOptionsEvent | null;
@@ -120,6 +121,7 @@ const INITIAL_STATE: AgentStreamState = {
     translationProgress: null,
     translationError: null,
     currentStage: null,
+    processingEvents: [],
     hasStructuredProcessingStage: false,
     oaOptions: null,
     oaOptionsLoading: false,
@@ -278,16 +280,18 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
             const stage = toProcessingStageCode(event.data?.stage);
             if (!stage) return prev;
             const status = toProcessingStageStatus(event.data?.status);
+            const nextStage = {
+                stage,
+                status,
+                ...(typeof event.data?.done === "number" ? { done: event.data.done } : {}),
+                ...(typeof event.data?.total === "number" ? { total: event.data.total } : {}),
+                ts: typeof event.data?.ts === "number" ? event.data.ts : Date.now(),
+            };
             return {
                 ...prev,
                 hasStructuredProcessingStage: true,
-                currentStage: {
-                    stage,
-                    status,
-                    ...(typeof event.data?.done === "number" ? { done: event.data.done } : {}),
-                    ...(typeof event.data?.total === "number" ? { total: event.data.total } : {}),
-                    ts: typeof event.data?.ts === "number" ? event.data.ts : Date.now(),
-                },
+                currentStage: nextStage,
+                processingEvents: upsertProcessingEvent(prev.processingEvents, nextStage),
             };
         }
         case "agent_status": {
@@ -312,14 +316,16 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
             if (!prev.hasStructuredProcessingStage) {
                 const fallbackStage = stageFromToolName(ev.tool_name);
                 if (fallbackStage) {
+                    const nextStage: ProcessingStageEvent = {
+                        stage: fallbackStage,
+                        status: ev.status === "running" ? "running" : ev.status === "success" ? "done" : "error",
+                        ts: typeof ev.ts === "number" ? ev.ts : Date.now(),
+                    };
                     return {
                         ...prev,
                         toolEvents: [...prev.toolEvents, ev],
-                        currentStage: {
-                            stage: fallbackStage,
-                            status: ev.status === "running" ? "running" : ev.status === "success" ? "done" : "error",
-                            ts: typeof ev.ts === "number" ? ev.ts : Date.now(),
-                        },
+                        currentStage: nextStage,
+                        processingEvents: upsertProcessingEvent(prev.processingEvents, nextStage),
                     };
                 }
             }
@@ -493,11 +499,22 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
                 agentStatus: prev.agentStatus === "error" ? "error" : "done",
                 oaOptionsLoading: false,
                 currentStage: fallbackDoneStage,
+                processingEvents: fallbackDoneStage && !prev.hasStructuredProcessingStage
+                    ? upsertProcessingEvent(prev.processingEvents, fallbackDoneStage)
+                    : prev.processingEvents,
             };
         }
         default:
             return prev;
     }
+}
+
+function upsertProcessingEvent(events: ProcessingStageEvent[], next: ProcessingStageEvent): ProcessingStageEvent[] {
+    const index = events.findIndex((event) => event.stage === next.stage);
+    if (index < 0) return [...events, next];
+    const updated = [...events];
+    updated[index] = { ...updated[index], ...next };
+    return updated;
 }
 
 function toProcessingStageCode(value: unknown): ProcessingStageCode | null {

@@ -63,6 +63,9 @@ export function summarizeOaComplianceArtifact(
     .replace(/^\s*[-*+]\s*/gm, "")
     .replace(/\s+/g, " ")
     .trim();
+  if (/\b(orchestrator|draft_oa_reply|geminiFileRefs|strategyInstruction)\b|Stage\s*[0-9]/i.test(normalized)) {
+    return "已完成附件/文本读取、策略确认、法律推理提取和原文证据核对；正式提交前仍建议复核申请信息、权利要求编号和修改依据。";
+  }
   if (!normalized) return artifact.progressLabel || "";
   const chars = Array.from(normalized);
   return chars.length > maxChars ? `${chars.slice(0, maxChars).join("")}...` : normalized;

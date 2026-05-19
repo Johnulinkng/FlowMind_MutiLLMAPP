@@ -975,7 +975,7 @@ export default function WorkbenchPage() {
 
         <div className="sidebar-panel">
           {sidebarView === "runlog" && (
-            <RunLog statusEvents={state.statusEvents} toolEvents={state.toolEvents} agentStatus={state.agentStatus} isStreaming={state.isStreaming} oaComplianceArtifact={oaComplianceArtifact} text={messages.runLog} />
+            <RunLog statusEvents={state.statusEvents} toolEvents={state.toolEvents} processingEvents={state.processingEvents} agentStatus={state.agentStatus} isStreaming={state.isStreaming} oaComplianceArtifact={oaComplianceArtifact} text={messages.runLog} />
           )}
 
           {/* Knowledge intro card — shows when knowledge engine is expanded */}

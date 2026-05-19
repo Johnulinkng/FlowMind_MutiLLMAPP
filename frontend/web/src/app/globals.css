@@ -1868,6 +1868,40 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   color: var(--ink-muted);
 }
 .runlog-item.live { color: var(--brand); }
+.runlog-step {
+  padding: 8px 9px;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  color: var(--ink-muted);
+}
+.runlog-step.running {
+  color: var(--brand);
+  background: var(--brand-soft);
+  border-color: rgba(200, 147, 108, 0.16);
+}
+.runlog-step.done {
+  color: var(--ink-muted);
+}
+.runlog-step.error {
+  color: var(--red);
+  background: var(--red-soft);
+  border-color: rgba(184, 92, 82, 0.22);
+}
+.runlog-step-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+}
+.runlog-detail {
+  margin: 4px 0 0 15px;
+  color: var(--ink-faint);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+.runlog-step.running .runlog-detail {
+  color: var(--paper-ink-soft);
+}
 .runlog-dot {
   width: 7px;
   height: 7px;

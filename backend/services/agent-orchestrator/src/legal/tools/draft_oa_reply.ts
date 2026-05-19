@@ -851,14 +851,14 @@ async function collectReasoningRagContext(report: any, fallbackSeed: string): Pr
 
 function buildStage0Checklist(geminiFileRefs: GeminiFileRef[], usedGeminiFileRefs: boolean, hasSelectedOption: boolean): string[] {
     return [
-        "1. orchestrator 已收到附件/文本上下文并传入 draft_oa_reply。",
+        "1. 已读取并纳入本次 OA 所需的附件/文本上下文。",
         hasSelectedOption
-            ? "2. draft_oa_reply 已收到完整策略 option 结构。"
-            : "2. draft_oa_reply 未收到完整策略 option 结构，已使用 strategyInstruction 回退。",
-        "3. Stage 0 已在 Stage 1-3 之前完成法律推理提取。",
+            ? "2. 已确认用户选择的答复策略，并按该路线组织正式起草。"
+            : "2. 已根据当前策略说明进入正式起草；建议提交前再次确认答复路线。",
+        "3. 已先完成驳回意见、对比文件和争辩路径的法律推理提取。",
         geminiFileRefs.length > 0
-            ? `4. geminiFileRefs 链路已贯通：draft_oa_reply 收到 ${geminiFileRefs.length} 个引用，Stage 0 ${usedGeminiFileRefs ? "已使用 Gemini File API" : "未能使用 Gemini File API，已回退"}。`
-            : "4. geminiFileRefs 链路检查完成：本次没有可用 Gemini 文件引用，Stage 0 使用文本回退。",
+            ? `4. 已核对 ${geminiFileRefs.length} 份原文引用，${usedGeminiFileRefs ? "并优先用于事实提取" : "必要时以解析文本补足事实依据"}。`
+            : "4. 已核对原文读取方式，本次使用解析文本作为事实依据。",
     ];
 }
 

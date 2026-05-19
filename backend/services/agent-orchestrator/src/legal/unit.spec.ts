@@ -498,11 +498,12 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         assert.ok(prompt.includes("权利要求修改方案"), "Prompt must mention OA claim amendment drafting");
     });
 
-    await t.test("Stage 0 prompt contains geminiFileRefs checklist item", async () => {
+    await t.test("Stage 0 prompt keeps checklist user-facing", async () => {
         const { buildOALegalReasoningExtractionPrompt } = await import("./prompts");
         const prompt = buildOALegalReasoningExtractionPrompt();
         assert.ok(prompt.includes("Stage 0 法律推理提取引擎"));
-        assert.ok(prompt.includes("geminiFileRefs"));
+        assert.ok(prompt.includes("已核对原文证据读取方式和事实依据"));
+        assert.equal(prompt.includes("geminiFileRefs"), false);
         assert.ok(prompt.includes("4."));
     });
 

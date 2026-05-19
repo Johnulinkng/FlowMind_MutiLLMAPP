@@ -92,6 +92,24 @@ test("extractOaComplianceArtifactFromVfs returns hidden OA memo for logs", () =>
   assert.equal(summarizeOaComplianceArtifact(artifact, 20).includes("已核对编号"), true);
 });
 
+test("summarizeOaComplianceArtifact hides internal pipeline terms from old OA memos", () => {
+  const summary = summarizeOaComplianceArtifact({
+    id: "strategy_memo",
+    title: "一致性与形式合规自查",
+    kind: "strategy_memo",
+    content: [
+      "## 一致性与形式合规自查",
+      "1. orchestrator 已收到附件/文本上下文并传入 draft_oa_reply。",
+      "2. draft_oa_reply 已收到完整策略 option 结构。",
+      "3. Stage 0 已在 Stage 1-3 之前完成法律推理提取。",
+      "4. geminiFileRefs 链路已贯通。",
+    ].join("\n"),
+  });
+  assert.equal(summary.includes("draft_oa_reply"), false);
+  assert.equal(summary.includes("orchestrator"), false);
+  assert.equal(summary.includes("原文证据核对"), true);
+});
+
 test("resolveOaDualDocsFromVfs prioritizes explicit OA files", () => {
   const vfs = {
     "canvas_artifacts.json": JSON.stringify({

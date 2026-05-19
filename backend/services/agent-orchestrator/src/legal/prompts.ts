@@ -340,10 +340,10 @@ export const buildOALegalReasoningExtractionPrompt = () =>
      "writingDirectives": [],
      "retrievalQueries": ["给 RAG 检索用的短查询，围绕法条、审查指南、创造性/组合动机、关键 prior art 术语"],
      "stage0Checklist": [
-       "1. orchestrator 已收到附件/文本上下文",
-       "2. draft_oa_reply 已收到策略 option 结构",
-       "3. Stage 0 已完成 prior art reasoning",
-       "4. geminiFileRefs 已从 orchestrator 传入 draft_oa_reply 并用于/检查了 Stage 0 文件读取路径"
+       "1. 已读取并纳入本次 OA 所需的附件/文本上下文",
+       "2. 已确认用户选择的答复策略",
+       "3. 已完成对比文件与驳回理由的法律推理提取",
+       "4. 已核对原文证据读取方式和事实依据"
      ],
      "openRisks": []
    }`;
