@@ -1,4 +1,4 @@
-export const ARTIFACT_VFS_PATHS = new Set(["draft.txt", "canvas_artifacts.json"]);
+export const ARTIFACT_VFS_PATHS = new Set(["draft.txt", "canvas_artifacts.json", "translation_manifest.json"]);
 
 export const CANVAS_PERSISTED_VFS_PATHS = new Set([
     "draft.txt",
@@ -10,5 +10,10 @@ export const CANVAS_PERSISTED_VFS_PATHS = new Set([
     "oa_final_quality_review.json",
     "source.txt",
     "facts.txt",
-    "draft_segments.json"
+    "draft_segments.json",
+    "translation_manifest.json"
 ]);
+
+export function isCanvasPersistedVfsPath(path: string): boolean {
+    return CANVAS_PERSISTED_VFS_PATHS.has(path) || path.startsWith("translations/");
+}

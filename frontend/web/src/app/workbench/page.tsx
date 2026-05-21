@@ -11,7 +11,7 @@ import TerminologyPanel from "@/components/knowledge/TerminologyPanel";
 import CasePrecedentsPanel from "@/components/knowledge/CasePrecedentsPanel";
 import PatentIPPanel from "@/components/knowledge/PatentIPPanel";
 import RAGHealthPanel from "@/components/knowledge/RAGHealthPanel";
-import { extractOaComplianceArtifactFromVfs, findLastUnboundDraftReadyMessageId, selectCanvasDraftFromVfs } from "@/lib/canvas-artifacts";
+import { buildTranslationDocumentVfs, extractOaComplianceArtifactFromVfs, findLastUnboundDraftReadyMessageId, parseTranslationManifest, selectCanvasDraftFromVfs } from "@/lib/canvas-artifacts";
 import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { BookOpen as BookOpenKb, Scale, FileText as FileTextKb, Activity as ActivityKb } from "lucide-react";
 import { useI18n } from "@/components/providers/i18n-provider";
@@ -69,6 +69,7 @@ type StoredMessageAttachment = {
 };
 
 type SessionMessagePayload = {
+  id: string;
   role: string;
   content: string;
   attachments?: StoredMessageAttachment[];
@@ -204,6 +205,37 @@ function isTranslationIntent(intent: string | null | undefined): boolean {
 
 function normalizeCanvasText(text: string | null | undefined): string {
   return stripPageBreakMarkers(String(text ?? ""));
+}
+
+function parseDraftSegments(raw: string | null | undefined): CanvasContent["draftSegments"] {
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+    return parsed as CanvasContent["draftSegments"];
+  } catch {
+    return undefined;
+  }
+}
+
+function buildTranslationCanvasContents(
+  vfsFiles: Record<string, string>,
+  fallbackIntent: string,
+): CanvasContent[] {
+  const manifest = parseTranslationManifest(vfsFiles["translation_manifest.json"]);
+  if (!manifest || manifest.documents.length <= 1) return [];
+  return manifest.documents.map((doc) => {
+    const docVfs = buildTranslationDocumentVfs(vfsFiles, doc);
+    return {
+      intent: normalizeCanvasIntent(manifest.intent ?? fallbackIntent ?? "translation"),
+      title: doc.title,
+      translationDocId: doc.id,
+      draft: docVfs["draft.txt"] ?? "",
+      sourceDocText: docVfs["source.txt"] ?? "",
+      vfsFiles: docVfs,
+      draftSegments: parseDraftSegments(docVfs["draft_segments.json"]),
+    };
+  });
 }
 
 function CaseDetailPanel({
@@ -651,26 +683,43 @@ export default function WorkbenchPage() {
             const draft = selectCanvasDraftFromVfs(embeddedVfsFiles, normalizedIntent, fallbackDraft);
             const docId = embeddedDocId ?? fallbackDocIdFromAttachment ?? extractStorageDocId(previousUserText);
             const sourceDocText = embeddedVfsFiles["source.txt"] || (docId ? await getDocumentText(docId) : "");
+            const translationCanvases = normalizedIntent === "translation"
+              ? buildTranslationCanvasContents(embeddedVfsFiles, normalizedIntent)
+              : [];
 
             if (plainReply) {
               hydratedMessages.push({
                 id: `hist_${i}_reply`,
                 role: "assistant",
                 text: plainReply,
+                persistedMessageId: m.id,
               });
             }
 
-            hydratedMessages.push({
-              id: `hist_${i}_draft`,
-              role: "assistant",
-                text: "__DRAFT_READY__",
-                canvasContent: {
-                  intent: normalizedIntent,
-                  draft,
-                  sourceDocText,
-                  vfsFiles: embeddedVfsFiles,
-              },
-            });
+            if (translationCanvases.length > 0) {
+              translationCanvases.forEach((canvas, canvasIndex) => {
+                hydratedMessages.push({
+                  id: `hist_${i}_draft_${canvas.translationDocId ?? canvasIndex}`,
+                  role: "assistant",
+                  text: "__DRAFT_READY__",
+                  persistedMessageId: m.id,
+                  canvasContent: canvas,
+                });
+              });
+            } else {
+              hydratedMessages.push({
+                id: `hist_${i}_draft`,
+                role: "assistant",
+                  text: "__DRAFT_READY__",
+                  persistedMessageId: m.id,
+                  canvasContent: {
+                    intent: normalizedIntent,
+                    draft,
+                    sourceDocText,
+                    vfsFiles: embeddedVfsFiles,
+                },
+              });
+            }
             continue;
           }
 
@@ -678,6 +727,7 @@ export default function WorkbenchPage() {
             id: `hist_${i}`,
             role: m.role as "user" | "assistant",
             text,
+            persistedMessageId: m.id,
             files: messageAttachments.length > 0 ? messageAttachments.map(toAttachmentFilename) : undefined,
             storageUris: messageAttachments.length > 0 ? messageAttachments.map((attachment) => attachment.uri) : undefined,
           });
@@ -779,6 +829,9 @@ export default function WorkbenchPage() {
     pendingDraftMarkerId ??
     (!state.isStreaming ? latestHistoryCanvasMessage?.id ?? null : null) ??
     (hasLiveCanvasSignal ? "__live__" : null);
+  const currentCanvasMessage = currentCanvasKey
+    ? chatMessages.find(m => m.id === currentCanvasKey) ?? null
+    : null;
   const canvasStorageKey = currentCanvasKey
     ? `${activeSessionId ?? state.sessionId ?? activeCaseId ?? "local"}:${currentCanvasKey}`
     : null;
@@ -817,7 +870,34 @@ export default function WorkbenchPage() {
         },
       };
     }));
-  }, [currentCanvasKey, canvasStorageKey, canvasPanelContent]);
+
+    const sessionIdForPatch = activeSessionId ?? state.sessionId;
+    if (sessionIdForPatch) {
+      void fetch(`/api/v1/sessions/${encodeURIComponent(sessionIdForPatch)}/canvas`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          messageId: currentCanvasMessage?.persistedMessageId,
+          intent: canvasPanelContent.intent,
+          draft: patch.draft,
+          vfsFiles: patch.vfsFiles,
+        }),
+      })
+        .then(async (res) => {
+          if (!res.ok) return null;
+          return res.json() as Promise<{ messageId?: string }>;
+        })
+        .then((payload) => {
+          const persistedMessageId = payload?.messageId;
+          if (!persistedMessageId || !currentCanvasKey) return;
+          setChatMessages(prev => prev.map((message) =>
+            message.id === currentCanvasKey ? { ...message, persistedMessageId } : message
+          ));
+        })
+        .catch(() => {});
+    }
+  }, [activeSessionId, state.sessionId, currentCanvasKey, canvasStorageKey, canvasPanelContent, currentCanvasMessage?.persistedMessageId]);
 
   const handleCloseCanvas = collapseCanvas;
 
@@ -839,10 +919,23 @@ export default function WorkbenchPage() {
       const segments = state.segments ?? [];
       const draftSegments = state.draftSegments ?? {};
       const vfsFiles = state.vfsFiles ?? {};
+      const translationCanvases = intent === "translation"
+        ? buildTranslationCanvasContents(vfsFiles, intent)
+        : [];
 
       setChatMessages(prev => {
         const hasTarget = prev.some((m) => m.id === pendingDraftMarkerId);
         if (!hasTarget) return prev;
+        if (translationCanvases.length > 0) {
+          return prev.flatMap((m) => {
+            if (m.id !== pendingDraftMarkerId) return [m];
+            return translationCanvases.map((canvas, index) => ({
+              ...m,
+              id: `${pendingDraftMarkerId}_${canvas.translationDocId ?? index}`,
+              canvasContent: canvas,
+            }));
+          });
+        }
         return prev.map((m) =>
           m.id === pendingDraftMarkerId
             ? { ...m, canvasContent: { intent, draft: fullDraft, sourceDocText: srcDocText, vfsFiles, segments, draftSegments } }

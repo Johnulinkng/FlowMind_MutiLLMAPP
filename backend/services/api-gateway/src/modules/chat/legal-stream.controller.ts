@@ -13,7 +13,7 @@ import { DocumentsService } from "../cases/documents.service";
 import { StoreService } from "../storage/store.service";
 import { deleteGeminiFile, uploadToGemini } from "../cases/gemini-file";
 import type { ParseMode } from "../cases/parse-mode";
-import { ARTIFACT_VFS_PATHS, CANVAS_PERSISTED_VFS_PATHS } from "./canvas-vfs-paths";
+import { ARTIFACT_VFS_PATHS, isCanvasPersistedVfsPath } from "./canvas-vfs-paths";
 import {
     decideAttachmentContextDecision,
     type GeminiUploadState,
@@ -119,7 +119,7 @@ export class LegalStreamController {
                 } else if (event.type === "vfs_update") {
                     const path = String(event.data?.path || "");
                     const content = typeof event.data?.content === "string" ? event.data.content : "";
-                    if (path && CANVAS_PERSISTED_VFS_PATHS.has(path)) {
+                    if (path && isCanvasPersistedVfsPath(path)) {
                         finalVfsFiles[path] = content;
                     }
                     if (ARTIFACT_VFS_PATHS.has(path)) {
@@ -367,16 +367,37 @@ export class LegalStreamController {
                     }
 
                     if (decision.shouldInjectText) {
-                        const sourceParseMode: ParseMode = parseMode;
+                        let sourceParseMode: ParseMode = parseMode;
                         if (isTranslationIntent) {
                             translationSourceParseModeByDocId[docId] = sourceParseMode;
                         }
-                        const { filename, text } = await this.documentsService.ensureDocumentText(docId, {
-                            parseMode: sourceParseMode,
-                            maxWaitMs: 300_000,
-                            pollMs: 1_000,
-                            cancelOnTimeout: true
-                        });
+                        let filename = docRecord.filename;
+                        let text = "";
+                        try {
+                            const result = await this.documentsService.ensureDocumentText(docId, {
+                                parseMode: sourceParseMode,
+                                maxWaitMs: 300_000,
+                                pollMs: 1_000,
+                                cancelOnTimeout: true
+                            });
+                            filename = result.filename;
+                            text = result.text;
+                        } catch (err: any) {
+                            if (!isTranslationIntent || sourceParseMode !== "exact") throw err;
+                            console.warn(
+                                `[LegalStream] Exact translation extraction failed for ${docRecord.filename}; falling back to default parse mode: ${err?.message || err}`
+                            );
+                            sourceParseMode = "default";
+                            translationSourceParseModeByDocId[docId] = sourceParseMode;
+                            const result = await this.documentsService.ensureDocumentText(docId, {
+                                parseMode: sourceParseMode,
+                                maxWaitMs: 120_000,
+                                pollMs: 1_000,
+                                cancelOnTimeout: true
+                            });
+                            filename = result.filename;
+                            text = result.text;
+                        }
                         if (text && text.trim().length > 0) {
                             textDocBlocks.push(`[附件文档: ${filename}]\n${text.trim().substring(0, MAX_INLINE_DOCUMENT_CHARS)}`);
                         }
@@ -542,7 +563,7 @@ export class LegalStreamController {
                 const canvasIntent = finalCanvasIntent ?? (isTranslationIntent ? "translation" : "document_drafting");
                 const persistedCanvasFiles = Object.fromEntries(
                     Object.entries(finalVfsFiles).filter(([path, content]) =>
-                        CANVAS_PERSISTED_VFS_PATHS.has(path) &&
+                        isCanvasPersistedVfsPath(path) &&
                         typeof content === "string"
                     )
                 );

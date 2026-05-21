@@ -325,7 +325,9 @@ type DocumentParseModeEvent = {
 };
 ```
 
-Translation fast path still emits the normal canvas events: `canvas_intent: "translation"`, `vfs_update` for `source.txt`, `segment_parsed`, repeated `segment_translated` / `translation_progress`, `vfs_update` for `draft_segments.json` and `draft.txt`, `draft_snapshot`, then `done`. When a translation request includes current attachments, `source.txt` is built from those current attachments only; hydrated historical documents remain available for OA/legal reasoning context and must not be folded into the translation source.
+Translation fast path still emits the normal canvas events: `canvas_intent: "translation"`, `vfs_update` for `source.txt`, `segment_parsed`, repeated `segment_translated` / `translation_progress`, `vfs_update` for `draft_segments.json` and `draft.txt`, `draft_snapshot`, then `done`. When a translation request includes current attachments, `source.txt` is built from those current attachments only; hydrated historical documents remain available for OA/legal reasoning context and must not be folded into the translation source. If the user directly pastes text and asks for translation without attachments, the agent extracts the pasted source text and translates it through the same segmented pipeline.
+
+For multi-file translation, the backend also emits `translation_manifest.json` plus per-file VFS paths under `translations/<docId>/source.txt`, `translations/<docId>/draft.txt`, and `translations/<docId>/draft_segments.json`. The frontend should create one named translation canvas entry per manifest document, using the file title for the chat button label.
 
 ### D. `vfs_update`
 Fires whenever an agent writes a file to the Virtual Filesystem.
@@ -351,6 +353,8 @@ type VfsUpdateEvent = {
 | `opinion_response.txt` | OA canvas tab - 意见陈述书 |
 | `claims_amendment.txt` | OA canvas tab - 权利要求修改稿 |
 | `draft_segments.json` | Translation canvas - persisted segment alignment metadata |
+| `translation_manifest.json` | Multi-file translation manifest. Each document points to its own `translations/<docId>/...` source/draft paths. |
+| `translations/<docId>/draft.txt` | Named multi-file translation canvas content for one uploaded file |
 | `todos.txt` | Task progress indicator |
 
 ### E. `reply_chunk`
@@ -1523,6 +1527,17 @@ Historical canvas restore may include hidden assistant-message metadata:
 
 These markers are persistence-only and must never be rendered in normal chat text.
 If the live stream state has been reset by a later non-canvas chat turn, `WorkbenchPage` falls back to the latest historical message that carries `canvasContent` so the canvas panel opens with the last valid artifact instead of an empty shell.
+When the user edits a translation paragraph, the frontend must also PATCH the persisted canvas bundle so history restore keeps the user's changes:
+
+```typescript
+PATCH /api/v1/sessions/:sessionId/canvas
+{
+  messageId?: string; // omit to update the latest assistant canvas in the session
+  intent: "translation" | "oa_drafting" | "document_drafting";
+  draft: string;
+  vfsFiles: Record<string, string>;
+}
+```
 
 **Skeleton loading** renders while `isGenerating && !draft`.
 
@@ -1563,13 +1578,15 @@ When `canvasIntent === "translation"`, the dual-pane translation view supports p
 - Target paragraphs enter `contentEditable` mode on click. The original source paragraph is highlighted and remains read-only.
 - On edit start, the frontend stores an `editStart` snapshot. On blur, it computes word-level diffs against the paragraph's first unsaved baseline so multiple edits in the same paragraph stay visible together.
 - Edited translation text is lifted back to `WorkbenchPage` as updated `draft.txt` / `draft_segments.json` state, so closing and reopening the canvas in the same session preserves the user's paragraph edits.
+- The same edit is persisted via `PATCH /api/v1/sessions/:sessionId/canvas`, so returning to the session history restores the edited canvas instead of the original generated draft.
+- Before a detected terminology change is saved to the personal glossary, the frontend may apply that pending term choice across the current translation canvas wherever the matching source term appears and the old target wording is still present. This is local to the current canvas until the user confirms saving terms.
 - Once a translation canvas has finished loading translated text, the "原文译文对照" expand button is highlighted with the theme color to make the side-by-side view more discoverable.
 - If a meaningful diff is found, the frontend calls `POST /api/v1/terminology/extract-edit` with the source paragraph, baseline target, revised target, and all current diff hunks.
 - A lightweight badge appears below the paragraph. Expanding it shows extracted `zh` / `en` term candidates. The extractor is conservative: when the source term cannot be pinpointed, it returns no candidate instead of mapping the edit to a whole source sentence.
 - The suggestion popover closes when the user clicks outside it. Empty candidate copy distinguishes "no source term could be matched" from style-only edits.
 - Confirming a candidate writes to the authenticated user's glossary via `POST /api/v1/terminology/bulk`. The paragraph receives a thin side marker after a term is saved.
 - The translation toolbar keeps export controls on the left and places "保存术语" on the right side of the canvas. The bottom status bar marks the glossary as enabled when translation terms are loaded.
-- Future translations for the same user receive these terms through `promptContext.translationTerminology`. Glossary injection and target-side underlines are scoped by source matches, and English terms are matched by word boundaries, so a term such as `way` does not apply inside `always` or in unrelated paragraphs.
+- Future translations for the same user receive these terms through `promptContext.translationTerminology`. The current user request has priority over glossary guidance; glossary injection and target-side underlines are scoped by source matches, and English terms are matched by word boundaries, so a term such as `way` does not apply inside `always` or in unrelated paragraphs.
 - Returning from the knowledge engine to chat history must not duplicate the latest assistant reply or draft-ready card; the chat column treats completed replies as idempotent across remounts.
 
 ```typescript

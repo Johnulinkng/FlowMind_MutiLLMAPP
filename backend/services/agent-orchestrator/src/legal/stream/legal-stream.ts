@@ -1,10 +1,10 @@
 import { getBus } from "./agent-bus";
 import { DeepAgent } from "../base-agent";
 import { globalVFS } from "../middleware/filesystem";
-import { buildUnifiedAgentPrompt } from "../prompts";
+import { buildInlineTranslationSourceExtractionPrompt, buildUnifiedAgentPrompt } from "../prompts";
 import type { PromptContext } from "../prompts";
 import { resolveModelByRole } from "../llm/model-routing";
-import { chatCompletionStream } from "../llm/client";
+import { chatCompletion, chatCompletionStream } from "../llm/client";
 
 // Tools
 import { search_laws, search_cases, search_patents, write_file, write_canvas_artifacts, read_file, write_todos, translate_document, draft_oa_reply, fetch_prior_art } from "../tools";
@@ -12,51 +12,186 @@ import { TodoListMiddleware, FilesystemMiddleware } from "../middleware";
 
 let didLogModelRouting = false;
 
+type TranslationTargetLanguage = "zh" | "en";
+
+type TranslationSource = {
+    id: string;
+    title: string;
+    text: string;
+    docId?: string;
+    parseMode?: "default" | "exact";
+    targetLanguage?: TranslationTargetLanguage;
+};
+
+function parseJsonObject(raw: unknown): any {
+    if (typeof raw !== "string") return null;
+    try {
+        return JSON.parse(raw);
+    } catch {
+        const match = raw.match(/\{[\s\S]*\}/);
+        if (!match) return null;
+        try {
+            return JSON.parse(match[0]);
+        } catch {
+            return null;
+        }
+    }
+}
+
+function normalizeTargetLanguage(value: unknown): TranslationTargetLanguage | undefined {
+    return value === "zh" || value === "en" ? value : undefined;
+}
+
+function safeTranslationId(value: string, fallback: string): string {
+    const cleaned = value.trim().replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
+    return cleaned || fallback;
+}
+
 function stripInlineDocumentLabel(block: string): string {
     return block.replace(/^\[[^\]\r\n]{1,200}\]\s*\r?\n/, "").trim();
 }
 
-function sourceTextFromInlineBlocks(promptContext?: PromptContext): string {
+function inlineDocumentTitle(block: string, index: number): string {
+    const label = block.match(/^\[([^\]\r\n]{1,200})\]/)?.[1]?.trim();
+    if (!label) return `Document ${index + 1}`;
+    const colonIndex = Math.max(label.lastIndexOf(":"), label.lastIndexOf("："));
+    const title = colonIndex >= 0 ? label.slice(colonIndex + 1).trim() : label;
+    return title || `Document ${index + 1}`;
+}
+
+function sourcesFromInlineBlocks(promptContext?: PromptContext): TranslationSource[] {
     const blocks = promptContext?.inlineDocumentBlocks ?? [];
     return blocks
-        .map((block) => stripInlineDocumentLabel(String(block || "")))
-        .filter((block) => block.trim().length > 0)
-        .join("\n\n")
-        .trim();
+        .map((block, index): TranslationSource | null => {
+            const raw = String(block || "");
+            const text = stripInlineDocumentLabel(raw);
+            if (!text.trim()) return null;
+            const docId = promptContext?.attachmentDocIds?.[index];
+            return {
+                id: safeTranslationId(docId || `inline_${index + 1}`, `inline_${index + 1}`),
+                title: inlineDocumentTitle(raw, index),
+                text,
+                docId,
+                parseMode: docId ? promptContext?.translationSourceParseModeByDocId?.[docId] : undefined,
+            } satisfies TranslationSource;
+        })
+        .filter((source): source is TranslationSource => Boolean(source));
 }
 
-async function fetchSourceTextFromDocuments(promptContext?: PromptContext): Promise<string> {
-    const docIds = (promptContext?.attachmentDocIds ?? [])
-        .filter((docId): docId is string => typeof docId === "string" && docId.length > 0);
-    if (docIds.length === 0) return "";
+async function extractInlineTranslationSource(userQuery: string): Promise<TranslationSource | null> {
+    const query = userQuery.trim();
+    if (!query) return null;
 
-    const apiGatewayUrl = process.env.API_GATEWAY_URL || "http://api-gateway:4300";
-    const chunks: string[] = [];
-    const parseModeByDocId = promptContext?.translationSourceParseModeByDocId ?? {};
-
-    for (const docId of docIds) {
-        const parseMode = parseModeByDocId[docId] || promptContext?.documentParseMode || "exact";
-        try {
-            const res = await fetch(`${apiGatewayUrl}/api/v1/internal/documents/${docId}/text?parseMode=${encodeURIComponent(parseMode)}`);
-            if (!res.ok) {
-                console.warn(`[runTranslationFastPath] Failed to fetch source for docId=${docId}: status=${res.status}`);
-                continue;
+    try {
+        const response = await chatCompletion(
+            resolveModelByRole("intent"),
+            [
+                { role: "system", content: buildInlineTranslationSourceExtractionPrompt() },
+                { role: "user", content: query },
+            ],
+            undefined,
+            4096,
+            0,
+            {
+                responseFormat: {
+                    type: "json_schema",
+                    json_schema: {
+                        name: "inline_translation_source",
+                        strict: true,
+                        schema: {
+                            type: "object",
+                            additionalProperties: false,
+                            properties: {
+                                sourceText: { type: "string" },
+                                targetLanguage: { anyOf: [{ type: "string", enum: ["zh", "en"] }, { type: "null" }] },
+                            },
+                            required: ["sourceText", "targetLanguage"],
+                        },
+                    },
+                },
             }
+        );
+        const parsed = parseJsonObject(response.choices[0]?.message?.content);
+        const sourceText = typeof parsed?.sourceText === "string" ? parsed.sourceText.trim() : "";
+        if (!sourceText) return null;
+        return {
+            id: "pasted_text",
+            title: "Pasted text",
+            text: sourceText,
+            targetLanguage: normalizeTargetLanguage(parsed?.targetLanguage),
+        };
+    } catch (err: any) {
+        console.warn(`[runTranslationFastPath] Inline source extraction failed: ${err?.message || err}`);
+        return null;
+    }
+}
+
+async function fetchDocumentSource(
+    apiGatewayUrl: string,
+    docId: string,
+    parseMode: "default" | "exact",
+    fallbackToDefault = true
+): Promise<TranslationSource | null> {
+    const url = `${apiGatewayUrl}/api/v1/internal/documents/${docId}/text?parseMode=${encodeURIComponent(parseMode)}`;
+    try {
+        const res = await fetch(url);
+        if (res.ok) {
             const data = await res.json() as any;
             const text = typeof data?.text === "string" ? data.text.trim() : "";
-            if (text) chunks.push(text);
-        } catch (err: any) {
-            console.warn(`[runTranslationFastPath] Failed to fetch source for docId=${docId}: ${err?.message || err}`);
+            if (text) {
+                return {
+                    id: safeTranslationId(docId, "document"),
+                    title: typeof data?.filename === "string" && data.filename.trim() ? data.filename.trim() : docId,
+                    text,
+                    docId,
+                    parseMode: data?.sourceParseMode === "default" || data?.sourceParseMode === "exact" ? data.sourceParseMode : parseMode,
+                };
+            }
+        } else {
+            console.warn(`[runTranslationFastPath] Failed to fetch source for docId=${docId}: status=${res.status}`);
         }
+    } catch (err: any) {
+        console.warn(`[runTranslationFastPath] Failed to fetch source for docId=${docId}: ${err?.message || err}`);
     }
 
-    return chunks.join("\n\n").trim();
+    if (parseMode === "exact" && fallbackToDefault) {
+        return fetchDocumentSource(apiGatewayUrl, docId, "default", false);
+    }
+    return null;
 }
 
-async function resolveTranslationSourceText(promptContext?: PromptContext): Promise<string> {
-    const inline = sourceTextFromInlineBlocks(promptContext);
-    if (inline) return inline;
-    return fetchSourceTextFromDocuments(promptContext);
+async function fetchSourcesFromDocuments(promptContext?: PromptContext): Promise<TranslationSource[]> {
+    const docIds = (promptContext?.attachmentDocIds ?? [])
+        .filter((docId): docId is string => typeof docId === "string" && docId.length > 0);
+    if (docIds.length === 0) return [];
+
+    const apiGatewayUrl = process.env.API_GATEWAY_URL || "http://api-gateway:4300";
+    const sources: TranslationSource[] = [];
+    const parseModeByDocId = promptContext?.translationSourceParseModeByDocId ?? {};
+
+    for (let index = 0; index < docIds.length; index++) {
+        const docId = docIds[index]!;
+        const parseMode = parseModeByDocId[docId] || promptContext?.documentParseMode || "exact";
+        const source = await fetchDocumentSource(apiGatewayUrl, docId, parseMode);
+        if (source) sources.push({ ...source, id: safeTranslationId(source.id, `document_${index + 1}`) });
+    }
+
+    return sources;
+}
+
+async function resolveTranslationSources(userQuery: string, promptContext?: PromptContext): Promise<TranslationSource[]> {
+    const inline = sourcesFromInlineBlocks(promptContext);
+    if (inline.length > 0) return inline;
+
+    const documents = await fetchSourcesFromDocuments(promptContext);
+    if (documents.length > 0) return documents;
+
+    const pasted = await extractInlineTranslationSource(userQuery);
+    return pasted ? [pasted] : [];
+}
+
+function combineSources(sources: TranslationSource[]): string {
+    return sources.map((source) => `[${source.title}]\n${source.text}`).join("\n\n").trim();
 }
 
 async function emitTranslationSummary(threadId: string, userQuery: string, sourceText: string, draftText: string) {
@@ -98,36 +233,90 @@ async function runTranslationFastPath(
     const bus = getBus(threadId);
     if (!bus) throw new Error(`No AgentBus found for thread ${threadId}`);
 
-    const sourceText = await resolveTranslationSourceText(promptContext);
-    if (!sourceText) {
+    const sources = await resolveTranslationSources(userQuery, promptContext);
+    if (sources.length === 0) {
         throw new Error("Translation source text is empty after document extraction.");
     }
 
-    globalVFS.write("source.txt", sourceText);
     bus.emit_canvas_intent("translation");
-    bus.emit_vfs("source.txt", sourceText);
-    bus.emit_status("translator", "start", "正在翻译文档...");
-    bus.emit_tool("translate_document", "running");
+    bus.emit_status("translator", "start", sources.length > 1 ? `Translating ${sources.length} files...` : "Translating document...");
 
-    const startedAt = Date.now();
-    const result = await translate_document.execute({
-        __threadId: threadId,
-        __parseMode: "exact",
-        __intent: "translation",
-        __attachmentDocIds: promptContext?.attachmentDocIds ?? [],
-        __translationTerminology: promptContext?.translationTerminology ?? [],
-        __currentUserQuery: userQuery,
-    });
-    const latencyMs = Date.now() - startedAt;
+    const translatedDocs: Array<TranslationSource & { draft: string; draftSegmentsJson: string }> = [];
 
-    if (result?.error) {
-        bus.emit_tool("translate_document", "error", undefined, latencyMs);
-        throw new Error(String(result.error));
+    for (let index = 0; index < sources.length; index++) {
+        const source = sources[index]!;
+        globalVFS.write("source.txt", source.text);
+        bus.emit_vfs("source.txt", source.text);
+        bus.emit_tool("translate_document", "running", source.title);
+
+        const startedAt = Date.now();
+        const result = await translate_document.execute({
+            __threadId: threadId,
+            __parseMode: "exact",
+            __intent: "translation",
+            __attachmentDocIds: source.docId ? [source.docId] : [],
+            __translationTerminology: promptContext?.translationTerminology ?? [],
+            __translationTargetLanguage: source.targetLanguage,
+            __currentUserQuery: userQuery,
+        });
+        const latencyMs = Date.now() - startedAt;
+
+        if (result?.error) {
+            bus.emit_tool("translate_document", "error", source.title, latencyMs);
+            throw new Error(`${source.title}: ${String(result.error)}`);
+        }
+
+        translatedDocs.push({
+            ...source,
+            draft: String(result?.draft || globalVFS.read("draft.txt") || ""),
+            draftSegmentsJson: globalVFS.read("draft_segments.json") || "{}",
+        });
+        bus.emit_tool("translate_document", "success", source.title, latencyMs);
     }
 
-    bus.emit_tool("translate_document", "success", undefined, latencyMs);
+    if (translatedDocs.length > 1) {
+        const manifest = {
+            version: 1,
+            intent: "translation",
+            documents: translatedDocs.map((doc, index) => {
+                const id = safeTranslationId(doc.docId || doc.id, `document_${index + 1}`);
+                const basePath = `translations/${id}`;
+                const sourcePath = `${basePath}/source.txt`;
+                const draftPath = `${basePath}/draft.txt`;
+                const draftSegmentsPath = `${basePath}/draft_segments.json`;
+                globalVFS.write(sourcePath, doc.text);
+                globalVFS.write(draftPath, doc.draft);
+                globalVFS.write(draftSegmentsPath, doc.draftSegmentsJson);
+                bus.emit_vfs(sourcePath, doc.text);
+                bus.emit_vfs(draftPath, doc.draft);
+                bus.emit_vfs(draftSegmentsPath, doc.draftSegmentsJson);
+                return {
+                    id,
+                    title: doc.title,
+                    docId: doc.docId,
+                    sourcePath,
+                    draftPath,
+                    draftSegmentsPath,
+                };
+            }),
+        };
+        const combinedSource = combineSources(translatedDocs);
+        const combinedDraft = translatedDocs.map((doc) => `## ${doc.title}\n\n${doc.draft}`).join("\n\n").trim();
+        const manifestJson = JSON.stringify(manifest, null, 2);
+        globalVFS.write("translation_manifest.json", manifestJson);
+        globalVFS.write("source.txt", combinedSource);
+        globalVFS.write("draft.txt", combinedDraft);
+        bus.emit_vfs("translation_manifest.json", manifestJson);
+        bus.emit_vfs("source.txt", combinedSource);
+        bus.emit_vfs("draft.txt", combinedDraft);
+        bus.emit_draft_snapshot(combinedDraft);
+        bus.emit_status("translator", "done", "Translation complete");
+        await emitTranslationSummary(threadId, userQuery, combinedSource, combinedDraft);
+        return;
+    }
+
     bus.emit_status("translator", "done", "Translation complete");
-    await emitTranslationSummary(threadId, userQuery, sourceText, String(result?.draft || ""));
+    await emitTranslationSummary(threadId, userQuery, translatedDocs[0]!.text, translatedDocs[0]!.draft);
 }
 
 export async function runLegalStream(

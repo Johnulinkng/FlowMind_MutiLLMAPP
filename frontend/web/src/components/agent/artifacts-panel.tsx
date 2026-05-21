@@ -615,6 +615,59 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         return candidates.slice(0, 5);
     }
 
+    function replaceTargetTerm(text: string, before: string, after: string): string {
+        if (!before || before === after) return text;
+        const latin = isLatinTerm(before);
+        let cursor = 0;
+        let output = "";
+        let changed = false;
+        const haystack = latin ? text.toLowerCase() : text;
+        const needle = latin ? before.toLowerCase() : before;
+
+        while (cursor < text.length) {
+            const index = haystack.indexOf(needle, cursor);
+            if (index < 0) {
+                output += text.slice(cursor);
+                break;
+            }
+            if (latin && !hasWordBoundary(text, index, before.length)) {
+                output += text.slice(cursor, index + 1);
+                cursor = index + 1;
+                continue;
+            }
+            output += text.slice(cursor, index) + after;
+            cursor = index + before.length;
+            changed = true;
+        }
+        return changed ? output : text;
+    }
+
+    function propagateTermEdits(idx: number, nextParas: string[], candidates: Omit<TermCandidate, "id" | "status">[]) {
+        const usable = candidates
+            .map(candidate => ({
+                source: candidate.zh.trim(),
+                before: String(candidate.previousEn || "").trim(),
+                after: candidate.en.trim(),
+            }))
+            .filter(candidate => candidate.source && candidate.before && candidate.after && candidate.before !== candidate.after);
+        if (usable.length === 0) return { paragraphs: nextParas, changedIndices: [] as number[] };
+
+        const changedIndices: number[] = [];
+        const paragraphs = nextParas.map((paragraph, paraIndex) => {
+            if (paraIndex === idx) return paragraph;
+            const sourceIndex = transToSrcMap[paraIndex] ?? paraIndex;
+            const sourceParagraph = sourceParagraphs[sourceIndex] ?? "";
+            let nextParagraph = paragraph;
+            for (const candidate of usable) {
+                if (!sourceParagraph.includes(candidate.source)) continue;
+                nextParagraph = replaceTargetTerm(nextParagraph, candidate.before, candidate.after);
+            }
+            if (nextParagraph !== paragraph) changedIndices.push(paraIndex);
+            return nextParagraph;
+        });
+        return { paragraphs, changedIndices };
+    }
+
     async function extractTermsForEditedParagraph(idx: number, originalTarget: string, revisedTarget: string, diffs: EditDiff[]) {
         const sourceParagraph = sourceParagraphs[transToSrcMap[idx] ?? idx] ?? sourceParagraphs[idx] ?? "";
         const anchoredCandidates = buildAnchoredTermCandidates(sourceParagraph, originalTarget, diffs);
@@ -695,6 +748,20 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         setActiveSourceIndex(mappedSourceIdx >= 0 ? mappedSourceIdx : null);
     }
 
+    function readActiveTranslationDoc(): { draftPath?: string; draftSegmentsPath?: string } | null {
+        try {
+            const raw = vfsFiles?.["translation_active_doc.json"];
+            if (!raw) return null;
+            const parsed = JSON.parse(raw);
+            return {
+                draftPath: typeof parsed?.draftPath === "string" ? parsed.draftPath : undefined,
+                draftSegmentsPath: typeof parsed?.draftSegmentsPath === "string" ? parsed.draftSegmentsPath : undefined,
+            };
+        } catch {
+            return null;
+        }
+    }
+
     function persistEditedTranslation(idx: number, nextParas: string[]) {
         if (!onTranslationDraftChange) return;
 
@@ -718,15 +785,19 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 };
             }
         }
+        const activeDoc = readActiveTranslationDoc();
+        const nextVfsFiles = {
+            ...(vfsFiles ?? {}),
+            "draft.txt": nextDraft,
+            ...(nextDraftSegments ? { "draft_segments.json": JSON.stringify(nextDraftSegments, null, 2) } : {}),
+            ...(activeDoc?.draftPath ? { [activeDoc.draftPath]: nextDraft } : {}),
+            ...(activeDoc?.draftSegmentsPath && nextDraftSegments ? { [activeDoc.draftSegmentsPath]: JSON.stringify(nextDraftSegments, null, 2) } : {}),
+        };
 
         onTranslationDraftChange({
             draft: nextDraft,
             draftSegments: nextDraftSegments,
-            vfsFiles: {
-                ...(vfsFiles ?? {}),
-                "draft.txt": nextDraft,
-                ...(nextDraftSegments ? { "draft_segments.json": JSON.stringify(nextDraftSegments, null, 2) } : {}),
-            },
+            vfsFiles: nextVfsFiles,
         });
     }
 
@@ -745,13 +816,27 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             return;
         }
 
-        const nextParas = [...displayParagraphs];
-        nextParas[idx] = cleanedTarget;
+        const diffs = buildWordDiffs(originalTarget, cleanedTarget);
+        const sourceParagraph = sourceParagraphs[transToSrcMap[idx] ?? idx] ?? sourceParagraphs[idx] ?? "";
+        const localTermCandidates = buildAnchoredTermCandidates(sourceParagraph, originalTarget, diffs);
+        const baseNextParas = [...displayParagraphs];
+        baseNextParas[idx] = cleanedTarget;
+        const { paragraphs: nextParas, changedIndices } = propagateTermEdits(idx, baseNextParas, localTermCandidates);
         setTranslatedParas(nextParas);
-        setTranslationOverrides(prev => ({ ...prev, [idx]: cleanedTarget }));
+        setTranslationOverrides(prev => {
+            const next = { ...prev, [idx]: cleanedTarget };
+            for (const changedIdx of changedIndices) {
+                next[changedIdx] = nextParas[changedIdx] ?? "";
+            }
+            return next;
+        });
         persistEditedTranslation(idx, nextParas);
         setEditingParagraph(null);
-        setEditedParaIndices(prev => new Set(prev).add(idx));
+        setEditedParaIndices(prev => {
+            const next = new Set(prev).add(idx);
+            changedIndices.forEach((changedIdx) => next.add(changedIdx));
+            return next;
+        });
         setSavedTermParaIndices(prev => {
             const next = new Set(prev);
             next.delete(idx);
@@ -759,7 +844,6 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         });
         setOpenSuggestionIndex(null);
 
-        const diffs = buildWordDiffs(originalTarget, cleanedTarget);
         if (diffs.length > 0) {
             void extractTermsForEditedParagraph(idx, originalTarget, cleanedTarget, diffs);
         } else {

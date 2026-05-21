@@ -1,6 +1,8 @@
 export type CanvasContent = {
   intent: string;
   draft: string;
+  title?: string;
+  translationDocId?: string;
   sourceDocText?: string;
   vfsFiles?: Record<string, string>;
   segments?: { id: string; order: number; type: "heading" | "paragraph" | "list_item" | "table_row"; source?: string }[];
@@ -13,5 +15,6 @@ export type ChatMsg = {
   text: string;
   files?: string[];
   storageUris?: string[];
+  persistedMessageId?: string;
   canvasContent?: CanvasContent;
 };

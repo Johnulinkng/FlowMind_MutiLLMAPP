@@ -20,6 +20,7 @@ export interface SegmentedTranslationResult {
 export interface SegmentedTranslationOptions {
     scopeInstruction?: string;
     glossary?: TranslationTerminologyEntry[];
+    targetLanguage?: "zh" | "en";
 }
 
 interface TranslationBatch {
@@ -646,7 +647,7 @@ export async function runSegmentedTranslation(
     const sourceSegments = buildSegments(sourceText);
     const segments = await selectSegmentsForTranslation(sourceSegments, options.scopeInstruction);
     const selectedSourceText = segments.map((segment) => segment.source).join("\n\n");
-    const targetLanguage = detectTargetLanguage(selectedSourceText || sourceText);
+    const targetLanguage = options.targetLanguage ?? detectTargetLanguage(selectedSourceText || sourceText);
     const glossary = (options.glossary ?? []).map(normalizeGlossaryEntry).filter((entry): entry is TranslationTerminologyEntry => Boolean(entry));
     const batches = buildBatches(segments);
     const segmentMap = new Map(segments.map((s) => [s.id, s]));

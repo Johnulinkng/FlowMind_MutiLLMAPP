@@ -3,9 +3,11 @@ import test from "node:test";
 import {
   extractOaComplianceArtifactFromVfs,
   findLastUnboundDraftReadyMessageId,
+  buildTranslationDocumentVfs,
   getVisibleCanvasArtifacts,
   mapOaArtifactsToDualDocs,
   parseCanvasArtifacts,
+  parseTranslationManifest,
   resolveOaDualDocsFromVfs,
   selectCanvasDraftFromVfs,
   summarizeOaComplianceArtifact,
@@ -23,6 +25,32 @@ test("mapOaArtifactsToDualDocs maps dual docs by kind", () => {
   const mapped = mapOaArtifactsToDualDocs(parsed.artifacts);
   assert.equal(mapped.opinionResponse, "opinion body");
   assert.equal(mapped.claimsAmendment, "claims body");
+});
+
+test("parseTranslationManifest maps named translation documents", () => {
+  const manifest = parseTranslationManifest(JSON.stringify({
+    version: 1,
+    intent: "translation",
+    documents: [
+      {
+        id: "doc_a",
+        title: "alpha.pdf",
+        sourcePath: "translations/doc_a/source.txt",
+        draftPath: "translations/doc_a/draft.txt",
+        draftSegmentsPath: "translations/doc_a/draft_segments.json",
+      },
+    ],
+  }));
+  assert.ok(manifest);
+  assert.equal(manifest.documents[0]?.title, "alpha.pdf");
+  const vfs = buildTranslationDocumentVfs({
+    "translations/doc_a/source.txt": "source",
+    "translations/doc_a/draft.txt": "draft",
+    "translations/doc_a/draft_segments.json": "{}",
+  }, manifest.documents[0]!);
+  assert.equal(vfs["source.txt"], "source");
+  assert.equal(vfs["draft.txt"], "draft");
+  assert.equal(vfs["translation_active_doc.json"]?.includes("alpha.pdf"), true);
 });
 
 test("parseCanvasArtifacts keeps progressive OA tabs without content", () => {

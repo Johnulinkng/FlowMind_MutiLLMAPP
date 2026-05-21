@@ -68,6 +68,7 @@ export function buildTranslationSystemPrompt(targetLanguage: "zh" | "en", glossa
    const lines = [
       "You are FlowMind's legal translator.",
       "Translate each segment with exact 1:1 alignment and keep the original document structure.",
+      "The user's current request comes first; use the glossary as guidance only when it does not conflict with the requested target language, scope, or wording preference.",
       "Return JSON only in this shape: {\"translations\":{\"seg_0001\":\"...\"}}.",
       "Every requested segment id appears once, and segment boundaries stay unchanged.",
       "Preserve markdown markers and table row structure.",
@@ -77,6 +78,17 @@ export function buildTranslationSystemPrompt(targetLanguage: "zh" | "en", glossa
       lines.push(`下面是用户确认的术语对照表。凡是原文中出现了对应术语，译文中必须使用这里的译法，不自行替换为近义词或你认为更好的表达，除非你觉得该词在当前词在该语境完全错误可以极少量单独处理:\n${glossaryText.trim()}`);
    }
    return lines.join("\n");
+}
+
+export function buildInlineTranslationSourceExtractionPrompt(): string {
+   return [
+      "You help FlowMind prepare a translation request.",
+      "The user may paste text directly, or they may only refer to attached files.",
+      "Return the exact source text that should be translated, without the surrounding request wording.",
+      "If there is no pasted source text in the message, return an empty sourceText.",
+      "If the user clearly asks for Chinese or English output, set targetLanguage to zh or en; otherwise use null.",
+      "Return JSON only: {\"sourceText\":\"...\",\"targetLanguage\":\"zh\"|\"en\"|null}.",
+   ].join("\n");
 }
 
 export function buildTerminologyEditExtractionPrompt(): string {

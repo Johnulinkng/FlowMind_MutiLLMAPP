@@ -86,6 +86,22 @@ export class CasesController {
         return this.casesService.getMessages(sessionId);
     }
 
+    @Patch("sessions/:sessionId/canvas")
+    async updateCanvasMessage(
+        @Req() request: FastifyRequest,
+        @Param("sessionId") sessionId: string,
+        @Body() body: { messageId?: string; intent?: string; draft?: string; vfsFiles?: Record<string, string> }
+    ) {
+        const user = await this.authService.requireAuth(request);
+        const updated = await this.casesService.updateCanvasMessage(sessionId, user.id, {
+            messageId: body.messageId,
+            intent: body.intent,
+            draft: body.draft,
+            vfsFiles: body.vfsFiles && typeof body.vfsFiles === "object" ? body.vfsFiles : undefined,
+        });
+        return { ok: true, messageId: updated.id };
+    }
+
     // --- Documents ---
 
     @Post("cases/:caseId/documents")

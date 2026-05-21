@@ -12,6 +12,65 @@ export interface CanvasArtifactsPayload {
   artifacts: CanvasArtifact[];
 }
 
+export interface TranslationCanvasDocument {
+  id: string;
+  title: string;
+  docId?: string;
+  sourcePath: string;
+  draftPath: string;
+  draftSegmentsPath?: string;
+}
+
+export interface TranslationManifestPayload {
+  version?: number;
+  intent?: string;
+  documents: TranslationCanvasDocument[];
+}
+
+export function parseTranslationManifest(raw: string | null | undefined): TranslationManifestPayload | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    const documents = Array.isArray(parsed?.documents)
+      ? parsed.documents
+          .map((doc: any, index: number) => ({
+            id: String(doc?.id || doc?.docId || `translation_${index + 1}`).trim(),
+            title: String(doc?.title || doc?.filename || `Translation ${index + 1}`).trim(),
+            docId: typeof doc?.docId === "string" ? doc.docId.trim() : undefined,
+            sourcePath: String(doc?.sourcePath || "").trim(),
+            draftPath: String(doc?.draftPath || "").trim(),
+            draftSegmentsPath: typeof doc?.draftSegmentsPath === "string" ? doc.draftSegmentsPath.trim() : undefined,
+          }))
+          .filter((doc: TranslationCanvasDocument) => doc.id && doc.title && doc.sourcePath && doc.draftPath)
+      : [];
+    if (documents.length === 0) return null;
+    return {
+      version: typeof parsed?.version === "number" ? parsed.version : undefined,
+      intent: typeof parsed?.intent === "string" ? parsed.intent : undefined,
+      documents,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function buildTranslationDocumentVfs(
+  vfsFiles: Record<string, string> | null | undefined,
+  document: TranslationCanvasDocument,
+): Record<string, string> {
+  const files = vfsFiles ?? {};
+  const draft = files[document.draftPath] ?? "";
+  const source = files[document.sourcePath] ?? "";
+  const draftSegments = document.draftSegmentsPath ? files[document.draftSegmentsPath] : undefined;
+  return {
+    ...files,
+    "draft.txt": draft,
+    "source.txt": source,
+    ...(draftSegments ? { "draft_segments.json": draftSegments } : {}),
+    "translation_active_doc.json": JSON.stringify(document),
+  };
+}
+
 function getArtifactSearchText(artifact: CanvasArtifact): string {
   return `${artifact.id} ${artifact.kind} ${artifact.title}`.toLowerCase();
 }
