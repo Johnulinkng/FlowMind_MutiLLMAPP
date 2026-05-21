@@ -12,7 +12,8 @@ export const CANVAS_PERSISTED_VFS_PATHS = new Set([
     "facts.txt",
     "segments.json",
     "draft_segments.json",
-    "translation_manifest.json"
+    "translation_manifest.json",
+    "translation_edits.json"
 ]);
 
 export function isCanvasPersistedVfsPath(path: string): boolean {

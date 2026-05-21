@@ -286,14 +286,17 @@ async function runTranslationFastPath(
                 const draftPath = `${basePath}/draft.txt`;
                 const segmentsPath = `${basePath}/segments.json`;
                 const draftSegmentsPath = `${basePath}/draft_segments.json`;
+                const translationEditsPath = `${basePath}/translation_edits.json`;
                 globalVFS.write(sourcePath, doc.text);
                 globalVFS.write(draftPath, doc.draft);
                 globalVFS.write(segmentsPath, doc.segmentsJson);
                 globalVFS.write(draftSegmentsPath, doc.draftSegmentsJson);
+                globalVFS.write(translationEditsPath, "{}");
                 bus.emit_vfs(sourcePath, doc.text);
                 bus.emit_vfs(draftPath, doc.draft);
                 bus.emit_vfs(segmentsPath, doc.segmentsJson);
                 bus.emit_vfs(draftSegmentsPath, doc.draftSegmentsJson);
+                bus.emit_vfs(translationEditsPath, "{}");
                 return {
                     id,
                     title: doc.title,
@@ -302,6 +305,7 @@ async function runTranslationFastPath(
                     draftPath,
                     segmentsPath,
                     draftSegmentsPath,
+                    translationEditsPath,
                 };
             }),
         };
@@ -311,15 +315,19 @@ async function runTranslationFastPath(
         globalVFS.write("translation_manifest.json", manifestJson);
         globalVFS.write("source.txt", combinedSource);
         globalVFS.write("draft.txt", combinedDraft);
+        globalVFS.write("translation_edits.json", "{}");
         bus.emit_vfs("translation_manifest.json", manifestJson);
         bus.emit_vfs("source.txt", combinedSource);
         bus.emit_vfs("draft.txt", combinedDraft);
+        bus.emit_vfs("translation_edits.json", "{}");
         bus.emit_draft_snapshot(combinedDraft);
         bus.emit_status("translator", "done", "Translation complete");
         await emitTranslationSummary(threadId, userQuery, combinedSource, combinedDraft);
         return;
     }
 
+    globalVFS.write("translation_edits.json", "{}");
+    bus.emit_vfs("translation_edits.json", "{}");
     bus.emit_status("translator", "done", "Translation complete");
     await emitTranslationSummary(threadId, userQuery, translatedDocs[0]!.text, translatedDocs[0]!.draft);
 }

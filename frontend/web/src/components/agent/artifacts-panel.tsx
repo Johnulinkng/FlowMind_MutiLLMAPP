@@ -154,6 +154,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
     // Track which paragraphs have been edited to highlight them
     const [editedParaIndices, setEditedParaIndices] = useState<Set<number>>(new Set());
+    const isInitialLoadCompletedRef = useRef(false);
 
     // Personal terminology glossary.
     const [terminologyTerms, setTerminologyTerms] = useState<TermEntry[]>([]);
@@ -170,14 +171,46 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     const terminologyCount = terminologyTerms.length;
 
     useEffect(() => {
-        setTranslationOverrides({});
+        let loadedOverrides: Record<number, string> = {};
+        let loadedSuggestions: Record<number, ParagraphTermSuggestion> = {};
+        let loadedSavedIndices = new Set<number>();
+        let loadedEditedIndices = new Set<number>();
+
+        const rawEdits = vfsFiles?.["translation_edits.json"];
+        if (rawEdits) {
+            try {
+                const parsed = JSON.parse(rawEdits);
+                if (parsed.translationOverrides) {
+                    Object.entries(parsed.translationOverrides).forEach(([k, v]) => {
+                        loadedOverrides[Number(k)] = String(v);
+                    });
+                }
+                if (parsed.termSuggestions) {
+                    Object.entries(parsed.termSuggestions).forEach(([k, v]) => {
+                        loadedSuggestions[Number(k)] = v as ParagraphTermSuggestion;
+                    });
+                }
+                if (Array.isArray(parsed.savedTermParaIndices)) {
+                    loadedSavedIndices = new Set(parsed.savedTermParaIndices.map(Number));
+                }
+                if (Array.isArray(parsed.editedParaIndices)) {
+                    loadedEditedIndices = new Set(parsed.editedParaIndices.map(Number));
+                }
+            } catch (e) {
+                console.error("Failed to parse translation_edits.json from VFS", e);
+            }
+        }
+
+        setTranslationOverrides(loadedOverrides);
         setEditStartSnapshots({});
-        setTermSuggestions({});
+        setTermSuggestions(loadedSuggestions);
         latestTermExtractionRef.current = {};
         setOpenSuggestionIndex(null);
-        setSavedTermParaIndices(new Set());
-        setEditedParaIndices(new Set());
-    }, [caseId, sourceDocText, canvasIntent]);
+        setSavedTermParaIndices(loadedSavedIndices);
+        setEditedParaIndices(loadedEditedIndices);
+        
+        isInitialLoadCompletedRef.current = true;
+    }, [caseId, sourceDocText, canvasIntent, vfsFiles?.["translation_edits.json"]]);
 
     // Export dropdown state
     const [exportFormatMenuOpen, setExportFormatMenuOpen] = useState(false);
@@ -315,6 +348,70 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         if (isTranslation) return translatedBreaks;
         return parsedDraft.breaks;
     }, [isTranslation, segmentedMode, translatedBreaks, parsedDraft]);
+
+    useEffect(() => {
+        if (!isInitialLoadCompletedRef.current) return;
+        if (!onTranslationDraftChange) return;
+
+        const nextDraft = displayParagraphs.join("\n\n");
+        let nextDraftSegments = draftSegments;
+        if (segmentedMode && draftSegments) {
+            const nextSegs = { ...draftSegments };
+            orderedSegments.forEach((seg, i) => {
+                if (seg.id && displayParagraphs[i] !== undefined) {
+                    nextSegs[seg.id] = {
+                        ...(nextSegs[seg.id] ?? { id: seg.id, order: seg.order, target: "", batchId: "manual-edit" }),
+                        target: displayParagraphs[i],
+                    };
+                }
+            });
+            nextDraftSegments = nextSegs;
+        }
+
+        const editsData = {
+            translationOverrides,
+            termSuggestions,
+            savedTermParaIndices: Array.from(savedTermParaIndices),
+            editedParaIndices: Array.from(editedParaIndices),
+        };
+
+        const activeDoc = readActiveTranslationDoc();
+        const editsPath = activeDoc?.translationEditsPath || "translation_edits.json";
+
+        const serializedEdits = JSON.stringify(editsData, null, 2);
+        const currentSerialized = vfsFiles?.[editsPath];
+        const currentDraft = vfsFiles?.["draft.txt"];
+
+        if (serializedEdits === currentSerialized && nextDraft === currentDraft) {
+            return; // Skip to prevent loops
+        }
+
+        const nextVfsFiles: Record<string, string> = {
+            ...(vfsFiles ?? {}),
+            "draft.txt": nextDraft,
+            "translation_edits.json": serializedEdits,
+            ...(nextDraftSegments ? { "draft_segments.json": JSON.stringify(nextDraftSegments, null, 2) } : {}),
+            ...(activeDoc?.draftPath ? { [activeDoc.draftPath]: nextDraft } : {}),
+            ...(activeDoc?.draftSegmentsPath && nextDraftSegments ? { [activeDoc.draftSegmentsPath]: JSON.stringify(nextDraftSegments, null, 2) } : {}),
+        };
+        nextVfsFiles[editsPath] = serializedEdits;
+
+        onTranslationDraftChange({
+            draft: nextDraft,
+            draftSegments: nextDraftSegments,
+            vfsFiles: nextVfsFiles,
+        });
+    }, [
+        translationOverrides,
+        termSuggestions,
+        savedTermParaIndices,
+        editedParaIndices,
+        displayParagraphs,
+        draftSegments,
+        segmentedMode,
+        orderedSegments,
+        onTranslationDraftChange
+    ]);
 
     const sourceLooksChinese = useMemo(() => {
         const sample = sourceParagraphs.join("\n").slice(0, 8000);
@@ -728,11 +825,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                             return next;
                         });
                         persistEditedTranslation(idx, nextParas);
-                        setEditedParaIndices(prev => {
-                            const next = new Set(prev);
-                            changedIndices.forEach((changedIdx) => next.add(changedIdx));
-                            return next;
-                        });
+                        // Restrict highlight to direct edits only
                     }
                     return nextParas;
                 });
@@ -771,7 +864,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         setActiveSourceIndex(mappedSourceIdx >= 0 ? mappedSourceIdx : null);
     }
 
-    function readActiveTranslationDoc(): { draftPath?: string; draftSegmentsPath?: string } | null {
+    function readActiveTranslationDoc(): { draftPath?: string; draftSegmentsPath?: string; translationEditsPath?: string } | null {
         try {
             const raw = vfsFiles?.["translation_active_doc.json"];
             if (!raw) return null;
@@ -779,6 +872,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             return {
                 draftPath: typeof parsed?.draftPath === "string" ? parsed.draftPath : undefined,
                 draftSegmentsPath: typeof parsed?.draftSegmentsPath === "string" ? parsed.draftSegmentsPath : undefined,
+                translationEditsPath: typeof parsed?.translationEditsPath === "string" ? parsed.translationEditsPath : undefined,
             };
         } catch {
             return null;
@@ -857,7 +951,6 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         setEditingParagraph(null);
         setEditedParaIndices(prev => {
             const next = new Set(prev).add(idx);
-            changedIndices.forEach((changedIdx) => next.add(changedIdx));
             return next;
         });
         setSavedTermParaIndices(prev => {
@@ -1665,6 +1758,29 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         );
     }
 
+    function renderTextWithPropagatedEdits(text: string, paraIdx: number, sourceContext: string): ReactNode {
+        const activeCandidates: EditDiff[] = [];
+        Object.values(termSuggestions).forEach(suggestion => {
+            if (suggestion.candidates) {
+                suggestion.candidates.forEach(cand => {
+                    if ((cand.status === "suggested" || cand.status === "saved") && cand.previousEn && cand.en) {
+                        if (sourceContext.toLowerCase().includes(cand.zh.toLowerCase()) && text.toLowerCase().includes(cand.en.toLowerCase())) {
+                            if (!activeCandidates.some(c => c.after.toLowerCase() === cand.en.toLowerCase())) {
+                                activeCandidates.push({ before: cand.previousEn, after: cand.en });
+                            }
+                        }
+                    }
+                });
+            }
+        });
+
+        if (activeCandidates.length === 0) {
+            return renderTerminologyMarkdown(text, "target", sourceContext);
+        }
+
+        return renderParagraphWithDiffs(text, activeCandidates);
+    }
+
     function renderTranslationView() {
         const sourceRenderBlocks = buildRenderBlocks(sourceParagraphs, sourceBreaks);
         const translatedRenderBlocks = buildRenderBlocks(displayParagraphs, displayBreaks);
@@ -1824,7 +1940,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         >
                                             {editedParaIndices.has(idx) && termSuggestions[idx]?.diffs && !savedTermParaIndices.has(idx)
                                                 ? renderParagraphWithDiffs(stripPageBreakMarkers(para), termSuggestions[idx]!.diffs)
-                                                : renderTerminologyMarkdown(stripPageBreakMarkers(para), "target", sourceContext)}
+                                                : renderTextWithPropagatedEdits(stripPageBreakMarkers(para), idx, sourceContext)}
                                         </div>
                                     )}
                                     {renderTermSuggestion(idx)}

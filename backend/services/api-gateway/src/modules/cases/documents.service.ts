@@ -997,8 +997,69 @@ export class DocumentsService {
             throw new Error("Unauthorized");
         }
         if (!doc) return { status: "deleted" };
-        
+
+        const QDRANT_URL = process.env.QDRANT_URL || "http://qdrant:6333";
+
+        // 1. Delete vectors from Qdrant associated with the docId
+        try {
+            console.log(`[DocumentService] Deleting Qdrant vectors for Document ${docId}`);
+            const deleteRes = await fetch(`${QDRANT_URL}/collections/${CASES_COLLECTION}/points/delete?wait=true`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    filter: {
+                        must: [
+                            {
+                                key: "docId",
+                                match: { value: docId }
+                            }
+                        ]
+                    }
+                })
+            });
+            if (!deleteRes.ok) {
+                console.warn(`[DocumentService] Qdrant deletion response not OK: ${await deleteRes.text()}`);
+            }
+        } catch (err) {
+            console.error(`[DocumentService] Failed to delete Qdrant points for Document ${docId}:`, err);
+        }
+
+        // 2. Clear MongoDB collections associated with the docId
+        try {
+            console.log(`[DocumentService] Deleting MongoDB translations for Document ${docId}`);
+            await this.store.translations.deleteMany({ documentId: docId });
+
+            console.log(`[DocumentService] Deleting MongoDB opinions for Document ${docId}`);
+            await this.store.oaOpinions.deleteMany({ documentId: docId });
+
+            console.log(`[DocumentService] Deleting MongoDB fileRegistry entries for Document ${docId}`);
+            await this.store.fileRegistry.deleteMany({ doc_id: docId });
+        } catch (err) {
+            console.error(`[DocumentService] Failed to clean up DB collections for Document ${docId}:`, err);
+        }
+
+        // 3. Delete physical files from disk (doc.storagePath and its cached text files)
+        if (doc.storagePath) {
+            try {
+                console.log(`[DocumentService] Deleting storage file from disk: ${doc.storagePath}`);
+                await fs.promises.unlink(doc.storagePath).catch(() => {});
+
+                const defaultTextPath = `${doc.storagePath}.txt`;
+                console.log(`[DocumentService] Deleting default text cache: ${defaultTextPath}`);
+                await fs.promises.unlink(defaultTextPath).catch(() => {});
+
+                const exactTextPath = `${doc.storagePath}.exact.txt`;
+                console.log(`[DocumentService] Deleting exact text cache: ${exactTextPath}`);
+                await fs.promises.unlink(exactTextPath).catch(() => {});
+            } catch (err) {
+                console.error(`[DocumentService] Error deleting storage files for Document ${docId}:`, err);
+            }
+        }
+
+        // 4. Delete the document record itself
+        console.log(`[DocumentService] Deleting document metadata from MongoDB: ${docId}`);
         await this.store.documents.deleteOne({ id: docId });
+
         return { status: "deleted" };
     }
 
