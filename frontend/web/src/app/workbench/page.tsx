@@ -218,6 +218,17 @@ function parseDraftSegments(raw: string | null | undefined): CanvasContent["draf
   }
 }
 
+function parseSegments(raw: string | null | undefined): CanvasContent["segments"] {
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return undefined;
+    return parsed as CanvasContent["segments"];
+  } catch {
+    return undefined;
+  }
+}
+
 function buildTranslationCanvasContents(
   vfsFiles: Record<string, string>,
   fallbackIntent: string,
@@ -233,6 +244,7 @@ function buildTranslationCanvasContents(
       draft: docVfs["draft.txt"] ?? "",
       sourceDocText: docVfs["source.txt"] ?? "",
       vfsFiles: docVfs,
+      segments: parseSegments(docVfs["segments.json"]),
       draftSegments: parseDraftSegments(docVfs["draft_segments.json"]),
     };
   });
@@ -710,13 +722,15 @@ export default function WorkbenchPage() {
               hydratedMessages.push({
                 id: `hist_${i}_draft`,
                 role: "assistant",
-                  text: "__DRAFT_READY__",
-                  persistedMessageId: m.id,
-                  canvasContent: {
-                    intent: normalizedIntent,
-                    draft,
-                    sourceDocText,
-                    vfsFiles: embeddedVfsFiles,
+                text: "__DRAFT_READY__",
+                persistedMessageId: m.id,
+                canvasContent: {
+                  intent: normalizedIntent,
+                  draft,
+                  sourceDocText,
+                  vfsFiles: embeddedVfsFiles,
+                  segments: parseSegments(embeddedVfsFiles["segments.json"]),
+                  draftSegments: parseDraftSegments(embeddedVfsFiles["draft_segments.json"]),
                 },
               });
             }

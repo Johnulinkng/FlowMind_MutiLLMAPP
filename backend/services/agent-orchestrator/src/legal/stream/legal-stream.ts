@@ -241,7 +241,7 @@ async function runTranslationFastPath(
     bus.emit_canvas_intent("translation");
     bus.emit_status("translator", "start", sources.length > 1 ? `Translating ${sources.length} files...` : "Translating document...");
 
-    const translatedDocs: Array<TranslationSource & { draft: string; draftSegmentsJson: string }> = [];
+    const translatedDocs: Array<TranslationSource & { draft: string; draftSegmentsJson: string; segmentsJson: string }> = [];
 
     for (let index = 0; index < sources.length; index++) {
         const source = sources[index]!;
@@ -270,6 +270,7 @@ async function runTranslationFastPath(
             ...source,
             draft: String(result?.draft || globalVFS.read("draft.txt") || ""),
             draftSegmentsJson: globalVFS.read("draft_segments.json") || "{}",
+            segmentsJson: globalVFS.read("segments.json") || "[]",
         });
         bus.emit_tool("translate_document", "success", source.title, latencyMs);
     }
@@ -283,12 +284,15 @@ async function runTranslationFastPath(
                 const basePath = `translations/${id}`;
                 const sourcePath = `${basePath}/source.txt`;
                 const draftPath = `${basePath}/draft.txt`;
+                const segmentsPath = `${basePath}/segments.json`;
                 const draftSegmentsPath = `${basePath}/draft_segments.json`;
                 globalVFS.write(sourcePath, doc.text);
                 globalVFS.write(draftPath, doc.draft);
+                globalVFS.write(segmentsPath, doc.segmentsJson);
                 globalVFS.write(draftSegmentsPath, doc.draftSegmentsJson);
                 bus.emit_vfs(sourcePath, doc.text);
                 bus.emit_vfs(draftPath, doc.draft);
+                bus.emit_vfs(segmentsPath, doc.segmentsJson);
                 bus.emit_vfs(draftSegmentsPath, doc.draftSegmentsJson);
                 return {
                     id,
@@ -296,6 +300,7 @@ async function runTranslationFastPath(
                     docId: doc.docId,
                     sourcePath,
                     draftPath,
+                    segmentsPath,
                     draftSegmentsPath,
                 };
             }),

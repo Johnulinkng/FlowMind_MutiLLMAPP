@@ -10,6 +10,7 @@ export const CANVAS_PERSISTED_VFS_PATHS = new Set([
     "oa_final_quality_review.json",
     "source.txt",
     "facts.txt",
+    "segments.json",
     "draft_segments.json",
     "translation_manifest.json"
 ]);

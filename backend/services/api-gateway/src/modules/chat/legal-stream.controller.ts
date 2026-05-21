@@ -470,7 +470,7 @@ export class LegalStreamController {
             const historyDocRegex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
             const hydratedDocIds = new Set<string>(attachmentDocIds);
             const historicDocIdsToFetch: string[] = [];
-            const shouldHydrateHistoricDocs = !isTranslationIntent || attachmentDocIds.length === 0;
+            const shouldHydrateHistoricDocs = !isTranslationIntent;
             if (shouldHydrateHistoricDocs) {
                 for (const msg of rawMsgs) {
                     let m: RegExpExecArray | null;

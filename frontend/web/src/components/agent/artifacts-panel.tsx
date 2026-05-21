@@ -715,6 +715,29 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 merged.push(term);
             }
             if (latestTermExtractionRef.current[idx] !== requestId) return;
+
+            if (remoteCandidates.length > 0) {
+                setTranslatedParas((currentParas) => {
+                    const { paragraphs: nextParas, changedIndices } = propagateTermEdits(idx, currentParas, remoteCandidates);
+                    if (changedIndices.length > 0) {
+                        setTranslationOverrides(prev => {
+                            const next = { ...prev };
+                            for (const changedIdx of changedIndices) {
+                                next[changedIdx] = nextParas[changedIdx] ?? "";
+                            }
+                            return next;
+                        });
+                        persistEditedTranslation(idx, nextParas);
+                        setEditedParaIndices(prev => {
+                            const next = new Set(prev);
+                            changedIndices.forEach((changedIdx) => next.add(changedIdx));
+                            return next;
+                        });
+                    }
+                    return nextParas;
+                });
+            }
+
             setTermSuggestions(prev => ({
                 ...prev,
                 [idx]: {

@@ -1,3 +1,4 @@
+import type { TranslationSegmentMeta } from "@flowmind/contracts";
 import { Tool } from "./index";
 import { getBus } from "../stream/agent-bus";
 import { globalVFS } from "../middleware/filesystem";
@@ -77,6 +78,17 @@ export const translate_document: Tool = {
         globalVFS.write("draft.txt", result.draft);
         bus?.emit_vfs("draft_segments.json", JSON.stringify(result.draftSegments, null, 2));
         bus?.emit_vfs("draft.txt", result.draft);
+
+        const meta: TranslationSegmentMeta[] = result.segments.map((s) => ({
+            id: s.id,
+            order: s.order,
+            type: s.type,
+            source: s.source,
+            pageNumber: s.pageNumber,
+        }));
+        globalVFS.write("segments.json", JSON.stringify(meta, null, 2));
+        bus?.emit_vfs("segments.json", JSON.stringify(meta, null, 2));
+
         bus?.emit_draft_snapshot(result.draft);
 
         return {
