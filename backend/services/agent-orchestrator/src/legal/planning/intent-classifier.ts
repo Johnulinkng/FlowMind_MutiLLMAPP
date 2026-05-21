@@ -45,6 +45,12 @@ async function requestIntentClassification(
         model,
         [
             { role: "system", content: systemPrompt },
+            { role: "user", content: "请翻译附件中的两个文档，并按文件分别输出。" },
+            { role: "assistant", content: '{"intent":"translation","isTranslation":true,"confidence":0.98}' },
+            { role: "user", content: "帮我看看这份合同有没有风险。" },
+            { role: "assistant", content: '{"intent":"other","isTranslation":false,"confidence":0.94}' },
+            { role: "user", content: "请把下面这段英文翻译成中文：This Agreement is governed by Singapore law." },
+            { role: "assistant", content: '{"intent":"translation","isTranslation":true,"confidence":0.98}' },
             { role: "user", content: userPrompt }
         ],
         undefined,
