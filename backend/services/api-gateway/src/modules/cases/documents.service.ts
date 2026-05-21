@@ -1042,15 +1042,15 @@ export class DocumentsService {
         if (doc.storagePath) {
             try {
                 console.log(`[DocumentService] Deleting storage file from disk: ${doc.storagePath}`);
-                await fs.promises.unlink(doc.storagePath).catch(() => {});
+                await fs.unlink(doc.storagePath).catch(() => {});
 
                 const defaultTextPath = `${doc.storagePath}.txt`;
                 console.log(`[DocumentService] Deleting default text cache: ${defaultTextPath}`);
-                await fs.promises.unlink(defaultTextPath).catch(() => {});
+                await fs.unlink(defaultTextPath).catch(() => {});
 
                 const exactTextPath = `${doc.storagePath}.exact.txt`;
                 console.log(`[DocumentService] Deleting exact text cache: ${exactTextPath}`);
-                await fs.promises.unlink(exactTextPath).catch(() => {});
+                await fs.unlink(exactTextPath).catch(() => {});
             } catch (err) {
                 console.error(`[DocumentService] Error deleting storage files for Document ${docId}:`, err);
             }
