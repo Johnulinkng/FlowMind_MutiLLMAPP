@@ -68,6 +68,12 @@ function extractStorageDocIds(text: string): string[] {
     return ids;
 }
 
+function stripAttachmentReferencesForIntent(text: string): string {
+    return text
+        .replace(/\n\n\[(?:Attached documents|附加文档)\]:[\s\S]*/m, "")
+        .trim();
+}
+
 @Controller("api/v1/legal")
 export class LegalStreamController {
     constructor(
@@ -267,9 +273,26 @@ export class LegalStreamController {
             try {
                 emitProcessingStage("intent_classifying", "running");
                 const classifierAttachmentDocIds = extractStorageDocIds(normalizedQuery);
-                const classifierQuery = classifierAttachmentDocIds.length > 0
-                    ? `${normalizedQuery}\n\nIntent-classification context: the latest user message includes ${classifierAttachmentDocIds.length} current attached document reference(s). Treat them as current files, not as historical chat text.`
-                    : normalizedQuery;
+                let classifierQuery = normalizedQuery;
+                if (classifierAttachmentDocIds.length > 0) {
+                    const attachmentNames: string[] = [];
+                    for (const docId of classifierAttachmentDocIds) {
+                        try {
+                            const record = await this.documentsService.getDocumentRecord(docId);
+                            attachmentNames.push(record.filename || docId);
+                        } catch {
+                            attachmentNames.push(docId);
+                        }
+                    }
+                    const cleanRequest = stripAttachmentReferencesForIntent(normalizedQuery) || normalizedQuery;
+                    classifierQuery = [
+                        "Latest user request:",
+                        cleanRequest,
+                        "",
+                        `Current attached documents (${classifierAttachmentDocIds.length}):`,
+                        attachmentNames.map((name, index) => `${index + 1}. ${name}`).join("\n")
+                    ].join("\n");
+                }
                 const intent = await this.agentClientService.classifyLegalIntent(classifierQuery);
                 isTranslationIntent = Boolean(intent?.isTranslation);
                 emitProcessingStage("intent_classifying", "done");
