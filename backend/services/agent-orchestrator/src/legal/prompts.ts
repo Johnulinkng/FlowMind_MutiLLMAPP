@@ -756,12 +756,14 @@ Use "translation" when the user wants pasted text, quoted text, the current mess
 Read the natural-language request first and treat attachment metadata such as storage://... only as file references, not as the user's goal.
 Examples: "翻译", "请翻译附件", "请翻译附件中的两个文档", "把这个文件翻译成中文", "把下面这段英文翻译成中文", "translate the following paragraph", "English to Chinese", "Chinese to English", and bilingual comparison are translation, even when followed by an attached-document block.
 If a translation request includes the source text in the same message, it is still translation.
+When 翻译 is used as a request verb, choose translation unless the user is only discussing or reviewing translation without asking for translated output.
 Use "other" for legal research, drafting, summarizing, reviewing an already translated text, or talking about translation without asking for translated output.`;
 
 export const buildLegalIntentClassifierReviewPrompt = () =>
    `A previous pass may have blocked a translation canvas. Re-read the user's latest message and decide one thing: are they asking FlowMind to produce a translation now?
 Return only JSON in this shape: {"intent":"translation"|"other","isTranslation":boolean,"confidence":number}.
 Choose "translation" for direct pasted-text translation, attached-file translation, multiple attached files, bilingual comparison, or requests like "请翻译附件", "请翻译附件中的两个文档", "把下面这段英文翻译成中文", and "translate this/the following/the above".
+When the user asks to 翻译 current attachments, this is translation even if the source content is represented only by file references.
 Choose "other" for legal research, drafting, summarizing, reviewing an already translated text, or talking about translation without asking for translated output.
 Do not add explanations.`;
 

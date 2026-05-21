@@ -54,6 +54,20 @@ function sanitizeSessionTitle(rawTitle: string, fallbackTitle: string): string {
     return bounded || fallbackTitle;
 }
 
+function extractStorageDocIds(text: string): string[] {
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    const regex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(text)) !== null) {
+        const docId = match[2];
+        if (!docId || seen.has(docId)) continue;
+        seen.add(docId);
+        ids.push(docId);
+    }
+    return ids;
+}
+
 @Controller("api/v1/legal")
 export class LegalStreamController {
     constructor(
@@ -252,7 +266,11 @@ export class LegalStreamController {
 
             try {
                 emitProcessingStage("intent_classifying", "running");
-                const intent = await this.agentClientService.classifyLegalIntent(query.trim());
+                const classifierAttachmentDocIds = extractStorageDocIds(normalizedQuery);
+                const classifierQuery = classifierAttachmentDocIds.length > 0
+                    ? `${normalizedQuery}\n\nIntent-classification context: the latest user message includes ${classifierAttachmentDocIds.length} current attached document reference(s). Treat them as current files, not as historical chat text.`
+                    : normalizedQuery;
+                const intent = await this.agentClientService.classifyLegalIntent(classifierQuery);
                 isTranslationIntent = Boolean(intent?.isTranslation);
                 emitProcessingStage("intent_classifying", "done");
             } catch (err: any) {
