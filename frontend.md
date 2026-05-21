@@ -312,7 +312,7 @@ type ToolExecutionEvent = {
 
 ### Translation Events
 
-`document_parse_mode` is emitted after LLM intent classification and before document hydration starts. Translation requests use `parseMode: "exact"` as the user-facing intent, but `sourceParseModeByDocId` may tell the frontend/diagnostics that specific Word documents were hydrated through `default` mammoth text for speed.
+`document_parse_mode` is emitted after LLM intent classification and before document hydration starts. Translation requests use `parseMode: "exact"` as the user-facing intent, but `sourceParseModeByDocId` may tell the frontend/diagnostics that specific Word documents were hydrated through `default` mammoth text for speed. If the first LLM pass classifies the message as `other`, the backend runs a short LLM review pass before blocking translation so pasted-text requests like "translate the following paragraph" still reach the canvas path.
 
 ```typescript
 type DocumentParseModeEvent = {

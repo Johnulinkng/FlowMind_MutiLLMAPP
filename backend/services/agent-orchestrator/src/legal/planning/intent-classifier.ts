@@ -1,6 +1,6 @@
 import { chatCompletion } from "../llm/client";
 import { resolveModelByRole } from "../llm/model-routing";
-import { buildLegalIntentClassifierPrompt } from "../prompts";
+import { buildLegalIntentClassifierPrompt, buildLegalIntentClassifierReviewPrompt } from "../prompts";
 
 export interface LegalIntentClassificationResult {
     intent: "translation" | "other";
@@ -35,6 +35,78 @@ function normalizeConfidence(value: unknown, fallback: number): number {
     return Math.min(1, Math.max(0, confidence));
 }
 
+async function requestIntentClassification(
+    model: string,
+    systemPrompt: string,
+    userPrompt: string,
+    phase: "primary" | "review"
+): Promise<LegalIntentClassificationResult> {
+    const response = await chatCompletion(
+        model,
+        [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt }
+        ],
+        undefined,
+        1024,
+        0,
+        {
+            responseFormat: {
+                type: "json_schema",
+                json_schema: {
+                    name: `legal_intent_classifier_${phase}`,
+                    strict: true,
+                    schema: {
+                        type: "object",
+                        additionalProperties: false,
+                        properties: {
+                            intent: { type: "string", enum: ["translation", "other"] },
+                            isTranslation: { type: "boolean" },
+                            confidence: { type: "number", minimum: 0, maximum: 1 }
+                        },
+                        required: ["intent", "isTranslation", "confidence"]
+                    }
+                }
+            }
+        }
+    );
+
+    const finishReason = String(response.choices?.[0]?.finish_reason || "").toLowerCase();
+    const raw = response.choices?.[0]?.message?.content;
+    const parsed = typeof raw === "string" ? safeParseJson(raw) : null;
+
+    const intentValue = String((parsed as any)?.intent ?? "").toLowerCase();
+    const validIntent = intentValue === "translation" || intentValue === "other";
+    const validIsTranslation = typeof (parsed as any)?.isTranslation === "boolean";
+    const validConfidence = Number.isFinite(Number((parsed as any)?.confidence));
+    const schemaPassed = Boolean(parsed && validIntent && validIsTranslation && validConfidence);
+    console.log(
+        `[IntentClassifier] phase=${phase} model=${model} finish_reason=${finishReason || "unknown"} schema_pass=${schemaPassed}`
+    );
+
+    if (finishReason !== "stop") {
+        throw new IntentClassificationError("Intent classifier did not stop normally", {
+            code: "INTENT_CLASSIFICATION_FINISH_REASON_INVALID",
+            finishReason,
+            phase
+        });
+    }
+    if (!schemaPassed) {
+        throw new IntentClassificationError("Intent classifier returned invalid payload", {
+            code: "INTENT_CLASSIFICATION_SCHEMA_INVALID",
+            finishReason,
+            phase
+        });
+    }
+
+    const isTranslation = parsed!.isTranslation === true || intentValue === "translation";
+    return {
+        intent: isTranslation ? "translation" : "other",
+        isTranslation,
+        confidence: normalizeConfidence(parsed!.confidence, isTranslation ? 0.72 : 0.68),
+    };
+}
+
 export async function classifyLegalIntent(query: string): Promise<LegalIntentClassificationResult> {
     const prompt = query.trim();
     if (!prompt) {
@@ -45,68 +117,35 @@ export async function classifyLegalIntent(query: string): Promise<LegalIntentCla
 
     const model = resolveModelByRole("intent");
     try {
-        const response = await chatCompletion(
+        const primary = await requestIntentClassification(
             model,
-            [
-                { role: "system", content: buildLegalIntentClassifierPrompt() },
-                { role: "user", content: prompt }
-            ],
-            undefined,
-            1024,
-            0,
-            {
-                responseFormat: {
-                    type: "json_schema",
-                    json_schema: {
-                        name: "legal_intent_classifier",
-                        strict: true,
-                        schema: {
-                            type: "object",
-                            additionalProperties: false,
-                            properties: {
-                                intent: { type: "string", enum: ["translation", "other"] },
-                                isTranslation: { type: "boolean" },
-                                confidence: { type: "number", minimum: 0, maximum: 1 }
-                            },
-                            required: ["intent", "isTranslation", "confidence"]
-                        }
-                    }
-                }
+            buildLegalIntentClassifierPrompt(),
+            prompt,
+            "primary"
+        );
+
+        if (primary.isTranslation) {
+            return primary;
+        }
+
+        try {
+            const review = await requestIntentClassification(
+                model,
+                buildLegalIntentClassifierReviewPrompt(),
+                `Previous result: ${JSON.stringify(primary)}\n\nLatest user message:\n${prompt}`,
+                "review"
+            );
+            if (review.isTranslation) {
+                console.log("[IntentClassifier] review_overrode_primary=translation");
+                return review;
             }
-        );
-
-        const finishReason = String(response.choices?.[0]?.finish_reason || "").toLowerCase();
-        const raw = response.choices?.[0]?.message?.content;
-        const parsed = typeof raw === "string" ? safeParseJson(raw) : null;
-
-        const intentValue = String((parsed as any)?.intent ?? "").toLowerCase();
-        const validIntent = intentValue === "translation" || intentValue === "other";
-        const validIsTranslation = typeof (parsed as any)?.isTranslation === "boolean";
-        const validConfidence = Number.isFinite(Number((parsed as any)?.confidence));
-        const schemaPassed = Boolean(parsed && validIntent && validIsTranslation && validConfidence);
-        console.log(
-            `[IntentClassifier] model=${model} finish_reason=${finishReason || "unknown"} schema_pass=${schemaPassed}`
-        );
-
-        if (finishReason !== "stop") {
-            throw new IntentClassificationError("Intent classifier did not stop normally", {
-                code: "INTENT_CLASSIFICATION_FINISH_REASON_INVALID",
-                finishReason
-            });
-        }
-        if (!schemaPassed) {
-            throw new IntentClassificationError("Intent classifier returned invalid payload", {
-                code: "INTENT_CLASSIFICATION_SCHEMA_INVALID",
-                finishReason
-            });
+        } catch (reviewErr: any) {
+            console.warn(
+                `[IntentClassifier] review failed after primary other; keeping primary result: ${reviewErr?.message || reviewErr}`
+            );
         }
 
-        const isTranslation = parsed!.isTranslation === true || intentValue === "translation";
-        return {
-            intent: isTranslation ? "translation" : "other",
-            isTranslation,
-            confidence: normalizeConfidence(parsed!.confidence, isTranslation ? 0.72 : 0.68),
-        };
+        return primary;
     } catch (err: any) {
         const known = err instanceof IntentClassificationError ? err : null;
         console.error(

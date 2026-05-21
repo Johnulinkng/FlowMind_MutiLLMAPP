@@ -576,6 +576,52 @@ test("Intent classifier: model success + fail-closed unavailable path", async ()
     }
 });
 
+test("Intent classifier: review pass can rescue pasted-text translation", async () => {
+    const originalFetch = globalThis.fetch;
+    const originalLitellm = process.env.LITELLM_PROXY_BASE_URL;
+    const originalKey = process.env.LITELLM_MASTER_KEY;
+
+    process.env.LITELLM_PROXY_BASE_URL = "https://litellm.test";
+    process.env.LITELLM_MASTER_KEY = "test_key";
+    const { classifyLegalIntent } = await import("./planning/intent-classifier");
+
+    try {
+        let callCount = 0;
+        globalThis.fetch = (async () => {
+            callCount += 1;
+            return new Response(
+                JSON.stringify({
+                    id: `resp_${callCount}`,
+                    choices: [
+                        {
+                            message: {
+                                role: "assistant",
+                                content: callCount === 1
+                                    ? '{"intent":"other","isTranslation":false,"confidence":0.81}'
+                                    : '{"intent":"translation","isTranslation":true,"confidence":0.9}'
+                            },
+                            finish_reason: "stop"
+                        }
+                    ]
+                }),
+                { status: 200 }
+            );
+        }) as any;
+
+        const result = await classifyLegalIntent(
+            "Please translate the following paragraph into Chinese: This Agreement is governed by Singapore law."
+        );
+
+        assert.strictEqual(callCount, 2);
+        assert.strictEqual(result.intent, "translation");
+        assert.strictEqual(result.isTranslation, true);
+    } finally {
+        globalThis.fetch = originalFetch;
+        process.env.LITELLM_PROXY_BASE_URL = originalLitellm;
+        process.env.LITELLM_MASTER_KEY = originalKey;
+    }
+});
+
 test("Gemini native stream routing avoids unsigned tool history", async () => {
     const { prepareMessagesForLiteLLM, shouldUseGeminiNativeStream } = await import("./llm/client");
 

@@ -752,15 +752,21 @@ export const buildCanvasReadyReplyPrompt = () =>
 export const buildLegalIntentClassifierPrompt = () =>
    `Read the user's latest message and decide whether they are asking for translation work.
 Return only JSON in this shape: {"intent":"translation"|"other","isTranslation":boolean,"confidence":number}.
-Use "translation" when the user wants text or an uploaded document translated, including bilingual comparison output.
+Use "translation" when the user wants pasted text, quoted text, the current message, or an uploaded document translated, including bilingual comparison output.
 Read the natural-language request first and treat attachment metadata such as storage://... only as file references, not as the user's goal.
-Examples: “翻译”, “请翻译附件”, “把这个文件翻译成中文”, “中英对照”, “英译中”, and “中译英” are translation, even when followed by an attached-document block.
-Use "other" for everything else.`;
+Examples: "translate this", "translate the following paragraph", "translate the attached file", "English to Chinese", "Chinese to English", and bilingual comparison are translation, even when followed by an attached-document block.
+If a translation request includes the source text in the same message, it is still translation.
+Use "other" for legal research, drafting, summarizing, reviewing an already translated text, or talking about translation without asking for translated output.`;
+
+export const buildLegalIntentClassifierReviewPrompt = () =>
+   `A previous pass may have blocked a translation canvas. Re-read the user's latest message and decide one thing: are they asking FlowMind to produce a translation now?
+Return only JSON in this shape: {"intent":"translation"|"other","isTranslation":boolean,"confidence":number}.
+Choose "translation" for direct pasted-text translation, attached-file translation, bilingual comparison, or "translate this/the following/the above" requests.
+Choose "other" for legal research, drafting, summarizing, reviewing an already translated text, or talking about translation without asking for translated output.
+Do not add explanations.`;
 
 export const buildSessionTitleGeneratorPrompt = () =>
-   `You generate a concise, natural conversation title from the user's first message.
+   `You generate a concise, natural conversation title from the user's first request.
 Return only JSON in this exact shape: {"title":"..."}.
-Rules:
-- Keep the title human-readable and specific&short to the request.
-- 不要超过6个词
-- Prefer one short phrase, not a full sentence.`;
+- 注意不要超过6个词
+- 一个简单的标题直观易懂保持文本为中文`;
