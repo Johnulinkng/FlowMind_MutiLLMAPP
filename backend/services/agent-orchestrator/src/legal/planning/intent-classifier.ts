@@ -45,13 +45,13 @@ async function requestIntentClassification(
         model,
         [
             { role: "system", content: systemPrompt },
-            { role: "user", content: "请翻译附件中的两个文档，并按文件分别输出。" },
+            { role: "user", content: `Query to classify:\n\"\"\"\n请翻译附件中的两个文档，并按文件分别输出。\n\"\"\"` },
             { role: "assistant", content: '{"intent":"translation","isTranslation":true,"confidence":0.98}' },
-            { role: "user", content: "帮我看看这份合同有没有风险。" },
+            { role: "user", content: `Query to classify:\n\"\"\"\n帮我看看这份合同有没有风险。\n\"\"\"` },
             { role: "assistant", content: '{"intent":"other","isTranslation":false,"confidence":0.94}' },
-            { role: "user", content: "请把下面这段英文翻译成中文：This Agreement is governed by Singapore law." },
+            { role: "user", content: `Query to classify:\n\"\"\"\n请把下面这段英文翻译成中文：This Agreement is governed by Singapore law.\n\"\"\"` },
             { role: "assistant", content: '{"intent":"translation","isTranslation":true,"confidence":0.98}' },
-            { role: "user", content: userPrompt }
+            { role: "user", content: `Query to classify:\n\"\"\"\n${userPrompt}\n\"\"\"` }
         ],
         undefined,
         1024,
@@ -90,14 +90,14 @@ async function requestIntentClassification(
         `[IntentClassifier] phase=${phase} model=${model} finish_reason=${finishReason || "unknown"} schema_pass=${schemaPassed}`
     );
 
-    if (finishReason !== "stop") {
-        throw new IntentClassificationError("Intent classifier did not stop normally", {
-            code: "INTENT_CLASSIFICATION_FINISH_REASON_INVALID",
-            finishReason,
-            phase
-        });
-    }
     if (!schemaPassed) {
+        if (finishReason !== "stop") {
+            throw new IntentClassificationError("Intent classifier did not stop normally", {
+                code: "INTENT_CLASSIFICATION_FINISH_REASON_INVALID",
+                finishReason,
+                phase
+            });
+        }
         throw new IntentClassificationError("Intent classifier returned invalid payload", {
             code: "INTENT_CLASSIFICATION_SCHEMA_INVALID",
             finishReason,
@@ -161,9 +161,11 @@ export async function classifyLegalIntent(query: string): Promise<LegalIntentCla
         console.error(
             `[IntentClassifier] model=${model} failed code=${known?.detail?.code || "INTENT_CLASSIFICATION_EXCEPTION"} message=${err?.message || err}`
         );
-        if (known) throw known;
-        throw new IntentClassificationError("Intent classifier request failed", {
-            code: "INTENT_CLASSIFICATION_EXCEPTION"
-        });
+        console.warn("[IntentClassifier] Falling back to default intent 'other' to prevent crashing user chat.");
+        return {
+            intent: "other",
+            isTranslation: false,
+            confidence: 0.5
+        };
     }
 }
