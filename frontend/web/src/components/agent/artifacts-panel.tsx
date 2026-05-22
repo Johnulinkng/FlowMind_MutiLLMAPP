@@ -156,7 +156,21 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     const [editedParaIndices, setEditedParaIndices] = useState<Set<number>>(new Set());
     const isInitialLoadCompletedRef = useRef(false);
     const lastLoadedEditsRef = useRef<string>("");
-    const lastLoadedDraftRef = useRef<string>("");
+    const lastLoadedCaseIdRef = useRef<string | null | undefined>(null);
+    const lastLoadedIntentRef = useRef<string | null | undefined>(null);
+
+    // Latest state tracking refs to prevent stale closure issues in async callbacks
+    const translationOverridesRef = useRef(translationOverrides);
+    const termSuggestionsRef = useRef(termSuggestions);
+    const savedTermParaIndicesRef = useRef(savedTermParaIndices);
+    const editedParaIndicesRef = useRef(editedParaIndices);
+    const translatedParasRef = useRef(translatedParas);
+
+    useEffect(() => { translationOverridesRef.current = translationOverrides; }, [translationOverrides]);
+    useEffect(() => { termSuggestionsRef.current = termSuggestions; }, [termSuggestions]);
+    useEffect(() => { savedTermParaIndicesRef.current = savedTermParaIndices; }, [savedTermParaIndices]);
+    useEffect(() => { editedParaIndicesRef.current = editedParaIndices; }, [editedParaIndices]);
+    useEffect(() => { translatedParasRef.current = translatedParas; }, [translatedParas]);
 
     // Personal terminology glossary.
     const [terminologyTerms, setTerminologyTerms] = useState<TermEntry[]>([]);
@@ -312,14 +326,25 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     }, [isTranslation, segmentedMode, translatedBreaks, parsedDraft]);
 
     useEffect(() => {
+        const activeDoc = readActiveTranslationDoc();
+        const editsPath = activeDoc?.translationEditsPath || "translation_edits.json";
+        const rawEdits = vfsFiles?.[editsPath] || vfsFiles?.["translation_edits.json"];
+
+        const isContextUnchanged = caseId === lastLoadedCaseIdRef.current && canvasIntent === lastLoadedIntentRef.current;
+        const isEditsUnchanged = rawEdits ? (rawEdits === lastLoadedEditsRef.current) : (lastLoadedEditsRef.current === "{}");
+
+        if (isContextUnchanged && isEditsUnchanged) {
+            return;
+        }
+
+        lastLoadedCaseIdRef.current = caseId;
+        lastLoadedIntentRef.current = canvasIntent;
+
         let loadedOverrides: Record<number, string> = {};
         let loadedSuggestions: Record<number, ParagraphTermSuggestion> = {};
         let loadedSavedIndices = new Set<number>();
         let loadedEditedIndices = new Set<number>();
 
-        const activeDoc = readActiveTranslationDoc();
-        const editsPath = activeDoc?.translationEditsPath || "translation_edits.json";
-        const rawEdits = vfsFiles?.[editsPath] || vfsFiles?.["translation_edits.json"];
         if (rawEdits) {
             try {
                 const parsed = JSON.parse(rawEdits);
@@ -353,30 +378,34 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         setEditedParaIndices(loadedEditedIndices);
         
         lastLoadedEditsRef.current = rawEdits || "{}";
-
-        // Precompute loaded draft to avoid save-trigger loop
-        const baseParagraphs = segmentedMode
-            ? orderedSegments.map((seg) => stripPageBreakMarkers(cleanTranslationText(draftSegments?.[seg.id]?.target ?? "")))
-            : parsedDraft.paragraphs.map((para) => stripPageBreakMarkers(para));
-        const translated = baseParagraphs.map((para, idx) => loadedOverrides[idx] ?? para);
-        lastLoadedDraftRef.current = translated.join("\n\n");
         
         isInitialLoadCompletedRef.current = true;
     }, [caseId, sourceDocText, canvasIntent, vfsFiles, segmentedMode, orderedSegments, draftSegments, parsedDraft]);
 
-    useEffect(() => {
-        if (!isInitialLoadCompletedRef.current) return;
+    function saveCurrentStateToVfs(
+        customOverrides?: Record<number, string>,
+        customSuggestions?: Record<number, ParagraphTermSuggestion>,
+        customSavedIndices?: Set<number>,
+        customEditedIndices?: Set<number>,
+        customParas?: string[]
+    ) {
         if (!onTranslationDraftChange) return;
 
-        const nextDraft = displayParagraphs.join("\n\n");
+        const overrides = customOverrides ?? translationOverridesRef.current;
+        const suggestions = customSuggestions ?? termSuggestionsRef.current;
+        const savedIndices = customSavedIndices ?? savedTermParaIndicesRef.current;
+        const editedIndices = customEditedIndices ?? editedParaIndicesRef.current;
+        const paras = customParas ?? translatedParasRef.current;
+
+        const nextDraft = paras.join("\n\n");
         let nextDraftSegments = draftSegments;
-        if (segmentedMode && draftSegments) {
+        if (segmentedMode) {
             const nextSegs = { ...draftSegments };
             orderedSegments.forEach((seg, i) => {
-                if (seg.id && displayParagraphs[i] !== undefined) {
+                if (seg.id && paras[i] !== undefined) {
                     nextSegs[seg.id] = {
                         ...(nextSegs[seg.id] ?? { id: seg.id, order: seg.order, target: "", batchId: "manual-edit" }),
-                        target: displayParagraphs[i],
+                        target: paras[i],
                     };
                 }
             });
@@ -384,27 +413,18 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         }
 
         const editsData = {
-            translationOverrides,
-            termSuggestions,
-            savedTermParaIndices: Array.from(savedTermParaIndices),
-            editedParaIndices: Array.from(editedParaIndices),
+            translationOverrides: overrides,
+            termSuggestions: suggestions,
+            savedTermParaIndices: Array.from(savedIndices),
+            editedParaIndices: Array.from(editedIndices),
         };
 
         const activeDoc = readActiveTranslationDoc();
         const editsPath = activeDoc?.translationEditsPath || "translation_edits.json";
-
         const serializedEdits = JSON.stringify(editsData, null, 2);
 
-        const isEditsUnchanged = serializedEdits === lastLoadedEditsRef.current;
-        const isDraftUnchanged = nextDraft === lastLoadedDraftRef.current;
-
-        if (isEditsUnchanged && isDraftUnchanged) {
-            return; // Skip to prevent loops or overwrites from un-settled state
-        }
-
-        // Update the refs so we don't save again
+        // Update tracking ref so load effect knows they are saved
         lastLoadedEditsRef.current = serializedEdits;
-        lastLoadedDraftRef.current = nextDraft;
 
         const nextVfsFiles: Record<string, string> = {
             ...(vfsFiles ?? {}),
@@ -421,17 +441,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             draftSegments: nextDraftSegments,
             vfsFiles: nextVfsFiles,
         });
-    }, [
-        translationOverrides,
-        termSuggestions,
-        savedTermParaIndices,
-        editedParaIndices,
-        displayParagraphs,
-        draftSegments,
-        segmentedMode,
-        orderedSegments,
-        onTranslationDraftChange
-    ]);
+    }
 
     const sourceLooksChinese = useMemo(() => {
         const sample = sourceParagraphs.join("\n").slice(0, 8000);
@@ -785,7 +795,16 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         return { paragraphs, changedIndices };
     }
 
-    async function extractTermsForEditedParagraph(idx: number, originalTarget: string, revisedTarget: string, diffs: EditDiff[]) {
+    async function extractTermsForEditedParagraph(
+        idx: number,
+        originalTarget: string,
+        revisedTarget: string,
+        diffs: EditDiff[],
+        currentOverrides: Record<number, string>,
+        currentSuggestions: Record<number, ParagraphTermSuggestion>,
+        currentSavedIndices: Set<number>,
+        currentEditedIndices: Set<number>
+    ) {
         const sourceParagraph = sourceParagraphs[transToSrcMap[idx] ?? idx] ?? sourceParagraphs[idx] ?? "";
         const anchoredCandidates = buildAnchoredTermCandidates(sourceParagraph, originalTarget, diffs);
         const requestId = ++termExtractionSeqRef.current;
@@ -803,7 +822,6 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             })),
             loading: true,
         };
-        setTermSuggestions(prev => ({ ...prev, [idx]: pending }));
 
         try {
             const res = await fetch("/api/v1/terminology/extract-edit", {
@@ -833,26 +851,22 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             }
             if (latestTermExtractionRef.current[idx] !== requestId) return;
 
+            let nextOverrides = { ...currentOverrides };
+            let nextParas = [...translatedParasRef.current];
             if (remoteCandidates.length > 0) {
-                setTranslatedParas((currentParas) => {
-                    const { paragraphs: nextParas, changedIndices } = propagateTermEdits(idx, currentParas, remoteCandidates);
-                    if (changedIndices.length > 0) {
-                        setTranslationOverrides(prev => {
-                            const next = { ...prev };
-                            for (const changedIdx of changedIndices) {
-                                next[changedIdx] = nextParas[changedIdx] ?? "";
-                            }
-                            return next;
-                        });
-                        persistEditedTranslation(idx, nextParas);
-                        // Restrict highlight to direct edits only
+                const { paragraphs: propagatedParas, changedIndices } = propagateTermEdits(idx, nextParas, remoteCandidates);
+                nextParas = propagatedParas;
+                if (changedIndices.length > 0) {
+                    for (const changedIdx of changedIndices) {
+                        nextOverrides[changedIdx] = nextParas[changedIdx] ?? "";
                     }
-                    return nextParas;
-                });
+                    setTranslationOverrides(nextOverrides);
+                    setTranslatedParas(nextParas);
+                }
             }
 
-            setTermSuggestions(prev => ({
-                ...prev,
+            const nextSuggestions = {
+                ...currentSuggestions,
                 [idx]: {
                     ...pending,
                     candidates: merged.slice(0, 5).map((term, candIndex) => ({
@@ -862,17 +876,22 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     })),
                     loading: false,
                 },
-            }));
+            };
+            setTermSuggestions(nextSuggestions);
+
+            saveCurrentStateToVfs(nextOverrides, nextSuggestions, currentSavedIndices, currentEditedIndices, nextParas);
         } catch (err: any) {
             if (latestTermExtractionRef.current[idx] !== requestId) return;
-            setTermSuggestions(prev => ({
-                ...prev,
+            const nextSuggestions = {
+                ...currentSuggestions,
                 [idx]: {
                     ...pending,
                     loading: false,
                     error: err?.message || "Term extraction failed",
                 },
-            }));
+            };
+            setTermSuggestions(nextSuggestions);
+            saveCurrentStateToVfs(currentOverrides, nextSuggestions, currentSavedIndices, currentEditedIndices, translatedParasRef.current);
         }
     }
 
@@ -899,45 +918,6 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         }
     }
 
-    function persistEditedTranslation(idx: number, nextParas: string[]) {
-        if (!onTranslationDraftChange) return;
-
-        const nextDraft = nextParas.join("\n\n");
-        let nextDraftSegments = draftSegments;
-        if (segmentedMode) {
-            const segment = orderedSegments[idx];
-            if (segment?.id) {
-                const current = draftSegments?.[segment.id] ?? {
-                    id: segment.id,
-                    order: segment.order,
-                    target: "",
-                    batchId: "manual-edit",
-                };
-                nextDraftSegments = {
-                    ...(draftSegments ?? {}),
-                    [segment.id]: {
-                        ...current,
-                        target: nextParas[idx] ?? "",
-                    },
-                };
-            }
-        }
-        const activeDoc = readActiveTranslationDoc();
-        const nextVfsFiles = {
-            ...(vfsFiles ?? {}),
-            "draft.txt": nextDraft,
-            ...(nextDraftSegments ? { "draft_segments.json": JSON.stringify(nextDraftSegments, null, 2) } : {}),
-            ...(activeDoc?.draftPath ? { [activeDoc.draftPath]: nextDraft } : {}),
-            ...(activeDoc?.draftSegmentsPath && nextDraftSegments ? { [activeDoc.draftSegmentsPath]: JSON.stringify(nextDraftSegments, null, 2) } : {}),
-        };
-
-        onTranslationDraftChange({
-            draft: nextDraft,
-            draftSegments: nextDraftSegments,
-            vfsFiles: nextVfsFiles,
-        });
-    }
-
     function finishParagraphEdit(idx: number, revisedTarget: string) {
         const currentTarget = editStartSnapshots[idx] ?? displayParagraphs[idx] ?? "";
         const existingSuggestion = savedTermParaIndices.has(idx) ? undefined : termSuggestions[idx];
@@ -959,68 +939,97 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         const baseNextParas = [...displayParagraphs];
         baseNextParas[idx] = cleanedTarget;
         const { paragraphs: nextParas, changedIndices } = propagateTermEdits(idx, baseNextParas, localTermCandidates);
+        
+        const nextOverrides = { ...translationOverrides, [idx]: cleanedTarget };
+        for (const changedIdx of changedIndices) {
+            nextOverrides[changedIdx] = nextParas[changedIdx] ?? "";
+        }
+
+        const nextEditedParaIndices = new Set(editedParaIndices).add(idx);
+        const nextSavedTermParaIndices = new Set(savedTermParaIndices);
+        nextSavedTermParaIndices.delete(idx);
+
+        let nextSuggestions = { ...termSuggestions };
+        if (diffs.length > 0) {
+            const pending = {
+                paragraphIndex: idx,
+                sourceParagraph,
+                originalTarget,
+                revisedTarget: cleanedTarget,
+                diffs,
+                candidates: localTermCandidates.map((term, candIndex) => ({
+                    id: `${idx}-${Date.now()}-${candIndex}`,
+                    ...term,
+                    status: "suggested" as const,
+                })),
+                loading: true,
+            };
+            nextSuggestions[idx] = pending;
+            setTermSuggestions(nextSuggestions);
+        } else {
+            delete nextSuggestions[idx];
+            setTermSuggestions(nextSuggestions);
+        }
+
         setTranslatedParas(nextParas);
-        setTranslationOverrides(prev => {
-            const next = { ...prev, [idx]: cleanedTarget };
-            for (const changedIdx of changedIndices) {
-                next[changedIdx] = nextParas[changedIdx] ?? "";
-            }
-            return next;
-        });
-        persistEditedTranslation(idx, nextParas);
+        setTranslationOverrides(nextOverrides);
         setEditingParagraph(null);
-        setEditedParaIndices(prev => {
-            const next = new Set(prev).add(idx);
-            return next;
-        });
-        setSavedTermParaIndices(prev => {
-            const next = new Set(prev);
-            next.delete(idx);
-            return next;
-        });
+        setEditedParaIndices(nextEditedParaIndices);
+        setSavedTermParaIndices(nextSavedTermParaIndices);
         setOpenSuggestionIndex(null);
 
+        saveCurrentStateToVfs(nextOverrides, nextSuggestions, nextSavedTermParaIndices, nextEditedParaIndices, nextParas);
+
         if (diffs.length > 0) {
-            void extractTermsForEditedParagraph(idx, originalTarget, cleanedTarget, diffs);
-        } else {
-            setTermSuggestions(prev => {
-                const next = { ...prev };
-                delete next[idx];
-                return next;
-            });
+            void extractTermsForEditedParagraph(
+                idx,
+                originalTarget,
+                cleanedTarget,
+                diffs,
+                nextOverrides,
+                nextSuggestions,
+                nextSavedTermParaIndices,
+                nextEditedParaIndices
+            );
         }
     }
 
     function updateCandidate(idx: number, candidateId: string, field: "zh" | "en", value: string) {
-        setTermSuggestions(prev => {
-            const suggestion = prev[idx];
-            if (!suggestion) return prev;
-            return {
-                ...prev,
-                [idx]: {
-                    ...suggestion,
-                    candidates: suggestion.candidates.map(candidate =>
-                        candidate.id === candidateId ? { ...candidate, [field]: value } : candidate
-                    ),
-                },
-            };
-        });
+        const suggestion = termSuggestions[idx];
+        if (!suggestion) return;
+        const nextSuggestion: ParagraphTermSuggestion = {
+            ...suggestion,
+            candidates: suggestion.candidates.map(candidate =>
+                candidate.id === candidateId
+                    ? { ...candidate, [field]: value } as TermCandidate
+                    : candidate
+            ),
+        };
+        const nextSuggestions: Record<number, ParagraphTermSuggestion> = {
+            ...termSuggestions,
+            [idx]: nextSuggestion
+        };
+        setTermSuggestions(nextSuggestions);
+        saveCurrentStateToVfs(undefined, nextSuggestions, undefined, undefined, undefined);
     }
 
     function markCandidateSkipped(idx: number, candidateId: string) {
-        setTermSuggestions(prev => {
-            const suggestion = prev[idx];
-            if (!suggestion) return prev;
-            return {
-                ...prev,
-                [idx]: {
-                    ...suggestion,
-                    candidates: suggestion.candidates.map(candidate =>
-                        candidate.id === candidateId ? { ...candidate, status: "skipped" } : candidate
-                    ),
-                },
-            };
-        });
+        const suggestion = termSuggestions[idx];
+        if (!suggestion) return;
+        const nextSuggestion: ParagraphTermSuggestion = {
+            ...suggestion,
+            candidates: suggestion.candidates.map(candidate =>
+                candidate.id === candidateId
+                    ? { ...candidate, status: "skipped" as const }
+                    : candidate
+            ),
+        };
+        const nextSuggestions: Record<number, ParagraphTermSuggestion> = {
+            ...termSuggestions,
+            [idx]: nextSuggestion
+        };
+        setTermSuggestions(nextSuggestions);
+        saveCurrentStateToVfs(undefined, nextSuggestions, undefined, undefined, undefined);
     }
 
     async function saveCandidatesForParagraph(idx: number, candidateIds?: string[]) {
@@ -1051,22 +1060,27 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         if (!res.ok) throw new Error("Failed to save terminology");
         const data = await res.json();
         setTerminologyTerms(prev => mergeTerminologyTerms(prev, data.terms ?? []));
-        setSavedTermParaIndices(prev => new Set(prev).add(idx));
+
+        const nextSavedIndices = new Set(savedTermParaIndices).add(idx);
+        setSavedTermParaIndices(nextSavedIndices);
         setOpenSuggestionIndex(null);
-        setTermSuggestions(prev => {
-            const current = prev[idx];
-            if (!current) return prev;
-            const savedIds = new Set(candidates.map(candidate => candidate.id));
-            return {
-                ...prev,
-                [idx]: {
-                    ...current,
-                    candidates: current.candidates.map(candidate =>
-                        savedIds.has(candidate.id) ? { ...candidate, status: "saved" } : candidate
-                    ),
-                },
-            };
-        });
+
+        const savedIds = new Set(candidates.map(candidate => candidate.id));
+        const nextSuggestion: ParagraphTermSuggestion = {
+            ...suggestion,
+            candidates: suggestion.candidates.map(candidate =>
+                savedIds.has(candidate.id)
+                    ? { ...candidate, status: "saved" as const }
+                    : candidate
+            ),
+        };
+        const nextSuggestions: Record<number, ParagraphTermSuggestion> = {
+            ...termSuggestions,
+            [idx]: nextSuggestion
+        };
+        setTermSuggestions(nextSuggestions);
+
+        saveCurrentStateToVfs(undefined, nextSuggestions, nextSavedIndices, undefined, undefined);
     }
 
     async function saveAllSuggestedTerms() {
