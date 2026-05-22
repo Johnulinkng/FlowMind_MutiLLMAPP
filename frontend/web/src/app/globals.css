@@ -4298,3 +4298,13 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
     border-radius: 999px;
     border: 1px solid rgba(139, 92, 246, 0.18);
 }
+
+/* --- Selected OA Strategy User Card --- */
+.oa-selection-card {
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.oa-selection-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 30px rgba(200, 147, 108, 0.14) !important;
+    border-color: rgba(200, 147, 108, 0.5) !important;
+}

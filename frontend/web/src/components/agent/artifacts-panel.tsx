@@ -155,6 +155,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     // Track which paragraphs have been edited to highlight them
     const [editedParaIndices, setEditedParaIndices] = useState<Set<number>>(new Set());
     const isInitialLoadCompletedRef = useRef(false);
+    const lastLoadedEditsRef = useRef<string>("");
+    const lastLoadedDraftRef = useRef<string>("");
 
     // Personal terminology glossary.
     const [terminologyTerms, setTerminologyTerms] = useState<TermEntry[]>([]);
@@ -170,47 +172,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     }, []);
     const terminologyCount = terminologyTerms.length;
 
-    useEffect(() => {
-        let loadedOverrides: Record<number, string> = {};
-        let loadedSuggestions: Record<number, ParagraphTermSuggestion> = {};
-        let loadedSavedIndices = new Set<number>();
-        let loadedEditedIndices = new Set<number>();
 
-        const rawEdits = vfsFiles?.["translation_edits.json"];
-        if (rawEdits) {
-            try {
-                const parsed = JSON.parse(rawEdits);
-                if (parsed.translationOverrides) {
-                    Object.entries(parsed.translationOverrides).forEach(([k, v]) => {
-                        loadedOverrides[Number(k)] = String(v);
-                    });
-                }
-                if (parsed.termSuggestions) {
-                    Object.entries(parsed.termSuggestions).forEach(([k, v]) => {
-                        loadedSuggestions[Number(k)] = v as ParagraphTermSuggestion;
-                    });
-                }
-                if (Array.isArray(parsed.savedTermParaIndices)) {
-                    loadedSavedIndices = new Set(parsed.savedTermParaIndices.map(Number));
-                }
-                if (Array.isArray(parsed.editedParaIndices)) {
-                    loadedEditedIndices = new Set(parsed.editedParaIndices.map(Number));
-                }
-            } catch (e) {
-                console.error("Failed to parse translation_edits.json from VFS", e);
-            }
-        }
-
-        setTranslationOverrides(loadedOverrides);
-        setEditStartSnapshots({});
-        setTermSuggestions(loadedSuggestions);
-        latestTermExtractionRef.current = {};
-        setOpenSuggestionIndex(null);
-        setSavedTermParaIndices(loadedSavedIndices);
-        setEditedParaIndices(loadedEditedIndices);
-        
-        isInitialLoadCompletedRef.current = true;
-    }, [caseId, sourceDocText, canvasIntent, vfsFiles?.["translation_edits.json"]]);
 
     // Export dropdown state
     const [exportFormatMenuOpen, setExportFormatMenuOpen] = useState(false);
@@ -350,6 +312,59 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     }, [isTranslation, segmentedMode, translatedBreaks, parsedDraft]);
 
     useEffect(() => {
+        let loadedOverrides: Record<number, string> = {};
+        let loadedSuggestions: Record<number, ParagraphTermSuggestion> = {};
+        let loadedSavedIndices = new Set<number>();
+        let loadedEditedIndices = new Set<number>();
+
+        const activeDoc = readActiveTranslationDoc();
+        const editsPath = activeDoc?.translationEditsPath || "translation_edits.json";
+        const rawEdits = vfsFiles?.[editsPath] || vfsFiles?.["translation_edits.json"];
+        if (rawEdits) {
+            try {
+                const parsed = JSON.parse(rawEdits);
+                if (parsed.translationOverrides) {
+                    Object.entries(parsed.translationOverrides).forEach(([k, v]) => {
+                        loadedOverrides[Number(k)] = String(v);
+                    });
+                }
+                if (parsed.termSuggestions) {
+                    Object.entries(parsed.termSuggestions).forEach(([k, v]) => {
+                        loadedSuggestions[Number(k)] = v as ParagraphTermSuggestion;
+                    });
+                }
+                if (Array.isArray(parsed.savedTermParaIndices)) {
+                    loadedSavedIndices = new Set(parsed.savedTermParaIndices.map(Number));
+                }
+                if (Array.isArray(parsed.editedParaIndices)) {
+                    loadedEditedIndices = new Set(parsed.editedParaIndices.map(Number));
+                }
+            } catch (e) {
+                console.error(`Failed to parse ${editsPath} from VFS`, e);
+            }
+        }
+
+        setTranslationOverrides(loadedOverrides);
+        setEditStartSnapshots({});
+        setTermSuggestions(loadedSuggestions);
+        latestTermExtractionRef.current = {};
+        setOpenSuggestionIndex(null);
+        setSavedTermParaIndices(loadedSavedIndices);
+        setEditedParaIndices(loadedEditedIndices);
+        
+        lastLoadedEditsRef.current = rawEdits || "{}";
+
+        // Precompute loaded draft to avoid save-trigger loop
+        const baseParagraphs = segmentedMode
+            ? orderedSegments.map((seg) => stripPageBreakMarkers(cleanTranslationText(draftSegments?.[seg.id]?.target ?? "")))
+            : parsedDraft.paragraphs.map((para) => stripPageBreakMarkers(para));
+        const translated = baseParagraphs.map((para, idx) => loadedOverrides[idx] ?? para);
+        lastLoadedDraftRef.current = translated.join("\n\n");
+        
+        isInitialLoadCompletedRef.current = true;
+    }, [caseId, sourceDocText, canvasIntent, vfsFiles, segmentedMode, orderedSegments, draftSegments, parsedDraft]);
+
+    useEffect(() => {
         if (!isInitialLoadCompletedRef.current) return;
         if (!onTranslationDraftChange) return;
 
@@ -379,12 +394,17 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         const editsPath = activeDoc?.translationEditsPath || "translation_edits.json";
 
         const serializedEdits = JSON.stringify(editsData, null, 2);
-        const currentSerialized = vfsFiles?.[editsPath];
-        const currentDraft = vfsFiles?.["draft.txt"];
 
-        if (serializedEdits === currentSerialized && nextDraft === currentDraft) {
-            return; // Skip to prevent loops
+        const isEditsUnchanged = serializedEdits === lastLoadedEditsRef.current;
+        const isDraftUnchanged = nextDraft === lastLoadedDraftRef.current;
+
+        if (isEditsUnchanged && isDraftUnchanged) {
+            return; // Skip to prevent loops or overwrites from un-settled state
         }
+
+        // Update the refs so we don't save again
+        lastLoadedEditsRef.current = serializedEdits;
+        lastLoadedDraftRef.current = nextDraft;
 
         const nextVfsFiles: Record<string, string> = {
             ...(vfsFiles ?? {}),

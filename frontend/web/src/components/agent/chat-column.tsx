@@ -711,6 +711,84 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                         const isAssistantMessage = msg.role === "assistant";
                         const isCopied = copiedMessageId === msg.id;
                         const canCopy = isAssistantMessage && cleanText.trim().length > 0;
+
+                        // Check if it's a user message containing an OA selection
+                        const userOaSelection = msg.role === "user" ? extractOaSelectedOptionFromText(msg.text) : null;
+
+                        if (userOaSelection) {
+                          return (
+                            <div
+                              className="oa-selection-card"
+                              style={{
+                                width: "100%",
+                                minWidth: "320px",
+                                maxWidth: "480px",
+                                padding: "16px",
+                                borderRadius: "16px",
+                                background: "linear-gradient(135deg, rgba(255,255,255,0.95), rgba(250,248,245,0.98))",
+                                border: "1px solid rgba(200,147,108,0.3)",
+                                boxShadow: "0 4px 20px rgba(200,147,108,0.06)",
+                                backdropFilter: "blur(8px)",
+                                display: "flex",
+                                flexDirection: "column",
+                                gap: "12px",
+                                alignSelf: "flex-end",
+                              }}
+                            >
+                              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                                  <span style={{ display: "inline-flex", background: "rgba(200,147,108,0.12)", color: "rgb(150,100,60)", padding: "4px 8px", borderRadius: "20px", fontSize: "0.72rem", fontWeight: 600, letterSpacing: "0.5px" }}>
+                                    OA 答复策略
+                                  </span>
+                                  <span style={{ fontSize: "0.72rem", color: "var(--ink-faint)" }}>
+                                    已确认并开始起草
+                                  </span>
+                                </div>
+                                <div style={{ display: "flex", background: "#e6f4ea", color: "#137333", padding: "4px", borderRadius: "50%" }}>
+                                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                                </div>
+                              </div>
+                              
+                              <div style={{ height: "1px", background: "rgba(0,0,0,0.06)" }} />
+                              
+                              <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                                <div style={{ fontSize: "0.72rem", color: "var(--ink-faint)", fontWeight: 500 }}>
+                                  针对问题：{userOaSelection.question}
+                                </div>
+                                <div style={{ fontSize: "1.05rem", fontWeight: 700, color: "var(--ink)", marginTop: "4px" }}>
+                                  {userOaSelection.selectedOption.label}
+                                </div>
+                                {userOaSelection.selectedOption.description && (
+                                  <div style={{ fontSize: "0.82rem", color: "var(--ink-muted)", lineHeight: 1.4, marginTop: "2px" }}>
+                                    {userOaSelection.selectedOption.description}
+                                  </div>
+                                )}
+                              </div>
+                              
+                              {userOaSelection.selectedOption.risk && (
+                                <div style={{ 
+                                  display: "flex", 
+                                  alignItems: "flex-start", 
+                                  gap: "8px", 
+                                  padding: "10px 12px", 
+                                  borderRadius: "8px", 
+                                  background: "rgba(200,147,108,0.05)", 
+                                  border: "1px solid rgba(200,147,108,0.12)",
+                                  fontSize: "0.78rem",
+                                  color: "var(--ink-muted)",
+                                  lineHeight: 1.3
+                                }}>
+                                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ flexShrink: 0, color: "rgb(200,147,108)", marginTop: "1px" }}><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                                  <div>
+                                    <span style={{ fontWeight: 600, color: "rgb(150,100,60)" }}>方案评估：</span>
+                                    {userOaSelection.selectedOption.risk}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        }
+
                         return (
                           <>
                           <div className="msg-bubble msg-markdown" style={{ maxWidth: "100%" }}>
