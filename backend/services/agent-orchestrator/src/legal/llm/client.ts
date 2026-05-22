@@ -423,7 +423,8 @@ async function handleGeminiNativeStream(
         payload.tools = [{ functionDeclarations }];
     }
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${realModelName}:streamGenerateContent?alt=sse&key=${apiKey}`;
+    const baseUrl = process.env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com";
+    const url = `${baseUrl}/v1beta/models/${realModelName}:streamGenerateContent?alt=sse&key=${apiKey}`;
 
     const res = await fetch(url, {
         method: "POST",

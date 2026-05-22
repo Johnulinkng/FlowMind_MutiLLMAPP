@@ -90,7 +90,10 @@ export async function extractTextWithGemini(
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) throw new Error("[GeminiFile] GEMINI_API_KEY not configured");
 
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: process.env.GEMINI_BASE_URL ? { baseUrl: process.env.GEMINI_BASE_URL } : undefined
+    });
     const mimeType = getMimeType(filename);
 
     const activeFile = await uploadAndWait(ai, localPath, mimeType, filename, options);
@@ -140,7 +143,10 @@ export async function uploadToGemini(
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) throw new Error("[GeminiFile] GEMINI_API_KEY not configured");
 
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: process.env.GEMINI_BASE_URL ? { baseUrl: process.env.GEMINI_BASE_URL } : undefined
+    });
     const mimeType = getMimeType(filename);
 
     const activeFile = await uploadAndWait(ai, localPath, mimeType, filename);
@@ -155,7 +161,10 @@ export async function uploadToGemini(
 export async function deleteGeminiFile(fileName: string): Promise<void> {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) return;
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: process.env.GEMINI_BASE_URL ? { baseUrl: process.env.GEMINI_BASE_URL } : undefined
+    });
     try {
         await ai.files.delete({ name: fileName });
         console.log(`[GeminiFile] Deleted remote file: ${fileName}`);

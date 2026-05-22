@@ -4,17 +4,20 @@ model_list:
     litellm_params:
       model: gemini/gemini-3.1-flash-lite-preview
       api_key: os.environ/GEMINI_API_KEY
+      api_base: os.environ/GEMINI_BASE_URL
 
   # Backwards-compat aliases → same Gemini model
   - model_name: gemini/gemini-3.1-pro-preview
     litellm_params:
       model: gemini/gemini-3.1-flash-lite-preview
       api_key: os.environ/GEMINI_API_KEY
+      api_base: os.environ/GEMINI_BASE_URL
 
   - model_name: gemini/gemini-3.1-flash
     litellm_params:
       model: gemini/gemini-3.1-flash-lite-preview
       api_key: os.environ/GEMINI_API_KEY
+      api_base: os.environ/GEMINI_BASE_URL
 
   - model_name: legal-drafting
     litellm_params:
@@ -76,11 +79,13 @@ model_list:
     litellm_params:
       model: gemini/gemini-3.1-pro-preview
       api_key: os.environ/GEMINI_API_KEY
+      api_base: os.environ/GEMINI_BASE_URL
 
   - model_name: gemini-embedding
     litellm_params:
       model: gemini/gemini-embedding-001
       api_key: os.environ/GEMINI_API_KEY
+      api_base: os.environ/GEMINI_BASE_URL
 
   # ── Fallback: GPT 5.4 through the same OpenAI-compatible relay ─────
   # The relay also serves Claude aliases above. Keep the public model
