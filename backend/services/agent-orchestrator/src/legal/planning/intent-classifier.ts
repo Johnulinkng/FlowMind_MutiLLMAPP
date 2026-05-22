@@ -134,6 +134,10 @@ export async function classifyLegalIntent(query: string): Promise<LegalIntentCla
             return primary;
         }
 
+        if (primary.confidence >= 0.85) {
+            return primary;
+        }
+
         try {
             const review = await requestIntentClassification(
                 model,
