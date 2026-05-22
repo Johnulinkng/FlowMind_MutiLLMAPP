@@ -804,7 +804,16 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                                     className="oa-option-card"
                                     onClick={() => {
                                       setSelectedOptions(prev => ({ ...prev, [msg.id]: opt.id }));
-                                      onSubmit(buildOaOptionSubmitPrompt(inlineOaOpts.question, opt), activeCaseId ?? undefined);
+                                      const userPrompt = buildOaOptionSubmitPrompt(inlineOaOpts.question, opt);
+                                      setMessages(prev => [
+                                        ...prev,
+                                        {
+                                          id: `user_${Date.now()}`,
+                                          role: "user",
+                                          text: userPrompt,
+                                        }
+                                      ]);
+                                      onSubmit(userPrompt, activeCaseId ?? undefined);
                                     }}
                                   >
                                     <div className="oa-option-label">{opt.label}</div>
@@ -948,7 +957,16 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                             className="oa-option-card"
                             onClick={() => {
                               setSelectedOptions(prev => ({ ...prev, stream: opt.id }));
-                              onSubmit(buildOaOptionSubmitPrompt(oaOptions.question, opt), activeCaseId ?? undefined);
+                              const userPrompt = buildOaOptionSubmitPrompt(oaOptions.question, opt);
+                              setMessages(prev => [
+                                ...prev,
+                                {
+                                  id: `user_${Date.now()}`,
+                                  role: "user",
+                                  text: userPrompt,
+                                }
+                              ]);
+                              onSubmit(userPrompt, activeCaseId ?? undefined);
                             }}
                           >
                             <div className="oa-option-label">{opt.label}</div>
