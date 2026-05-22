@@ -435,6 +435,17 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     filePreviewRequestRef.current += 1;
   }, []);
 
+  useEffect(() => {
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto";
+      if (input) {
+        textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 220)}px`;
+      } else {
+        textareaRef.current.style.height = "24px";
+      }
+    }
+  }, [input]);
+
 
   useEffect(() => {
     if (agentStatus === "done" && !isStreaming && draft) {
@@ -511,9 +522,6 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
 
   function handleTextareaChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
     setInput(e.target.value);
-    const t = e.target;
-    t.style.height = "auto";
-    t.style.height = `${Math.min(t.scrollHeight, 220)}px`;
   }
 
   const handleDragEnter = useCallback((e: React.DragEvent) => { e.preventDefault(); setIsDragging(true); }, []);
