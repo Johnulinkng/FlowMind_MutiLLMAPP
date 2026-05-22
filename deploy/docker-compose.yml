@@ -50,7 +50,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 1024M
+          memory: 2048M
     command: [ "--config", "/app/config.yaml", "--port", "4000" ]
     environment:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
