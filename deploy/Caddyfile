@@ -1,8 +1,7 @@
 {
     email admin@flowmind.love
-    acme_ca https://acme.zerossl.com/v2/DV90
 }
-www.flowmind.love {
+test.flowmind.love {
 
     # SSE streaming endpoint — force HTTP/1.1 to backend to avoid
     # HTTP/2 stream multiplexing issues (context canceled / RST_STREAM).
@@ -53,13 +52,8 @@ www.flowmind.love {
     }
 }
 
-# Redirect bare domain to www
-flowmind.love {
-
-    redir https://www.flowmind.love{uri} permanent
+# Redirect bare IP/HTTP requests to domain HTTPS
+http://47.237.195.61, http://localhost {
+    redir https://test.flowmind.love{uri} permanent
 }
 
-# Fallback: handle plain IP / health probe over HTTP
-:80 {
-    redir https://www.flowmind.love{uri} permanent
-}
