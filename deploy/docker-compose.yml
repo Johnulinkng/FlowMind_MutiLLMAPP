@@ -200,6 +200,9 @@ services:
     ports:
       - "80:80"
       - "443:443"
+    environment:
+      DOMAIN_NAME: ${DOMAIN_NAME:-www.flowmind.love}
+      REDIR_DOMAIN_NAME: ${REDIR_DOMAIN_NAME:-flowmind.love}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile
       - caddy_data:/data

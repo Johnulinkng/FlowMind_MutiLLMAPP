@@ -1,7 +1,8 @@
 {
     email admin@flowmind.love
 }
-test.flowmind.love {
+
+{$DOMAIN_NAME} {
 
     # SSE streaming endpoint — force HTTP/1.1 to backend to avoid
     # HTTP/2 stream multiplexing issues (context canceled / RST_STREAM).
@@ -52,8 +53,13 @@ test.flowmind.love {
     }
 }
 
-# Redirect bare IP/HTTP requests to domain HTTPS
-http://47.237.195.61, http://localhost {
-    redir https://test.flowmind.love{uri} permanent
+# Redirect alternative/bare domains
+{$REDIR_DOMAIN_NAME} {
+    redir https://{$DOMAIN_NAME}{uri} permanent
+}
+
+# Redirect bare IP / fallback HTTP requests to the main HTTPS domain
+http://47.237.195.61, http://47.237.194.136, http://localhost {
+    redir https://{$DOMAIN_NAME}{uri} permanent
 }
 
