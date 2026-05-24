@@ -54,7 +54,7 @@ async function requestIntentClassification(
             { role: "user", content: `Query to classify:\n\"\"\"\n${userPrompt}\n\"\"\"` }
         ],
         undefined,
-        1024,
+        4096,
         0,
         {
             responseFormat: {
@@ -89,19 +89,23 @@ async function requestIntentClassification(
     console.log(
         `[IntentClassifier] phase=${phase} model=${model} finish_reason=${finishReason || "unknown"} schema_pass=${schemaPassed}`
     );
+    console.log(`[IntentClassifier] userPrompt: ${JSON.stringify(userPrompt)}`);
+    console.log(`[IntentClassifier] raw response: ${JSON.stringify(raw)}`);
 
     if (!schemaPassed) {
         if (finishReason !== "stop") {
-            throw new IntentClassificationError("Intent classifier did not stop normally", {
+            throw new IntentClassificationError(`Intent classifier did not stop normally (finishReason=${finishReason}). Raw response: ${raw}`, {
                 code: "INTENT_CLASSIFICATION_FINISH_REASON_INVALID",
                 finishReason,
-                phase
+                phase,
+                raw
             });
         }
-        throw new IntentClassificationError("Intent classifier returned invalid payload", {
+        throw new IntentClassificationError(`Intent classifier returned invalid payload. Raw response: ${raw}`, {
             code: "INTENT_CLASSIFICATION_SCHEMA_INVALID",
             finishReason,
-            phase
+            phase,
+            raw
         });
     }
 
