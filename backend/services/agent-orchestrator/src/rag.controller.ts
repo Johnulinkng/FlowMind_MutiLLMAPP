@@ -10,6 +10,10 @@ const COLLECTION_MAP: Record<string, string> = {
 
 @Controller()
 export class RagInternalController {
+    private cachedHealth: any = null;
+    private cachedHealthTime = 0;
+    private isCachedHealthOk = false;
+
     @MessagePattern("rag.search")
     async search(@Payload() data: { q: string, collection?: string }) {
         const q = data.q;
@@ -27,32 +31,45 @@ export class RagInternalController {
 
     @MessagePattern("rag.health")
     async health() {
+        const now = Date.now();
+        const ttl = this.isCachedHealthOk ? 15000 : 3000;
+        if (this.cachedHealth && (now - this.cachedHealthTime < ttl)) {
+            return this.cachedHealth;
+        }
+
         const collections = ["laws", "cases", "patents"];
         const statuses: Record<string, { status: string; docCount: number; dimension: number | null; recreated?: boolean }> = {};
 
-        for (const key of collections) {
-            const collectionName = COLLECTION_MAP[key]!;
-            try {
-                const ensured = await ensureVectorCollection(collectionName, { recreateIfEmpty: true });
-                const info = await qdrant.getCollection(collectionName);
-                statuses[key] = {
-                    status: "ok",
-                    docCount: info.points_count ?? 0,
-                    dimension: ensured.dimension,
-                    recreated: ensured.recreated,
-                };
-            } catch {
-                statuses[key] = { status: "unreachable", docCount: 0, dimension: null };
-            }
-        }
+        await Promise.allSettled(
+            collections.map(async (key) => {
+                const collectionName = COLLECTION_MAP[key]!;
+                try {
+                    const ensured = await ensureVectorCollection(collectionName, { recreateIfEmpty: true });
+                    const info = await qdrant.getCollection(collectionName);
+                    statuses[key] = {
+                        status: "ok",
+                        docCount: info.points_count ?? 0,
+                        dimension: ensured.dimension,
+                        recreated: ensured.recreated,
+                    };
+                } catch {
+                    statuses[key] = { status: "unreachable", docCount: 0, dimension: null };
+                }
+            })
+        );
 
         const allOk = Object.values(statuses).every(s => s.status === "ok");
-        return {
+        const result = {
             status: allOk ? "ok" : "degraded",
             embedding: {
                 dimensions: EMBEDDING_DIMENSIONS,
             },
             collections: statuses,
         };
+
+        this.cachedHealth = result;
+        this.cachedHealthTime = now;
+        this.isCachedHealthOk = allOk;
+        return result;
     }
 }

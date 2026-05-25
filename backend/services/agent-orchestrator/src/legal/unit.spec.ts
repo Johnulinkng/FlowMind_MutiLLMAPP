@@ -565,10 +565,10 @@ test("Intent classifier: model success + fail-closed unavailable path", async ()
             throw new Error("timeout");
         }) as any;
 
-        await assert.rejects(
-            () => classifyLegalIntent("请翻译附件"),
-            (err: any) => err?.name === "IntentClassificationError"
-        );
+        const fallbackResult = await classifyLegalIntent("请翻译附件");
+        assert.strictEqual(fallbackResult.intent, "other");
+        assert.strictEqual(fallbackResult.isTranslation, false);
+        assert.strictEqual(fallbackResult.confidence, 0.5);
     } finally {
         globalThis.fetch = originalFetch;
         process.env.LITELLM_PROXY_BASE_URL = originalLitellm;

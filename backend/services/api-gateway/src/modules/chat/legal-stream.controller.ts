@@ -219,10 +219,38 @@ export class LegalStreamController {
         // Track the first resolved docId for canvas metadata persistence
         let resolvedDocId: string | null = null;
 
+        let rawMsgs: any[] = [];
+        let shouldEmitStages = false;
+        try {
+            if (currentSessionId) {
+                rawMsgs = await this.casesService.getMessages(currentSessionId);
+            }
+            const currentAttachmentCount = extractStorageDocIds(normalizedQuery).length;
+            const hasHistoryFiles = rawMsgs.some((m, idx) => {
+                if (idx === rawMsgs.length - 1) return false;
+                return /storage:\/\/([^\s/]+)\/([\.\w:-]+)/.test(m.content);
+            });
+            const queryKeywordsComplex = () => {
+                const lower = normalizedQuery.toLowerCase();
+                const keywords = [
+                    "合同", "协议", "审查", "答复", "起草", "撰写", "修改", "生成", "分析", 
+                    "检索", "查询", "对比文件", "新颖性", "创造性", "防卷", "先行词", 
+                    "法律", "法规", "条例", "指南", "陈述书", "评估", "总结"
+                ];
+                return keywords.some(kw => lower.includes(kw));
+            };
+            if (currentAttachmentCount > 0 || hasHistoryFiles || queryKeywordsComplex()) {
+                shouldEmitStages = true;
+            }
+        } catch (err) {
+            console.warn(`[LegalStream] Failed to pre-determine complexity: ${err}`);
+        }
+
         // Create and subscribe to the bus BEFORE runLegalStream so events are captured
         let lastRunningProcessingStage: string | null = null;
         let didEmitReplyGenerationStage = false;
         const emitProcessingStage = (stage: string, status: "running" | "done" | "error", extra?: { done?: number; total?: number }) => {
+            if (!shouldEmitStages) return;
             if (status === "running") lastRunningProcessingStage = stage;
             write({ type: "processing_stage", data: { stage, status, ...extra, ts: Date.now() } });
         };
@@ -232,25 +260,29 @@ export class LegalStreamController {
             if (event.type === "tool_execution") {
                 const toolName = event.data?.tool_name;
                 const toolStatus = event.data?.status;
-                if (toolName === "translate_document") {
-                    if (toolStatus === "running") emitProcessingStage("translation", "running");
-                    if (toolStatus === "success") emitProcessingStage("translation", "done");
-                    if (toolStatus === "error") emitProcessingStage("translation", "error");
-                } else if (toolName === "draft_oa_reply") {
-                    if (toolStatus === "running") emitProcessingStage("oa_planning", "running");
-                    if (toolStatus === "success") emitProcessingStage("oa_planning", "done");
-                    if (toolStatus === "error") emitProcessingStage("oa_planning", "error");
+                if (shouldEmitStages) {
+                    if (toolName === "translate_document") {
+                        if (toolStatus === "running") emitProcessingStage("translation", "running");
+                        if (toolStatus === "success") emitProcessingStage("translation", "done");
+                        if (toolStatus === "error") emitProcessingStage("translation", "error");
+                    } else if (toolName === "draft_oa_reply") {
+                        if (toolStatus === "running") emitProcessingStage("oa_planning", "running");
+                        if (toolStatus === "success") emitProcessingStage("oa_planning", "done");
+                        if (toolStatus === "error") emitProcessingStage("oa_planning", "error");
+                    }
                 }
             } else if (event.type === "reply_chunk") {
-                if (!didEmitReplyGenerationStage) {
+                if (shouldEmitStages && !didEmitReplyGenerationStage) {
                     didEmitReplyGenerationStage = true;
                     emitProcessingStage("reply_generation", "running");
                 }
             } else if (event.type === "done") {
-                if (didEmitReplyGenerationStage) {
-                    emitProcessingStage("reply_generation", "done");
-                } else if (lastRunningProcessingStage) {
-                    emitProcessingStage(lastRunningProcessingStage, "done");
+                if (shouldEmitStages) {
+                    if (didEmitReplyGenerationStage) {
+                        emitProcessingStage("reply_generation", "done");
+                    } else if (lastRunningProcessingStage) {
+                        emitProcessingStage(lastRunningProcessingStage, "done");
+                    }
                 }
             }
             write(event);
@@ -271,7 +303,9 @@ export class LegalStreamController {
             }
 
             try {
-                emitProcessingStage("intent_classifying", "running");
+                if (shouldEmitStages) {
+                    emitProcessingStage("intent_classifying", "running");
+                }
                 const classifierAttachmentDocIds = extractStorageDocIds(normalizedQuery);
                 let classifierQuery = normalizedQuery;
                 if (classifierAttachmentDocIds.length > 0) {
@@ -295,7 +329,13 @@ export class LegalStreamController {
                 }
                 const intent = await this.agentClientService.classifyLegalIntent(classifierQuery);
                 isTranslationIntent = Boolean(intent?.isTranslation);
-                emitProcessingStage("intent_classifying", "done");
+                if (isTranslationIntent && !shouldEmitStages) {
+                    shouldEmitStages = true;
+                    write({ type: "processing_stage", data: { stage: "intent_classifying", status: "running", ts: Date.now() - 500 } });
+                }
+                if (shouldEmitStages) {
+                    emitProcessingStage("intent_classifying", "done");
+                }
             } catch (err: any) {
                 const code =
                     err?.code ||
@@ -462,7 +502,7 @@ export class LegalStreamController {
             // so base-agent can place them in a dedicated message slot with caching.
 
             // Build structured history (message array) for multi-message assembly
-            const rawMsgs = await this.casesService.getMessages(currentSessionId);
+            // rawMsgs already fetched and prepared above
 
             // Re-hydrate documents from previous turns: scan history for storage:// URIs
             // that were uploaded in earlier messages. The DB only stores normalizedQuery
