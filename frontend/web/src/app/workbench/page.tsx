@@ -431,6 +431,83 @@ function groupSessionsByDate(sessions: Session[], labels: { today: string; yeste
     .map(([label, items]) => ({ label, items }));
 }
 
+/* ── Knowledge full-width view (renders in main-area) ── */
+type KbSection = "terminology" | "cases" | "patents" | "health";
+
+const KnowledgeFullView = () => {
+  const [kbActive, setKbActive] = useState<KbSection>("cases");
+  const KB_NAV: { id: KbSection; icon: React.ReactNode; label: string; sub: string }[] = [
+    { id: "terminology", icon: <BookOpenKb size={16} />, label: "专利翻译词典", sub: "双语术语库" },
+    { id: "cases",       icon: <Scale size={16} />,        label: "类案判例库",    sub: "民事与刑事卷宗" },
+    { id: "patents",     icon: <FileTextKb size={16} />,   label: "专利参考库",    sub: "现有技术文献" },
+    { id: "health",      icon: <ActivityKb size={16} />,   label: "RAG 健康监控",  sub: "向量集连通状态" },
+  ];
+  const cur = KB_NAV.find(n => n.id === kbActive)!;
+  return (
+    <div style={{ display: "flex", height: "100%", overflow: "hidden" }}>
+      {/* Left sub-nav */}
+      <aside style={{
+        width: 220, minWidth: 220, display: "flex", flexDirection: "column", gap: 4,
+        padding: "20px 12px", borderRight: "1px solid var(--paper-line)",
+        background: "var(--paper-surface-muted)", overflowY: "auto",
+      }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "0 8px 12px", borderBottom: "1px solid var(--paper-line)", marginBottom: 8 }}>
+          <BookOpenKb size={18} style={{ color: "var(--brand)" }} />
+          <span style={{ fontSize: "0.92rem", fontWeight: 700, color: "var(--paper-ink-strong)" }}>律所知识引擎</span>
+        </div>
+        <div style={{ fontSize: "0.7rem", fontWeight: 600, color: "var(--paper-ink-faint)", textTransform: "uppercase", letterSpacing: "0.05em", padding: "8px 8px 4px" }}>律所知识资产库</div>
+        {KB_NAV.slice(0, 3).map(item => (
+          <button key={item.id} onClick={() => setKbActive(item.id)} style={{
+            display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", borderRadius: 10,
+            border: "none", cursor: "pointer", textAlign: "left", transition: "all 0.15s",
+            background: kbActive === item.id ? "linear-gradient(135deg, rgba(252,192,122,0.18) 0%, rgba(249,181,103,0.1) 100%)" : "transparent",
+            color: kbActive === item.id ? "var(--paper-accent)" : "var(--paper-ink-soft)",
+            fontWeight: kbActive === item.id ? 600 : 400,
+          }}>
+            {item.icon}
+            <span style={{ display: "flex", flexDirection: "column" }}>
+              <span style={{ fontSize: "0.84rem" }}>{item.label}</span>
+              <span style={{ fontSize: "0.7rem", color: "var(--paper-ink-faint)" }}>{item.sub}</span>
+            </span>
+          </button>
+        ))}
+        <div style={{ fontSize: "0.7rem", fontWeight: 600, color: "var(--paper-ink-faint)", textTransform: "uppercase", letterSpacing: "0.05em", padding: "16px 8px 4px" }}>系统监控</div>
+        {KB_NAV.slice(3).map(item => (
+          <button key={item.id} onClick={() => setKbActive(item.id)} style={{
+            display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", borderRadius: 10,
+            border: "none", cursor: "pointer", textAlign: "left", transition: "all 0.15s",
+            background: kbActive === item.id ? "linear-gradient(135deg, rgba(252,192,122,0.18) 0%, rgba(249,181,103,0.1) 100%)" : "transparent",
+            color: kbActive === item.id ? "var(--paper-accent)" : "var(--paper-ink-soft)",
+            fontWeight: kbActive === item.id ? 600 : 400,
+          }}>
+            {item.icon}
+            <span style={{ display: "flex", flexDirection: "column" }}>
+              <span style={{ fontSize: "0.84rem" }}>{item.label}</span>
+              <span style={{ fontSize: "0.7rem", color: "var(--paper-ink-faint)" }}>{item.sub}</span>
+            </span>
+          </button>
+        ))}
+      </aside>
+      {/* Right content */}
+      <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+        <header style={{
+          display: "flex", alignItems: "center", gap: 12, padding: "16px 28px",
+          borderBottom: "1px solid var(--paper-line)", background: "var(--paper-surface)",
+        }}>
+          <h1 style={{ fontSize: "1.1rem", fontWeight: 700, color: "var(--paper-ink-strong)", margin: 0 }}>{cur.label}</h1>
+          <span style={{ fontSize: "0.8rem", color: "var(--paper-ink-faint)" }}>{cur.sub}</span>
+        </header>
+        <section style={{ flex: 1, overflowY: "auto", padding: "24px 28px" }}>
+          {kbActive === "terminology" && <TerminologyPanel />}
+          {kbActive === "cases" && <CasePrecedentsPanel />}
+          {kbActive === "patents" && <PatentIPPanel />}
+          {kbActive === "health" && <RAGHealthPanel />}
+        </section>
+      </div>
+    </div>
+  );
+};
+
 export default function WorkbenchPage() {
   const { state, run, abort, reset } = useAgentStream();
   const { messages } = useI18n();
@@ -966,81 +1043,7 @@ export default function WorkbenchPage() {
     earlier: text.earlier,
   });
 
-  /* ── Knowledge full-width view (renders in main-area) ── */
-  type KbSection = "terminology" | "cases" | "patents" | "health";
-  const KnowledgeFullView = () => {
-    const [kbActive, setKbActive] = useState<KbSection>("cases");
-    const KB_NAV: { id: KbSection; icon: React.ReactNode; label: string; sub: string }[] = [
-      { id: "terminology", icon: <BookOpenKb size={16} />, label: "专利翻译词典", sub: "双语术语库" },
-      { id: "cases",       icon: <Scale size={16} />,        label: "类案判例库",    sub: "民事与刑事卷宗" },
-      { id: "patents",     icon: <FileTextKb size={16} />,   label: "专利参考库",    sub: "现有技术文献" },
-      { id: "health",      icon: <ActivityKb size={16} />,   label: "RAG 健康监控",  sub: "向量集连通状态" },
-    ];
-    const cur = KB_NAV.find(n => n.id === kbActive)!;
-    return (
-      <div style={{ display: "flex", height: "100%", overflow: "hidden" }}>
-        {/* Left sub-nav */}
-        <aside style={{
-          width: 220, minWidth: 220, display: "flex", flexDirection: "column", gap: 4,
-          padding: "20px 12px", borderRight: "1px solid var(--paper-line)",
-          background: "var(--paper-surface-muted)", overflowY: "auto",
-        }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "0 8px 12px", borderBottom: "1px solid var(--paper-line)", marginBottom: 8 }}>
-            <BookOpenKb size={18} style={{ color: "var(--brand)" }} />
-            <span style={{ fontSize: "0.92rem", fontWeight: 700, color: "var(--paper-ink-strong)" }}>律所知识引擎</span>
-          </div>
-          <div style={{ fontSize: "0.7rem", fontWeight: 600, color: "var(--paper-ink-faint)", textTransform: "uppercase", letterSpacing: "0.05em", padding: "8px 8px 4px" }}>律所知识资产库</div>
-          {KB_NAV.slice(0, 3).map(item => (
-            <button key={item.id} onClick={() => setKbActive(item.id)} style={{
-              display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", borderRadius: 10,
-              border: "none", cursor: "pointer", textAlign: "left", transition: "all 0.15s",
-              background: kbActive === item.id ? "linear-gradient(135deg, rgba(252,192,122,0.18) 0%, rgba(249,181,103,0.1) 100%)" : "transparent",
-              color: kbActive === item.id ? "var(--paper-accent)" : "var(--paper-ink-soft)",
-              fontWeight: kbActive === item.id ? 600 : 400,
-            }}>
-              {item.icon}
-              <span style={{ display: "flex", flexDirection: "column" }}>
-                <span style={{ fontSize: "0.84rem" }}>{item.label}</span>
-                <span style={{ fontSize: "0.7rem", color: "var(--paper-ink-faint)" }}>{item.sub}</span>
-              </span>
-            </button>
-          ))}
-          <div style={{ fontSize: "0.7rem", fontWeight: 600, color: "var(--paper-ink-faint)", textTransform: "uppercase", letterSpacing: "0.05em", padding: "16px 8px 4px" }}>系统监控</div>
-          {KB_NAV.slice(3).map(item => (
-            <button key={item.id} onClick={() => setKbActive(item.id)} style={{
-              display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", borderRadius: 10,
-              border: "none", cursor: "pointer", textAlign: "left", transition: "all 0.15s",
-              background: kbActive === item.id ? "linear-gradient(135deg, rgba(252,192,122,0.18) 0%, rgba(249,181,103,0.1) 100%)" : "transparent",
-              color: kbActive === item.id ? "var(--paper-accent)" : "var(--paper-ink-soft)",
-              fontWeight: kbActive === item.id ? 600 : 400,
-            }}>
-              {item.icon}
-              <span style={{ display: "flex", flexDirection: "column" }}>
-                <span style={{ fontSize: "0.84rem" }}>{item.label}</span>
-                <span style={{ fontSize: "0.7rem", color: "var(--paper-ink-faint)" }}>{item.sub}</span>
-              </span>
-            </button>
-          ))}
-        </aside>
-        {/* Right content */}
-        <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
-          <header style={{
-            display: "flex", alignItems: "center", gap: 12, padding: "16px 28px",
-            borderBottom: "1px solid var(--paper-line)", background: "var(--paper-surface)",
-          }}>
-            <h1 style={{ fontSize: "1.1rem", fontWeight: 700, color: "var(--paper-ink-strong)", margin: 0 }}>{cur.label}</h1>
-            <span style={{ fontSize: "0.8rem", color: "var(--paper-ink-faint)" }}>{cur.sub}</span>
-          </header>
-          <section style={{ flex: 1, overflowY: "auto", padding: "24px 28px" }}>
-            {kbActive === "terminology" && <TerminologyPanel />}
-            {kbActive === "cases" && <CasePrecedentsPanel />}
-            {kbActive === "patents" && <PatentIPPanel />}
-            {kbActive === "health" && <RAGHealthPanel />}
-          </section>
-        </div>
-      </div>
-    );
-  };
+
 
   return (
     <div className="app-shell">

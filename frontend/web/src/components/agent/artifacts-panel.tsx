@@ -2096,7 +2096,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         </svg>
                     )}
                     <span style={{ fontSize: "0.75rem", marginLeft: 6, fontWeight: 500 }}>
-                        {isExpanded ? "收起对照" : "原文译文对照"}
+                        {isTranslation
+                            ? (isExpanded ? "收起对照" : "原文译文对照")
+                            : (isExpanded ? "收起" : "放大")}
                     </span>
                 </button>
 
