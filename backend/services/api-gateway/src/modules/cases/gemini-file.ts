@@ -4,7 +4,7 @@ import * as path from "path";
 import { DocumentProcessingCancelledError } from "./ark-file";
 
 /** Model used for all Gemini File API operations */
-const GEMINI_FILE_MODEL = "gemini-3.1-flash-lite-preview";
+const GEMINI_FILE_MODEL = "gemini-3.5-flash";
 
 const MIME_MAP: Record<string, string> = {
     ".pdf":  "application/pdf",

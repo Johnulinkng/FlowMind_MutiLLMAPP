@@ -2,20 +2,20 @@ model_list:
   # ── Primary: Gemini 3.1 Flash Lite ──────────────────────────────────
   - model_name: gemini/gemini-3.1-flash-lite-preview
     litellm_params:
-      model: gemini/gemini-3.1-flash-lite-preview
+      model: gemini/gemini-3.5-flash
       api_key: os.environ/GEMINI_API_KEY
       api_base: os.environ/GEMINI_BASE_URL
 
   # Backwards-compat aliases → same Gemini model
   - model_name: gemini/gemini-3.1-pro-preview
     litellm_params:
-      model: gemini/gemini-3.1-flash-lite-preview
+      model: gemini/gemini-3.1-pro-preview
       api_key: os.environ/GEMINI_API_KEY
       api_base: os.environ/GEMINI_BASE_URL
 
   - model_name: gemini/gemini-3.1-flash
     litellm_params:
-      model: gemini/gemini-3.1-flash-lite-preview
+      model: gemini/gemini-3.5-flash
       api_key: os.environ/GEMINI_API_KEY
       api_base: os.environ/GEMINI_BASE_URL
 
