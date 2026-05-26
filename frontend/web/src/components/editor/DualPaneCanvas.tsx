@@ -6,6 +6,7 @@ import styles from "./editor.module.css";
 import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { preprocessMarkdownMath } from "@/lib/format";
 
 interface Segment {
   id: string;
@@ -193,7 +194,7 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
           th: ({ children }) => <th>{enhanceChildren(children)}</th>,
         }}
       >
-        {content}
+        {preprocessMarkdownMath(content)}
       </ReactMarkdown>
     );
   };

@@ -6,6 +6,7 @@ import remarkGfm from "remark-gfm";
 import type { AgentStatusEvent, AgentStatus, ToolEvent, OaOptionsEvent, OaOptionItem, ProcessingStageEvent } from "@/hooks/useAgentStream";
 import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { extractOaOptionsFromText, extractOaSelectedOptionFromText } from "@/lib/oa-options";
+import { preprocessMarkdownMath } from "@/lib/format";
 import type { ChatMsg } from "./chat-types";
 
 interface Suggestion { label: string; body: string; }
@@ -800,7 +801,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                         return (
                           <>
                           <div className="msg-bubble msg-markdown" style={{ maxWidth: "100%" }}>
-                            <ReactMarkdown remarkPlugins={[remarkGfm]}>{cleanText}</ReactMarkdown>
+                            <ReactMarkdown remarkPlugins={[remarkGfm]}>{preprocessMarkdownMath(cleanText)}</ReactMarkdown>
                           </div>
                           {inlineOaOpts && (
                             <div className="oa-options-container">
@@ -914,7 +915,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
               <div className="msg-row assistant">
                 <div className="msg-inner">
                   <div className="msg-bubble msg-markdown">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{displayReply}</ReactMarkdown>
+                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{preprocessMarkdownMath(displayReply)}</ReactMarkdown>
                     <span className="typewriter-caret" />
                   </div>
                 </div>
@@ -1126,7 +1127,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                 </div>
               ) : (
                 <div className="doc-markdown" style={{ fontSize: "0.85rem", lineHeight: 1.9, padding: "20px 24px" }}>
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{stripPageBreakMarkers(filePreview.text)}</ReactMarkdown>
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{preprocessMarkdownMath(stripPageBreakMarkers(filePreview.text))}</ReactMarkdown>
                 </div>
               )}
             </div>

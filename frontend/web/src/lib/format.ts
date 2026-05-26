@@ -41,3 +41,48 @@ export function truncateText(value: string | undefined, length = 120) {
 
   return `${normalized.slice(0, Math.max(0, length - 3))}...`;
 }
+
+export function preprocessMarkdownMath(text: string): string {
+  if (!text) return "";
+  
+  // 1. Replace LaTeX math commands with unicode equivalents
+  let processed = text
+    .replace(/\\rightarrow/g, "→")
+    .replace(/\\leftarrow/g, "←")
+    .replace(/\\Rightarrow/g, "⇒")
+    .replace(/\\Leftarrow/g, "⇐")
+    .replace(/\\leftrightarrow/g, "↔")
+    .replace(/\\Leftrightarrow/g, "⇔")
+    .replace(/\\alpha/g, "α")
+    .replace(/\\beta/g, "β")
+    .replace(/\\gamma/g, "γ")
+    .replace(/\\delta/g, "δ")
+    .replace(/\\theta/g, "θ")
+    .replace(/\\pi/g, "π")
+    .replace(/\\sigma/g, "σ")
+    .replace(/\\lambda/g, "λ")
+    .replace(/\\omega/g, "ω")
+    .replace(/\\infty/g, "∞")
+    .replace(/\\times/g, "×")
+    .replace(/\\div/g, "÷")
+    .replace(/\\pm/g, "±")
+    .replace(/\\ge/g, "≥")
+    .replace(/\\le/g, "≤")
+    .replace(/\\neq/g, "≠")
+    .replace(/\\approx/g, "≈");
+
+  // 2. Remove inline math wrappers ($...$) around processed symbols
+  processed = processed.replace(/\$\s*([^\$\n]*?[→←⇒⇐↔⇔α-ωΑ-Ω∞×÷±≥≤≠≈][^\$\n]*?)\s*\$/g, "$1");
+  
+  // Handle simple single-character or variable equations like "$x$" or "$A$"
+  processed = processed.replace(/\$\s*([a-zA-Z0-9_+\-*\/=<>\s]+)\s*\$/g, (match, content) => {
+    const trimmed = content.trim();
+    if (trimmed.length === 1 || /[+\-*\/=<>]/.test(trimmed)) {
+      return trimmed;
+    }
+    return match;
+  });
+
+  return processed;
+}
+

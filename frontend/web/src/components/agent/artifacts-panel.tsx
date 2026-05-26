@@ -4,6 +4,7 @@ import { cloneElement, isValidElement, useState, useEffect, useRef, useMemo, typ
 import dynamic from "next/dynamic";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { preprocessMarkdownMath } from "@/lib/format";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import { getVisibleCanvasArtifacts, isOaDraftingIntent, parseCanvasArtifacts, resolveOaDualDocsFromVfs } from "@/lib/canvas-artifacts";
@@ -554,7 +555,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     th: ({ children }) => <th>{enhanceTerminologyChildren(children, side, sourceContext)}</th>,
                 }}
             >
-                {content}
+                {preprocessMarkdownMath(content)}
             </ReactMarkdown>
         );
     }
@@ -1489,7 +1490,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             }
         }
         const safeText = stripPageBreakMarkers(text);
-        return <div className="doc-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{safeText}</ReactMarkdown></div>;
+        return <div className="doc-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{preprocessMarkdownMath(safeText)}</ReactMarkdown></div>;
     }
 
     /** Parse <mark risk="...">text</mark> into highlighted spans */
@@ -1538,7 +1539,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         },
                     }}
                 >
-                    {safeText}
+                    {preprocessMarkdownMath(safeText)}
                 </ReactMarkdown>
                 {riskCounts.danger + riskCounts.warn > 0 && (
                     <div className="risk-stats-bar">
@@ -1645,7 +1646,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                 style={{ position: "relative" }}
                                             >
                                                 {isClaimsTab ? renderRiskAwareMarkdown(para) : (
-                                                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{para}</ReactMarkdown>
+                                                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{preprocessMarkdownMath(para)}</ReactMarkdown>
                                                 )}
 
                                                 {isStarred && (
@@ -1745,7 +1746,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             style={{ position: "relative" }}
                                         >
                                             {isClaimsTab ? renderRiskAwareMarkdown(para) : (
-                                                <ReactMarkdown remarkPlugins={[remarkGfm]}>{para}</ReactMarkdown>
+                                                <ReactMarkdown remarkPlugins={[remarkGfm]}>{preprocessMarkdownMath(para)}</ReactMarkdown>
                                             )}
 
                                             {isStarred && (
@@ -2310,7 +2311,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                             </div>
                         ) : (
                             <div className="source-markdown-body">
-                                <ReactMarkdown remarkPlugins={[remarkGfm]}>{referenceContent}</ReactMarkdown>
+                                <ReactMarkdown remarkPlugins={[remarkGfm]}>{preprocessMarkdownMath(referenceContent)}</ReactMarkdown>
                             </div>
                         )}
                     </div>
