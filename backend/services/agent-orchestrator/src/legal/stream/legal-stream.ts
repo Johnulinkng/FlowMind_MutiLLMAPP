@@ -256,7 +256,7 @@ async function runTranslationFastPath(
             __intent: "translation",
             __attachmentDocIds: source.docId ? [source.docId] : [],
             __translationTerminology: promptContext?.translationTerminology ?? [],
-            __translationTargetLanguage: source.targetLanguage,
+            __translationTargetLanguage: promptContext?.translationTargetLanguage || source.targetLanguage,
             __currentUserQuery: userQuery,
         });
         const latencyMs = Date.now() - startedAt;

@@ -208,6 +208,7 @@ export class LegalStreamController {
         let expandedQuery = normalizedQuery;
         let parseMode: ParseMode = "default";
         let isTranslationIntent = false;
+        let translationTargetLanguage: string | null = null;
         const docRegex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
         let match;
         const imageBase64Uris: string[] = [];
@@ -329,6 +330,7 @@ export class LegalStreamController {
                 }
                 const intent = await this.agentClientService.classifyLegalIntent(classifierQuery);
                 isTranslationIntent = Boolean(intent?.isTranslation);
+                translationTargetLanguage = intent?.targetLanguage || null;
                 if (isTranslationIntent && !shouldEmitStages) {
                     shouldEmitStages = true;
                     write({ type: "processing_stage", data: { stage: "intent_classifying", status: "running", ts: Date.now() - 500 } });
@@ -623,6 +625,7 @@ export class LegalStreamController {
                 documentParseMode: parseMode,
                 translationSourceParseModeByDocId,
                 classifiedIntent: isTranslationIntent ? "translation" : "other",
+                translationTargetLanguage,
                 orgId: user.orgId,
                 userId: user.id,
             };

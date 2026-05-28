@@ -6,6 +6,7 @@ export interface LegalIntentClassificationResult {
     intent: "translation" | "other";
     isTranslation: boolean;
     confidence: number;
+    targetLanguage?: string | null;
 }
 
 export class IntentClassificationError extends Error {
@@ -46,11 +47,11 @@ async function requestIntentClassification(
         [
             { role: "system", content: systemPrompt },
             { role: "user", content: `Query to classify:\n\"\"\"\n请翻译附件中的两个文档，并按文件分别输出。\n\"\"\"` },
-            { role: "assistant", content: '{"intent":"translation","isTranslation":true,"confidence":0.98}' },
+            { role: "assistant", content: '{"intent":"translation","isTranslation":true,"confidence":0.98,"targetLanguage":null}' },
             { role: "user", content: `Query to classify:\n\"\"\"\n帮我看看这份合同有没有风险。\n\"\"\"` },
-            { role: "assistant", content: '{"intent":"other","isTranslation":false,"confidence":0.94}' },
+            { role: "assistant", content: '{"intent":"other","isTranslation":false,"confidence":0.94,"targetLanguage":null}' },
             { role: "user", content: `Query to classify:\n\"\"\"\n请把下面这段英文翻译成中文：This Agreement is governed by Singapore law.\n\"\"\"` },
-            { role: "assistant", content: '{"intent":"translation","isTranslation":true,"confidence":0.98}' },
+            { role: "assistant", content: '{"intent":"translation","isTranslation":true,"confidence":0.98,"targetLanguage":"Chinese"}' },
             { role: "user", content: `Query to classify:\n\"\"\"\n${userPrompt}\n\"\"\"` }
         ],
         undefined,
@@ -68,9 +69,10 @@ async function requestIntentClassification(
                         properties: {
                             intent: { type: "string", enum: ["translation", "other"] },
                             isTranslation: { type: "boolean" },
-                            confidence: { type: "number", minimum: 0, maximum: 1 }
+                            confidence: { type: "number", minimum: 0, maximum: 1 },
+                            targetLanguage: { anyOf: [{ type: "string" }, { type: "null" }] }
                         },
-                        required: ["intent", "isTranslation", "confidence"]
+                        required: ["intent", "isTranslation", "confidence", "targetLanguage"]
                     }
                 }
             }
@@ -114,6 +116,7 @@ async function requestIntentClassification(
         intent: isTranslation ? "translation" : "other",
         isTranslation,
         confidence: normalizeConfidence(parsed!.confidence, isTranslation ? 0.72 : 0.68),
+        targetLanguage: parsed!.targetLanguage || null,
     };
 }
 

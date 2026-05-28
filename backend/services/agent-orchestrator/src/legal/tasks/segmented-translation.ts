@@ -20,7 +20,7 @@ export interface SegmentedTranslationResult {
 export interface SegmentedTranslationOptions {
     scopeInstruction?: string;
     glossary?: TranslationTerminologyEntry[];
-    targetLanguage?: "zh" | "en";
+    targetLanguage?: string;
 }
 
 interface TranslationBatch {
@@ -341,7 +341,7 @@ function batchPromptPayload(batchSegments: TranslationSegment[], batch: Translat
     };
 }
 
-function detectTargetLanguage(sourceText: string): "zh" | "en" {
+function detectTargetLanguage(sourceText: string): string {
     const cjk = (sourceText.match(/[\u3400-\u9fff]/g) ?? []).length;
     const ascii = (sourceText.match(/[A-Za-z]/g) ?? []).length;
     return cjk > ascii ? "en" : "zh";
@@ -359,15 +359,15 @@ function normalizeGlossaryEntry(entry: TranslationTerminologyEntry): Translation
     };
 }
 
-function glossarySourceTerm(entry: TranslationTerminologyEntry, targetLanguage: "zh" | "en"): string {
+function glossarySourceTerm(entry: TranslationTerminologyEntry, targetLanguage: string): string {
     return targetLanguage === "en" ? entry.zh : entry.en;
 }
 
-function glossaryTargetTerm(entry: TranslationTerminologyEntry, targetLanguage: "zh" | "en"): string {
+function glossaryTargetTerm(entry: TranslationTerminologyEntry, targetLanguage: string): string {
     return targetLanguage === "en" ? entry.en : entry.zh;
 }
 
-function sourceContainsTerm(sourceText: string, term: string, targetLanguage: "zh" | "en"): boolean {
+function sourceContainsTerm(sourceText: string, term: string, targetLanguage: string): boolean {
     if (!term) return false;
     if (targetLanguage === "en") return sourceText.includes(term);
 
@@ -387,7 +387,7 @@ function sourceContainsTerm(sourceText: string, term: string, targetLanguage: "z
 
 function formatGlossaryForBatch(
     batchSegments: TranslationSegment[],
-    targetLanguage: "zh" | "en",
+    targetLanguage: string,
     glossary: TranslationTerminologyEntry[] = []
 ): string {
     const sourceText = batchSegments.map((segment) => segment.source).join("\n");
@@ -518,7 +518,7 @@ function buildRepairBatch(batch: TranslationBatch, segmentIds: string[], repairR
 async function translateBatchOnce(
     batch: TranslationBatch,
     batchSegments: TranslationSegment[],
-    targetLanguage: "zh" | "en",
+    targetLanguage: string,
     glossary: TranslationTerminologyEntry[] = []
 ): Promise<Record<string, string>> {
     const glossaryText = formatGlossaryForBatch(batchSegments, targetLanguage, glossary);
@@ -568,7 +568,7 @@ async function translateBatchOnce(
 async function translateBatch(
     batch: TranslationBatch,
     segmentMap: Map<string, TranslationSegment>,
-    targetLanguage: "zh" | "en",
+    targetLanguage: string,
     glossary: TranslationTerminologyEntry[] = []
 ): Promise<Record<string, string>> {
     const batchSegments = batch.segmentIds.map((id) => segmentMap.get(id)).filter((v): v is TranslationSegment => Boolean(v));

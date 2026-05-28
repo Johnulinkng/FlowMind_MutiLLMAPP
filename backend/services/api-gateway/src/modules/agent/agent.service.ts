@@ -9,6 +9,7 @@ export interface LegalIntentClassification {
   intent: string;
   isTranslation: boolean;
   confidence: number;
+  targetLanguage?: string | null;
 }
 
 export interface SessionTitleGenerationResult {

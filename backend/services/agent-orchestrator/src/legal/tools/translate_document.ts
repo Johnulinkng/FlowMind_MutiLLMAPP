@@ -60,7 +60,7 @@ export const translate_document: Tool = {
         const result = await runSegmentedTranslation(source, __threadId, {
             scopeInstruction: typeof args.__currentUserQuery === "string" ? args.__currentUserQuery : undefined,
             glossary: Array.isArray(args.__translationTerminology) ? args.__translationTerminology : [],
-            targetLanguage: args.__translationTargetLanguage === "zh" || args.__translationTargetLanguage === "en"
+            targetLanguage: typeof args.__translationTargetLanguage === "string" && args.__translationTargetLanguage.trim()
                 ? args.__translationTargetLanguage
                 : undefined,
         });
