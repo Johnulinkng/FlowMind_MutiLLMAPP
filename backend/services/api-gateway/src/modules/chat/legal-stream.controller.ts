@@ -11,7 +11,7 @@ import { createBus, destroyBus } from "../../stream/agent-bus";
 import { AgentClientService } from "../agent/agent.service";
 import { DocumentsService } from "../cases/documents.service";
 import { StoreService } from "../storage/store.service";
-import { deleteGeminiFile, uploadToGemini } from "../cases/gemini-file";
+import { deleteGeminiFile, uploadToGemini, extractTextWithGemini } from "../cases/gemini-file";
 import type { ParseMode } from "../cases/parse-mode";
 import { ARTIFACT_VFS_PATHS, isCanvasPersistedVfsPath } from "./canvas-vfs-paths";
 import {
@@ -410,14 +410,45 @@ export class LegalStreamController {
                 if (isWordDocument) {
                     const sourceParseMode: ParseMode = isTranslationIntent ? "default" : parseMode;
                     translationSourceParseModeByDocId[docId] = sourceParseMode;
-                    const { filename, text } = await this.documentsService.ensureDocumentText(docId, {
-                        parseMode: sourceParseMode,
-                        maxWaitMs: 300_000,
-                        pollMs: 1_000,
-                        cancelOnTimeout: true
-                    });
+                    let text = "";
+                    const cachePath = `${docRecord.storagePath}${sourceParseMode === "exact" ? ".exact.txt" : ".txt"}`;
+                    try {
+                        const fsPromises = require("node:fs/promises");
+                        try {
+                            text = await fsPromises.readFile(cachePath, "utf-8");
+                        } catch {
+                            // not cached yet
+                        }
+                        if (!text) {
+                            text = await extractTextWithGemini(docRecord.storagePath, docRecord.filename);
+                            if (text && text.trim().length > 0) {
+                                await fsPromises.writeFile(cachePath, text, "utf-8");
+                                await this.documentsService.updateDocumentStatus(docRecord.caseId, docRecord.lawyerId, docId, "completed").catch(() => {});
+                                await this.storeService.documents.updateOne(
+                                    { id: docId },
+                                    {
+                                        $set: {
+                                            [`parseStatusByMode.${sourceParseMode}`]: "completed",
+                                            parseStatus: sourceParseMode === "default" ? "completed" : undefined
+                                        }
+                                    }
+                                ).catch(() => {});
+                            }
+                        }
+                    } catch (err: any) {
+                        console.warn(
+                            `[LegalStream] extractTextWithGemini failed for ${docRecord.filename}, falling back to documentsService: ${err?.message || err}`
+                        );
+                        const result = await this.documentsService.ensureDocumentText(docId, {
+                            parseMode: sourceParseMode,
+                            maxWaitMs: 300_000,
+                            pollMs: 1_000,
+                            cancelOnTimeout: true
+                        });
+                        text = result.text;
+                    }
                     if (text && text.trim().length > 0) {
-                        textDocBlocks.push(`[附件文档: ${filename}]\n${text.trim().substring(0, MAX_INLINE_DOCUMENT_CHARS)}`);
+                        textDocBlocks.push(`[附件文档: ${docRecord.filename}]\n${text.trim().substring(0, MAX_INLINE_DOCUMENT_CHARS)}`);
                     }
                 } else {
                     let uploadState: GeminiUploadState = "skipped";
