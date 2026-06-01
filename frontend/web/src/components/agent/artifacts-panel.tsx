@@ -38,6 +38,58 @@ const MonacoDiffEditor = dynamic(() => import('@monaco-editor/react').then(mod =
 type SourceSegment = { id: string; order: number; type: "heading" | "paragraph" | "list_item" | "table_row"; source?: string };
 type DraftSegment = { id: string; order: number; target: string; batchId: string };
 type DraftSegments = Record<string, DraftSegment>;
+
+function htmlToMarkdown(html: string, originalPara: string): string {
+    let temp = html
+        .replace(/<strong\b[^>]*>([\s\S]*?)<\/strong>/gi, "**$1**")
+        .replace(/<b\b[^>]*>([\s\S]*?)<\/b>/gi, "**$1**")
+        .replace(/<em\b[^>]*>([\s\S]*?)<\/em>/gi, "*$1*")
+        .replace(/<i\b[^>]*>([\s\S]*?)<\/i>/gi, "*$1*")
+        .replace(/<br\s*\/?>/gi, "\n")
+        .replace(/<\/p>/gi, "\n")
+        .replace(/<\/h[1-6]>/gi, "\n")
+        .replace(/<[^>]+>/g, "");
+
+    temp = temp
+        .replace(/&nbsp;/gi, " ")
+        .replace(/&amp;/gi, "&")
+        .replace(/&lt;/gi, "<")
+        .replace(/&gt;/gi, ">")
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;/gi, "'");
+
+    let text = temp.trim();
+
+    // Check headings
+    const headingMatch = originalPara.match(/^(#{1,6}\s+)/);
+    if (headingMatch && headingMatch[1] && !text.startsWith(headingMatch[1])) {
+        text = text.replace(/^#{1,6}\s+/, "");
+        text = headingMatch[1] + text;
+    }
+
+    // Check lists
+    const listMatch = originalPara.match(/^([\s]*[-*+]\s+)/);
+    if (listMatch && listMatch[1] && !text.startsWith(listMatch[1])) {
+        text = text.replace(/^[\s]*[-*+]\s+/, "");
+        text = listMatch[1] + text;
+    }
+
+    const numListMatch = originalPara.match(/^([\s]*\d+\.\s+)/);
+    if (numListMatch && numListMatch[1] && !text.startsWith(numListMatch[1])) {
+        text = text.replace(/^[\s]*\d+\.\s+/, "");
+        text = numListMatch[1] + text;
+    }
+
+    // Check code blocks (e.g. ```mermaid)
+    const codeBlockMatch = originalPara.match(/^(```\w*\n?)/);
+    if (codeBlockMatch && codeBlockMatch[1] && !text.startsWith("```")) {
+        text = text.replace(/^```\w*\n?/, "").replace(/```$/, "");
+        const opening = codeBlockMatch[1].endsWith("\n") ? codeBlockMatch[1] : (codeBlockMatch[1] + "\n");
+        text = opening + text + "\n```";
+    }
+
+    return text;
+}
 type TranslationDraftPatch = {
     draft: string;
     draftSegments?: DraftSegments;
@@ -560,6 +612,16 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     em: ({ children }) => <em>{enhanceTerminologyChildren(children, side, sourceContext)}</em>,
                     td: ({ children }) => <td>{enhanceTerminologyChildren(children, side, sourceContext)}</td>,
                     th: ({ children }) => <th>{enhanceTerminologyChildren(children, side, sourceContext)}</th>,
+                    code({ className, children, ...props }) {
+                        const match = /language-(\w+)/.exec(className || '');
+                        return match ? (
+                            <pre style={{ background: '#1e1e1e', color: '#d4d4d4', padding: '12px 16px', borderRadius: '8px', overflowX: 'auto', fontFamily: 'monospace', fontSize: '0.85rem', lineHeight: '1.5', margin: '8px 0', width: '100%' }}>
+                                <code className={className} {...props}>{children}</code>
+                            </pre>
+                        ) : (
+                            <code className={className} {...props} style={{ background: 'rgba(0,0,0,0.06)', padding: '2px 4px', borderRadius: '4px', fontFamily: 'monospace' }}>{children}</code>
+                        );
+                    }
                 }}
             >
                 {preprocessMarkdownMath(content)}
@@ -2030,9 +2092,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                     }}
                                 >
                                     {editingParagraph === idx ? (
-                                        <>
                                         <div
-                                            className="translation-edit-surface"
+                                            className="translation-edit-surface markdown-editable-container"
                                             contentEditable
                                             suppressContentEditableWarning
                                             ref={(el) => {
@@ -2054,12 +2115,16 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                 setActiveSourceIndex(mappedSourceIdx >= 0 ? mappedSourceIdx : null);
                                             }}
                                             onBlur={(e) => {
-                                                finishParagraphEdit(idx, e.currentTarget.innerText);
+                                                const html = e.currentTarget.innerHTML;
+                                                const md = htmlToMarkdown(html, para);
+                                                finishParagraphEdit(idx, md);
                                             }}
+                                            style={{ outline: "none", cursor: "text", width: "100%" }}
                                         >
-                                            {para}
+                                            {editedParaIndices.has(idx) && termSuggestions[idx]?.diffs && !savedTermParaIndices.has(idx)
+                                                ? renderParagraphWithDiffs(stripPageBreakMarkers(para), termSuggestions[idx]!.diffs)
+                                                : renderTextWithPropagatedEdits(stripPageBreakMarkers(para), idx, sourceContext)}
                                         </div>
-                                        </>
                                      ) : (
                                         <div 
                                             onClick={() => startParagraphEdit(idx, para)}

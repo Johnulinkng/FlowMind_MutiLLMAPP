@@ -22,8 +22,59 @@ interface TermEntry {
   domain?: string;
 }
 
+function htmlToMarkdown(html: string, originalPara: string): string {
+  let temp = html
+    .replace(/<strong\b[^>]*>([\s\S]*?)<\/strong>/gi, "**$1**")
+    .replace(/<b\b[^>]*>([\s\S]*?)<\/b>/gi, "**$1**")
+    .replace(/<em\b[^>]*>([\s\S]*?)<\/em>/gi, "*$1*")
+    .replace(/<i\b[^>]*>([\s\S]*?)<\/i>/gi, "*$1*")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/p>/gi, "\n")
+    .replace(/<\/h[1-6]>/gi, "\n")
+    .replace(/<[^>]+>/g, "");
+
+  temp = temp
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'");
+
+  let text = temp.trim();
+
+  // Check headings
+  const headingMatch = originalPara.match(/^(#{1,6}\s+)/);
+  if (headingMatch && headingMatch[1] && !text.startsWith(headingMatch[1])) {
+    text = text.replace(/^#{1,6}\s+/, "");
+    text = headingMatch[1] + text;
+  }
+
+  // Check lists
+  const listMatch = originalPara.match(/^([\s]*[-*+]\s+)/);
+  if (listMatch && listMatch[1] && !text.startsWith(listMatch[1])) {
+    text = text.replace(/^[\s]*[-*+]\s+/, "");
+    text = listMatch[1] + text;
+  }
+
+  const numListMatch = originalPara.match(/^([\s]*\d+\.\s+)/);
+  if (numListMatch && numListMatch[1] && !text.startsWith(numListMatch[1])) {
+    text = text.replace(/^[\s]*\d+\.\s+/, "");
+    text = numListMatch[1] + text;
+  }
+
+  // Check code blocks (e.g. ```mermaid)
+  const codeBlockMatch = originalPara.match(/^(```\w*\n?)/);
+  if (codeBlockMatch && codeBlockMatch[1] && !text.startsWith("```")) {
+    text = text.replace(/^```\w*\n?/, "").replace(/```$/, "");
+    const opening = codeBlockMatch[1].endsWith("\n") ? codeBlockMatch[1] : (codeBlockMatch[1] + "\n");
+    text = opening + text + "\n```";
+  }
+
+  return text;
+}
+
 export default function DualPaneCanvas({ caseId }: { caseId: string }) {
-  const MAX_TRANSLATION_EDIT_HEIGHT = 320;
   const [segments, setSegments] = useState<Segment[]>([]);
   const [terms, setTerms] = useState<TermEntry[]>([]);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -31,10 +82,10 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
   const [loading, setLoading] = useState(true);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">("idle");
   const [title, setTitle] = useState("Document Editor");
+  const [activeSegmentId, setActiveSegmentId] = useState<string | null>(null);
 
   const leftPaneRef = useRef<HTMLDivElement>(null);
   const rightPaneRef = useRef<HTMLDivElement>(null);
-  const isSyncing = useRef(false);
 
   // Fetch translation segments
   useEffect(() => {
@@ -59,7 +110,6 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
         }
       } catch (err) {
         console.error(err);
-        // Provide demo segments when API has no data yet
         if (active) {
           setSegments([
             { id: "1", source: "The parties agree that the terms of this agreement shall be governed by the laws of the People's Republic of China.", target: "" },
@@ -95,20 +145,6 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
     setSaveStatus("idle");
   }, []);
 
-  const autoSizeTranslationTextarea = useCallback((textarea: HTMLTextAreaElement | null) => {
-    if (!textarea) return;
-    textarea.style.height = "auto";
-    const nextHeight = Math.min(textarea.scrollHeight, MAX_TRANSLATION_EDIT_HEIGHT);
-    textarea.style.height = `${nextHeight}px`;
-    textarea.style.overflowY = textarea.scrollHeight > MAX_TRANSLATION_EDIT_HEIGHT ? "auto" : "hidden";
-  }, [MAX_TRANSLATION_EDIT_HEIGHT]);
-
-  useEffect(() => {
-    if (!rightPaneRef.current) return;
-    const textareas = rightPaneRef.current.querySelectorAll<HTMLTextAreaElement>(".translation-edit-textarea");
-    textareas.forEach((textarea) => autoSizeTranslationTextarea(textarea));
-  }, [segments, autoSizeTranslationTextarea]);
-
   async function handleSave() {
     setSaveStatus("saving");
     try {
@@ -129,7 +165,6 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
   // Highlight matching terminology terms in source text
   function renderWithTermHighlight(text: string) {
     if (terms.length === 0) return text;
-    // Build a naive regex from all terms (sorted longest first for best matching)
     const sorted = [...terms].sort((a, b) => b.en.length - a.en.length);
     const escaped = sorted.map(t => t.en.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
     if (escaped.length === 0) return text;
@@ -183,6 +218,16 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
           em: ({ children }) => <em>{enhanceChildren(children)}</em>,
           td: ({ children }) => <td>{enhanceChildren(children)}</td>,
           th: ({ children }) => <th>{enhanceChildren(children)}</th>,
+          code({ className, children, ...props }) {
+            const match = /language-(\w+)/.exec(className || '');
+            return match ? (
+              <pre style={{ background: '#1e1e1e', color: '#d4d4d4', padding: '12px 16px', borderRadius: '8px', overflowX: 'auto', fontFamily: 'monospace', fontSize: '0.85rem', lineHeight: '1.5', margin: '8px 0', width: '100%' }}>
+                <code className={className} {...props}>{children}</code>
+              </pre>
+            ) : (
+              <code className={className} {...props} style={{ background: 'rgba(0,0,0,0.06)', padding: '2px 4px', borderRadius: '4px', fontFamily: 'monospace' }}>{children}</code>
+            );
+          }
         }}
       >
         {preprocessMarkdownMath(content)}
@@ -219,25 +264,31 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
 
         <div className={styles.headerRight}>
           <div className={styles.statusBadge}>
-            {saveStatus === "saving" ? (
-              <><Loader2 size={14} className={styles.spin} /> 保存中...</>
-            ) : saveStatus === "saved" ? (
-              <><Check size={14} className={styles.successIcon} /> 已保存</>
-            ) : (
-              <span>就绪</span>
+            {saveStatus === "saving" && (
+              <>
+                <Loader2 size={14} className={styles.spin} />
+                <span>正在保存...</span>
+              </>
+            )}
+            {saveStatus === "saved" && (
+              <>
+                <Check size={14} className={styles.successIcon} />
+                <span>修改已保存</span>
+              </>
             )}
           </div>
-          <button className={styles.primaryBtn} onClick={handleSave} disabled={modifiedCount === 0}>
-            <Save size={15} /> 保存
-          </button>
-          <button className={styles.secondaryBtn}>
-            <Download size={15} /> 导出
+
+          <button
+            className={styles.primaryBtn}
+            onClick={handleSave}
+            disabled={modifiedCount === 0 || saveStatus === "saving"}
+          >
+            <Save size={16} /> 保存修改
           </button>
         </div>
       </header>
 
       <div className={styles.canvasSplit}>
-        {/* Left: Source (read-only) */}
         <div className={styles.pane}>
           <div className={styles.paneHeader}>
             <h3>原文文档 (只读)</h3>
@@ -266,7 +317,6 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
           </div>
         </div>
 
-        {/* Right: Translation (editable) */}
         <div className={styles.pane}>
           <div className={styles.paneHeader}>
             <h3>翻译 / 审校</h3>
@@ -286,17 +336,43 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
                 onMouseLeave={() => setHoveredId(null)}
               >
                 <div className={styles.blockId}>{seg.id}</div>
-                <textarea
-                  className={`${styles.blockInput} translation-edit-textarea`}
-                  value={seg.target || ""}
-                  onChange={(e) => {
-                    handleUpdate(seg.id, e.target.value);
-                    autoSizeTranslationTextarea(e.currentTarget);
-                  }}
-                  ref={(el) => autoSizeTranslationTextarea(el)}
-                  rows={2}
-                  placeholder="请输入翻译内容..."
-                />
+                {activeSegmentId === seg.id ? (
+                  <div
+                    className={`${styles.blockContentReadonly} translation-edit-surface`}
+                    contentEditable
+                    suppressContentEditableWarning
+                    ref={(el) => {
+                      if (el) {
+                        window.requestAnimationFrame(() => {
+                          el.focus();
+                          const range = document.createRange();
+                          range.selectNodeContents(el);
+                          range.collapse(false);
+                          const selection = window.getSelection();
+                          selection?.removeAllRanges();
+                          selection?.addRange(range);
+                        });
+                      }
+                    }}
+                    onBlur={(e) => {
+                      const html = e.currentTarget.innerHTML;
+                      const md = htmlToMarkdown(html, seg.target || "");
+                      handleUpdate(seg.id, md);
+                      setActiveSegmentId(null);
+                    }}
+                    style={{ outline: "none", cursor: "text", width: "100%" }}
+                  >
+                    {renderMarkdownWithHighlight(seg.target || "")}
+                  </div>
+                ) : (
+                  <div
+                    className={styles.blockContentReadonly}
+                    onClick={() => setActiveSegmentId(seg.id)}
+                    style={{ cursor: "text" }}
+                  >
+                    {renderMarkdownWithHighlight(seg.target || "")}
+                  </div>
+                )}
               </div>
             ))}
             <div className={styles.bottomPadding} />
@@ -304,7 +380,6 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
         </div>
       </div>
 
-      {/* Terminology tooltip */}
       {hoveredTerm && (
         <div
           className={styles.termTooltip}
