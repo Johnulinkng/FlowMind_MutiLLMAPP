@@ -4308,3 +4308,33 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
     box-shadow: 0 8px 30px rgba(200, 147, 108, 0.14) !important;
     border-color: rgba(200, 147, 108, 0.5) !important;
 }
+
+/* --- Resizable Panels (react-resizable-panels) --- */
+.custom-resize-handle {
+    width: 8px;
+    background: transparent;
+    cursor: col-resize;
+    position: relative;
+    z-index: 10;
+    transition: background 0.15s ease;
+}
+
+.custom-resize-handle::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 3px;
+    width: 2px;
+    background: var(--border);
+    transition: background 0.15s ease, width 0.15s ease, left 0.15s ease;
+}
+
+.custom-resize-handle:hover::after,
+.custom-resize-handle[data-resize-handle-active="pointer"]::after,
+.custom-resize-handle[data-resize-handle-active="keyboard"]::after {
+    background: var(--brand-light);
+    width: 4px;
+    left: 2px;
+}
+

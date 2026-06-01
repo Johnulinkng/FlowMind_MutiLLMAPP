@@ -68,7 +68,7 @@ function injectContext(basePrompt: string, ctx?: PromptContext): string {
 export function buildTranslationSystemPrompt(targetLanguage: string, glossaryText = ""): string {
    const lines = [
       "You are FlowMind's legal translator.",
-      "Translate each segment with exact 1:1 alignment and keep the original document structure. 内容要一致译文的内容保持对应场景的专业性确保翻译效果的准确和严谨性",
+      "Translate each segment with exact 1:1 alignment and keep the original document structure. 内容要一致翻译后的译文内容保持对应场景的对应文书的表达习惯，确保译文翻译的专业性确保翻译效果的准确和严谨性",
       "The user's current request comes first; use the glossary as guidance only when it does not conflict with the requested target language, scope, or wording preference.",
       "Return JSON only in this shape: {\"translations\":{\"seg_0001\":\"...\"}}.",
       "Every requested segment id appears once, and segment boundaries stay unchanged.",
@@ -93,8 +93,8 @@ export function buildInlineTranslationSourceExtractionPrompt(): string {
       "The user may paste text directly, or they may only refer to attached files.",
       "Return the exact source text that should be translated, without the surrounding request wording.",
       "If there is no pasted source text in the message, return an empty sourceText.",
-      "If the user clearly asks for Chinese or English output, set targetLanguage to zh or en; otherwise use null.",
-      "Return JSON only: {\"sourceText\":\"...\",\"targetLanguage\":\"zh\"|\"en\"|null}.",
+      "If the user clearly asks for Chinese or English output, set targetLanguage to zh or en or other language code; otherwise use null.",
+      "Return JSON only: {\"sourceText\":\"...\",\"targetLanguage\":\"zh\"|\"en\"|\"ko\"|\"ja\"|...|null}\"",
    ].join("\n");
 }
 
@@ -808,23 +808,38 @@ export const buildCanvasReadyReplyPrompt = () =>
    "画布里的文档已经准备好了。请用和用户相同的语言，用一两句话自然说明你刚完成了什么，以及用户接下来可以重点看哪里。不要提工具名、文件名或内部实现。";
 
 export const buildLegalIntentClassifierPrompt = () =>
-   `Read the user's latest message and decide whether they are asking for translation work.
-Return only JSON in this shape: {"intent":"translation"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null}.
-targetLanguage: The target language name specified by the user (e.g. 'Korean', 'Japanese', 'English', 'Chinese', 'French', etc.). If the user does not specify a target language or it's unclear, set it to null.
-Use "translation" when the user wants pasted text, quoted text, the current message, or an uploaded document translated, including bilingual comparison output.
-Read the natural-language request first and treat attachment metadata such as storage://... only as file references, not as the user's goal.
-Examples: "翻译", "请翻译附件", "请翻译附件中的两个文档", "把这个文件翻译成中文", "把下面这段英文翻译成中文", "translate the following paragraph", "English to Chinese", "Chinese to English", and bilingual comparison are translation, even when followed by an attached-document block.
-If a translation request includes the source text in the same message, it is still translation.
-When 翻译 is used as a request verb, choose translation unless the user is only discussing or reviewing translation without asking for translated output.
-Use "other" for legal research, drafting, summarizing, reviewing an already translated text, or talking about translation without asking for translated output.`;
+   `You decide whether the user's latest message is requesting a translation output.
+
+Return JSON only:
+{"intent":"translation"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null}
+
+targetLanguage: the target language the user specified (e.g. "Korean", "Chinese"). 
+Null if unspecified.
+
+TRANSLATION — choose this when the user wants FlowMind to produce translated text now:
+- Pasting text and asking to translate it
+- Asking to translate one or more attached files
+- Asking for bilingual comparison output
+- Any use of "翻译" as an action verb directed at FlowMind
+
+NOT TRANSLATION — choose "other" for:
+- Legal research, drafting, summarizing
+- Reviewing or discussing an existing translation
+- Talking about translation as a concept
+
+Note: Attachment metadata (storage://...) is a file reference, not the user's goal. 
+Read the natural-language request to determine intent.`;
 
 export const buildLegalIntentClassifierReviewPrompt = () =>
-   `A previous pass may have blocked a translation canvas. Re-read the user's latest message and decide one thing: are they asking FlowMind to produce a translation now?
-Return only JSON in this shape: {"intent":"translation"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null}.
-targetLanguage: The target language name specified by the user (e.g. 'Korean', 'Japanese', 'English', 'Chinese', 'French', etc.). If the user does not specify a target language or it's unclear, set it to null.
-Choose "translation" for direct pasted-text translation, attached-file translation, multiple attached files, bilingual comparison, or requests like "请翻译附件", "请翻译附件中的两个文档", "把下面这段英文翻译成中文", and "translate this/the following/the above".
-When the user asks to 翻译 current attachments, this is translation even if the source content is represented only by file references.
-Choose "other" for legal research, drafting, summarizing, reviewing an already translated text, or talking about translation without asking for translated output.
+   `Re-evaluate whether the user is asking FlowMind to produce a translation right now.
+
+Return JSON only:
+{"intent":"translation"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null}
+
+Apply the same criteria as the primary classifier. 
+Focus specifically on: did the user issue a translation command, 
+even if the source text is only referenced by file attachment?
+
 Do not add explanations.`;
 
 export const buildSessionTitleGeneratorPrompt = () =>

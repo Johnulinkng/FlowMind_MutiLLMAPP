@@ -6,6 +6,7 @@ import { useAgentStream } from "@/hooks/useAgentStream";
 import { ChatColumn } from "@/components/agent/chat-column";
 import { ArtifactsPanel } from "@/components/agent/artifacts-panel";
 import { RunLog } from "@/components/agent/run-log";
+import { Panel, Group as PanelGroup, Separator as PanelResizeHandle } from "react-resizable-panels";
 import type { CanvasContent, ChatMsg } from "@/components/agent/chat-types";
 import TerminologyPanel from "@/components/knowledge/TerminologyPanel";
 import CasePrecedentsPanel from "@/components/knowledge/CasePrecedentsPanel";
@@ -1319,55 +1320,64 @@ export default function WorkbenchPage() {
             </div>
 
             <div className="content-pane">
-              <div ref={chatColumnRef} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
-                <ChatColumn
-                  statusEvents={state.statusEvents}
-                  toolEvents={state.toolEvents}
-                  isStreaming={state.isStreaming}
-                  agentStatus={state.agentStatus}
-                  draft={effectiveDraft}
-                  directReply={state.directReply}
-                  visibleReply={state.visibleReply}
-                  error={state.error}
-                  suggestions={intentCards}
-                  hasDraft={hasCanvasAvailable}
-                  activeConvId={activeSessionId}
-                  activeCaseId={activeCaseId}
-                  messages={chatMessages}
-                  setMessages={setChatMessages}
-                  onSubmit={handleSubmit}
-                  onAbort={abort}
-                  onToggleCanvas={() => setCanvasDismissed(v => !v)}
-                  onViewCanvas={(msgId) => {
-                    setActiveCanvasMsgId(msgId);
-                    setCanvasDismissed(false);
-                  }}
-                  canvasDismissed={canvasDismissed}
-                  oaOptions={state.oaOptions}
-                  oaOptionsLoading={state.oaOptionsLoading}
-                  currentStage={state.currentStage}
-                  text={messages.chatColumn}
-                />
-              </div>
+              <PanelGroup orientation="horizontal">
+                <Panel defaultSize={showCanvas ? 50 : 100} minSize={20}>
+                  <div ref={chatColumnRef} style={{ height: "100%", display: "flex", flexDirection: "column", overflow: "hidden" }}>
+                    <ChatColumn
+                      statusEvents={state.statusEvents}
+                      toolEvents={state.toolEvents}
+                      isStreaming={state.isStreaming}
+                      agentStatus={state.agentStatus}
+                      draft={effectiveDraft}
+                      directReply={state.directReply}
+                      visibleReply={state.visibleReply}
+                      error={state.error}
+                      suggestions={intentCards}
+                      hasDraft={hasCanvasAvailable}
+                      activeConvId={activeSessionId}
+                      activeCaseId={activeCaseId}
+                      messages={chatMessages}
+                      setMessages={setChatMessages}
+                      onSubmit={handleSubmit}
+                      onAbort={abort}
+                      onToggleCanvas={() => setCanvasDismissed(v => !v)}
+                      onViewCanvas={(msgId) => {
+                        setActiveCanvasMsgId(msgId);
+                        setCanvasDismissed(false);
+                      }}
+                      canvasDismissed={canvasDismissed}
+                      oaOptions={state.oaOptions}
+                      oaOptionsLoading={state.oaOptionsLoading}
+                      currentStage={state.currentStage}
+                      text={messages.chatColumn}
+                    />
+                  </div>
+                </Panel>
 
-              {showCanvas && (
-                <ArtifactsPanel
-                  caseId={activeCaseId}
-                  draft={canvasPanelContent.draft}
-                  sources={sourcesContent}
-                  sourceDocText={canvasPanelContent.sourceDocText ?? sourceDocText}
-                  segments={canvasPanelContent.segments ?? state.segments}
-                  draftSegments={canvasPanelContent.draftSegments ?? state.draftSegments}
-                  translationProgress={state.translationProgress}
-                  isGenerating={state.isStreaming}
-                  syncHeight={chatHeight}
-                  canvasIntent={normalizeCanvasIntent(canvasPanelContent.intent ?? state.canvasIntent)}
-                  onClose={handleCloseCanvas}
-                  vfsFiles={canvasPanelContent.vfsFiles ?? state.vfsFiles}
-                  onDiscuss={handleCanvasDiscuss}
-                  onTranslationDraftChange={handleTranslationDraftChange}
-                />
-              )}
+                {showCanvas && (
+                  <>
+                    <PanelResizeHandle className="custom-resize-handle" />
+                    <Panel defaultSize={50} minSize={20}>
+                      <ArtifactsPanel
+                        caseId={activeCaseId}
+                        draft={canvasPanelContent.draft}
+                        sources={sourcesContent}
+                        sourceDocText={canvasPanelContent.sourceDocText ?? sourceDocText}
+                        segments={canvasPanelContent.segments ?? state.segments}
+                        draftSegments={canvasPanelContent.draftSegments ?? state.draftSegments}
+                        translationProgress={state.translationProgress}
+                        isGenerating={state.isStreaming}
+                        syncHeight={chatHeight}
+                        canvasIntent={normalizeCanvasIntent(canvasPanelContent.intent ?? state.canvasIntent)}
+                        onClose={handleCloseCanvas}
+                        vfsFiles={canvasPanelContent.vfsFiles ?? state.vfsFiles}
+                        onDiscuss={handleCanvasDiscuss}
+                        onTranslationDraftChange={handleTranslationDraftChange}
+                      />
+                    </Panel>
+                  </>
+                )}
+              </PanelGroup>
             </div>
           </>
         )}
