@@ -303,11 +303,24 @@ export class LegalStreamController {
                 );
             }
 
+            let classifierAttachmentDocIds: string[] = [];
+
             try {
                 if (shouldEmitStages) {
                     emitProcessingStage("intent_classifying", "running");
                 }
-                const classifierAttachmentDocIds = extractStorageDocIds(normalizedQuery);
+                classifierAttachmentDocIds = extractStorageDocIds(normalizedQuery);
+                if (classifierAttachmentDocIds.length === 0 && rawMsgs.length > 0) {
+                    const lastIdx = rawMsgs.length - 1;
+                    const startIdx = (rawMsgs[lastIdx]?.content === normalizedQuery) ? lastIdx - 1 : lastIdx;
+                    for (let i = startIdx; i >= 0; i--) {
+                        const historicalIds = extractStorageDocIds(rawMsgs[i]?.content || "");
+                        if (historicalIds.length > 0) {
+                            classifierAttachmentDocIds = historicalIds;
+                            break;
+                        }
+                    }
+                }
                 let classifierQuery = normalizedQuery;
                 if (classifierAttachmentDocIds.length > 0) {
                     const attachmentNames: string[] = [];
@@ -383,6 +396,14 @@ export class LegalStreamController {
                 if (!docId) continue;
                 if (!attachmentDocIds.includes(docId)) {
                     attachmentDocIds.push(docId);
+                }
+            }
+
+            if (attachmentDocIds.length === 0 && classifierAttachmentDocIds.length > 0) {
+                for (const docId of classifierAttachmentDocIds) {
+                    if (!attachmentDocIds.includes(docId)) {
+                        attachmentDocIds.push(docId);
+                    }
                 }
             }
 
