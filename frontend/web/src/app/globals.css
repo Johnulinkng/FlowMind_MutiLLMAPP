@@ -871,8 +871,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
  * ARTIFACTS PANEL (Right Side Canvas)
  * =================================================================== */
 .artifacts-panel {
-  flex: 0 0 50%;
-  width: 50%;
+  width: 100%;
   min-width: 320px;
   border-left: 1px solid rgba(180, 140, 80, 0.18);
   background: #fffdf8;
