@@ -52,6 +52,27 @@ test("VirtualFileSystem: read/write/list", async (t) => {
 test("Segmented translation: segmentation and batching", async (t) => {
     const { buildSegments, buildBatches } = await import("./tasks/segmented-translation");
 
+    await t.test("preserves code blocks containing double newlines as a single segment", () => {
+        const input = [
+            "Paragraph before.",
+            "",
+            "```mermaid",
+            "graph TD",
+            "A[Bit] --> B[Bytes]",
+            "",
+            "classDef default fill:#f9f,stroke:#333,stroke-width:4px;",
+            "```",
+            "",
+            "Paragraph after."
+        ].join("\n");
+        const segments = buildSegments(input);
+        assert.strictEqual(segments.length, 3);
+        assert.strictEqual(segments[0]?.source, "Paragraph before.");
+        assert.ok(segments[1]?.source.startsWith("```mermaid"));
+        assert.ok(segments[1]?.source.endsWith("```"));
+        assert.strictEqual(segments[2]?.source, "Paragraph after.");
+    });
+
     await t.test("segments heading/list/table conservatively", () => {
         const input = [
             "# Title",

@@ -73,6 +73,7 @@ export function buildTranslationSystemPrompt(targetLanguage: string, glossaryTex
       "Return JSON only in this shape: {\"translations\":{\"seg_0001\":\"...\"}}.",
       "Every requested segment id appears once, and segment boundaries stay unchanged.",
       "Preserve markdown markers and table row structure.",
+      "If a segment is a code block (such as a mermaid diagram starting with ```mermaid and ending with ```), you must preserve the outer code block fences and all syntax structure (e.g. 'graph TD', 'classDef', connections like '-->', comments like '%%'). Only translate the human-readable text labels/descriptions inside the syntax components (such as node labels inside brackets/quotes like 'A[Some Text]') into the target language. Do not duplicate or mix Chinese and English inside the labels unless the source did so for a specific reason and the target language demands it (for target language 'zh', output only Chinese text; for 'en', output only English text). Ensure the translated code block is fully syntactically valid.",
       `Target language is ${targetLanguage}.`,
    ];
    if (glossaryText.trim()) {

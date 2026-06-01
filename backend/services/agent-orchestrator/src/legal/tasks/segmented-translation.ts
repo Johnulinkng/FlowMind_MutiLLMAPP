@@ -74,6 +74,9 @@ function splitSourceBlocksByPageMarker(text: string): SourceBlock[] {
     const lines = text.replace(/\r\n/g, "\n").split("\n");
     const blocks: SourceBlock[] = [];
     let currentPageNumber: number | null = null;
+    
+    let insideCodeBlock = false;
+    let codeBlockFences = "";
     let buffer: string[] = [];
 
     const flushBuffer = () => {
@@ -81,12 +84,46 @@ function splitSourceBlocksByPageMarker(text: string): SourceBlock[] {
         const chunk = buffer.join("\n").trim();
         buffer = [];
         if (!chunk) return;
-        for (const paragraph of chunk.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)) {
-            blocks.push({ text: paragraph, pageNumber: currentPageNumber });
+        
+        // If the chunk starts with a code block fence, we keep it whole!
+        if (chunk.startsWith("```") || chunk.startsWith("~~~")) {
+            blocks.push({ text: chunk, pageNumber: currentPageNumber });
+        } else {
+            for (const paragraph of chunk.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)) {
+                blocks.push({ text: paragraph, pageNumber: currentPageNumber });
+            }
         }
     };
 
     for (const line of lines) {
+        // Check for code block fences
+        const fenceMatch = line.match(/^\s*(```+|~~~+)/);
+        if (fenceMatch) {
+            const fence = fenceMatch[1]!;
+            if (!insideCodeBlock) {
+                // Flush existing text before starting code block
+                flushBuffer();
+                insideCodeBlock = true;
+                codeBlockFences = fence;
+                buffer.push(line);
+            } else if (fence.startsWith(codeBlockFences)) {
+                // Ending the code block
+                buffer.push(line);
+                insideCodeBlock = false;
+                flushBuffer();
+            } else {
+                // Different/nested fence inside code block
+                buffer.push(line);
+            }
+            continue;
+        }
+
+        if (insideCodeBlock) {
+            buffer.push(line);
+            continue;
+        }
+
+                // Normal text line - check for page break markers
         let cursor = 0;
         while (cursor < line.length) {
             PAGE_BREAK_RE.lastIndex = cursor;
@@ -145,6 +182,11 @@ export function buildSegments(sourceText: string): TranslationSegment[] {
     let order = 0;
 
     for (const block of blocks) {
+        if (block.text.startsWith("```") || block.text.startsWith("~~~")) {
+            segments.push(createSegment(block.text, order++, "paragraph", { pageNumber: block.pageNumber ?? undefined }));
+            continue;
+        }
+
         const lines = block.text.split("\n").map((l) => l.trim()).filter(Boolean);
         if (lines.length === 0) continue;
 
