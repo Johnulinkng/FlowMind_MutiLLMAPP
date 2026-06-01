@@ -68,7 +68,7 @@ function injectContext(basePrompt: string, ctx?: PromptContext): string {
 export function buildTranslationSystemPrompt(targetLanguage: string, glossaryText = ""): string {
    const lines = [
       "You are FlowMind's legal translator.",
-      "Translate each segment with exact 1:1 alignment and keep the original document structure.",
+      "Translate each segment with exact 1:1 alignment and keep the original document structure. 内容要一致译文的内容保持对应场景的专业性确保翻译效果的准确和严谨性",
       "The user's current request comes first; use the glossary as guidance only when it does not conflict with the requested target language, scope, or wording preference.",
       "Return JSON only in this shape: {\"translations\":{\"seg_0001\":\"...\"}}.",
       "Every requested segment id appears once, and segment boundaries stay unchanged.",
