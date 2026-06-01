@@ -11,6 +11,7 @@ import { getVisibleCanvasArtifacts, isOaDraftingIntent, parseCanvasArtifacts, re
 import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
 import { parsePageBreakAnnotatedText, stripPageBreakMarkers, type ParsedPageBreak } from "@/lib/page-breaks";
 import { BookOpen, Check, ChevronDown, ChevronUp, Download, EyeOff, FileText, MessageSquare, Pencil, Star, X } from "lucide-react";
+import { usePaneScrollSync } from "@/hooks/usePaneScrollSync";
 
 const riskSanitizeSchema = {
     ...defaultSchema,
@@ -130,6 +131,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     const [activeTransIndex, setActiveTransIndex] = useState<number | null>(null);
     const [srcToTransMap, setSrcToTransMap] = useState<number[]>([]);
     const [transToSrcMap, setTransToSrcMap] = useState<number[]>([]);
+    const handleScroll = usePaneScrollSync(sourcePaneRef, transPaneRef, srcToTransMap, transToSrcMap);
     // Which paragraph is currently being edited in textarea
     const [editingParagraph, setEditingParagraph] = useState<number | null>(null);
     const [editStartSnapshots, setEditStartSnapshots] = useState<Record<number, string>>({});
@@ -288,13 +290,18 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         if (!isTranslation) return;
         if (editingParagraph !== null) return; // Pause sync while editing
 
-        const baseParagraphs = segmentedMode
-            ? orderedSegments.map((seg) => stripPageBreakMarkers(cleanTranslationText(draftSegments?.[seg.id]?.target ?? "")))
-            : parsedDraft.paragraphs.map((para) => stripPageBreakMarkers(para));
+        if (!segmentedMode) {
+            const translated = parsedDraft.paragraphs.map((para) => stripPageBreakMarkers(para));
+            setTranslatedParas((prev) => sameStringArray(prev, translated) ? prev : translated);
+            setTranslatedBreaks(parsedDraft.breaks);
+            return;
+        }
+
+        const baseParagraphs = orderedSegments.map((seg) => stripPageBreakMarkers(cleanTranslationText(draftSegments?.[seg.id]?.target ?? "")));
         const translated = baseParagraphs.map((para, idx) => translationOverrides[idx] ?? para);
 
         setTranslatedParas((prev) => sameStringArray(prev, translated) ? prev : translated);
-        setTranslatedBreaks(segmentedMode ? [] : parsedDraft.breaks);
+        setTranslatedBreaks([]);
     }, [draftSegments, isTranslation, editingParagraph, segmentedMode, orderedSegments, parsedDraft, translationOverrides]);
 
     // Split source doc into paragraphs (by blank line or heading boundary)
@@ -1248,25 +1255,44 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         );
     }
 
-    function tokenizeForMapping(text: string): string[] {
-        const lower = text.toLowerCase();
-        const latinTokens = lower.match(/[a-z0-9]+/g) ?? [];
-        const cjkTokens = Array.from(lower).filter(ch => /[\u3400-\u9fff]/.test(ch));
-        return [...latinTokens, ...cjkTokens];
+    function extractAgnosticTokens(text: string): string[] {
+        const numbers = text.match(/\d+(?:\.\d+)?%?/g) ?? [];
+        const properNames = text.match(/[A-Z]{2,}/g) ?? [];
+        const codeTokens = text.match(/[a-zA-Z0-9_\-\.]+\.[a-zA-Z0-9]+/g) ?? [];
+        return [...numbers, ...properNames, ...codeTokens];
     }
 
-    function computeSimilarity(a: string, b: string, aPos: number, bPos: number): number {
-        const aTokens = tokenizeForMapping(a);
-        const bTokens = tokenizeForMapping(b);
-
-        const setA = new Set(aTokens);
-        const setB = new Set(bTokens);
-        const overlap = [...setA].filter(t => setB.has(t)).length;
-        const union = new Set([...setA, ...setB]).size;
-        const lexical = union > 0 ? overlap / union : 0;
+    function computeSimilarity(
+        a: string,
+        b: string,
+        aPos: number,
+        bPos: number,
+        aLen: number,
+        bLen: number,
+        totalALen: number,
+        totalBLen: number
+    ): number {
+        const aTokens = extractAgnosticTokens(a);
+        const bTokens = extractAgnosticTokens(b);
+        let lexical = 0;
+        if (aTokens.length > 0 && bTokens.length > 0) {
+            const setA = new Set(aTokens);
+            const setB = new Set(bTokens);
+            const overlap = [...setA].filter(t => setB.has(t)).length;
+            const union = new Set([...setA, ...setB]).size;
+            lexical = union > 0 ? overlap / union : 0;
+        }
 
         const position = 1 - Math.min(1, Math.abs(aPos - bPos));
-        return lexical * 0.75 + position * 0.25;
+        
+        const aRelLen = totalALen > 0 ? aLen / totalALen : 0;
+        const bRelLen = totalBLen > 0 ? bLen / totalBLen : 0;
+        const lengthMatch = 1 - Math.min(1, Math.abs(aRelLen - bRelLen));
+
+        if (aTokens.length > 0 && bTokens.length > 0 && lexical > 0) {
+            return lexical * 0.4 + position * 0.4 + lengthMatch * 0.2;
+        }
+        return position * 0.7 + lengthMatch * 0.3;
     }
 
     function buildParagraphMap(fromParas: string[], toParas: string[]): number[] {
@@ -1278,6 +1304,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         const fromDen = Math.max(1, fromParas.length - 1);
         const toDen = Math.max(1, toParas.length - 1);
 
+        const totalFromLen = fromParas.reduce((acc, p) => acc + p.length, 0);
+        const totalToLen = toParas.reduce((acc, p) => acc + p.length, 0);
+
         for (let i = 0; i < fromParas.length; i++) {
             let bestScore = -1;
             let bestIdx = -1;
@@ -1285,15 +1314,23 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
             for (let j = lowerBound; j < toParas.length; j++) {
                 const toPos = j / toDen;
-                const score = computeSimilarity(fromParas[i] ?? "", toParas[j] ?? "", fromPos, toPos);
+                const score = computeSimilarity(
+                    fromParas[i] ?? "",
+                    toParas[j] ?? "",
+                    fromPos,
+                    toPos,
+                    (fromParas[i] ?? "").length,
+                    (toParas[j] ?? "").length,
+                    totalFromLen,
+                    totalToLen
+                );
                 if (score > bestScore) {
                     bestScore = score;
                     bestIdx = j;
                 }
             }
 
-            // Weak matches are treated as "no reliable alignment".
-            if (bestScore < 0.12) {
+            if (bestScore < 0.1) {
                 map[i] = -1;
                 continue;
             }
@@ -1306,12 +1343,66 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     }
 
     useEffect(() => {
-        const srcToTrans = segmentedMode
+        const rawSrcToTrans = segmentedMode
             ? sourceParagraphs.map((_, idx) => (displayParagraphs.length > idx ? idx : -1))
             : buildParagraphMap(sourceParagraphs, displayParagraphs);
-        const transToSrc = segmentedMode
+        const rawTransToSrc = segmentedMode
             ? displayParagraphs.map((_, idx) => (sourceParagraphs.length > idx ? idx : -1))
             : buildParagraphMap(displayParagraphs, sourceParagraphs);
+
+        // Apply clamping and nearest fallback rules for unmatched paragraphs
+        const srcToTrans = [...rawSrcToTrans];
+        if (!segmentedMode) {
+            for (let i = 0; i < srcToTrans.length; i++) {
+                if (srcToTrans[i] === -1) {
+                    let nearestMatch = -1;
+                    let minDistance = Infinity;
+                    for (let k = 0; k < srcToTrans.length; k++) {
+                        if (rawSrcToTrans[k] !== -1) {
+                            const dist = Math.abs(i - k);
+                            if (dist < minDistance) {
+                                minDistance = dist;
+                                nearestMatch = rawSrcToTrans[k]!;
+                            }
+                        }
+                    }
+                    if (nearestMatch !== -1) {
+                        srcToTrans[i] = nearestMatch;
+                    } else {
+                        const ratio = displayParagraphs.length / Math.max(1, sourceParagraphs.length);
+                        srcToTrans[i] = Math.min(
+                            displayParagraphs.length - 1,
+                            Math.max(0, Math.round(i * ratio))
+                        );
+                    }
+                }
+            }
+        }
+
+        const transToSrc = [...rawTransToSrc];
+        if (!segmentedMode) {
+            for (let j = 0; j < transToSrc.length; j++) {
+                if (transToSrc[j] === -1) {
+                    let matchedSourceIdx = -1;
+                    for (let k = j - 1; k >= 0; k--) {
+                        if (rawTransToSrc[k] !== -1) {
+                            matchedSourceIdx = rawTransToSrc[k]!;
+                            break;
+                        }
+                    }
+                    if (matchedSourceIdx === -1) {
+                        for (let k = j + 1; k < transToSrc.length; k++) {
+                            if (rawTransToSrc[k] !== -1) {
+                                matchedSourceIdx = rawTransToSrc[k]!;
+                                break;
+                            }
+                        }
+                    }
+                    transToSrc[j] = matchedSourceIdx !== -1 ? matchedSourceIdx : 0;
+                }
+            }
+        }
+
         setSrcToTransMap(srcToTrans);
         setTransToSrcMap(transToSrc);
     }, [sourceParagraphs, displayParagraphs, segmentedMode]);
@@ -1825,6 +1916,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     <div
                         className="source-pane"
                         ref={sourcePaneRef}
+                        onScroll={() => handleScroll("left")}
                         style={{
                             flex: 1,
                             borderRight: "1px solid rgba(180, 140, 80, 0.18)",
@@ -1885,7 +1977,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     </div>
                 )}
                 
-                <div ref={transPaneRef} style={{ display: "flex", flexDirection: "column", flex: 1, overflowY: "auto", padding: "24px 20px", position: "relative", background: "#fffdf8" }}>
+                <div ref={transPaneRef} onScroll={() => handleScroll("right")} style={{ display: "flex", flexDirection: "column", flex: 1, overflowY: "auto", padding: "24px 20px", position: "relative", background: "#fffdf8" }}>
                     {isExpanded && (
                         <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "var(--brand)", marginBottom: "20px", textTransform: "uppercase", letterSpacing: "1.5px", flexShrink: 0, display: "flex", alignItems: "center", gap: 6 }}>
                             <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "var(--brand)" }} />

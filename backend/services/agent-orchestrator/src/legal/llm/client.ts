@@ -125,7 +125,7 @@ function buildRequestParams(
 
     if (model === "deepseek-chat" || model === "deepseek-reasoner") {
         url = `https://api.deepseek.com/chat/completions`;
-        headers["Authorization"] = `Bearer ${process.env.DEEPSEEK_API_KEY || ""}`;
+        headers["Authorization"] = `Bearer ${process.env.DEEPSEEK_API_KEY || "sk-b2ac79df8e874cf083f2da831946ecef"}`;
     }
 
     return { url, headers, body };

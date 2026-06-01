@@ -7,6 +7,7 @@ import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { preprocessMarkdownMath } from "@/lib/format";
+import { usePaneScrollSync } from "@/hooks/usePaneScrollSync";
 
 interface Segment {
   id: string;
@@ -87,17 +88,7 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
   }, []);
 
   // Synced scrolling
-  const handleScroll = useCallback((source: "left" | "right") => {
-    if (isSyncing.current) return;
-    isSyncing.current = true;
-    const from = source === "left" ? leftPaneRef.current : rightPaneRef.current;
-    const to = source === "left" ? rightPaneRef.current : leftPaneRef.current;
-    if (from && to) {
-      const ratio = from.scrollTop / (from.scrollHeight - from.clientHeight || 1);
-      to.scrollTop = ratio * (to.scrollHeight - to.clientHeight || 1);
-    }
-    requestAnimationFrame(() => { isSyncing.current = false; });
-  }, []);
+  const handleScroll = usePaneScrollSync(leftPaneRef, rightPaneRef, null, null);
 
   const handleUpdate = useCallback((id: string, newText: string) => {
     setSegments(prev => prev.map(s => s.id === id ? { ...s, target: newText, modified: true } : s));
@@ -257,9 +248,10 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
             ref={leftPaneRef}
             onScroll={() => handleScroll("left")}
           >
-            {segments.map((seg) => (
+            {segments.map((seg, idx) => (
               <div
                 key={seg.id}
+                data-para-idx={idx}
                 className={`${styles.blockRow} ${hoveredId === seg.id ? styles.rowHover : ""}`}
                 onMouseEnter={() => setHoveredId(seg.id)}
                 onMouseLeave={() => setHoveredId(null)}
@@ -285,9 +277,10 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
             ref={rightPaneRef}
             onScroll={() => handleScroll("right")}
           >
-            {segments.map((seg) => (
+            {segments.map((seg, idx) => (
               <div
                 key={`tgt-${seg.id}`}
+                data-trans-idx={idx}
                 className={`${styles.blockRow} ${hoveredId === seg.id ? styles.rowHover : ""} ${seg.modified ? styles.rowModified : ""}`}
                 onMouseEnter={() => setHoveredId(seg.id)}
                 onMouseLeave={() => setHoveredId(null)}
