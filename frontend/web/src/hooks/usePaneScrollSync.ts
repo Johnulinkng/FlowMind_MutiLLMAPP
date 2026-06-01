@@ -46,7 +46,8 @@ export function usePaneScrollSync(
                     }
 
                     if (mappedIdx >= 0) {
-                        const matchingEl = to.querySelector<HTMLElement>(`${toSelector}="${mappedIdx}"`);
+                        const targetAttr = source === "left" ? "data-trans-idx" : "data-para-idx";
+                        const matchingEl = to.querySelector<HTMLElement>(`[${targetAttr}="${mappedIdx}"]`);
                         if (matchingEl) {
                             const activeElRect = activeEl.getBoundingClientRect();
                             const matchingElRect = matchingEl.getBoundingClientRect();

@@ -601,6 +601,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     }
 
     function renderTerminologyMarkdown(content: string, side: "source" | "target", sourceContext = "") {
+        const cleanContent = (content || "").replace(/\\n/g, "\n");
         return (
             <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
@@ -615,16 +616,16 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     code({ className, children, ...props }) {
                         const match = /language-(\w+)/.exec(className || '');
                         return match ? (
-                            <pre style={{ background: '#1e1e1e', color: '#d4d4d4', padding: '12px 16px', borderRadius: '8px', overflowX: 'auto', fontFamily: 'monospace', fontSize: '0.85rem', lineHeight: '1.5', margin: '8px 0', width: '100%' }}>
+                            <pre style={{ background: 'var(--bg-elevated)', color: 'var(--ink)', border: '1px solid var(--border)', padding: '12px 16px', borderRadius: '8px', overflowX: 'auto', fontFamily: 'monospace', fontSize: '0.85rem', lineHeight: '1.5', margin: '8px 0', width: '100%' }}>
                                 <code className={className} {...props}>{children}</code>
                             </pre>
                         ) : (
-                            <code className={className} {...props} style={{ background: 'rgba(0,0,0,0.06)', padding: '2px 4px', borderRadius: '4px', fontFamily: 'monospace' }}>{children}</code>
+                            <code className={className} {...props} style={{ background: 'var(--bg-elevated)', color: 'var(--brand)', border: '1px solid var(--border)', padding: '2px 4px', borderRadius: '4px', fontFamily: 'monospace' }}>{children}</code>
                         );
                     }
                 }}
             >
-                {preprocessMarkdownMath(content)}
+                {preprocessMarkdownMath(cleanContent)}
             </ReactMarkdown>
         );
     }
