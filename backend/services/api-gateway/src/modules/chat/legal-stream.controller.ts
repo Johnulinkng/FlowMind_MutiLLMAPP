@@ -638,12 +638,13 @@ export class LegalStreamController {
                 write({ type: "agent_status", data: { agent: "system", status: "working", message: `成功加载 ${successCount} 个历史文档，正在准备回复...`, ts: Date.now() } });
             }
 
-            // Build clean history: strip storage:// URI attachment blocks from messages
+            // Build clean history: strip storage:// URI attachment blocks and drafted contents from messages
             // so they don't pollute the trimmed history (document content lives in <documents> slot)
             const structuredHistory = rawMsgs.map(m => ({
                 role: m.role,
                 content: m.content
                     .replace(/\n\n\[(?:Attached documents|附加文档)\]:[\s\S]*/m, "")
+                    .replace(/\n\n__DRAFT_READY__[\s\S]*/m, "")
                     .trim()
             })).filter(m => m.content.length > 0);
 

@@ -18,7 +18,13 @@ export class MemoryService {
             const msgs = await this.casesService.getMessages(sessionId);
             if (msgs.length < 2) return; // Not enough data to extract habits
 
-            const conversation = msgs.map(m => `[${m.role.toUpperCase()}]: ${m.content}`).join("\n\n");
+            const conversation = msgs.map(m => {
+                const cleanedContent = m.content
+                    .replace(/\n\n\[(?:Attached documents|附加文档)\]:[\s\S]*/m, "")
+                    .replace(/\n\n__DRAFT_READY__[\s\S]*/m, "")
+                    .trim();
+                return `[${m.role.toUpperCase()}]: ${cleanedContent}`;
+            }).join("\n\n");
             const existingPrefs = await this.casesService.getUserPreferences(lawyerId);
             const content = await this.agentClientService.extractUserPreferences(lawyerId, conversation, existingPrefs?.preferences ?? "");
 
