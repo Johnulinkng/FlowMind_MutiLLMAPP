@@ -74,6 +74,37 @@ function stripAttachmentReferencesForIntent(text: string): string {
         .trim();
 }
 
+function cleanMessageContent(content: string, maxDraftChars = 1000): string {
+    const marker = "__DRAFT_READY__";
+    const markerIndex = content.indexOf(marker);
+    if (markerIndex < 0) {
+        return content.replace(/\n\n\[(?:Attached documents|附加文档)\]:[\s\S]*/m, "").trim();
+    }
+
+    const before = content.slice(0, markerIndex).trim();
+    const cleanBefore = before.replace(/\n\n\[(?:Attached documents|附加文档)\]:[\s\S]*/m, "").trim();
+
+    const lines = content.slice(markerIndex).split(/\r?\n/);
+    let metaLinesCount = 1; // including __DRAFT_READY__ itself
+    for (const line of lines.slice(1)) {
+        if (line.startsWith("__DOC_ID__:") || line.startsWith("__INTENT__:") || line.startsWith("__VFS_FILES__:")) {
+            metaLinesCount++;
+        } else {
+            break;
+        }
+    }
+
+    const remaining = lines.slice(metaLinesCount).join("\n").trim();
+    if (remaining.length > 0) {
+        const truncated = remaining.length > maxDraftChars 
+            ? remaining.substring(0, maxDraftChars) + "\n... (内容过长已截断) ..." 
+            : remaining;
+        return `${cleanBefore}\n\n[生成内容预览]:\n${truncated}`.trim();
+    }
+
+    return cleanBefore;
+}
+
 @Controller("api/v1/legal")
 export class LegalStreamController {
     constructor(
@@ -642,10 +673,7 @@ export class LegalStreamController {
             // so they don't pollute the trimmed history (document content lives in <documents> slot)
             const structuredHistory = rawMsgs.map(m => ({
                 role: m.role,
-                content: m.content
-                    .replace(/\n\n\[(?:Attached documents|附加文档)\]:[\s\S]*/m, "")
-                    .replace(/\n\n__DRAFT_READY__[\s\S]*/m, "")
-                    .trim()
+                content: cleanMessageContent(m.content)
             })).filter(m => m.content.length > 0);
 
             // Memory: Long-Term (Preferences)
