@@ -17,8 +17,9 @@ import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { BookOpen as BookOpenKb, Scale, FileText as FileTextKb, Activity as ActivityKb } from "lucide-react";
 import { useI18n } from "@/components/providers/i18n-provider";
 import {
-  MessageSquare, BookOpen, FolderOpen, Plus, ChevronDown, ChevronRight, Activity, LogOut,
+  MessageSquare, BookOpen, FolderOpen, Plus, ChevronDown, ChevronRight, Activity, LogOut, Bell
 } from "lucide-react";
+import { ReleaseNotesModal, CURRENT_VERSION, RELEASE_NOTES } from "@/components/ui/ReleaseNotesModal";
 
 interface DashboardSummary {
   requestCount: number;
@@ -532,6 +533,18 @@ export default function WorkbenchPage() {
   const [activeCanvasMsgId, setActiveCanvasMsgId] = useState<string | null>(null);
   const [canvasContentOverrides, setCanvasContentOverrides] = useState<Record<string, CanvasContent>>({});
   const router = useRouter();
+
+  // Release Notes State
+  const [isReleaseNotesOpen, setIsReleaseNotesOpen] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const dismissedVersion = localStorage.getItem("flowmind_dismissed_version");
+      if (dismissedVersion !== CURRENT_VERSION) {
+        setIsReleaseNotesOpen(true);
+      }
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, []);
 
   const chatColumnRef = useRef<HTMLDivElement>(null);
   const [chatHeight, setChatHeight] = useState<number | undefined>(undefined);
@@ -1317,6 +1330,15 @@ export default function WorkbenchPage() {
                 </button>
               )}
               <button className="topbar-btn" onClick={handleNewChat}>{text.newChat}</button>
+              <button 
+                className="topbar-btn" 
+                onClick={() => setIsReleaseNotesOpen(true)}
+                title="版本更新"
+                aria-label="版本更新"
+                style={{ padding: "8px" }}
+              >
+                <Bell size={18} />
+              </button>
             </div>
 
             <div className="content-pane">
@@ -1382,6 +1404,13 @@ export default function WorkbenchPage() {
           </>
         )}
       </main>
+
+      <ReleaseNotesModal 
+        isOpen={isReleaseNotesOpen} 
+        onClose={() => setIsReleaseNotesOpen(false)} 
+        currentVersion={CURRENT_VERSION} 
+        notes={RELEASE_NOTES} 
+      />
     </div>
   );
 }
