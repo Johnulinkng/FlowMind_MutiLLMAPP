@@ -2064,6 +2064,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                 return (
                                 <div 
                                     key={`trans-para-${idx}`}
+                                    className={isGenerating ? "stream-para-fade" : ""}
                                     data-trans-idx={idx}
                                     style={{
                                         position: "relative",
@@ -2245,6 +2246,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                             <line x1="10" y1="14" x2="3" y2="21" />
                             <line x1="21" y1="3" x2="14" y2="10" />
                         </svg>
+                    ) : translationCompareReady ? (
+                        /* BookOpen icon for translation compare */
+                        <BookOpen size={15} />
                     ) : (
                         /* Expand icon — two arrows pointing outward */
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -2254,7 +2258,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                             <line x1="3" y1="21" x2="10" y2="14" />
                         </svg>
                     )}
-                    <span style={{ fontSize: "0.75rem", marginLeft: 6, fontWeight: 500 }}>
+                    <span style={{ fontSize: translationCompareReady ? "0.78rem" : "0.75rem", marginLeft: 6, fontWeight: translationCompareReady ? 600 : 500 }}>
                         {isTranslation
                             ? (isExpanded ? "收起对照" : "原译文对照&编辑")
                             : (isExpanded ? "收起" : "放大")}

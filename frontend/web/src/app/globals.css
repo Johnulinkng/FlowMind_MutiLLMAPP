@@ -1089,7 +1089,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   color: var(--ink);
 }
 
-/* Expand / collapse button 鈥?same base style as close btn */
+/* Expand / collapse button — same base style as close btn */
 .art-expand-btn {
   display: flex;
   align-items: center;
@@ -1103,18 +1103,24 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   cursor: pointer;
   flex-shrink: 0;
   margin-left: 2px;
-  transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast), box-shadow var(--t-fast);
+  transition: background var(--t-mid), color var(--t-mid), border-color var(--t-mid), box-shadow var(--t-mid), transform var(--t-mid);
 }
 .art-expand-btn:hover {
   background: var(--bg-elevated);
   color: var(--brand);
 }
 .art-expand-btn.translation-compare-ready {
-  background: linear-gradient(135deg, rgba(30, 58, 138, 0.13), rgba(200, 147, 108, 0.16));
+  background: linear-gradient(135deg, rgba(30, 58, 138, 0.14), rgba(200, 147, 108, 0.18));
   color: var(--brand);
-  border-color: rgba(30, 58, 138, 0.24);
-  box-shadow: 0 0 0 3px rgba(30, 58, 138, 0.08);
+  border-color: rgba(30, 58, 138, 0.28);
+  box-shadow: 0 0 0 3px rgba(30, 58, 138, 0.10), 0 4px 12px rgba(30, 58, 138, 0.08);
   font-weight: 700;
+  animation: compare-btn-pulse 2.4s ease-in-out infinite;
+  position: relative;
+}
+@keyframes compare-btn-pulse {
+  0%, 100% { box-shadow: 0 0 0 3px rgba(30, 58, 138, 0.10), 0 4px 12px rgba(30, 58, 138, 0.08); }
+  50% { box-shadow: 0 0 0 6px rgba(30, 58, 138, 0.06), 0 4px 20px rgba(30, 58, 138, 0.16); }
 }
 .art-expand-btn.translation-compare-ready:hover,
 .art-expand-btn.translation-compare-ready.active {
@@ -1122,6 +1128,8 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   color: #fff;
   border-color: var(--brand);
   box-shadow: 0 8px 18px rgba(30, 58, 138, 0.22);
+  animation: none;
+  transform: translateY(-1px);
 }
 
 /* ===================================================================
@@ -3004,10 +3012,13 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 
 .chat-col {
   background: transparent;
+  position: relative;
 }
 
 .chat-messages {
   padding: 0 0 8px;
+  /* Extra bottom padding so messages don't hide behind the sticky input bar */
+  padding-bottom: 140px;
 }
 
 .alma-chat-empty {
@@ -3171,9 +3182,19 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 }
 
 .input-bar {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
   padding: 8px 24px 18px;
   border-top: none;
-  background: transparent;
+  background: linear-gradient(to bottom, rgba(249, 246, 240, 0) 0%, rgba(249, 246, 240, 0.85) 18%, rgba(249, 246, 240, 1) 40%);
+  z-index: 5;
+  pointer-events: none;
+}
+
+.input-bar > * {
+  pointer-events: auto;
 }
 
 .input-bar-inner {
@@ -3280,8 +3301,10 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 }
 
 .artifacts-panel {
-  background: rgba(255, 251, 245, 0.84);
-  border-left: 1px solid rgba(118, 97, 80, 0.08);
+  background: rgba(255, 251, 245, 0.88);
+  border-left: 1px solid rgba(118, 97, 80, 0.10);
+  backdrop-filter: blur(12px);
+  box-shadow: -4px 0 24px rgba(0, 0, 0, 0.02);
 }
 
 @media (max-width: 900px) {
@@ -3323,6 +3346,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 
   .chat-messages {
     padding: 4px 0 8px;
+    padding-bottom: 120px;
   }
 
   .chat-empty h2 {
@@ -4310,7 +4334,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 
 /* --- Resizable Panels (react-resizable-panels) --- */
 .custom-resize-handle {
-    width: 8px;
+    width: 10px;
     background: transparent;
     cursor: col-resize;
     position: relative;
@@ -4323,10 +4347,34 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
     position: absolute;
     top: 0;
     bottom: 0;
-    left: 3px;
+    left: 4px;
     width: 2px;
     background: var(--border);
     transition: background 0.15s ease, width 0.15s ease, left 0.15s ease;
+}
+
+/* Drag indicator — small centered square on the handle */
+.custom-resize-handle::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 8px;
+    height: 20px;
+    border-radius: 3px;
+    background: var(--border-strong);
+    opacity: 0.6;
+    transition: opacity 0.2s ease, background 0.2s ease, height 0.2s ease;
+    z-index: 1;
+}
+
+.custom-resize-handle:hover::before,
+.custom-resize-handle[data-resize-handle-active="pointer"]::before,
+.custom-resize-handle[data-resize-handle-active="keyboard"]::before {
+    background: var(--brand-light);
+    opacity: 1;
+    height: 28px;
 }
 
 .custom-resize-handle:hover::after,
@@ -4334,6 +4382,48 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 .custom-resize-handle[data-resize-handle-active="keyboard"]::after {
     background: var(--brand-light);
     width: 4px;
-    left: 2px;
+    left: 3px;
+}
+
+/* ===================================================================
+ * STREAMING TEXT ANIMATION — smooth paragraph-level fade-in
+ * =================================================================== */
+@keyframes stream-para-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+    filter: blur(1px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+.stream-para-fade {
+  animation: stream-para-in 0.35s ease-out both;
+}
+
+/* ===================================================================
+ * CHAT SCROLLBAR — render at page bottom with adequate size
+ * =================================================================== */
+.chat-messages::-webkit-scrollbar {
+  width: 6px;
+}
+.chat-messages::-webkit-scrollbar-track {
+  background: transparent;
+  margin-top: 8px;
+}
+.chat-messages::-webkit-scrollbar-thumb {
+  background: rgba(0,0,0,0.12);
+  border-radius: var(--r-full);
+  min-height: 48px;
+}
+.chat-messages::-webkit-scrollbar-thumb:hover {
+  background: rgba(0,0,0,0.22);
+}
+.chat-messages {
+  scrollbar-gutter: stable;
 }
 
