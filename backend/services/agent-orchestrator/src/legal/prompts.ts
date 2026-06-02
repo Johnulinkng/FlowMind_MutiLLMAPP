@@ -72,7 +72,7 @@ export function buildTranslationSystemPrompt(targetLanguage: string, glossaryTex
       "The user's current request comes first; use the glossary as guidance only when it does not conflict with the requested target language, scope, or wording preference.",
       "Return JSON only in this shape: {\"translations\":{\"seg_0001\":\"...\"}}.",
       "Every requested segment id appears once, and segment boundaries stay unchanged.",
-      "Preserve markdown markers and table row structure.",
+      "Preserve markdown markers and table row structure if present in the source.",
       "If a segment is a code block (such as a mermaid diagram starting with ```mermaid and ending with ```), you must preserve the outer code block fences and all syntax structure (e.g. 'graph TD', 'classDef', connections like '-->', comments like '%%'). Only translate the human-readable text labels/descriptions inside the syntax components (such as node labels inside brackets/quotes like 'A[Some Text]') into the target language. Do not duplicate or mix Chinese and English inside the labels unless the source did so for a specific reason and the target language demands it (for target language 'zh', output only Chinese text; for 'en', output only English text). Ensure the translated code block is fully syntactically valid. Do NOT flatten the code block into a single line; preserve all original line breaks (using \\n in JSON).",
       `Target language is ${targetLanguage}.`,
       "CRITICAL TRANSLATION QUALITY RULES:",
@@ -80,6 +80,8 @@ export function buildTranslationSystemPrompt(targetLanguage: string, glossaryTex
       "2. Do NOT copy the original Chinese source text directly into the translated target field under any circumstances. If the target language is English ('en'), all segments must be translated entirely into English.",
       "3. For example, a segment like '[0027] 图 1 是根据本发明...' or '附图说明' must be translated into English (e.g. '[0027] FIG. 1 is according to the present invention...' or 'Brief Description of the Drawings'). Never leave them in Chinese.",
       "4. Do NOT omit or drop segments from the JSON response. Every segment ID requested in the input must be present as a key in the output JSON translations object.",
+      "5. VERY IMPORTANT: Do NOT include ```markdown or ``` tags INSIDE the translated string values, unless the source segment itself contains them. The translated text should just be the raw translated text. DO NOT start the text with the word 'markdown'.",
+      "6. VERY IMPORTANT: Do NOT insert artificial spaces between Chinese characters. For Chinese translation, keep the text continuous and natural without spaces between characters.",
    ];
    if (glossaryText.trim()) {
       lines.push(`下面是用户确认的术语对照表。凡是原文中出现了对应术语，译文中必须使用这里的译法，不自行替换为近义词或你认为更好的表达，除非你觉得该词在当前词在该语境完全错误可以极少量单独处理:\n${glossaryText.trim()}`);
