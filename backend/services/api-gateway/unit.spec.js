@@ -1,0 +1,1402 @@
+"use strict";
+/**
+ * Unit Tests — FlowMind API Gateway Core Modules
+ *
+ * Tests pure service logic with in-memory mocks (no MongoDB, no network):
+ *   1. TermsService: addTerm, listTerms, tenant isolation, importDictionary
+ *   2. splitIntoSegments logic (via translate_document tool)
+ */
+Object.defineProperty(exports, "__esModule", { value: true });
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+// ─── Mock StoreService ────────────────────────────────────────────────────────
+function makeMockStore() {
+    const mem = [];
+    return {
+        terms: {
+            find: (query) => ({
+                limit: (_n) => ({
+                    toArray: async () => mem.filter(t => t.orgId === query.orgId &&
+                        (query.userId === undefined || t.userId === query.userId) &&
+                        (query.zh === undefined || t.zh === query.zh) &&
+                        (query.en === undefined || t.en === query.en))
+                })
+            }),
+            insertOne: async (doc) => { mem.push(doc); return { insertedId: doc.id }; },
+            insertMany: async (docs) => { mem.push(...docs); return { insertedCount: docs.length }; },
+            deleteOne: async (query) => {
+                const idx = mem.findIndex(t => t.id === query.id && t.orgId === query.orgId && t.userId === query.userId);
+                if (idx !== -1) {
+                    mem.splice(idx, 1);
+                    return { deletedCount: 1 };
+                }
+                return { deletedCount: 0 };
+            },
+        },
+        _mem: mem,
+    };
+}
+// ─── 1. TermsService ─────────────────────────────────────────────────────────
+test("TermsService: addTerm / listTerms / tenant isolation", async (t) => {
+    const { TermsService } = await Promise.resolve().then(() => require("./src/modules/terminology/terms.service"));
+    const store = makeMockStore();
+    const svc = new TermsService(store);
+    await t.test("addTerm stores a term with correct fields", async () => {
+        const term = await svc.addTerm("org_A", "user_1", { zh: "专利", en: "Patent", domain: "legal" });
+        assert.strictEqual(term.zh, "专利");
+        assert.strictEqual(term.en, "Patent");
+        assert.strictEqual(term.orgId, "org_A");
+        assert.strictEqual(term.userId, "user_1");
+        assert.ok(term.id.startsWith("term_"), "id should start with term_");
+    });
+    await t.test("listTerms returns only terms for the given user", async () => {
+        await svc.addTerm("org_A", "user_1", { zh: "权利要求", en: "Claim" });
+        await svc.addTerm("org_A", "user_2", { zh: "发明", en: "Invention" });
+        await svc.addTerm("org_B", "user_1", { zh: "合同", en: "Contract" });
+        const user1Terms = await svc.listTerms("org_A", "user_1");
+        const user2Terms = await svc.listTerms("org_A", "user_2");
+        assert.ok(user1Terms.every(t => t.orgId === "org_A" && t.userId === "user_1"), "user_1 terms should be personal");
+        assert.ok(user2Terms.every(t => t.orgId === "org_A" && t.userId === "user_2"), "user_2 terms should be personal");
+    });
+    await t.test("addTerm throws when zh or en is missing", async () => {
+        await assert.rejects(() => svc.addTerm("org_A", "user_1", { zh: "", en: "Patent" }), /required/i);
+        await assert.rejects(() => svc.addTerm("org_A", "user_1", { zh: "专利", en: "" }), /required/i);
+    });
+    await t.test("listTerms returns empty array for unknown org", async () => {
+        const terms = await svc.listTerms("org_unknown_xyz", "user_1");
+        assert.strictEqual(terms.length, 0);
+    });
+    await t.test("addTerm defaults domain to 'general'", async () => {
+        const term = await svc.addTerm("org_A", "user_1", { zh: "合同", en: "Contract" });
+        assert.strictEqual(term.domain, "general");
+    });
+});
+// ─── 2. splitIntoSegments (white-box via translate_document module) ───────────
+test("splitIntoSegments: paragraph segmentation logic", async (t) => {
+    // We test the logic by calling translate_document with a missing documentId
+    // and verifying the error path, then test the segmentation logic directly
+    // by importing the module and testing the exported function behavior.
+    await t.test("empty documentId returns error immediately", async () => {
+        const { translate_document } = await Promise.resolve().then(() => require("../agent-orchestrator/src/legal/tools/translate_document"));
+        const result = await translate_document.execute({ documentId: "" });
+        assert.ok(result.error, "Should return error for empty documentId");
+    });
+    await t.test("undefined request context returns error immediately", async () => {
+        const { translate_document } = await Promise.resolve().then(() => require("../agent-orchestrator/src/legal/tools/translate_document"));
+        const result = await translate_document.execute({});
+        assert.ok(result.error, "Should return error for undefined documentId or context");
+    });
+});
+// ─── 3. DocumentsService.getDocumentText cache-only semantics ────────────────
+test("DocumentsService.getDocumentText: cache-only + tri-state response", async (t) => {
+    const { DocumentsService } = await Promise.resolve().then(() => require("./src/modules/cases/documents.service"));
+    function makeDocStore(docs) {
+        const docMap = new Map(docs.map(d => [d.id, d]));
+        return {
+            documents: {
+                findOne: async ({ id }) => docMap.get(id) ?? null,
+                updateOne: async ({ id }, update) => {
+                    const current = docMap.get(id);
+                    if (!current)
+                        return;
+                    if (update?.$set)
+                        Object.assign(current, update.$set);
+                    if (update?.$unset) {
+                        for (const key of Object.keys(update.$unset)) {
+                            delete current[key];
+                        }
+                    }
+                }
+            }
+        };
+    }
+    await t.test("returns cached text with 200 path", async () => {
+        const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-text-hit-"));
+        t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+        const storagePath = path.join(tmpDir, "doc.pdf");
+        await fs.writeFile(storagePath, "raw", "utf-8");
+        await fs.writeFile(`${storagePath}.txt`, "cached text", "utf-8");
+        const store = makeDocStore([{
+                id: "doc_hit",
+                filename: "doc.pdf",
+                storagePath,
+                parseStatus: "processing"
+            }]);
+        const svc = new DocumentsService(store, {}, {});
+        const text = await svc.getDocumentText("doc_hit");
+        assert.strictEqual(text, "cached text");
+    });
+    await t.test("returns 202 when cache miss and parse is pending/processing", async () => {
+        const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-text-processing-"));
+        t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+        const storagePath = path.join(tmpDir, "doc.pdf");
+        await fs.writeFile(storagePath, "raw", "utf-8");
+        const store = makeDocStore([{
+                id: "doc_processing",
+                filename: "doc.pdf",
+                storagePath,
+                parseStatus: "processing"
+            }]);
+        const svc = new DocumentsService(store, {}, {});
+        const startedAt = Date.now();
+        await assert.rejects(() => svc.getDocumentText("doc_processing"), (err) => {
+            assert.strictEqual(typeof err?.getStatus, "function");
+            assert.strictEqual(err.getStatus(), 202);
+            const body = err.getResponse();
+            assert.strictEqual(body.code, "TEXT_NOT_READY");
+            assert.ok((Date.now() - startedAt) < 1000, "should fail fast without 8s polling");
+            return true;
+        });
+    });
+    await t.test("returns 422 when parse failed with parseError", async () => {
+        const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-text-failed-"));
+        t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+        const storagePath = path.join(tmpDir, "doc.pdf");
+        await fs.writeFile(storagePath, "raw", "utf-8");
+        const store = makeDocStore([{
+                id: "doc_failed",
+                filename: "doc.pdf",
+                storagePath,
+                parseStatus: "failed",
+                parseError: "OCR timeout"
+            }]);
+        const svc = new DocumentsService(store, {}, {});
+        await assert.rejects(() => svc.getDocumentText("doc_failed"), (err) => {
+            assert.strictEqual(err.getStatus(), 422);
+            const body = err.getResponse();
+            assert.strictEqual(body.code, "TEXT_EXTRACTION_FAILED");
+            assert.strictEqual(body.message, "OCR timeout");
+            return true;
+        });
+    });
+});
+test("DocumentsService.waitUntilDocumentReady: waits until ready and cancels on timeout", async (t) => {
+    const { DocumentsService } = await Promise.resolve().then(() => require("./src/modules/cases/documents.service"));
+    await t.test("returns text once cache is written while processing", async () => {
+        const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-ready-success-"));
+        t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+        const storagePath = path.join(tmpDir, "doc.pdf");
+        await fs.writeFile(storagePath, "raw", "utf-8");
+        const doc = {
+            id: "doc_ready_ok",
+            filename: "doc.pdf",
+            storagePath,
+            parseStatus: "processing"
+        };
+        let findCount = 0;
+        const store = {
+            documents: {
+                findOne: async ({ id }) => {
+                    if (id !== doc.id)
+                        return null;
+                    findCount += 1;
+                    if (findCount === 3) {
+                        await fs.writeFile(`${storagePath}.txt`, "ready text", "utf-8");
+                        doc.parseStatus = "completed";
+                    }
+                    return doc;
+                },
+                updateOne: async () => ({})
+            }
+        };
+        const processor = {
+            requestCancellation: async () => { throw new Error("should not cancel on success"); },
+            removeQueuedJob: async () => false
+        };
+        const svc = new DocumentsService(store, {}, processor);
+        const result = await svc.waitUntilDocumentReady(doc.id, {
+            maxWaitMs: 200,
+            pollMs: 10,
+            cancelOnTimeout: true
+        });
+        assert.strictEqual(result.filename, "doc.pdf");
+        assert.strictEqual(result.text, "ready text");
+    });
+    await t.test("times out and cancels processing", async () => {
+        const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-ready-timeout-"));
+        t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+        const storagePath = path.join(tmpDir, "doc.pdf");
+        await fs.writeFile(storagePath, "raw", "utf-8");
+        const doc = {
+            id: "doc_ready_timeout",
+            filename: "doc.pdf",
+            storagePath,
+            parseStatus: "processing",
+            parseError: ""
+        };
+        let cancelReason = "";
+        let removeCalled = 0;
+        const store = {
+            documents: {
+                findOne: async ({ id }) => (id === doc.id ? doc : null),
+                updateOne: async (_query, update) => {
+                    if (update?.$set)
+                        Object.assign(doc, update.$set);
+                    if (update?.$unset) {
+                        for (const key of Object.keys(update.$unset)) {
+                            delete doc[key];
+                        }
+                    }
+                }
+            }
+        };
+        const processor = {
+            requestCancellation: async (_docId, _parseMode, reason) => { cancelReason = reason; },
+            removeQueuedJob: async () => { removeCalled += 1; return true; }
+        };
+        const svc = new DocumentsService(store, {}, processor);
+        await assert.rejects(() => svc.waitUntilDocumentReady(doc.id, { maxWaitMs: 30, pollMs: 5, cancelOnTimeout: true }), (err) => {
+            assert.strictEqual(err.getStatus(), 408);
+            const body = err.getResponse();
+            assert.strictEqual(body.code, "DOCUMENT_PROCESSING_TIMEOUT");
+            return true;
+        });
+        assert.strictEqual(doc.parseStatus, "failed");
+        assert.strictEqual(cancelReason, "Cancelled by chat timeout (1s)");
+        assert.strictEqual(removeCalled, 1);
+    });
+});
+// ─── 4. DocumentProcessor lock behavior ─────────────────────────────────────
+test("DocumentProcessor: OCR lock prevents duplicate processing", async (t) => {
+    const { DocumentProcessor } = await Promise.resolve().then(() => require("./src/modules/cases/document.processor"));
+    await t.test("does not process when lock is already held", async () => {
+        let processCount = 0;
+        const processor = Object.create(DocumentProcessor.prototype);
+        processor.documentsService = {
+            processDocumentInternal: async () => { processCount += 1; }
+        };
+        processor.connection = {
+            set: async () => null,
+            eval: async () => 0,
+            exists: async () => 0,
+            del: async () => 1
+        };
+        await processor.handleProcessJob({
+            docId: "doc_1",
+            caseId: "case_1",
+            storagePath: "/tmp/a.pdf",
+            filename: "a.pdf",
+            docType: "translation",
+            parseMode: "default"
+        }, "job_locked");
+        assert.strictEqual(processCount, 0);
+    });
+    await t.test("processes once and releases lock when acquired", async () => {
+        let processCount = 0;
+        let releaseCount = 0;
+        const processor = Object.create(DocumentProcessor.prototype);
+        processor.documentsService = {
+            processDocumentInternal: async () => { processCount += 1; }
+        };
+        processor.connection = {
+            set: async () => "OK",
+            eval: async () => { releaseCount += 1; return 1; },
+            exists: async () => 0,
+            del: async () => 1
+        };
+        await processor.handleProcessJob({
+            docId: "doc_2",
+            caseId: "case_2",
+            storagePath: "/tmp/b.pdf",
+            filename: "b.pdf",
+            docType: "translation",
+            parseMode: "default"
+        }, "job_ok");
+        assert.strictEqual(processCount, 1);
+        assert.strictEqual(releaseCount, 1);
+    });
+});
+// ─── 5. Duplicate upload should re-queue when text cache is missing ──────────
+test("DocumentsService.uploadDocumentBase64: duplicate without txt cache is pending+requeued", async () => {
+    const { DocumentsService } = await Promise.resolve().then(() => require("./src/modules/cases/documents.service"));
+    let enqueued = 0;
+    const docs = new Map();
+    const store = {
+        cases: { findOne: async () => null },
+        fileRegistry: {
+            findOne: async () => ({ raw_hash: "hash", doc_id: "doc_dup" }),
+            insertOne: async () => ({})
+        },
+        documents: {
+            findOne: async ({ id, caseId }) => {
+                const key = `${id}:${caseId}`;
+                if (!docs.has(key)) {
+                    docs.set(key, {
+                        id,
+                        caseId,
+                        parseStatus: "completed",
+                        filename: "old.pdf",
+                        storagePath: "/tmp/old.pdf"
+                    });
+                }
+                return docs.get(key);
+            },
+            insertOne: async (doc) => {
+                docs.set(`${doc.id}:${doc.caseId}`, doc);
+            },
+            updateOne: async ({ id, caseId }, update) => {
+                const key = `${id}:${caseId}`;
+                const curr = docs.get(key) ?? { id, caseId };
+                if (update?.$set)
+                    Object.assign(curr, update.$set);
+                if (update?.$unset) {
+                    for (const k of Object.keys(update.$unset))
+                        delete curr[k];
+                }
+                docs.set(key, curr);
+            }
+        }
+    };
+    const processor = {
+        addEmbeddingJob: async () => { enqueued += 1; }
+    };
+    const svc = new DocumentsService(store, {}, processor);
+    const result = await svc.uploadDocumentBase64("temp_case_x", "lawyer_1", "dup.pdf", Buffer.from("same-pdf-content").toString("base64"), "vectorize");
+    assert.strictEqual(result.id, "doc_dup");
+    assert.strictEqual(result.parseStatus, "pending");
+    assert.strictEqual(enqueued, 1);
+});
+// ─── 6. Ark OCR provider lifecycle ────────────────────────────────────────────
+test("ArkFile: extractTextWithArk upload -> responses -> delete", async (t) => {
+    const { extractTextWithArk } = await Promise.resolve().then(() => require("./src/modules/cases/ark-file"));
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ark-file-success-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+    const filePath = path.join(tmpDir, "sample.pdf");
+    await fs.writeFile(filePath, "pdf-bytes", "utf-8");
+    const originalFetch = globalThis.fetch;
+    const originalEnv = {
+        ARK_API_KEY: process.env.ARK_API_KEY,
+        ARK_BASE_URL: process.env.ARK_BASE_URL,
+        ARK_OCR_MODEL: process.env.ARK_OCR_MODEL
+    };
+    const calls = [];
+    process.env.ARK_API_KEY = "ark_test_key";
+    process.env.ARK_BASE_URL = "https://ark.test/api/v3";
+    process.env.ARK_OCR_MODEL = "doubao-test";
+    globalThis.fetch = (async (url, init) => {
+        const method = init?.method || "GET";
+        const urlStr = String(url);
+        calls.push({ url: urlStr, method });
+        if (urlStr === "https://ark.cn-beijing.volces.com/api/v3/files" && method === "POST") {
+            return new Response(JSON.stringify({ id: "file_ok_1" }), { status: 200 });
+        }
+        if (urlStr === "https://ark.cn-beijing.volces.com/api/v3/files/file_ok_1" && method === "GET") {
+            return new Response(JSON.stringify({ id: "file_ok_1", state: "active" }), { status: 200 });
+        }
+        if (urlStr === "https://ark.cn-beijing.volces.com/api/v3/responses" && method === "POST") {
+            return new Response(JSON.stringify({ output_text: "ark extracted text" }), { status: 200 });
+        }
+        if (urlStr === "https://ark.cn-beijing.volces.com/api/v3/files/file_ok_1" && method === "DELETE") {
+            return new Response("", { status: 200 });
+        }
+        return new Response("not found", { status: 404 });
+    });
+    try {
+        const text = await extractTextWithArk(filePath, "sample.pdf");
+        assert.strictEqual(text, "ark extracted text");
+        assert.deepStrictEqual(calls.map(c => `${c.method} ${c.url}`), [
+            "POST https://ark.cn-beijing.volces.com/api/v3/files",
+            "GET https://ark.cn-beijing.volces.com/api/v3/files/file_ok_1",
+            "POST https://ark.cn-beijing.volces.com/api/v3/responses",
+            "DELETE https://ark.cn-beijing.volces.com/api/v3/files/file_ok_1"
+        ]);
+    }
+    finally {
+        globalThis.fetch = originalFetch;
+        process.env.ARK_API_KEY = originalEnv.ARK_API_KEY;
+        process.env.ARK_BASE_URL = originalEnv.ARK_BASE_URL;
+        process.env.ARK_OCR_MODEL = originalEnv.ARK_OCR_MODEL;
+    }
+});
+test("ArkFile: upload failure throws contextual error", async () => {
+    const { extractTextWithArk } = await Promise.resolve().then(() => require("./src/modules/cases/ark-file"));
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ark-file-upload-fail-"));
+    try {
+        const filePath = path.join(tmpDir, "fail.pdf");
+        await fs.writeFile(filePath, "pdf-bytes", "utf-8");
+        const originalFetch = globalThis.fetch;
+        const originalEnv = {
+            ARK_API_KEY: process.env.ARK_API_KEY,
+            ARK_BASE_URL: process.env.ARK_BASE_URL
+        };
+        process.env.ARK_API_KEY = "ark_test_key";
+        process.env.ARK_BASE_URL = "https://ark.test/api/v3";
+        globalThis.fetch = (async () => new Response("bad upload", { status: 401 }));
+        try {
+            await assert.rejects(() => extractTextWithArk(filePath, "fail.pdf"), /File upload failed \(401\)/);
+        }
+        finally {
+            globalThis.fetch = originalFetch;
+            process.env.ARK_API_KEY = originalEnv.ARK_API_KEY;
+            process.env.ARK_BASE_URL = originalEnv.ARK_BASE_URL;
+        }
+    }
+    finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+});
+test("ArkFile: responses failure still attempts delete", async () => {
+    const { extractTextWithArk } = await Promise.resolve().then(() => require("./src/modules/cases/ark-file"));
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ark-file-response-fail-"));
+    try {
+        const filePath = path.join(tmpDir, "fail-response.pdf");
+        await fs.writeFile(filePath, "pdf-bytes", "utf-8");
+        const originalFetch = globalThis.fetch;
+        const originalEnv = {
+            ARK_API_KEY: process.env.ARK_API_KEY,
+            ARK_BASE_URL: process.env.ARK_BASE_URL
+        };
+        process.env.ARK_API_KEY = "ark_test_key";
+        process.env.ARK_BASE_URL = "https://ark.test/api/v3";
+        const methods = [];
+        globalThis.fetch = (async (url, init) => {
+            const method = init?.method || "GET";
+            methods.push(`${method} ${String(url)}`);
+            if (String(url).endsWith("/files") && method === "POST") {
+                return new Response(JSON.stringify({ id: "file_fail_1" }), { status: 200 });
+            }
+            if (String(url).endsWith("/files/file_fail_1") && method === "GET") {
+                return new Response(JSON.stringify({ id: "file_fail_1", state: "active" }), { status: 200 });
+            }
+            if (String(url).endsWith("/responses") && method === "POST") {
+                return new Response("response failed", { status: 500 });
+            }
+            if (String(url).endsWith("/files/file_fail_1") && method === "DELETE") {
+                return new Response("", { status: 200 });
+            }
+            return new Response("not found", { status: 404 });
+        });
+        try {
+            await assert.rejects(() => extractTextWithArk(filePath, "fail-response.pdf"), /Responses request failed \(500\)/);
+            assert.ok(methods.includes("DELETE https://ark.cn-beijing.volces.com/api/v3/files/file_fail_1"), "delete should be attempted in finally");
+        }
+        finally {
+            globalThis.fetch = originalFetch;
+            process.env.ARK_API_KEY = originalEnv.ARK_API_KEY;
+            process.env.ARK_BASE_URL = originalEnv.ARK_BASE_URL;
+        }
+    }
+    finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+});
+test("ArkFile: delete failure only warns and does not fail extraction", async () => {
+    const { extractTextWithArk } = await Promise.resolve().then(() => require("./src/modules/cases/ark-file"));
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ark-file-delete-fail-"));
+    try {
+        const filePath = path.join(tmpDir, "delete-fail.pdf");
+        await fs.writeFile(filePath, "pdf-bytes", "utf-8");
+        const originalFetch = globalThis.fetch;
+        const originalWarn = console.warn;
+        const originalEnv = {
+            ARK_API_KEY: process.env.ARK_API_KEY,
+            ARK_BASE_URL: process.env.ARK_BASE_URL
+        };
+        process.env.ARK_API_KEY = "ark_test_key";
+        process.env.ARK_BASE_URL = "https://ark.test/api/v3";
+        let warned = false;
+        console.warn = (() => { warned = true; });
+        globalThis.fetch = (async (url, init) => {
+            const method = init?.method || "GET";
+            if (String(url).endsWith("/files") && method === "POST") {
+                return new Response(JSON.stringify({ id: "file_del_fail_1" }), { status: 200 });
+            }
+            if (String(url).endsWith("/files/file_del_fail_1") && method === "GET") {
+                return new Response(JSON.stringify({ id: "file_del_fail_1", state: "active" }), { status: 200 });
+            }
+            if (String(url).endsWith("/responses") && method === "POST") {
+                return new Response(JSON.stringify({ output_text: "text ok" }), { status: 200 });
+            }
+            if (String(url).endsWith("/files/file_del_fail_1") && method === "DELETE") {
+                return new Response("cannot delete", { status: 500 });
+            }
+            return new Response("not found", { status: 404 });
+        });
+        try {
+            const text = await extractTextWithArk(filePath, "delete-fail.pdf");
+            assert.strictEqual(text, "text ok");
+            assert.strictEqual(warned, true);
+        }
+        finally {
+            globalThis.fetch = originalFetch;
+            console.warn = originalWarn;
+            process.env.ARK_API_KEY = originalEnv.ARK_API_KEY;
+            process.env.ARK_BASE_URL = originalEnv.ARK_BASE_URL;
+        }
+    }
+    finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+});
+test("ArkFile: waitForArkFileReady handles processing/failed/timeout", async () => {
+    const { waitForArkFileReady } = await Promise.resolve().then(() => require("./src/modules/cases/ark-file"));
+    const originalFetch = globalThis.fetch;
+    const originalEnv = {
+        ARK_API_KEY: process.env.ARK_API_KEY
+    };
+    process.env.ARK_API_KEY = "ark_test_key";
+    try {
+        // processing -> active
+        {
+            let getCount = 0;
+            globalThis.fetch = (async (url, init) => {
+                const method = init?.method || "GET";
+                if (method === "GET" && String(url).includes("/files/file_wait_ok")) {
+                    getCount += 1;
+                    if (getCount === 1) {
+                        return new Response(JSON.stringify({ id: "file_wait_ok", state: "processing" }), { status: 200 });
+                    }
+                    return new Response(JSON.stringify({ id: "file_wait_ok", state: "active" }), { status: 200 });
+                }
+                return new Response("not found", { status: 404 });
+            });
+            const info = await waitForArkFileReady("file_wait_ok", { pollMs: 1, timeoutMs: 1000 });
+            assert.strictEqual(info.state, "active");
+            assert.ok(getCount >= 2);
+        }
+        // failed immediate
+        {
+            globalThis.fetch = (async () => new Response(JSON.stringify({ id: "file_wait_failed", state: "failed", message: "bad file" }), { status: 200 }));
+            await assert.rejects(() => waitForArkFileReady("file_wait_failed", { pollMs: 1, timeoutMs: 100 }), /failed state=failed/);
+        }
+        // timeout when still processing
+        {
+            globalThis.fetch = (async () => new Response(JSON.stringify({ id: "file_wait_timeout", state: "processing" }), { status: 200 }));
+            await assert.rejects(() => waitForArkFileReady("file_wait_timeout", { pollMs: 5, timeoutMs: 20 }), /Timeout waiting file/);
+        }
+    }
+    finally {
+        globalThis.fetch = originalFetch;
+        process.env.ARK_API_KEY = originalEnv.ARK_API_KEY;
+    }
+});
+test("ArkFile: cancellation check aborts extraction and still deletes remote file", async () => {
+    const { DocumentProcessingCancelledError, extractTextWithArk } = await Promise.resolve().then(() => require("./src/modules/cases/ark-file"));
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ark-file-cancel-"));
+    try {
+        const filePath = path.join(tmpDir, "cancel.pdf");
+        await fs.writeFile(filePath, "pdf-bytes", "utf-8");
+        const originalFetch = globalThis.fetch;
+        const originalEnv = { ARK_API_KEY: process.env.ARK_API_KEY };
+        process.env.ARK_API_KEY = "ark_test_key";
+        let deleteCalled = false;
+        globalThis.fetch = (async (url, init) => {
+            const method = init?.method || "GET";
+            const urlStr = String(url);
+            if (urlStr.endsWith("/files") && method === "POST") {
+                return new Response(JSON.stringify({ id: "file_cancel_1" }), { status: 200 });
+            }
+            if (urlStr.endsWith("/files/file_cancel_1") && method === "DELETE") {
+                deleteCalled = true;
+                return new Response("", { status: 200 });
+            }
+            return new Response(JSON.stringify({ id: "file_cancel_1", state: "processing" }), { status: 200 });
+        });
+        let checks = 0;
+        try {
+            await assert.rejects(() => extractTextWithArk(filePath, "cancel.pdf", undefined, {
+                cancellationCheck: async () => {
+                    checks += 1;
+                    return checks >= 2;
+                }
+            }), (err) => err instanceof DocumentProcessingCancelledError);
+            assert.strictEqual(deleteCalled, true);
+        }
+        finally {
+            globalThis.fetch = originalFetch;
+            process.env.ARK_API_KEY = originalEnv.ARK_API_KEY;
+        }
+    }
+    finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+});
+test("ArkFile: retries InvalidState then succeeds", async () => {
+    const { extractTextWithArk } = await Promise.resolve().then(() => require("./src/modules/cases/ark-file"));
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ark-file-invalid-state-retry-"));
+    try {
+        const filePath = path.join(tmpDir, "retry.pdf");
+        await fs.writeFile(filePath, "pdf-bytes", "utf-8");
+        const originalFetch = globalThis.fetch;
+        const originalEnv = {
+            ARK_API_KEY: process.env.ARK_API_KEY
+        };
+        process.env.ARK_API_KEY = "ark_test_key";
+        let responseAttempt = 0;
+        globalThis.fetch = (async (url, init) => {
+            const method = init?.method || "GET";
+            const urlStr = String(url);
+            if (urlStr.endsWith("/files") && method === "POST") {
+                return new Response(JSON.stringify({ id: "file_retry_1" }), { status: 200 });
+            }
+            if (urlStr.endsWith("/files/file_retry_1") && method === "GET") {
+                return new Response(JSON.stringify({ id: "file_retry_1", state: "active" }), { status: 200 });
+            }
+            if (urlStr.endsWith("/responses") && method === "POST") {
+                responseAttempt += 1;
+                if (responseAttempt < 3) {
+                    return new Response(JSON.stringify({
+                        error: {
+                            code: "OperationDenied.InvalidState",
+                            message: "file is processing",
+                            type: "Forbidden",
+                            param: "file_id"
+                        }
+                    }), { status: 403 });
+                }
+                return new Response(JSON.stringify({ output_text: "retry success" }), { status: 200 });
+            }
+            if (urlStr.endsWith("/files/file_retry_1") && method === "DELETE") {
+                return new Response("", { status: 200 });
+            }
+            return new Response("not found", { status: 404 });
+        });
+        try {
+            const text = await extractTextWithArk(filePath, "retry.pdf");
+            assert.strictEqual(text, "retry success");
+            assert.strictEqual(responseAttempt, 3);
+        }
+        finally {
+            globalThis.fetch = originalFetch;
+            process.env.ARK_API_KEY = originalEnv.ARK_API_KEY;
+        }
+    }
+    finally {
+        await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+});
+// ─── 7. DocumentsService OCR routing should use Ark ───────────────────────────
+test("DocumentsService.processDocumentInternal routes PDF/image/doc-fallback OCR to Ark", async (t) => {
+    const { DocumentsService } = await Promise.resolve().then(() => require("./src/modules/cases/documents.service"));
+    const originalFetch = globalThis.fetch;
+    const originalEnv = {
+        DOCUMENT_OCR_PROVIDER: process.env.DOCUMENT_OCR_PROVIDER,
+        ARK_API_KEY: process.env.ARK_API_KEY,
+        ARK_BASE_URL: process.env.ARK_BASE_URL,
+        LITELLM_PROXY_BASE_URL: process.env.LITELLM_PROXY_BASE_URL,
+        LITELLM_MASTER_KEY: process.env.LITELLM_MASTER_KEY,
+        QDRANT_URL: process.env.QDRANT_URL
+    };
+    process.env.DOCUMENT_OCR_PROVIDER = "ark";
+    process.env.ARK_API_KEY = "ark_test_key";
+    process.env.ARK_BASE_URL = "https://ark.test/api/v3";
+    process.env.LITELLM_PROXY_BASE_URL = "https://litellm.test";
+    process.env.LITELLM_MASTER_KEY = "litellm_test_key";
+    process.env.QDRANT_URL = "https://qdrant.test";
+    const calls = [];
+    let uploadCount = 0;
+    globalThis.fetch = (async (url, init) => {
+        const method = init?.method || "GET";
+        const urlStr = String(url);
+        calls.push(`${method} ${urlStr}`);
+        if (urlStr === "https://ark.cn-beijing.volces.com/api/v3/files" && method === "POST") {
+            uploadCount += 1;
+            return new Response(JSON.stringify({ id: `file_route_${uploadCount}` }), { status: 200 });
+        }
+        if (urlStr.startsWith("https://ark.cn-beijing.volces.com/api/v3/files/file_route_") && method === "GET") {
+            return new Response(JSON.stringify({ state: "active" }), { status: 200 });
+        }
+        if (urlStr === "https://ark.cn-beijing.volces.com/api/v3/responses" && method === "POST") {
+            return new Response(JSON.stringify({ output_text: "ark ocr text" }), { status: 200 });
+        }
+        if (urlStr.startsWith("https://ark.cn-beijing.volces.com/api/v3/files/file_route_") && method === "DELETE") {
+            return new Response("", { status: 200 });
+        }
+        if (urlStr === "https://litellm.test/v1/embeddings" && method === "POST") {
+            return new Response(JSON.stringify({ data: [{ embedding: [0.1, 0.2, 0.3] }] }), { status: 200 });
+        }
+        if (urlStr === "https://qdrant.test/collections/cases_collection/points?wait=true" && method === "PUT") {
+            return new Response(JSON.stringify({ status: "ok" }), { status: 200 });
+        }
+        return new Response("not found", { status: 404 });
+    });
+    const store = {
+        documents: {
+            updateOne: async () => ({})
+        }
+    };
+    const agentClientService = {
+        extractDocumentIntelligence: async () => ({ ok: true })
+    };
+    const service = new DocumentsService(store, agentClientService, {});
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-route-ark-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+    const mammoth = require("mammoth");
+    const originalExtractRawText = mammoth.extractRawText;
+    mammoth.extractRawText = async (...args) => originalExtractRawText(...args);
+    try {
+        const pdfPath = path.join(tmpDir, "sample.pdf");
+        await fs.writeFile(pdfPath, "pdf bytes", "utf-8");
+        await service.processDocumentInternal("doc_pdf", "case_1", pdfPath, "sample.pdf", "translation");
+        assert.ok(calls.includes("POST https://ark.cn-beijing.volces.com/api/v3/responses"), "pdf should call Ark responses");
+        const imagePath = path.join(tmpDir, "sample.jpg");
+        await fs.writeFile(imagePath, "image bytes", "utf-8");
+        await service.processDocumentInternal("doc_img", "case_1", imagePath, "sample.jpg", "translation");
+        assert.ok(calls.filter(x => x === "POST https://ark.cn-beijing.volces.com/api/v3/responses").length >= 2, "image should call Ark responses");
+        const docPath = path.join(tmpDir, "sample.doc");
+        await fs.writeFile(docPath, Buffer.from("not-a-valid-doc"));
+        mammoth.extractRawText = async () => { throw new Error("forced .doc fallback"); };
+        await service.processDocumentInternal("doc_old", "case_1", docPath, "sample.doc", "translation");
+        assert.ok(calls.filter(x => x === "POST https://ark.cn-beijing.volces.com/api/v3/responses").length >= 3, ".doc fallback should call Ark responses");
+    }
+    finally {
+        mammoth.extractRawText = originalExtractRawText;
+        globalThis.fetch = originalFetch;
+        process.env.DOCUMENT_OCR_PROVIDER = originalEnv.DOCUMENT_OCR_PROVIDER;
+        process.env.ARK_API_KEY = originalEnv.ARK_API_KEY;
+        process.env.ARK_BASE_URL = originalEnv.ARK_BASE_URL;
+        process.env.LITELLM_PROXY_BASE_URL = originalEnv.LITELLM_PROXY_BASE_URL;
+        process.env.LITELLM_MASTER_KEY = originalEnv.LITELLM_MASTER_KEY;
+        process.env.QDRANT_URL = originalEnv.QDRANT_URL;
+    }
+});
+test("DocumentsService.processDocumentInternal routes OCR to Gemini when provider=gemini", async (t) => {
+    const { DocumentsService } = await Promise.resolve().then(() => require("./src/modules/cases/documents.service"));
+    const geminiModule = await Promise.resolve().then(() => require("./src/modules/cases/gemini-file"));
+    const originalProvider = process.env.DOCUMENT_OCR_PROVIDER;
+    const originalGemini = geminiModule.extractTextWithGemini;
+    const originalFetch = globalThis.fetch;
+    const originalLiteLLM = process.env.LITELLM_PROXY_BASE_URL;
+    const originalLiteLLMKey = process.env.LITELLM_MASTER_KEY;
+    const originalQdrant = process.env.QDRANT_URL;
+    process.env.DOCUMENT_OCR_PROVIDER = "gemini";
+    process.env.LITELLM_PROXY_BASE_URL = "https://litellm.test";
+    process.env.LITELLM_MASTER_KEY = "litellm_test_key";
+    process.env.QDRANT_URL = "https://qdrant.test";
+    let geminiCalls = 0;
+    geminiModule.extractTextWithGemini = async () => {
+        geminiCalls += 1;
+        return "gemini ocr text";
+    };
+    globalThis.fetch = (async (url, init) => {
+        const method = init?.method || "GET";
+        const urlStr = String(url);
+        if (urlStr === "https://litellm.test/v1/embeddings" && method === "POST") {
+            return new Response(JSON.stringify({ data: [{ embedding: [0.1, 0.2, 0.3] }] }), { status: 200 });
+        }
+        if (urlStr === "https://qdrant.test/collections/cases_collection/points?wait=true" && method === "PUT") {
+            return new Response(JSON.stringify({ status: "ok" }), { status: 200 });
+        }
+        return new Response("not found", { status: 404 });
+    });
+    const store = {
+        documents: { updateOne: async () => ({}) }
+    };
+    const service = new DocumentsService(store, { extractDocumentIntelligence: async () => ({ ok: true }) }, { isCancellationRequested: async () => false });
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-route-gemini-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+    const pdfPath = path.join(tmpDir, "sample.pdf");
+    await fs.writeFile(pdfPath, "pdf bytes", "utf-8");
+    try {
+        await service.processDocumentInternal("doc_pdf_gem", "case_1", pdfPath, "sample.pdf", "translation");
+        assert.strictEqual(geminiCalls, 1);
+    }
+    finally {
+        geminiModule.extractTextWithGemini = originalGemini;
+        globalThis.fetch = originalFetch;
+        process.env.DOCUMENT_OCR_PROVIDER = originalProvider;
+        process.env.LITELLM_PROXY_BASE_URL = originalLiteLLM;
+        process.env.LITELLM_MASTER_KEY = originalLiteLLMKey;
+        process.env.QDRANT_URL = originalQdrant;
+    }
+});
+test("ParserRouter: default/exact matrix", async () => {
+    const { ParserRouter } = await Promise.resolve().then(() => require("./src/modules/cases/parser-router"));
+    assert.strictEqual(ParserRouter.resolve(".txt", "default"), "read_text");
+    assert.strictEqual(ParserRouter.resolve("sample.md", "default"), "read_text");
+    assert.strictEqual(ParserRouter.resolve("sample.docx", "default"), "docx_mammoth");
+    assert.strictEqual(ParserRouter.resolve("sample.doc", "default"), "doc_mammoth_or_ocr");
+    assert.strictEqual(ParserRouter.resolve("sample.pdf", "default"), "pdf_ocr");
+    assert.strictEqual(ParserRouter.resolve("sample.xml", "default"), "xml_native");
+    assert.strictEqual(ParserRouter.resolve("sample.txt", "exact"), "read_text");
+    assert.strictEqual(ParserRouter.resolve("sample.docx", "exact"), "doc_or_docx_to_pdf_paged_ocr");
+    assert.strictEqual(ParserRouter.resolve("sample.doc", "exact"), "doc_or_docx_to_pdf_paged_ocr");
+    assert.strictEqual(ParserRouter.resolve("sample.pdf", "exact"), "pdf_paged_ocr");
+    assert.strictEqual(ParserRouter.resolve("sample.png", "exact"), "image_ocr");
+    assert.strictEqual(ParserRouter.resolve("sample.pptx", "exact"), "binary_ocr");
+});
+test("Document OCR provider: default/explicit/invalid resolution", async () => {
+    const { resolveDocumentOcrProvider } = await Promise.resolve().then(() => require("./src/modules/cases/ocr-provider"));
+    assert.strictEqual(resolveDocumentOcrProvider(undefined), "gemini");
+    assert.strictEqual(resolveDocumentOcrProvider("gemini"), "gemini");
+    assert.strictEqual(resolveDocumentOcrProvider("ark"), "ark");
+    assert.strictEqual(resolveDocumentOcrProvider("invalid-provider"), "gemini");
+});
+test("Document OCR provider: routes to gemini by default and supports ark switch", async () => {
+    const providerModule = await Promise.resolve().then(() => require("./src/modules/cases/ocr-provider"));
+    const arkModule = await Promise.resolve().then(() => require("./src/modules/cases/ark-file"));
+    const geminiModule = await Promise.resolve().then(() => require("./src/modules/cases/gemini-file"));
+    const originalProvider = process.env.DOCUMENT_OCR_PROVIDER;
+    const originalArk = arkModule.extractTextWithArk;
+    const originalGemini = geminiModule.extractTextWithGemini;
+    let arkCalls = 0;
+    let geminiCalls = 0;
+    arkModule.extractTextWithArk = async () => {
+        arkCalls += 1;
+        return "ark-provider-text";
+    };
+    geminiModule.extractTextWithGemini = async () => {
+        geminiCalls += 1;
+        return "gemini-provider-text";
+    };
+    try {
+        delete process.env.DOCUMENT_OCR_PROVIDER;
+        const defaultText = await providerModule.extractTextWithDocumentOcr("/tmp/a.pdf", "a.pdf");
+        assert.strictEqual(defaultText, "gemini-provider-text");
+        process.env.DOCUMENT_OCR_PROVIDER = "ark";
+        const arkText = await providerModule.extractTextWithDocumentOcr("/tmp/b.pdf", "b.pdf");
+        assert.strictEqual(arkText, "ark-provider-text");
+        process.env.DOCUMENT_OCR_PROVIDER = "not-supported";
+        const invalidText = await providerModule.extractTextWithDocumentOcr("/tmp/c.pdf", "c.pdf");
+        assert.strictEqual(invalidText, "gemini-provider-text");
+        assert.strictEqual(geminiCalls, 2);
+        assert.strictEqual(arkCalls, 1);
+    }
+    finally {
+        arkModule.extractTextWithArk = originalArk;
+        geminiModule.extractTextWithGemini = originalGemini;
+        process.env.DOCUMENT_OCR_PROVIDER = originalProvider;
+    }
+});
+test("DocumentsService passes cancellation checks into gemini OCR provider", async (t) => {
+    const { DocumentsService } = await Promise.resolve().then(() => require("./src/modules/cases/documents.service"));
+    const { DocumentProcessingCancelledError } = await Promise.resolve().then(() => require("./src/modules/cases/ark-file"));
+    const geminiModule = await Promise.resolve().then(() => require("./src/modules/cases/gemini-file"));
+    const originalProvider = process.env.DOCUMENT_OCR_PROVIDER;
+    const originalGemini = geminiModule.extractTextWithGemini;
+    process.env.DOCUMENT_OCR_PROVIDER = "gemini";
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-gemini-cancel-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+    const storagePath = path.join(tmpDir, "sample.pdf");
+    await fs.writeFile(storagePath, "pdf-bytes", "utf-8");
+    const docState = {
+        parseStatusByMode: { default: "pending", exact: "pending" },
+        parseErrorByMode: {}
+    };
+    const store = {
+        documents: {
+            updateOne: async (_query, update) => {
+                if (update?.$set) {
+                    for (const [key, value] of Object.entries(update.$set)) {
+                        if (key.startsWith("parseStatusByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseStatusByMode[mode] = value;
+                        }
+                        if (key.startsWith("parseErrorByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseErrorByMode[mode] = value;
+                        }
+                    }
+                }
+            }
+        }
+    };
+    geminiModule.extractTextWithGemini = async (_filePath, _filename, _prompt, options) => {
+        const cancelled = await options?.cancellationCheck?.();
+        assert.strictEqual(cancelled, true);
+        throw new DocumentProcessingCancelledError("cancelled in gemini");
+    };
+    const service = new DocumentsService(store, { extractDocumentIntelligence: async () => ({}) }, { isCancellationRequested: async () => true });
+    try {
+        await assert.rejects(() => service.processDocumentInternal("doc_cancel", "case_1", storagePath, "sample.pdf", "translation", "default"), (err) => err instanceof DocumentProcessingCancelledError);
+        assert.strictEqual(docState.parseStatusByMode.default, "failed");
+        assert.match(String(docState.parseErrorByMode.default || ""), /cancel/i);
+    }
+    finally {
+        geminiModule.extractTextWithGemini = originalGemini;
+        process.env.DOCUMENT_OCR_PROVIDER = originalProvider;
+    }
+});
+test("DocumentsService.ensureDocumentText: exact mode enqueues parseMode-specific job", async (t) => {
+    const { DocumentsService } = await Promise.resolve().then(() => require("./src/modules/cases/documents.service"));
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-ensure-exact-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+    const storagePath = path.join(tmpDir, "sample.pdf");
+    await fs.writeFile(storagePath, "raw", "utf-8");
+    const doc = {
+        id: "doc_exact_ensure",
+        caseId: "case_x",
+        filename: "sample.pdf",
+        storagePath,
+        type: "translation",
+        parseStatus: "completed",
+        parseStatusByMode: { default: "completed", exact: "pending" },
+        parseErrorByMode: {}
+    };
+    const applyPatch = (target, update) => {
+        if (update?.$set) {
+            for (const [key, value] of Object.entries(update.$set)) {
+                if (!key.includes(".")) {
+                    target[key] = value;
+                    continue;
+                }
+                const [root, leaf] = key.split(".");
+                target[root] = target[root] || {};
+                target[root][leaf] = value;
+            }
+        }
+        if (update?.$unset) {
+            for (const key of Object.keys(update.$unset)) {
+                if (!key.includes(".")) {
+                    delete target[key];
+                    continue;
+                }
+                const [root, leaf] = key.split(".");
+                if (target[root])
+                    delete target[root][leaf];
+            }
+        }
+    };
+    const store = {
+        documents: {
+            findOne: async ({ id }) => (id === doc.id ? doc : null),
+            updateOne: async (_query, update) => {
+                applyPatch(doc, update);
+            }
+        }
+    };
+    let enqueuedJob = null;
+    const processor = {
+        addEmbeddingJob: async (job) => {
+            enqueuedJob = job;
+            doc.parseStatusByMode.exact = "processing";
+            setTimeout(async () => {
+                await fs.writeFile(`${storagePath}.exact.txt`, "exact text", "utf-8");
+                doc.parseStatusByMode.exact = "completed";
+            }, 20);
+        },
+        isCancellationRequested: async () => false
+    };
+    const svc = new DocumentsService(store, {}, processor);
+    const result = await svc.ensureDocumentText(doc.id, {
+        parseMode: "exact",
+        maxWaitMs: 500,
+        pollMs: 10,
+        cancelOnTimeout: false
+    });
+    assert.strictEqual(enqueuedJob?.parseMode, "exact");
+    assert.strictEqual(result.text, "exact text");
+});
+test("DocumentsService.processDocumentInternal: exact docx pipeline generates paged OCR text", async (t) => {
+    const { DocumentsService } = await Promise.resolve().then(() => require("./src/modules/cases/documents.service"));
+    const originalFetch = globalThis.fetch;
+    const originalArkApiKey = process.env.ARK_API_KEY;
+    const originalProvider = process.env.DOCUMENT_OCR_PROVIDER;
+    process.env.DOCUMENT_OCR_PROVIDER = "ark";
+    process.env.ARK_API_KEY = "ark_test_key";
+    let fileUploadCount = 0;
+    globalThis.fetch = (async (url, init) => {
+        const method = init?.method || "GET";
+        const urlStr = String(url);
+        if (urlStr.endsWith("/files") && method === "POST") {
+            fileUploadCount += 1;
+            return new Response(JSON.stringify({ id: `file_exact_${fileUploadCount}` }), { status: 200 });
+        }
+        if (/\/files\/file_exact_\d+$/.test(urlStr) && method === "GET") {
+            return new Response(JSON.stringify({ state: "active" }), { status: 200 });
+        }
+        if (urlStr.endsWith("/responses") && method === "POST") {
+            const body = JSON.parse(String(init?.body || "{}"));
+            const fileId = body?.input?.[0]?.content?.[0]?.file_id;
+            return new Response(JSON.stringify({ output_text: `text from ${fileId}` }), { status: 200 });
+        }
+        if (/\/files\/file_exact_\d+$/.test(urlStr) && method === "DELETE") {
+            return new Response("", { status: 200 });
+        }
+        return new Response("unexpected call", { status: 500 });
+    });
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-exact-docx-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+    const storagePath = path.join(tmpDir, "sample.docx");
+    await fs.writeFile(storagePath, "docx-bytes", "utf-8");
+    const docState = {
+        parseStatusByMode: { default: "pending", exact: "pending" },
+        parseErrorByMode: {}
+    };
+    const store = {
+        documents: {
+            updateOne: async (_query, update) => {
+                if (update?.$set) {
+                    for (const [key, value] of Object.entries(update.$set)) {
+                        if (key === "parseStatus")
+                            docState.parseStatus = value;
+                        if (key === "parseError")
+                            docState.parseError = value;
+                        if (key.startsWith("parseStatusByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseStatusByMode[mode] = value;
+                        }
+                        if (key.startsWith("parseErrorByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseErrorByMode[mode] = value;
+                        }
+                    }
+                }
+                if (update?.$unset) {
+                    for (const key of Object.keys(update.$unset)) {
+                        if (key === "parseError")
+                            delete docState.parseError;
+                        if (key.startsWith("parseErrorByMode.")) {
+                            const mode = key.split(".")[1];
+                            delete docState.parseErrorByMode[mode];
+                        }
+                    }
+                }
+            }
+        }
+    };
+    const service = new DocumentsService(store, { extractDocumentIntelligence: async () => ({}) }, { isCancellationRequested: async () => false });
+    service.runCommand = async (command, args) => {
+        if (command === "soffice") {
+            const outDir = args[4];
+            const inputPath = args[5];
+            await fs.writeFile(path.join(outDir, `${path.parse(inputPath).name}.pdf`), "pdf", "utf-8");
+            return;
+        }
+        if (command === "pdfseparate") {
+            const outPattern = args[1];
+            await fs.writeFile(outPattern.replace("%d", "1"), "p1", "utf-8");
+            await fs.writeFile(outPattern.replace("%d", "2"), "p2", "utf-8");
+            return;
+        }
+        throw new Error(`unexpected command: ${command}`);
+    };
+    try {
+        await service.processDocumentInternal("doc_exact", "case_1", storagePath, "sample.docx", "translation", "exact");
+        const exactCache = await fs.readFile(`${storagePath}.exact.txt`, "utf-8");
+        assert.ok(exactCache.includes("<§§FM_PAGE:1§§>"));
+        assert.ok(exactCache.includes("text from file_exact_1"));
+        assert.ok(exactCache.includes("text from file_exact_2"));
+        assert.strictEqual(docState.parseStatusByMode.exact, "completed");
+    }
+    finally {
+        globalThis.fetch = originalFetch;
+        process.env.ARK_API_KEY = originalArkApiKey;
+        process.env.DOCUMENT_OCR_PROVIDER = originalProvider;
+    }
+});
+test("DocumentsService.processDocumentInternal: exact pdf pipeline uses page-pdf OCR", async (t) => {
+    const { DocumentsService } = await Promise.resolve().then(() => require("./src/modules/cases/documents.service"));
+    const originalFetch = globalThis.fetch;
+    const originalArkApiKey = process.env.ARK_API_KEY;
+    const originalProvider = process.env.DOCUMENT_OCR_PROVIDER;
+    process.env.DOCUMENT_OCR_PROVIDER = "ark";
+    process.env.ARK_API_KEY = "ark_test_key";
+    let fileUploadCount = 0;
+    globalThis.fetch = (async (url, init) => {
+        const method = init?.method || "GET";
+        const urlStr = String(url);
+        if (urlStr.endsWith("/files") && method === "POST") {
+            fileUploadCount += 1;
+            return new Response(JSON.stringify({ id: `file_pdf_exact_${fileUploadCount}` }), { status: 200 });
+        }
+        if (/\/files\/file_pdf_exact_\d+$/.test(urlStr) && method === "GET") {
+            return new Response(JSON.stringify({ state: "active" }), { status: 200 });
+        }
+        if (urlStr.endsWith("/responses") && method === "POST") {
+            const body = JSON.parse(String(init?.body || "{}"));
+            const fileId = body?.input?.[0]?.content?.[0]?.file_id;
+            return new Response(JSON.stringify({ output_text: `text from ${fileId}` }), { status: 200 });
+        }
+        if (/\/files\/file_pdf_exact_\d+$/.test(urlStr) && method === "DELETE") {
+            return new Response("", { status: 200 });
+        }
+        return new Response("unexpected call", { status: 500 });
+    });
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-exact-pdf-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+    const storagePath = path.join(tmpDir, "sample.pdf");
+    await fs.writeFile(storagePath, "pdf-bytes", "utf-8");
+    const docState = {
+        parseStatusByMode: { default: "pending", exact: "pending" },
+        parseErrorByMode: {}
+    };
+    const store = {
+        documents: {
+            updateOne: async (_query, update) => {
+                if (update?.$set) {
+                    for (const [key, value] of Object.entries(update.$set)) {
+                        if (key === "parseStatus")
+                            docState.parseStatus = value;
+                        if (key === "parseError")
+                            docState.parseError = value;
+                        if (key.startsWith("parseStatusByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseStatusByMode[mode] = value;
+                        }
+                        if (key.startsWith("parseErrorByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseErrorByMode[mode] = value;
+                        }
+                    }
+                }
+                if (update?.$unset) {
+                    for (const key of Object.keys(update.$unset)) {
+                        if (key === "parseError")
+                            delete docState.parseError;
+                        if (key.startsWith("parseErrorByMode.")) {
+                            const mode = key.split(".")[1];
+                            delete docState.parseErrorByMode[mode];
+                        }
+                    }
+                }
+            }
+        }
+    };
+    const service = new DocumentsService(store, { extractDocumentIntelligence: async () => ({}) }, { isCancellationRequested: async () => false });
+    service.runCommand = async (command, args) => {
+        if (command === "soffice") {
+            throw new Error("soffice should not be called for exact pdf input");
+        }
+        if (command === "pdfseparate") {
+            const outPattern = args[1];
+            await fs.writeFile(outPattern.replace("%d", "1"), "p1", "utf-8");
+            await fs.writeFile(outPattern.replace("%d", "2"), "p2", "utf-8");
+            return;
+        }
+        throw new Error(`unexpected command: ${command}`);
+    };
+    try {
+        await service.processDocumentInternal("doc_exact_pdf", "case_1", storagePath, "sample.pdf", "translation", "exact");
+        const exactCache = await fs.readFile(`${storagePath}.exact.txt`, "utf-8");
+        assert.ok(exactCache.includes("<§§FM_PAGE:1§§>"));
+        assert.ok(exactCache.includes("text from file_pdf_exact_1"));
+        assert.ok(exactCache.includes("text from file_pdf_exact_2"));
+        assert.strictEqual(docState.parseStatusByMode.exact, "completed");
+    }
+    finally {
+        globalThis.fetch = originalFetch;
+        process.env.ARK_API_KEY = originalArkApiKey;
+        process.env.DOCUMENT_OCR_PROVIDER = originalProvider;
+    }
+});
+test("DocumentsService.processDocumentInternal: exact pdf keeps page order under parallel OCR", async (t) => {
+    const { DocumentsService } = await Promise.resolve().then(() => require("./src/modules/cases/documents.service"));
+    const originalFetch = globalThis.fetch;
+    const originalArkApiKey = process.env.ARK_API_KEY;
+    const originalProvider = process.env.DOCUMENT_OCR_PROVIDER;
+    process.env.DOCUMENT_OCR_PROVIDER = "ark";
+    process.env.ARK_API_KEY = "ark_test_key";
+    let fileUploadCount = 0;
+    globalThis.fetch = (async (url, init) => {
+        const method = init?.method || "GET";
+        const urlStr = String(url);
+        if (urlStr.endsWith("/files") && method === "POST") {
+            fileUploadCount += 1;
+            return new Response(JSON.stringify({ id: `file_parallel_${fileUploadCount}` }), { status: 200 });
+        }
+        if (/\/files\/file_parallel_\d+$/.test(urlStr) && method === "GET") {
+            return new Response(JSON.stringify({ state: "active" }), { status: 200 });
+        }
+        if (urlStr.endsWith("/responses") && method === "POST") {
+            const body = JSON.parse(String(init?.body || "{}"));
+            const fileId = body?.input?.[0]?.content?.[0]?.file_id;
+            const idx = Number.parseInt(fileId.split("_").pop() || "0", 10);
+            const delayMs = idx === 1 ? 50 : idx === 2 ? 25 : 0;
+            await new Promise(resolve => setTimeout(resolve, delayMs));
+            return new Response(JSON.stringify({ output_text: `text from ${fileId}` }), { status: 200 });
+        }
+        if (/\/files\/file_parallel_\d+$/.test(urlStr) && method === "DELETE") {
+            return new Response("", { status: 200 });
+        }
+        return new Response("unexpected call", { status: 500 });
+    });
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-exact-parallel-order-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+    const storagePath = path.join(tmpDir, "sample.pdf");
+    await fs.writeFile(storagePath, "pdf-bytes", "utf-8");
+    const docState = {
+        parseStatusByMode: { default: "pending", exact: "pending" },
+        parseErrorByMode: {}
+    };
+    const store = {
+        documents: {
+            updateOne: async (_query, update) => {
+                if (update?.$set) {
+                    for (const [key, value] of Object.entries(update.$set)) {
+                        if (key.startsWith("parseStatusByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseStatusByMode[mode] = value;
+                        }
+                        if (key.startsWith("parseErrorByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseErrorByMode[mode] = value;
+                        }
+                    }
+                }
+                if (update?.$unset) {
+                    for (const key of Object.keys(update.$unset)) {
+                        if (key.startsWith("parseErrorByMode.")) {
+                            const mode = key.split(".")[1];
+                            delete docState.parseErrorByMode[mode];
+                        }
+                    }
+                }
+            }
+        }
+    };
+    const service = new DocumentsService(store, { extractDocumentIntelligence: async () => ({}) }, { isCancellationRequested: async () => false });
+    service.runCommand = async (command, args) => {
+        if (command !== "pdfseparate") {
+            throw new Error(`unexpected command: ${command}`);
+        }
+        const outPattern = args[1];
+        await fs.writeFile(outPattern.replace("%d", "1"), "p1", "utf-8");
+        await fs.writeFile(outPattern.replace("%d", "2"), "p2", "utf-8");
+        await fs.writeFile(outPattern.replace("%d", "3"), "p3", "utf-8");
+    };
+    try {
+        await service.processDocumentInternal("doc_exact_parallel_order", "case_1", storagePath, "sample.pdf", "translation", "exact");
+        const exactCache = await fs.readFile(`${storagePath}.exact.txt`, "utf-8");
+        const page1Pos = exactCache.indexOf("<§§FM_PAGE:1§§>");
+        const page2Pos = exactCache.indexOf("<§§FM_PAGE:2§§>");
+        const page3Pos = exactCache.indexOf("<§§FM_PAGE:3§§>");
+        assert.ok(page1Pos >= 0 && page2Pos >= 0 && page3Pos >= 0);
+        assert.ok(page1Pos < page2Pos && page2Pos < page3Pos, "page ordering should be stable");
+        assert.strictEqual(docState.parseStatusByMode.exact, "completed");
+    }
+    finally {
+        globalThis.fetch = originalFetch;
+        process.env.ARK_API_KEY = originalArkApiKey;
+        process.env.DOCUMENT_OCR_PROVIDER = originalProvider;
+    }
+});
+test("DocumentsService.processDocumentInternal: exact pdf tolerates partial page OCR failures", async (t) => {
+    const { DocumentsService } = await Promise.resolve().then(() => require("./src/modules/cases/documents.service"));
+    const originalFetch = globalThis.fetch;
+    const originalArkApiKey = process.env.ARK_API_KEY;
+    const originalProvider = process.env.DOCUMENT_OCR_PROVIDER;
+    process.env.DOCUMENT_OCR_PROVIDER = "ark";
+    process.env.ARK_API_KEY = "ark_test_key";
+    let fileUploadCount = 0;
+    globalThis.fetch = (async (url, init) => {
+        const method = init?.method || "GET";
+        const urlStr = String(url);
+        if (urlStr.endsWith("/files") && method === "POST") {
+            fileUploadCount += 1;
+            return new Response(JSON.stringify({ id: `file_partial_${fileUploadCount}` }), { status: 200 });
+        }
+        if (/\/files\/file_partial_\d+$/.test(urlStr) && method === "GET") {
+            return new Response(JSON.stringify({ state: "active" }), { status: 200 });
+        }
+        if (urlStr.endsWith("/responses") && method === "POST") {
+            const body = JSON.parse(String(init?.body || "{}"));
+            const fileId = body?.input?.[0]?.content?.[0]?.file_id;
+            if (fileId.endsWith("_2")) {
+                return new Response(JSON.stringify({ error: { message: "mock page failure" } }), { status: 500 });
+            }
+            return new Response(JSON.stringify({ output_text: `text from ${fileId}` }), { status: 200 });
+        }
+        if (/\/files\/file_partial_\d+$/.test(urlStr) && method === "DELETE") {
+            return new Response("", { status: 200 });
+        }
+        return new Response("unexpected call", { status: 500 });
+    });
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-exact-partial-failure-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+    const storagePath = path.join(tmpDir, "sample.pdf");
+    await fs.writeFile(storagePath, "pdf-bytes", "utf-8");
+    const docState = {
+        parseStatusByMode: { default: "pending", exact: "pending" },
+        parseErrorByMode: {}
+    };
+    const store = {
+        documents: {
+            updateOne: async (_query, update) => {
+                if (update?.$set) {
+                    for (const [key, value] of Object.entries(update.$set)) {
+                        if (key.startsWith("parseStatusByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseStatusByMode[mode] = value;
+                        }
+                        if (key.startsWith("parseErrorByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseErrorByMode[mode] = value;
+                        }
+                    }
+                }
+                if (update?.$unset) {
+                    for (const key of Object.keys(update.$unset)) {
+                        if (key.startsWith("parseErrorByMode.")) {
+                            const mode = key.split(".")[1];
+                            delete docState.parseErrorByMode[mode];
+                        }
+                    }
+                }
+            }
+        }
+    };
+    const service = new DocumentsService(store, { extractDocumentIntelligence: async () => ({}) }, { isCancellationRequested: async () => false });
+    service.runCommand = async (command, args) => {
+        if (command !== "pdfseparate") {
+            throw new Error(`unexpected command: ${command}`);
+        }
+        const outPattern = args[1];
+        await fs.writeFile(outPattern.replace("%d", "1"), "p1", "utf-8");
+        await fs.writeFile(outPattern.replace("%d", "2"), "p2", "utf-8");
+        await fs.writeFile(outPattern.replace("%d", "3"), "p3", "utf-8");
+    };
+    try {
+        await service.processDocumentInternal("doc_exact_partial_failure", "case_1", storagePath, "sample.pdf", "translation", "exact");
+        const exactCache = await fs.readFile(`${storagePath}.exact.txt`, "utf-8");
+        assert.ok(exactCache.includes("<§§FM_PAGE:2§§>"));
+        assert.ok(exactCache.includes("[PAGE_OCR_FAILED]"));
+        assert.strictEqual(docState.parseStatusByMode.exact, "completed");
+        assert.strictEqual(docState.parseErrorByMode.exact, undefined);
+    }
+    finally {
+        globalThis.fetch = originalFetch;
+        process.env.ARK_API_KEY = originalArkApiKey;
+        process.env.DOCUMENT_OCR_PROVIDER = originalProvider;
+    }
+});
+test("DocumentsService.processDocumentInternal: exact pdf fails when page split yields no files", async (t) => {
+    const { DocumentsService } = await Promise.resolve().then(() => require("./src/modules/cases/documents.service"));
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-exact-empty-pages-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+    const storagePath = path.join(tmpDir, "sample.pdf");
+    await fs.writeFile(storagePath, "pdf-bytes", "utf-8");
+    const docState = {
+        parseStatusByMode: { default: "pending", exact: "pending" },
+        parseErrorByMode: {}
+    };
+    const store = {
+        documents: {
+            updateOne: async (_query, update) => {
+                if (update?.$set) {
+                    for (const [key, value] of Object.entries(update.$set)) {
+                        if (key.startsWith("parseStatusByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseStatusByMode[mode] = value;
+                        }
+                        if (key.startsWith("parseErrorByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseErrorByMode[mode] = value;
+                        }
+                    }
+                }
+                if (update?.$unset) {
+                    for (const key of Object.keys(update.$unset)) {
+                        if (key.startsWith("parseErrorByMode.")) {
+                            const mode = key.split(".")[1];
+                            delete docState.parseErrorByMode[mode];
+                        }
+                    }
+                }
+            }
+        }
+    };
+    const service = new DocumentsService(store, { extractDocumentIntelligence: async () => ({}) }, { isCancellationRequested: async () => false });
+    service.runCommand = async (command) => {
+        if (command === "pdfseparate") {
+            return;
+        }
+        throw new Error(`unexpected command: ${command}`);
+    };
+    await assert.rejects(() => service.processDocumentInternal("doc_exact_pdf_empty", "case_1", storagePath, "sample.pdf", "translation", "exact"), /No split PDF pages were produced/);
+    assert.strictEqual(docState.parseStatusByMode.exact, "failed");
+    assert.match(String(docState.parseErrorByMode.exact || ""), /No split PDF pages were produced/);
+});

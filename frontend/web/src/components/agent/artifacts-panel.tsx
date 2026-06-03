@@ -186,6 +186,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     const handleScroll = usePaneScrollSync(sourcePaneRef, transPaneRef, srcToTransMap, transToSrcMap);
     // Which paragraph is currently being edited in textarea
     const [editingParagraph, setEditingParagraph] = useState<number | null>(null);
+    const [editingParagraphHtml, setEditingParagraphHtml] = useState<string>("");
     const [editStartSnapshots, setEditStartSnapshots] = useState<Record<number, string>>({});
     const [translationOverrides, setTranslationOverrides] = useState<Record<number, string>>({});
     const [termSuggestions, setTermSuggestions] = useState<Record<number, ParagraphTermSuggestion>>({});
@@ -966,7 +967,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         }
     }
 
-    function startParagraphEdit(idx: number, para: string) {
+    function startParagraphEdit(idx: number, para: string, html: string) {
+        setEditingParagraphHtml(html);
         setEditStartSnapshots(prev => ({ ...prev, [idx]: para }));
         setActiveTransIndex(idx);
         setEditingParagraph(idx);
@@ -1252,7 +1254,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             </button>
                                             <button type="button" className="term-action-edit" onClick={() => {
                                                 setOpenSuggestionIndex(null);
-                                                startParagraphEdit(idx, displayParagraphs[idx] ?? "");
+                                                const block = document.querySelector(`[data-trans-idx="${idx}"] > div`);
+                                                const html = block ? block.innerHTML : (displayParagraphs[idx] ?? "");
+                                                startParagraphEdit(idx, displayParagraphs[idx] ?? "", html);
                                             }}>
                                                 编辑
                                             </button>
@@ -2066,20 +2070,22 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                     data-trans-idx={idx}
                                 >
                                     {editingParagraph === idx ? (
-                                        <textarea
-                                            className="translation-paragraph-textarea"
-                                            defaultValue={stripPageBreakMarkers(para)}
+                                        <div
+                                            className="translation-paragraph-textarea markdown-editable-container"
+                                            contentEditable
+                                            suppressContentEditableWarning
+                                            dangerouslySetInnerHTML={{ __html: editingParagraphHtml }}
                                             ref={(el) => {
                                                 if (!el) return;
-                                                // Focus and place cursor at the end
-                                                el.focus();
-                                                const len = el.value.length;
-                                                el.setSelectionRange(len, len);
-                                                // Auto-size height immediately to match unedited height
-                                                autoSizeTranslationTextarea(el);
-                                            }}
-                                            onInput={(e) => {
-                                                autoSizeTranslationTextarea(e.currentTarget);
+                                                window.requestAnimationFrame(() => {
+                                                    el.focus();
+                                                    const range = document.createRange();
+                                                    range.selectNodeContents(el);
+                                                    range.collapse(false);
+                                                    const selection = window.getSelection();
+                                                    selection?.removeAllRanges();
+                                                    selection?.addRange(range);
+                                                });
                                             }}
                                             onFocus={() => {
                                                 setEditStartSnapshots(prev => ({ ...prev, [idx]: para }));
@@ -2088,18 +2094,20 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                 setActiveSourceIndex(mappedSourceIdx >= 0 ? mappedSourceIdx : null);
                                             }}
                                             onBlur={(e) => {
-                                                const val = e.currentTarget.value;
-                                                finishParagraphEdit(idx, val);
+                                                const html = e.currentTarget.innerHTML;
+                                                const md = htmlToMarkdown(html, para);
+                                                finishParagraphEdit(idx, md);
                                             }}
                                             onKeyDown={(e) => {
                                                 if (e.key === "Escape") {
                                                     e.currentTarget.blur();
                                                 }
                                             }}
+                                            style={{ outline: "none", cursor: "text", width: "100%", padding: 0, border: "none", background: "transparent", minHeight: "unset" }}
                                         />
                                      ) : (
                                         <div 
-                                            onClick={() => startParagraphEdit(idx, para)}
+                                            onClick={(e) => startParagraphEdit(idx, para, e.currentTarget.innerHTML)}
                                             style={{ cursor: "text" }}
                                         >
                                             {editedParaIndices.has(idx) && termSuggestions[idx]?.diffs && !savedTermParaIndices.has(idx)

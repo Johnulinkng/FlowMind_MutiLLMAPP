@@ -1,0 +1,411 @@
+"use strict";
+/**
+ * LLM Client - wraps the LiteLLM proxy for OpenAI-compatible chat completions.
+ * All agent calls go through this client so we have a single audit point.
+ */
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.prepareMessagesForLiteLLM = prepareMessagesForLiteLLM;
+exports.shouldUseGeminiNativeStream = shouldUseGeminiNativeStream;
+exports.chatCompletion = chatCompletion;
+exports.chatCompletionStream = chatCompletionStream;
+const LITELLM_PROXY = process.env.LITELLM_PROXY_BASE_URL || "http://127.0.0.1:4000";
+const MASTER_KEY = process.env.LITELLM_MASTER_KEY || "change-this-litellm-master-key";
+const FALLBACK_MODELS = (process.env.LLM_FALLBACK_MODELS || "openai/gpt-5.4,gemini/gemini-3.1-pro-preview")
+    .split(",")
+    .map((model) => model.trim())
+    .filter(Boolean);
+function prepareMessagesForLiteLLM(messages) {
+    // LiteLLM router fallbacks can translate cache_control into Gemini
+    // CachedContent. That is incompatible with system instructions and tools.
+    // Keep the full text context; only drop the provider-specific hint.
+    return messages.map((message) => {
+        if (!message.cache_control)
+            return message;
+        const { cache_control: _cacheControl, ...rest } = message;
+        return rest;
+    });
+}
+function hasAssistantPayload(response) {
+    const message = response.choices[0]?.message;
+    if (!message)
+        return false;
+    const hasText = typeof message.content === "string" && message.content.trim().length > 0;
+    const hasToolCalls = Array.isArray(message.tool_calls) && message.tool_calls.length > 0;
+    return hasText || hasToolCalls;
+}
+function shouldUseGeminiNativeStream(model, messages, geminiFileRefs) {
+    if (!model.startsWith("gemini/"))
+        return false;
+    if (!geminiFileRefs || geminiFileRefs.length === 0)
+        return false;
+    const toolCalls = messages.flatMap((message) => message.tool_calls ?? []);
+    if (toolCalls.length === 0)
+        return true;
+    return toolCalls.every((call) => typeof call.thoughtSignature === "string" && call.thoughtSignature.length > 0);
+}
+function sanitizeGeminiSchema(value) {
+    if (Array.isArray(value))
+        return value.map(sanitizeGeminiSchema);
+    if (!value || typeof value !== "object")
+        return value;
+    const out = {};
+    for (const [key, child] of Object.entries(value)) {
+        if (key === "additionalProperties" || key === "$schema" || key === "strict")
+            continue;
+        out[key] = sanitizeGeminiSchema(child);
+    }
+    return out;
+}
+function buildRequestParams(model, messages, tools, maxTokens = 4096, options) {
+    // Modern Claude models (e.g., Opus 4.6, Sonnet 4.6) support 64k - 128k output tokens.
+    // We no longer hard-cap them at 8192, allowing the requested maxTokens to pass through.
+    const safeMaxTokens = maxTokens || 4096;
+    const body = {
+        model,
+        messages: prepareMessagesForLiteLLM(messages),
+        max_tokens: safeMaxTokens,
+        temperature: 0.3,
+    };
+    if (tools && tools.length > 0) {
+        body.tools = tools;
+        body.tool_choice = "auto";
+    }
+    if (options?.responseFormat) {
+        body.response_format = options.responseFormat;
+    }
+    let url = `${LITELLM_PROXY}/v1/chat/completions`;
+    let headers = {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${MASTER_KEY}`,
+    };
+    if (model === "deepseek-chat" || model === "deepseek-reasoner") {
+        url = `https://api.deepseek.com/chat/completions`;
+        headers["Authorization"] = `Bearer ${process.env.DEEPSEEK_API_KEY || ""}`;
+    }
+    return { url, headers, body };
+}
+async function chatCompletion(model, messages, tools, maxTokens = 8192, fallbackAttempts = 0, options) {
+    const { url, headers, body } = buildRequestParams(model, messages, tools, maxTokens, options);
+    let response;
+    try {
+        response = await fetch(url, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(300000)
+        });
+    }
+    catch (e) {
+        throw e;
+    }
+    if (!response.ok) {
+        const errText = await response.text();
+        const errLower = errText.toLowerCase();
+        const isBalanceError = response.status === 402 ||
+            errLower.includes("insufficient") ||
+            errLower.includes("balance") ||
+            errLower.includes("quota");
+        if (isBalanceError && fallbackAttempts < FALLBACK_MODELS.length) {
+            const nextModel = FALLBACK_MODELS[fallbackAttempts];
+            return chatCompletion(nextModel, messages, tools, maxTokens, fallbackAttempts + 1, options);
+        }
+        throw new Error(`LiteLLM [${model}] error ${response.status}: ${errText}`);
+    }
+    return response.json();
+}
+async function chatCompletionStream(model, messages, tools, maxTokens = 8192, onChunk, fallbackAttempts = 0, options) {
+    if (shouldUseGeminiNativeStream(model, messages, options?.geminiFileRefs)) {
+        const nativeResponse = await handleGeminiNativeStream(model, messages, tools, options.geminiFileRefs, maxTokens, onChunk);
+        if (hasAssistantPayload(nativeResponse)) {
+            return nativeResponse;
+        }
+        const finishReason = nativeResponse.choices[0]?.finish_reason ?? "unknown";
+        console.warn(`[LLM] Gemini native stream returned empty response with finish_reason=${finishReason}; retrying with a safer fallback.`);
+        if (String(finishReason).toLowerCase().includes("max") || String(finishReason).toLowerCase().includes("length")) {
+            const expandedBudget = Math.max(maxTokens * 2, 32768);
+            const expandedRetry = await handleGeminiNativeStream(model, messages, tools, options.geminiFileRefs, expandedBudget, onChunk);
+            if (hasAssistantPayload(expandedRetry)) {
+                return expandedRetry;
+            }
+        }
+        if (tools && tools.length > 0) {
+            const directRetry = await handleGeminiNativeStream(model, messages, undefined, options.geminiFileRefs, maxTokens, onChunk);
+            if (hasAssistantPayload(directRetry)) {
+                return directRetry;
+            }
+        }
+        throw new Error(`Gemini native stream returned an empty response (${finishReason}).`);
+    }
+    const { url, headers, body } = buildRequestParams(model, messages, tools, maxTokens, options);
+    body.stream = true;
+    let response;
+    try {
+        response = await fetch(url, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(300000)
+        });
+    }
+    catch (e) {
+        throw e;
+    }
+    if (!response.ok) {
+        const errText = await response.text();
+        const errLower = errText.toLowerCase();
+        const isBalanceError = response.status === 402 ||
+            errLower.includes("insufficient") ||
+            errLower.includes("balance") ||
+            errLower.includes("quota");
+        if (isBalanceError && fallbackAttempts < FALLBACK_MODELS.length) {
+            const nextModel = FALLBACK_MODELS[fallbackAttempts];
+            return chatCompletionStream(nextModel, messages, tools, maxTokens, onChunk, fallbackAttempts + 1, options);
+        }
+        throw new Error(`LiteLLM stream [${model}] error ${response.status}: ${errText}`);
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let fullContent = "";
+    let finishReason = "stop";
+    const toolCallAccum = {};
+    let buffer = "";
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done)
+            break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+            if (!line.startsWith("data: "))
+                continue;
+            const data = line.slice(6).trim();
+            if (data === "[DONE]")
+                break;
+            try {
+                const chunk = JSON.parse(data);
+                const choice = chunk.choices?.[0];
+                if (!choice)
+                    continue;
+                if (choice.finish_reason)
+                    finishReason = choice.finish_reason;
+                const delta = choice.delta;
+                if (!delta)
+                    continue;
+                if (delta.content) {
+                    fullContent += delta.content;
+                    onChunk?.(delta.content);
+                }
+                if (delta.tool_calls) {
+                    for (const tc of delta.tool_calls) {
+                        const idx = tc.index ?? 0;
+                        if (!toolCallAccum[idx]) {
+                            toolCallAccum[idx] = { id: tc.id ?? "", name: tc.function?.name ?? "", arguments: tc.function?.arguments ?? "" };
+                        }
+                        else {
+                            if (tc.id)
+                                toolCallAccum[idx].id = tc.id;
+                            if (tc.function?.name) {
+                                // Some proxies repeat the full function.name in every chunk
+                                if (!toolCallAccum[idx].name.includes(tc.function.name)) {
+                                    toolCallAccum[idx].name += tc.function.name;
+                                }
+                            }
+                            if (tc.function?.arguments)
+                                toolCallAccum[idx].arguments += tc.function.arguments;
+                        }
+                    }
+                }
+            }
+            catch { } // skip malformed
+        }
+    }
+    const toolCalls = Object.values(toolCallAccum);
+    const assembledMessage = {
+        role: "assistant",
+        content: fullContent || null,
+        ...(toolCalls.length > 0 ? {
+            tool_calls: toolCalls.map(tc => ({
+                id: tc.id,
+                type: "function",
+                function: { name: tc.name, arguments: tc.arguments }
+            }))
+        } : {})
+    };
+    const assembledResponse = {
+        id: "stream",
+        choices: [{
+                message: assembledMessage,
+                finish_reason: finishReason || "stop"
+            }]
+    };
+    if (!hasAssistantPayload(assembledResponse)) {
+        console.warn(`[LLM] LiteLLM stream returned empty response with finish_reason=${finishReason}; trying fallback before surfacing an error.`);
+        if (fallbackAttempts < FALLBACK_MODELS.length) {
+            const nextModel = FALLBACK_MODELS[fallbackAttempts];
+            return chatCompletionStream(nextModel, messages, tools, maxTokens, onChunk, fallbackAttempts + 1, options);
+        }
+        throw new Error(`LLM stream returned an empty response (${finishReason}).`);
+    }
+    return assembledResponse;
+}
+// ------------------------------------------------------------------------------------------------
+// Native Google GenAI bypass to prevent LiteLLM Pydantic validation errors for multimodal doc files
+// ------------------------------------------------------------------------------------------------
+async function handleGeminiNativeStream(model, messages, tools, geminiFileRefs, maxTokens, onChunk) {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey)
+        throw new Error("GEMINI_API_KEY required for native file stream");
+    const realModelName = process.env.GEMINI_NATIVE_MODEL || model.replace("gemini/", "");
+    const contents = [];
+    let systemInstruction = undefined;
+    const fileRefsUserIndex = geminiFileRefs.length > 0
+        ? messages.findIndex((msg) => msg.role === "user")
+        : -1;
+    for (const [index, msg] of messages.entries()) {
+        if (msg.role === "system") {
+            systemInstruction = { parts: [{ text: msg.content }] };
+            continue;
+        }
+        const role = msg.role === "assistant" ? "model" : "user";
+        const parts = [];
+        if (msg.content) {
+            parts.push({ text: typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content) });
+        }
+        // Attach Gemini File API references to the original user request. Tool
+        // turns append messages later, but the file context should stay with
+        // the user's case materials across the whole agent loop.
+        if (msg.role === "user" && index === fileRefsUserIndex) {
+            for (const ref of geminiFileRefs) {
+                parts.push({ fileData: { fileUri: ref.uri, mimeType: ref.mimeType } });
+            }
+        }
+        if (msg.tool_calls) {
+            for (const call of msg.tool_calls) {
+                const functionCallPart = {
+                    functionCall: {
+                        name: call.function.name,
+                        args: JSON.parse(call.function.arguments || "{}")
+                    }
+                };
+                if (call.thoughtSignature) {
+                    functionCallPart.thoughtSignature = call.thoughtSignature;
+                }
+                parts.push(functionCallPart);
+            }
+        }
+        if (msg.role === "tool") {
+            let parsedRef = { status: "empty" };
+            if (typeof msg.content === 'string') {
+                try {
+                    parsedRef = JSON.parse(msg.content);
+                }
+                catch {
+                    parsedRef = { raw: msg.content };
+                }
+            }
+            else if (msg.content) {
+                parsedRef = msg.content;
+            }
+            parts.push({
+                functionResponse: {
+                    name: msg.name,
+                    response: { result: parsedRef }
+                }
+            });
+        }
+        contents.push({ role, parts });
+    }
+    const payload = { contents, generationConfig: { temperature: 0.3, maxOutputTokens: maxTokens } };
+    if (systemInstruction) {
+        payload.systemInstruction = systemInstruction;
+    }
+    if (tools && tools.length > 0) {
+        const functionDeclarations = tools.map((t) => ({
+            name: t.function.name,
+            description: t.function.description,
+            parameters: sanitizeGeminiSchema(t.function.parameters)
+        }));
+        payload.tools = [{ functionDeclarations }];
+    }
+    const baseUrl = process.env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com";
+    const url = `${baseUrl}/v1beta/models/${realModelName}:streamGenerateContent?alt=sse&key=${apiKey}`;
+    const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+        throw new Error(`Gemini Native Error ${res.status}: ${await res.text()}`);
+    }
+    return parseGeminiSSEChunk(res, onChunk);
+}
+async function parseGeminiSSEChunk(res, onChunk) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let fullContent = "";
+    const toolCallAccum = [];
+    let finishReason = "stop";
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done)
+            break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        // Gemini SSE looks like:
+        // data: {"candidates":[{"content":{"parts":[{"text":"hello"}],"role":"model"},"finishReason":"STOP","index":0,"safetyRatings":[]}],"modelVersion":"gemini-1.5-pro"}
+        for (const line of lines) {
+            if (!line.startsWith("data: "))
+                continue;
+            const dataStr = line.slice(6).trim();
+            if (!dataStr)
+                continue;
+            try {
+                const chunk = JSON.parse(dataStr);
+                const candidates = chunk.candidates?.[0];
+                if (!candidates)
+                    continue;
+                if (candidates.finishReason) {
+                    finishReason = candidates.finishReason === "STOP" ? "stop" : String(candidates.finishReason).toLowerCase();
+                }
+                for (const part of candidates.content?.parts || []) {
+                    if (part.text) {
+                        fullContent += part.text;
+                        onChunk?.(part.text);
+                    }
+                    if (part.functionCall) {
+                        const thoughtSignature = part.thoughtSignature ?? part.thought_signature;
+                        toolCallAccum.push({
+                            id: "call_" + require("crypto").randomBytes(8).toString("hex"),
+                            type: "function",
+                            function: {
+                                name: part.functionCall.name,
+                                arguments: JSON.stringify(part.functionCall.args ?? {})
+                            },
+                            ...(typeof thoughtSignature === "string" && thoughtSignature
+                                ? { thoughtSignature }
+                                : {})
+                        });
+                    }
+                }
+            }
+            catch {
+                // skip malformed
+            }
+        }
+    }
+    const assembledMessage = {
+        role: "assistant",
+        content: fullContent || null,
+        ...(toolCallAccum.length > 0 ? { tool_calls: toolCallAccum } : {})
+    };
+    return {
+        id: "stream",
+        choices: [{
+                message: assembledMessage,
+                finish_reason: toolCallAccum.length > 0 ? "tool_calls" : finishReason
+            }]
+    };
+}
