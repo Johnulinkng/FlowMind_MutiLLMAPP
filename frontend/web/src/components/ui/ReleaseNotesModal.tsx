@@ -3,23 +3,23 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, Sparkles, Wrench, X } from "lucide-react";
 
-export const CURRENT_VERSION = "v1.1.1";
+export const CURRENT_VERSION = "v1.1.2";
 
 export const RELEASE_NOTES = [
     {
         type: "feature",
-        title: "译文与 OA 画布体验统一",
-        description: "翻译画布补齐纸张质感、译文段落层级和编辑态，和 OA 答复画布保持一致的专业阅读体验。"
+        title: "Canvas 视觉精细化",
+        description: "翻译 / OA 两大画布统一纸张卡片质感，段落层级、间距和交互状态全面对齐。"
     },
     {
         type: "enhance",
-        title: "版本更新提示升级",
-        description: "重做右上角版本入口与更新弹窗，减少模板感，让更新信息更贴合工作台的温润纸张风格。"
+        title: "顶栏与弹窗去模板感",
+        description: "版本入口、更新弹窗回归扁平统一风格，去掉多余渐变和脉冲动画。"
     },
     {
         type: "fix",
-        title: "译文区域视觉漏项修复",
-        description: "修复译文内容仍是纯白背景的问题，同时优化选中、编辑、术语保存等状态的可辨识度。"
+        title: "对照按钮与 Tab 优化",
+        description: "翻译对照按钮改为暖色调 pill，OA Tab 段落增加纸张卡片底色和微阴影。"
     }
 ] as const;
 
@@ -36,7 +36,7 @@ const noteMeta = {
         icon: Sparkles
     },
     enhance: {
-        label: "体验优化",
+        label: "优化",
         icon: Wrench
     },
     fix: {
@@ -84,15 +84,15 @@ export function ReleaseNotesModal({ isOpen, onClose, currentVersion, notes }: Re
             >
                 <header className="release-notes-header">
                     <div className="release-notes-kicker">
-                        <Sparkles size={14} />
+                        <Sparkles size={13} />
                         FlowMind 更新
                     </div>
                     <button className="release-notes-close" onClick={handleConfirm} title="关闭" aria-label="关闭">
-                        <X size={18} />
+                        <X size={16} />
                     </button>
-                    <h2 id="release-notes-title">更顺手的工作台体验</h2>
+                    <h2 id="release-notes-title">更精致的工作台体验</h2>
                     <p>
-                        当前版本 <span>{currentVersion}</span>，这次主要收拢画布视觉与版本提示入口。
+                        当前版本 <span>{currentVersion}</span>，这次主要打磨画布视觉与交互细节。
                     </p>
                 </header>
 
@@ -103,7 +103,7 @@ export function ReleaseNotesModal({ isOpen, onClose, currentVersion, notes }: Re
                         return (
                             <article className={`release-note-item ${note.type}`} key={`${note.type}-${note.title}`}>
                                 <div className="release-note-icon" aria-hidden="true">
-                                    <Icon size={17} />
+                                    <Icon size={15} />
                                 </div>
                                 <div className="release-note-copy">
                                     <div className="release-note-row">

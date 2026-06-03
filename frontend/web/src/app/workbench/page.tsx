@@ -1336,9 +1336,8 @@ export default function WorkbenchPage() {
                 title="版本更新"
                 aria-label="版本更新"
               >
-                <Bell size={15} />
+                <Bell size={14} />
                 <span>{CURRENT_VERSION}</span>
-                <i aria-hidden="true" />
               </button>
             </div>
 

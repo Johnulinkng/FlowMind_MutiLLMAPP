@@ -1863,14 +1863,16 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         className={`oa-tab ${oaActiveDoc === "opinion" ? "active" : ""}`}
                         onClick={() => setOaActiveDoc("opinion")}
                     >
-                        📝 意见陈述书
+                        <FileText size={14} />
+                        意见陈述书
                         {opinionDoc && <span className="oa-tab-dot" />}
                     </button>
                     <button
                         className={`oa-tab ${oaActiveDoc === "claims" ? "active" : ""}`}
                         onClick={() => setOaActiveDoc("claims")}
                     >
-                        📋 权利要求修改稿
+                        <Pencil size={14} />
+                        权利要求修改稿
                         {claimsDoc && <span className="oa-tab-dot" />}
                     </button>
                 </div>
@@ -2210,29 +2212,26 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 >
                     {isExpanded ? (
                         /* Collapse icon — two arrows pointing inward */
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                             <polyline points="4 14 10 14 10 20" />
                             <polyline points="20 10 14 10 14 4" />
                             <line x1="10" y1="14" x2="3" y2="21" />
                             <line x1="21" y1="3" x2="14" y2="10" />
                         </svg>
                     ) : translationCompareReady ? (
-                        /* BookOpen icon for translation compare */
-                        <BookOpen size={15} />
+                        <BookOpen size={14} />
                     ) : (
                         /* Expand icon — two arrows pointing outward */
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                             <polyline points="15 3 21 3 21 9" />
                             <polyline points="9 21 3 21 3 15" />
                             <line x1="21" y1="3" x2="14" y2="10" />
                             <line x1="3" y1="21" x2="10" y2="14" />
                         </svg>
                     )}
-                    <span style={{ fontSize: translationCompareReady ? "0.78rem" : "0.75rem", marginLeft: 6, fontWeight: translationCompareReady ? 600 : 500 }}>
-                        {isTranslation
-                            ? (isExpanded ? "收起对照" : "原译文对照&编辑")
-                            : (isExpanded ? "收起" : "放大")}
-                    </span>
+                    {isTranslation
+                        ? (isExpanded ? "退出对照" : "对照模式")
+                        : (isExpanded ? "收起" : "展开")}
                 </button>
 
                 {onClose && (
