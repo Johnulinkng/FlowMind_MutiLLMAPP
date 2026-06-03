@@ -1,27 +1,27 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import { X, CheckCircle2, Sparkles, AlertCircle } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { CheckCircle2, Sparkles, Wrench, X } from "lucide-react";
 
-// The current version information
-export const CURRENT_VERSION = "v1.1.0";
+export const CURRENT_VERSION = "v1.1.1";
+
 export const RELEASE_NOTES = [
     {
         type: "feature",
-        title: "翻译与起草体验升级",
-        description: "优化了双屏翻译界面的动画效果，滚动条位置以及原译文比对按钮，更加符合专业审查习惯。"
-    },
-    {
-        type: "fix",
-        title: "空页面滑动修复",
-        description: "解决了新建聊天时因为间距计算错误导致的页面可以上下滑动的问题。"
+        title: "译文与 OA 画布体验统一",
+        description: "翻译画布补齐纸张质感、译文段落层级和编辑态，和 OA 答复画布保持一致的专业阅读体验。"
     },
     {
         type: "enhance",
-        title: "流式输出平滑处理",
-        description: "长文本流式输出增加了段落级的平滑淡入动画，阅读更流畅。"
+        title: "版本更新提示升级",
+        description: "重做右上角版本入口与更新弹窗，减少模板感，让更新信息更贴合工作台的温润纸张风格。"
+    },
+    {
+        type: "fix",
+        title: "译文区域视觉漏项修复",
+        description: "修复译文内容仍是纯白背景的问题，同时优化选中、编辑、术语保存等状态的可辨识度。"
     }
-];
+] as const;
 
 interface ReleaseNotesModalProps {
     isOpen: boolean;
@@ -30,21 +30,33 @@ interface ReleaseNotesModalProps {
     notes: typeof RELEASE_NOTES;
 }
 
+const noteMeta = {
+    feature: {
+        label: "新能力",
+        icon: Sparkles
+    },
+    enhance: {
+        label: "体验优化",
+        icon: Wrench
+    },
+    fix: {
+        label: "修复",
+        icon: CheckCircle2
+    }
+} as const;
+
 export function ReleaseNotesModal({ isOpen, onClose, currentVersion, notes }: ReleaseNotesModalProps) {
     const [dontShowAgain, setDontShowAgain] = useState(false);
     const [isVisible, setIsVisible] = useState(false);
 
-    // Handle entrance animation safely
     useEffect(() => {
-        if (isOpen) {
-            // Small delay to ensure DOM is ready and to not conflict with page entrance animations
-            const timer = setTimeout(() => {
-                setIsVisible(true);
-            }, 100);
-            return () => clearTimeout(timer);
-        } else {
+        if (!isOpen) {
             setIsVisible(false);
+            return;
         }
+
+        const timer = window.setTimeout(() => setIsVisible(true), 80);
+        return () => window.clearTimeout(timer);
     }, [isOpen]);
 
     const handleConfirm = () => {
@@ -52,133 +64,73 @@ export function ReleaseNotesModal({ isOpen, onClose, currentVersion, notes }: Re
             localStorage.setItem("flowmind_dismissed_version", currentVersion);
         }
         setIsVisible(false);
-        setTimeout(onClose, 250); // wait for fade out
+        window.setTimeout(onClose, 220);
     };
 
     if (!isOpen) return null;
 
     return (
-        <div 
-            style={{
-                position: "fixed",
-                inset: 0,
-                zIndex: 9999,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                background: "rgba(10, 10, 15, 0.4)",
-                backdropFilter: "blur(4px)",
-                opacity: isVisible ? 1 : 0,
-                transition: "opacity 0.25s ease-in-out",
-                padding: "24px"
-            }}
+        <div
+            className={`release-notes-overlay${isVisible ? " visible" : ""}`}
             onClick={handleConfirm}
+            role="presentation"
         >
-            <div 
-                style={{
-                    background: "#fff",
-                    borderRadius: "16px",
-                    width: "100%",
-                    maxWidth: "520px",
-                    boxShadow: "0 20px 40px rgba(0,0,0,0.12)",
-                    overflow: "hidden",
-                    transform: isVisible ? "translateY(0) scale(1)" : "translateY(16px) scale(0.96)",
-                    transition: "transform 0.3s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.3s ease",
-                    opacity: isVisible ? 1 : 0
-                }}
-                onClick={(e) => e.stopPropagation()}
+            <section
+                className="release-notes-panel"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="release-notes-title"
+                onClick={(event) => event.stopPropagation()}
             >
-                {/* Header */}
-                <div style={{
-                    padding: "24px 32px",
-                    background: "linear-gradient(135deg, rgba(30, 58, 138, 0.05) 0%, rgba(200, 147, 108, 0.08) 100%)",
-                    borderBottom: "1px solid rgba(0,0,0,0.04)",
-                    display: "flex",
-                    alignItems: "flex-start",
-                    justifyContent: "space-between"
-                }}>
-                    <div>
-                        <h2 style={{ margin: 0, fontSize: "1.25rem", color: "var(--ink)", display: "flex", alignItems: "center", gap: "8px" }}>
-                            <Sparkles size={20} color="var(--brand)" />
-                            更新日志
-                        </h2>
-                        <p style={{ margin: "6px 0 0", fontSize: "0.88rem", color: "var(--ink-muted)" }}>
-                            当前版本：<span style={{ fontWeight: 600, color: "var(--brand)", background: "rgba(30, 58, 138, 0.08)", padding: "2px 8px", borderRadius: "12px", marginLeft: "4px" }}>{currentVersion}</span>
-                        </p>
+                <header className="release-notes-header">
+                    <div className="release-notes-kicker">
+                        <Sparkles size={14} />
+                        FlowMind 更新
                     </div>
-                    <button 
-                        onClick={handleConfirm}
-                        style={{ background: "transparent", border: "none", cursor: "pointer", color: "var(--ink-muted)", padding: "4px", borderRadius: "50%", display: "flex" }}
-                        onMouseOver={(e) => e.currentTarget.style.background = "rgba(0,0,0,0.05)"}
-                        onMouseOut={(e) => e.currentTarget.style.background = "transparent"}
-                    >
-                        <X size={20} />
+                    <button className="release-notes-close" onClick={handleConfirm} title="关闭" aria-label="关闭">
+                        <X size={18} />
                     </button>
+                    <h2 id="release-notes-title">更顺手的工作台体验</h2>
+                    <p>
+                        当前版本 <span>{currentVersion}</span>，这次主要收拢画布视觉与版本提示入口。
+                    </p>
+                </header>
+
+                <div className="release-notes-list">
+                    {notes.map((note) => {
+                        const meta = noteMeta[note.type];
+                        const Icon = meta.icon;
+                        return (
+                            <article className={`release-note-item ${note.type}`} key={`${note.type}-${note.title}`}>
+                                <div className="release-note-icon" aria-hidden="true">
+                                    <Icon size={17} />
+                                </div>
+                                <div className="release-note-copy">
+                                    <div className="release-note-row">
+                                        <span>{meta.label}</span>
+                                        <h3>{note.title}</h3>
+                                    </div>
+                                    <p>{note.description}</p>
+                                </div>
+                            </article>
+                        );
+                    })}
                 </div>
 
-                {/* Content */}
-                <div style={{ padding: "32px", maxHeight: "60vh", overflowY: "auto" }}>
-                    <div style={{ display: "flex", flexDirection: "column", gap: "24px" }}>
-                        {notes.map((note, idx) => (
-                            <div key={idx} style={{ display: "flex", gap: "12px" }}>
-                                <div style={{ 
-                                    flexShrink: 0, 
-                                    marginTop: "2px",
-                                    color: note.type === "feature" ? "#38bdf8" : note.type === "fix" ? "#22c55e" : "#f59e0b"
-                                }}>
-                                    {note.type === "feature" && <Sparkles size={18} />}
-                                    {note.type === "fix" && <CheckCircle2 size={18} />}
-                                    {note.type === "enhance" && <AlertCircle size={18} />}
-                                </div>
-                                <div>
-                                    <h3 style={{ margin: "0 0 6px", fontSize: "1rem", color: "var(--ink)" }}>{note.title}</h3>
-                                    <p style={{ margin: 0, fontSize: "0.88rem", color: "var(--paper-ink-soft)", lineHeight: 1.6 }}>
-                                        {note.description}
-                                    </p>
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                </div>
-
-                {/* Footer */}
-                <div style={{
-                    padding: "20px 32px",
-                    borderTop: "1px solid var(--border)",
-                    background: "var(--bg-base)",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between"
-                }}>
-                    <label style={{ display: "flex", alignItems: "center", gap: "8px", cursor: "pointer", fontSize: "0.85rem", color: "var(--ink-muted)", userSelect: "none" }}>
-                        <input 
-                            type="checkbox" 
+                <footer className="release-notes-footer">
+                    <label>
+                        <input
+                            type="checkbox"
                             checked={dontShowAgain}
-                            onChange={(e) => setDontShowAgain(e.target.checked)}
-                            style={{ cursor: "pointer", width: "16px", height: "16px", accentColor: "var(--brand)" }}
+                            onChange={(event) => setDontShowAgain(event.target.checked)}
                         />
-                        不再提示当前版本更新
+                        本版本不再提示
                     </label>
-                    <button 
-                        onClick={handleConfirm}
-                        style={{
-                            background: "var(--brand)",
-                            color: "#fff",
-                            border: "none",
-                            padding: "8px 24px",
-                            borderRadius: "6px",
-                            fontSize: "0.9rem",
-                            fontWeight: 500,
-                            cursor: "pointer",
-                            transition: "background 0.2s"
-                        }}
-                        onMouseOver={(e) => e.currentTarget.style.background = "var(--brand-dark)"}
-                        onMouseOut={(e) => e.currentTarget.style.background = "var(--brand)"}
-                    >
+                    <button className="release-notes-primary" onClick={handleConfirm}>
                         知道了
                     </button>
-                </div>
-            </div>
+                </footer>
+            </section>
         </div>
     );
 }

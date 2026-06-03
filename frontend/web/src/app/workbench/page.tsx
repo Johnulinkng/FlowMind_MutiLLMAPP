@@ -1330,14 +1330,15 @@ export default function WorkbenchPage() {
                 </button>
               )}
               <button className="topbar-btn" onClick={handleNewChat}>{text.newChat}</button>
-              <button 
-                className="topbar-btn" 
+              <button
+                className="topbar-version-btn"
                 onClick={() => setIsReleaseNotesOpen(true)}
                 title="版本更新"
                 aria-label="版本更新"
-                style={{ padding: "8px" }}
               >
-                <Bell size={18} />
+                <Bell size={15} />
+                <span>{CURRENT_VERSION}</span>
+                <i aria-hidden="true" />
               </button>
             </div>
 

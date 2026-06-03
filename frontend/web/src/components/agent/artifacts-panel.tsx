@@ -1974,24 +1974,22 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         const sourceRenderBlocks = buildRenderBlocks(sourceParagraphs, sourceBreaks);
         const translatedRenderBlocks = buildRenderBlocks(displayParagraphs, displayBreaks);
         return (
-            <div style={{ display: "flex", flexDirection: "row", flex: 1, overflow: "hidden", minHeight: 0 }}>
+            <div className={`translation-canvas${isExpanded ? " expanded" : ""}`} style={{ display: "flex", flexDirection: "row", flex: 1, overflow: "hidden", minHeight: 0 }}>
                 {isExpanded && (
                     <div
-                        className="source-pane"
+                        className="source-pane translation-pane translation-source-pane"
                         ref={sourcePaneRef}
                         onScroll={() => handleScroll("left")}
                         style={{
                             flex: 1,
-                            borderRight: "1px solid rgba(180, 140, 80, 0.18)",
                             overflowY: "auto",
                             padding: "24px 20px",
                             display: "flex",
-                            flexDirection: "column",
-                            background: "#faf7f0"
+                            flexDirection: "column"
                         }}
                     >
-                        <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "var(--ink-faint)", marginBottom: "20px", textTransform: "uppercase", letterSpacing: "1.5px", flexShrink: 0, display: "flex", alignItems: "center", gap: 6 }}>
-                            <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "var(--ink-faint)" }} />
+                        <div className="translation-pane-heading source">
+                            <span />
                             原文 Source
                         </div>
                         {sourceParagraphs.length > 0 ? (
@@ -2011,23 +2009,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                 const mappedTransIdx = srcToTransMap[idx] ?? -1;
                                                 setActiveTransIndex(mappedTransIdx >= 0 ? mappedTransIdx : null);
                                             }}
-                                            style={{
-                                                fontSize: "0.87rem",
-                                                lineHeight: 1.8,
-                                                wordBreak: "break-word",
-                                                marginBottom: "12px",
-                                                padding: "8px 12px",
-                                                borderRadius: "8px",
-                                                cursor: "pointer",
-                                                transition: "background 0.2s, border-left 0.2s",
-                                                borderLeft: activeSourceIndex === idx
-                                                    ? "3px solid var(--brand)"
-                                                    : "3px solid transparent",
-                                                background: activeSourceIndex === idx
-                                                    ? "var(--brand-soft)"
-                                                    : "transparent",
-                                                color: "var(--ink)",
-                                            }}
+                                            className={`translation-source-block${activeSourceIndex === idx ? " active" : ""}`}
                                         >
                                             {renderTerminologyMarkdown(stripPageBreakMarkers(para), "source")}
                                         </div>
@@ -2040,20 +2022,25 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     </div>
                 )}
                 
-                <div ref={transPaneRef} onScroll={() => handleScroll("right")} style={{ display: "flex", flexDirection: "column", flex: 1, overflowY: "auto", padding: "24px 20px", position: "relative", background: "#fffdf8" }}>
+                <div
+                    ref={transPaneRef}
+                    className="translation-pane translation-target-pane"
+                    onScroll={() => handleScroll("right")}
+                    style={{ display: "flex", flexDirection: "column", flex: 1, overflowY: "auto", padding: "24px 20px", position: "relative" }}
+                >
                     {isExpanded && (
-                        <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "var(--brand)", marginBottom: "20px", textTransform: "uppercase", letterSpacing: "1.5px", flexShrink: 0, display: "flex", alignItems: "center", gap: 6 }}>
-                            <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "var(--brand)" }} />
+                        <div className="translation-pane-heading target">
+                            <span />
                             译文 Translation
                             {translationProgress && (
-                                <span style={{ marginLeft: 8, fontWeight: 500, color: "var(--ink-faint)", letterSpacing: 0, textTransform: "none" }}>
+                                <em>
                                     {translationProgress.done}/{translationProgress.total} ({translationProgress.percent}%)
-                                </span>
+                                </em>
                             )}
                         </div>
                     )}
                     {(draft || displayParagraphs.length > 0 || displayBreaks.length > 0) ? (
-                        <div className="doc-markdown" style={{ fontSize: "0.88rem", lineHeight: 1.85, color: "var(--ink)" }}>
+                        <div className="doc-markdown translation-doc-markdown" style={{ fontSize: "0.88rem", lineHeight: 1.85, color: "var(--ink)" }}>
                             {translatedRenderBlocks.map((block, blockIndex) => {
                                 if (block.kind === "page_break") {
                                     return <PageBreakCard key={`trans-break-${blockIndex}-${block.position}`} pageNumber={block.pageNumber} />;
@@ -2061,37 +2048,20 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                 const para = block.text;
                                 const idx = block.paragraphIndex;
                                 const sourceContext = sourceParagraphs[transToSrcMap[idx] ?? idx] ?? sourceParagraphs[idx] ?? "";
+                                const isActiveTranslation = activeTransIndex === idx;
+                                const isEditedTranslation = editedParaIndices.has(idx);
+                                const hasSavedTerm = savedTermParaIndices.has(idx);
                                 return (
                                 <div 
                                     key={`trans-para-${idx}`}
-                                    className={isGenerating ? "stream-para-fade" : ""}
+                                    className={[
+                                        "translation-paragraph-block",
+                                        isGenerating ? "stream-para-fade" : "",
+                                        isActiveTranslation ? "active" : "",
+                                        isEditedTranslation ? "edited" : "",
+                                        hasSavedTerm ? "saved-term" : ""
+                                    ].filter(Boolean).join(" ")}
                                     data-trans-idx={idx}
-                                    style={{
-                                        position: "relative",
-                                        marginBottom: "14px",
-                                        padding: "4px 8px",
-                                        borderRadius: "6px",
-                                        transition: "background 0.25s, border-left 0.25s",
-                                        borderLeft: activeTransIndex === idx
-                                            ? "4px solid var(--brand)"
-                                            : (editedParaIndices.has(idx) ? "3px solid #22c55e" : "4px solid transparent"),
-                                        borderRight: savedTermParaIndices.has(idx)
-                                            ? "3px solid #38bdf8"
-                                            : "3px solid transparent",
-                                        background: activeTransIndex === idx
-                                            ? "var(--bg-elevated)"
-                                            : (editedParaIndices.has(idx) ? "rgba(34, 197, 94, 0.06)" : "transparent"),
-                                    }}
-                                    onMouseEnter={(e) => {
-                                        if (editingParagraph !== idx && activeTransIndex !== idx) {
-                                            e.currentTarget.style.backgroundColor = "var(--bg-elevated)";
-                                        }
-                                    }}
-                                    onMouseLeave={(e) => {
-                                        if (editingParagraph !== idx && activeTransIndex !== idx) {
-                                            e.currentTarget.style.backgroundColor = editedParaIndices.has(idx) ? "rgba(34, 197, 94, 0.06)" : "transparent";
-                                        }
-                                    }}
                                 >
                                     {editingParagraph === idx ? (
                                         <div
