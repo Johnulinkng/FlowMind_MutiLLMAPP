@@ -180,6 +180,12 @@ async function fetchSourcesFromDocuments(promptContext?: PromptContext): Promise
 }
 
 async function resolveTranslationSources(userQuery: string, promptContext?: PromptContext): Promise<TranslationSource[]> {
+    const hasAttachmentDocs = (promptContext?.attachmentDocIds ?? []).some((docId) => typeof docId === "string" && docId.length > 0);
+    if (promptContext?.classifiedIntent === "translation" && hasAttachmentDocs) {
+        const documents = await fetchSourcesFromDocuments(promptContext);
+        if (documents.length > 0) return documents;
+    }
+
     const inline = sourcesFromInlineBlocks(promptContext);
     if (inline.length > 0) return inline;
 

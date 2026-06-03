@@ -9,7 +9,7 @@ import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import { getVisibleCanvasArtifacts, isOaDraftingIntent, parseCanvasArtifacts, resolveOaDualDocsFromVfs } from "@/lib/canvas-artifacts";
 import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
-import { parsePageBreakAnnotatedText, stripPageBreakMarkers, type ParsedPageBreak } from "@/lib/page-breaks";
+import { derivePageBreaksFromSegments, parsePageBreakAnnotatedText, stripPageBreakMarkers, type ParsedPageBreak } from "@/lib/page-breaks";
 import { BookOpen, Check, ChevronDown, ChevronUp, Download, EyeOff, FileText, MessageSquare, Pencil, Star, X } from "lucide-react";
 import { usePaneScrollSync } from "@/hooks/usePaneScrollSync";
 
@@ -35,7 +35,7 @@ const MonacoDiffEditor = dynamic(() => import('@monaco-editor/react').then(mod =
     loading: () => <div style={{padding: '20px', textAlign: 'center', color: 'var(--ink-muted)'}}><span className="spin">↻</span> Loading Monaco Diff...</div>
 });
 
-type SourceSegment = { id: string; order: number; type: "heading" | "paragraph" | "list_item" | "table_row"; source?: string };
+type SourceSegment = { id: string; order: number; type: "heading" | "paragraph" | "list_item" | "table_row"; source?: string; pageNumber?: number | null };
 type DraftSegment = { id: string; order: number; target: string; batchId: string };
 type DraftSegments = Record<string, DraftSegment>;
 
@@ -368,10 +368,11 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     }, [sourceDocText, segmentedMode, orderedSegments]);
 
     const sourceBreaks = useMemo((): ParsedPageBreak[] => {
-        if (segmentedMode || !sourceDocText) return [];
+        if (segmentedMode) return derivePageBreaksFromSegments(orderedSegments);
+        if (!sourceDocText) return [];
         const normalized = normalizeSpacing(sourceDocText);
         return parsePageBreakAnnotatedText(normalized).breaks;
-    }, [sourceDocText, segmentedMode]);
+    }, [sourceDocText, segmentedMode, orderedSegments]);
 
     const displayParagraphs = useMemo((): string[] => {
         if (isTranslation) {
@@ -381,10 +382,10 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     }, [isTranslation, translatedParas, parsedDraft]);
 
     const displayBreaks = useMemo((): ParsedPageBreak[] => {
-        if (segmentedMode) return [];
+        if (segmentedMode) return derivePageBreaksFromSegments(orderedSegments);
         if (isTranslation) return translatedBreaks;
         return parsedDraft.breaks;
-    }, [isTranslation, segmentedMode, translatedBreaks, parsedDraft]);
+    }, [isTranslation, segmentedMode, translatedBreaks, parsedDraft, orderedSegments]);
 
     useEffect(() => {
         const activeDoc = readActiveTranslationDoc();

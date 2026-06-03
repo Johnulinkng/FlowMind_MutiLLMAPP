@@ -11,7 +11,7 @@ import { createBus, destroyBus } from "../../stream/agent-bus";
 import { AgentClientService } from "../agent/agent.service";
 import { DocumentsService } from "../cases/documents.service";
 import { StoreService } from "../storage/store.service";
-import { deleteGeminiFile, uploadToGemini, extractTextWithGemini } from "../cases/gemini-file";
+import { deleteGeminiFile, uploadToGemini } from "../cases/gemini-file";
 import type { ParseMode } from "../cases/parse-mode";
 import { ARTIFACT_VFS_PATHS, isCanvasPersistedVfsPath } from "./canvas-vfs-paths";
 import {
@@ -27,6 +27,10 @@ const PARSE_MODE_STRATEGY_VERSION = "ziwen-intent-hard-fail-v2";
 let didLogParseModeStrategy = false;
 
 type GeminiFileRef = { uri: string; name: string; mimeType: string; displayName: string };
+
+function shouldInlineExtractedDocument(isTranslationIntent: boolean, text: string): boolean {
+    return !isTranslationIntent && text.trim().length > 0;
+}
 
 function encodeCanvasFiles(files: Record<string, string>) {
     return Buffer.from(JSON.stringify(files), "utf8").toString("base64");
@@ -460,66 +464,60 @@ export class LegalStreamController {
                 if (!resolvedDocId) resolvedDocId = docId;
 
                 if (isWordDocument) {
-                    const sourceParseMode: ParseMode = isTranslationIntent ? "default" : parseMode;
+                    let sourceParseMode: ParseMode = isTranslationIntent ? "exact" : parseMode;
                     translationSourceParseModeByDocId[docId] = sourceParseMode;
+                    let filename = docRecord.filename;
                     let text = "";
-                    const cachePath = `${docRecord.storagePath}${sourceParseMode === "exact" ? ".exact.txt" : ".txt"}`;
+
                     try {
-                        const fsPromises = require("node:fs/promises");
-                        try {
-                            text = await fsPromises.readFile(cachePath, "utf-8");
-                        } catch {
-                            // not cached yet
-                        }
-                        if (!text) {
-                            text = await extractTextWithGemini(docRecord.storagePath, docRecord.filename);
-                            if (text && text.trim().length > 0) {
-                                await fsPromises.writeFile(cachePath, text, "utf-8");
-                                await this.documentsService.updateDocumentStatus(docRecord.caseId, docRecord.lawyerId, docId, "completed").catch(() => {});
-                                await this.storeService.documents.updateOne(
-                                    { id: docId },
-                                    {
-                                        $set: {
-                                            [`parseStatusByMode.${sourceParseMode}`]: "completed",
-                                            parseStatus: sourceParseMode === "default" ? "completed" : undefined
-                                        }
-                                    }
-                                ).catch(() => {});
-                            }
-                        }
-                    } catch (err: any) {
-                        console.warn(
-                            `[LegalStream] extractTextWithGemini failed for ${docRecord.filename}, falling back to documentsService: ${err?.message || err}`
-                        );
                         const result = await this.documentsService.ensureDocumentText(docId, {
                             parseMode: sourceParseMode,
                             maxWaitMs: 300_000,
                             pollMs: 1_000,
                             cancelOnTimeout: true
                         });
+                        filename = result.filename;
+                        text = result.text;
+                    } catch (err: any) {
+                        if (!isTranslationIntent || sourceParseMode !== "exact") throw err;
+                        console.warn(
+                            `[LegalStream] Exact Word translation extraction failed for ${docRecord.filename}; falling back to default parse mode: ${err?.message || err}`
+                        );
+                        sourceParseMode = "default";
+                        translationSourceParseModeByDocId[docId] = sourceParseMode;
+                        const result = await this.documentsService.ensureDocumentText(docId, {
+                            parseMode: sourceParseMode,
+                            maxWaitMs: 120_000,
+                            pollMs: 1_000,
+                            cancelOnTimeout: true
+                        });
+                        filename = result.filename;
                         text = result.text;
                     }
-                    if (text && text.trim().length > 0) {
-                        textDocBlocks.push(`[附件文档: ${docRecord.filename}]\n${text.trim().substring(0, MAX_INLINE_DOCUMENT_CHARS)}`);
+
+                    if (shouldInlineExtractedDocument(isTranslationIntent, text)) {
+                        textDocBlocks.push(`[附件文档: ${filename}]\n${text.trim().substring(0, MAX_INLINE_DOCUMENT_CHARS)}`);
                     }
                 } else {
                     let uploadState: GeminiUploadState = "skipped";
                     let uploadedGeminiFileRef: { uri: string; name: string; mimeType: string; displayName: string } | null = null;
 
-                    try {
-                        const uploadResult = await uploadToGemini(docRecord.storagePath, docRecord.filename);
-                        uploadState = "succeeded";
-                        uploadedGeminiFileRef = {
-                            uri: uploadResult.uri,
-                            name: uploadResult.name,
-                            mimeType: uploadResult.mimeType,
-                            displayName: docRecord.filename
-                        };
-                    } catch (err: any) {
-                        uploadState = "failed";
-                        console.warn(
-                            `[LegalStream] Gemini file upload failed for ${docRecord.filename} (${parseMode}): ${err?.message || err}`
-                        );
+                    if (!isTranslationIntent) {
+                        try {
+                            const uploadResult = await uploadToGemini(docRecord.storagePath, docRecord.filename);
+                            uploadState = "succeeded";
+                            uploadedGeminiFileRef = {
+                                uri: uploadResult.uri,
+                                name: uploadResult.name,
+                                mimeType: uploadResult.mimeType,
+                                displayName: docRecord.filename
+                            };
+                        } catch (err: any) {
+                            uploadState = "failed";
+                            console.warn(
+                                `[LegalStream] Gemini file upload failed for ${docRecord.filename} (${parseMode}): ${err?.message || err}`
+                            );
+                        }
                     }
 
                     const decision = decideAttachmentContextDecision({
@@ -564,7 +562,7 @@ export class LegalStreamController {
                             filename = result.filename;
                             text = result.text;
                         }
-                        if (text && text.trim().length > 0) {
+                        if (shouldInlineExtractedDocument(isTranslationIntent, text)) {
                             textDocBlocks.push(`[附件文档: ${filename}]\n${text.trim().substring(0, MAX_INLINE_DOCUMENT_CHARS)}`);
                         }
                     }
