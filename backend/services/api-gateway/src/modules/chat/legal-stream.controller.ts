@@ -32,6 +32,13 @@ function shouldInlineExtractedDocument(isTranslationIntent: boolean, text: strin
     return !isTranslationIntent && text.trim().length > 0;
 }
 
+function throwExactTranslationExtractionError(filename: string, err: any): never {
+    const reason = err?.message || String(err || "unknown error");
+    const error = new Error(`Translation source exact parsing failed for ${filename}: ${reason}`) as Error & { code?: string };
+    error.code = "TRANSLATION_SOURCE_PARSE_FAILED";
+    throw error;
+}
+
 function encodeCanvasFiles(files: Record<string, string>) {
     return Buffer.from(JSON.stringify(files), "utf8").toString("base64");
 }
@@ -481,18 +488,9 @@ export class LegalStreamController {
                     } catch (err: any) {
                         if (!isTranslationIntent || sourceParseMode !== "exact") throw err;
                         console.warn(
-                            `[LegalStream] Exact Word translation extraction failed for ${docRecord.filename}; falling back to default parse mode: ${err?.message || err}`
+                            `[LegalStream] Exact Word translation extraction failed for ${docRecord.filename}; blocking translation: ${err?.message || err}`
                         );
-                        sourceParseMode = "default";
-                        translationSourceParseModeByDocId[docId] = sourceParseMode;
-                        const result = await this.documentsService.ensureDocumentText(docId, {
-                            parseMode: sourceParseMode,
-                            maxWaitMs: 120_000,
-                            pollMs: 1_000,
-                            cancelOnTimeout: true
-                        });
-                        filename = result.filename;
-                        text = result.text;
+                        throwExactTranslationExtractionError(docRecord.filename, err);
                     }
 
                     if (shouldInlineExtractedDocument(isTranslationIntent, text)) {
@@ -549,18 +547,9 @@ export class LegalStreamController {
                         } catch (err: any) {
                             if (!isTranslationIntent || sourceParseMode !== "exact") throw err;
                             console.warn(
-                                `[LegalStream] Exact translation extraction failed for ${docRecord.filename}; falling back to default parse mode: ${err?.message || err}`
+                                `[LegalStream] Exact translation extraction failed for ${docRecord.filename}; blocking translation: ${err?.message || err}`
                             );
-                            sourceParseMode = "default";
-                            translationSourceParseModeByDocId[docId] = sourceParseMode;
-                            const result = await this.documentsService.ensureDocumentText(docId, {
-                                parseMode: sourceParseMode,
-                                maxWaitMs: 120_000,
-                                pollMs: 1_000,
-                                cancelOnTimeout: true
-                            });
-                            filename = result.filename;
-                            text = result.text;
+                            throwExactTranslationExtractionError(docRecord.filename, err);
                         }
                         if (shouldInlineExtractedDocument(isTranslationIntent, text)) {
                             textDocBlocks.push(`[附件文档: ${filename}]\n${text.trim().substring(0, MAX_INLINE_DOCUMENT_CHARS)}`);

@@ -423,6 +423,72 @@ test("translate_document: input validation", async (t) => {
 });
 
 // ─── 4. AgentBus event emission ──────────────────────────────────────────────
+test("translation document source fetching does not downgrade exact parse mode", async (t) => {
+    const { fetchSourcesFromDocuments } = await import("./stream/legal-stream");
+    const originalFetch = (globalThis as any).fetch;
+
+    t.after(() => {
+        (globalThis as any).fetch = originalFetch;
+    });
+
+    await t.test("blocks exact-to-default fallback for translation", async () => {
+        const urls: string[] = [];
+        (globalThis as any).fetch = async (url: unknown) => {
+            urls.push(String(url));
+            return {
+                ok: false,
+                status: 202,
+                json: async () => ({})
+            };
+        };
+
+        const sources = await fetchSourcesFromDocuments({
+            classifiedIntent: "translation",
+            attachmentDocIds: ["doc_exact"],
+            documentParseMode: "exact",
+            translationSourceParseModeByDocId: { doc_exact: "exact" }
+        } as any);
+
+        assert.deepStrictEqual(sources, []);
+        assert.strictEqual(urls.length, 1);
+        assert.ok(urls[0]?.includes("parseMode=exact"));
+    });
+
+    await t.test("keeps default fallback outside translation", async () => {
+        const urls: string[] = [];
+        (globalThis as any).fetch = async (url: unknown) => {
+            urls.push(String(url));
+            if (urls.length === 1) {
+                return {
+                    ok: false,
+                    status: 202,
+                    json: async () => ({})
+                };
+            }
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    filename: "fallback.pdf",
+                    text: "fallback text",
+                    sourceParseMode: "default"
+                })
+            };
+        };
+
+        const sources = await fetchSourcesFromDocuments({
+            attachmentDocIds: ["doc_any"],
+            documentParseMode: "exact"
+        } as any);
+
+        assert.strictEqual(urls.length, 2);
+        assert.ok(urls[0]?.includes("parseMode=exact"));
+        assert.ok(urls[1]?.includes("parseMode=default"));
+        assert.strictEqual(sources[0]?.text, "fallback text");
+        assert.strictEqual(sources[0]?.parseMode, "default");
+    });
+});
+
 test("AgentBus: event emission", async (t) => {
     const { createBus, getBus } = await import("./stream/agent-bus");
 

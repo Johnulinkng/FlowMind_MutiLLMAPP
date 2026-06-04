@@ -126,7 +126,7 @@ async function extractInlineTranslationSource(userQuery: string): Promise<Transl
     }
 }
 
-async function fetchDocumentSource(
+export async function fetchDocumentSource(
     apiGatewayUrl: string,
     docId: string,
     parseMode: "default" | "exact",
@@ -160,7 +160,7 @@ async function fetchDocumentSource(
     return null;
 }
 
-async function fetchSourcesFromDocuments(promptContext?: PromptContext): Promise<TranslationSource[]> {
+export async function fetchSourcesFromDocuments(promptContext?: PromptContext): Promise<TranslationSource[]> {
     const docIds = (promptContext?.attachmentDocIds ?? [])
         .filter((docId): docId is string => typeof docId === "string" && docId.length > 0);
     if (docIds.length === 0) return [];
@@ -172,7 +172,8 @@ async function fetchSourcesFromDocuments(promptContext?: PromptContext): Promise
     for (let index = 0; index < docIds.length; index++) {
         const docId = docIds[index]!;
         const parseMode = parseModeByDocId[docId] || promptContext?.documentParseMode || "exact";
-        const source = await fetchDocumentSource(apiGatewayUrl, docId, parseMode);
+        const allowDefaultFallback = promptContext?.classifiedIntent !== "translation";
+        const source = await fetchDocumentSource(apiGatewayUrl, docId, parseMode, allowDefaultFallback);
         if (source) sources.push({ ...source, id: safeTranslationId(source.id, `document_${index + 1}`) });
     }
 
