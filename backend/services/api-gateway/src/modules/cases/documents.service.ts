@@ -1,4 +1,4 @@
-﻿﻿import { HttpException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
+﻿import { HttpException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
 import { execFile } from "node:child_process";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
@@ -740,9 +740,10 @@ export class DocumentsService {
                 const docTempDir = await fs.mkdtemp(path.join(os.tmpdir(), `flowmind-doc-convert-${docId}-`));
                 try {
                     const convertedPdf = await this.convertOfficeToPdf(filePath, docTempDir);
-                    return extractTextWithDocumentOcr(convertedPdf, filename.replace(/\.doc$/i, '.pdf'), undefined, {
+                    const text = await extractTextWithDocumentOcr(convertedPdf, filename.replace(/\.doc$/i, '.pdf'), undefined, {
                         cancellationCheck: async () => this.isCancellationRequested(docId, parseMode)
                     });
+                    return text;
                 } finally {
                     await fs.rm(docTempDir, { recursive: true, force: true });
                 }
