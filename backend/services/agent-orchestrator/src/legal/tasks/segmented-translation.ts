@@ -398,29 +398,31 @@ function normalizeTargetLanguage(value: unknown): string | undefined {
 function cleanTranslationOutput(text: string): string {
     let cleaned = text.trim();
     
-    // 1. Remove ```markdown ... ``` wrap if it starts with ``` and ends with ```
-    const markdownCodeBlockRegex = /^```(?:markdown)?\r?\n([\s\S]*?)\r?\n```$/i;
-    let match = cleaned.match(markdownCodeBlockRegex);
-    if (match) {
-        cleaned = match[1]!.trim();
-    }
+    // 1. Remove leading markdown code block start (e.g. ```markdown, ```md, ```)
+    cleaned = cleaned.replace(/^```(?:markdown|md|text)?\r?\n/i, "");
     
-    // 2. Also check if it starts with the word "markdown" (case-insensitive) followed by whitespace/newline
-    if (cleaned.toLowerCase().startsWith("markdown")) {
-        const rest = cleaned.slice(8).trim();
-        if (rest) {
-            cleaned = rest;
-        }
-    }
+    // 2. Remove trailing markdown code block end (e.g. ```)
+    cleaned = cleaned.replace(/\r?\n```$/i, "");
     
-    // 3. Strip any residual surrounding backticks if they wrap the entire string (e.g. `text` or ```text```)
+    // 3. Remove leading "markdown" or "md" keyword if followed by newline/whitespace
+    cleaned = cleaned.replace(/^(?:markdown|md)\s+/i, "");
+    
+    // 4. Strip any residual surrounding backticks if they wrap the entire string (e.g. `text` or ```text```)
     if (cleaned.startsWith("```") && cleaned.endsWith("```") && cleaned.length >= 6) {
         cleaned = cleaned.slice(3, -3).trim();
     } else if (cleaned.startsWith("`") && cleaned.endsWith("`") && cleaned.length >= 2) {
         cleaned = cleaned.slice(1, -1).trim();
     }
     
-    return cleaned;
+    // 5. If it still starts with ``` or ` due to incomplete blocks, strip them safely
+    if (cleaned.startsWith("```")) {
+        cleaned = cleaned.replace(/^```(?:markdown|md|text)?\s*/i, "");
+    }
+    if (cleaned.endsWith("```")) {
+        cleaned = cleaned.replace(/\s*```$/g, "");
+    }
+    
+    return cleaned.trim();
 }
 
 function detectTargetLanguage(sourceText: string): string {
