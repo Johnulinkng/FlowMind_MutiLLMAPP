@@ -383,6 +383,46 @@ function batchPromptPayload(batchSegments: TranslationSegment[], batch: Translat
     };
 }
 
+function normalizeTargetLanguage(value: unknown): string | undefined {
+    if (typeof value !== "string") return undefined;
+    const lower = value.trim().toLowerCase();
+    if (lower === "zh" || lower === "chinese" || lower.includes("中文") || lower === "cn") {
+        return "zh";
+    }
+    if (lower === "en" || lower === "english" || lower.includes("英文") || lower.includes("英语") || lower === "us" || lower === "uk") {
+        return "en";
+    }
+    return undefined;
+}
+
+function cleanTranslationOutput(text: string): string {
+    let cleaned = text.trim();
+    
+    // 1. Remove ```markdown ... ``` wrap if it starts with ``` and ends with ```
+    const markdownCodeBlockRegex = /^```(?:markdown)?\r?\n([\s\S]*?)\r?\n```$/i;
+    let match = cleaned.match(markdownCodeBlockRegex);
+    if (match) {
+        cleaned = match[1]!.trim();
+    }
+    
+    // 2. Also check if it starts with the word "markdown" (case-insensitive) followed by whitespace/newline
+    if (cleaned.toLowerCase().startsWith("markdown")) {
+        const rest = cleaned.slice(8).trim();
+        if (rest) {
+            cleaned = rest;
+        }
+    }
+    
+    // 3. Strip any residual surrounding backticks if they wrap the entire string (e.g. `text` or ```text```)
+    if (cleaned.startsWith("```") && cleaned.endsWith("```") && cleaned.length >= 6) {
+        cleaned = cleaned.slice(3, -3).trim();
+    } else if (cleaned.startsWith("`") && cleaned.endsWith("`") && cleaned.length >= 2) {
+        cleaned = cleaned.slice(1, -1).trim();
+    }
+    
+    return cleaned;
+}
+
 function detectTargetLanguage(sourceText: string): string {
     const cjk = (sourceText.match(/[\u3400-\u9fff]/g) ?? []).length;
     const ascii = (sourceText.match(/[A-Za-z]/g) ?? []).length;
@@ -588,7 +628,13 @@ async function translateBatchOnce(
         for (const segmentId of batch.segmentIds) {
             const target = translations[segmentId];
             if (typeof target === "string") {
-                out[segmentId] = target.trim();
+                const originalSegment = batchSegments.find(s => s.id === segmentId);
+                const isOriginalCodeBlock = originalSegment ? (originalSegment.source.trim().startsWith("```") && originalSegment.source.trim().endsWith("```")) : false;
+                let cleaned = target.trim();
+                if (!isOriginalCodeBlock) {
+                    cleaned = cleanTranslationOutput(cleaned);
+                }
+                out[segmentId] = cleaned;
             }
         }
         return out;
@@ -602,7 +648,13 @@ async function translateBatchOnce(
     const out: Record<string, string> = {};
     for (const row of rows) {
         if (!row || typeof row.id !== "string" || typeof row.target !== "string") continue;
-        out[row.id] = row.target.trim();
+        const originalSegment = batchSegments.find(s => s.id === row.id);
+        const isOriginalCodeBlock = originalSegment ? (originalSegment.source.trim().startsWith("```") && originalSegment.source.trim().endsWith("```")) : false;
+        let cleaned = row.target.trim();
+        if (!isOriginalCodeBlock) {
+            cleaned = cleanTranslationOutput(cleaned);
+        }
+        out[row.id] = cleaned;
     }
     return out;
 }
@@ -689,7 +741,10 @@ export async function runSegmentedTranslation(
     const sourceSegments = buildSegments(sourceText);
     const segments = await selectSegmentsForTranslation(sourceSegments, options.scopeInstruction);
     const selectedSourceText = segments.map((segment) => segment.source).join("\n\n");
-    const targetLanguage = options.targetLanguage ?? detectTargetLanguage(selectedSourceText || sourceText);
+    let targetLanguage = options.targetLanguage ? normalizeTargetLanguage(options.targetLanguage) : undefined;
+    if (!targetLanguage) {
+        targetLanguage = detectTargetLanguage(selectedSourceText || sourceText);
+    }
     const glossary = (options.glossary ?? []).map(normalizeGlossaryEntry).filter((entry): entry is TranslationTerminologyEntry => Boolean(entry));
     const batches = buildBatches(segments);
     const segmentMap = new Map(segments.map((s) => [s.id, s]));

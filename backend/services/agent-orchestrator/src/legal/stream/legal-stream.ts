@@ -38,8 +38,16 @@ function parseJsonObject(raw: unknown): any {
     }
 }
 
-function normalizeTargetLanguage(value: unknown): TranslationTargetLanguage | undefined {
-    return value === "zh" || value === "en" ? value : undefined;
+export function normalizeTargetLanguage(value: unknown): TranslationTargetLanguage | undefined {
+    if (typeof value !== "string") return undefined;
+    const lower = value.trim().toLowerCase();
+    if (lower === "zh" || lower === "chinese" || lower.includes("中文") || lower === "cn") {
+        return "zh";
+    }
+    if (lower === "en" || lower === "english" || lower.includes("英文") || lower.includes("英语") || lower === "us" || lower === "uk") {
+        return "en";
+    }
+    return undefined;
 }
 
 function safeTranslationId(value: string, fallback: string): string {
@@ -263,7 +271,7 @@ async function runTranslationFastPath(
             __intent: "translation",
             __attachmentDocIds: source.docId ? [source.docId] : [],
             __translationTerminology: promptContext?.translationTerminology ?? [],
-            __translationTargetLanguage: promptContext?.translationTargetLanguage || source.targetLanguage,
+            __translationTargetLanguage: normalizeTargetLanguage(promptContext?.translationTargetLanguage) || source.targetLanguage,
             __currentUserQuery: userQuery,
         });
         const latencyMs = Date.now() - startedAt;
