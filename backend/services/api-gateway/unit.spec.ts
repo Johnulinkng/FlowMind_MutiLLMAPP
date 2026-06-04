@@ -927,6 +927,58 @@ test("DocumentsService.processDocumentInternal routes OCR to Gemini when provide
     }
 });
 
+test("GeminiFile: inline transport uses generateContent with inlineData", async (t) => {
+    const geminiModule = await import("./src/modules/cases/gemini-file");
+    const originalEnv = {
+        GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+        GEMINI_BASE_URL: process.env.GEMINI_BASE_URL,
+        GEMINI_FILE_TRANSPORT: process.env.GEMINI_FILE_TRANSPORT,
+        GEMINI_FILE_MODEL: process.env.GEMINI_FILE_MODEL,
+    };
+    const originalFetch = globalThis.fetch;
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "gemini-inline-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+
+    const imagePath = path.join(tmpDir, "page.png");
+    await fs.writeFile(imagePath, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    const restoreEnv = (key: string, value: string | undefined) => {
+        if (value === undefined) {
+            delete process.env[key];
+        } else {
+            process.env[key] = value;
+        }
+    };
+
+    try {
+        process.env.GEMINI_API_KEY = "nova_test_key";
+        process.env.GEMINI_BASE_URL = "https://us.novaiapi.com";
+        process.env.GEMINI_FILE_TRANSPORT = "inline";
+        process.env.GEMINI_FILE_MODEL = "gemini-test-model";
+
+        let capturedUrl = "";
+        let capturedBody: any = null;
+        globalThis.fetch = (async (url: any, init?: any) => {
+            capturedUrl = String(url);
+            capturedBody = JSON.parse(String(init?.body || "{}"));
+            return new Response(JSON.stringify({
+                candidates: [{ content: { parts: [{ text: "inline OCR text" }] } }]
+            }), { status: 200 });
+        }) as any;
+
+        const text = await geminiModule.extractTextWithGemini(imagePath, "page.png", "OCR this page");
+        assert.strictEqual(text, "inline OCR text");
+        assert.ok(capturedUrl.startsWith("https://us.novaiapi.com/v1beta/models/gemini-test-model:generateContent"));
+        assert.strictEqual(capturedBody.contents[0].parts[0].inlineData.mimeType, "image/png");
+        assert.ok(capturedBody.contents[0].parts[0].inlineData.data.length > 0);
+    } finally {
+        globalThis.fetch = originalFetch;
+        restoreEnv("GEMINI_API_KEY", originalEnv.GEMINI_API_KEY);
+        restoreEnv("GEMINI_BASE_URL", originalEnv.GEMINI_BASE_URL);
+        restoreEnv("GEMINI_FILE_TRANSPORT", originalEnv.GEMINI_FILE_TRANSPORT);
+        restoreEnv("GEMINI_FILE_MODEL", originalEnv.GEMINI_FILE_MODEL);
+    }
+});
+
 test("ParserRouter: default/exact matrix", async () => {
     const { ParserRouter } = await import("./src/modules/cases/parser-router");
 

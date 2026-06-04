@@ -1,10 +1,15 @@
 import { GoogleGenAI } from "@google/genai";
 import * as fsSync from "fs";
+import * as fs from "node:fs/promises";
+import { execFile } from "node:child_process";
+import * as os from "node:os";
 import * as path from "path";
+import { promisify } from "node:util";
 import { DocumentProcessingCancelledError } from "./ark-file";
 
 /** Model used for all Gemini File API operations */
-const GEMINI_FILE_MODEL = "gemini-3.5-flash";
+const DEFAULT_GEMINI_FILE_MODEL = "gemini-3.5-flash";
+const execFileAsync = promisify(execFile);
 
 const MIME_MAP: Record<string, string> = {
     ".pdf":  "application/pdf",
@@ -29,6 +34,154 @@ async function throwIfCancelled(cancellationCheck?: GeminiCancellationCheck): Pr
 export function getMimeType(filename: string): string {
     const ext = path.extname(filename).toLowerCase();
     return MIME_MAP[ext] ?? "application/octet-stream";
+}
+
+function trimTrailingSlash(value: string): string {
+    return value.replace(/\/+$/, "");
+}
+
+function getGeminiBaseUrl(): string {
+    return trimTrailingSlash(process.env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com");
+}
+
+function getGeminiHttpOptions() {
+    return process.env.GEMINI_BASE_URL ? { baseUrl: getGeminiBaseUrl() } : undefined;
+}
+
+function getInlineTimeoutMs(): number {
+    const parsed = Number(process.env.GEMINI_INLINE_TIMEOUT_MS || 45_000);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 45_000;
+}
+
+function getInlinePdfDpi(): number {
+    const parsed = Number(process.env.GEMINI_INLINE_PDF_DPI || 96);
+    if (!Number.isFinite(parsed)) return 96;
+    return Math.max(60, Math.min(200, Math.floor(parsed)));
+}
+
+function getInlineMaxOutputTokens(): number {
+    const parsed = Number(process.env.GEMINI_INLINE_MAX_OUTPUT_TOKENS || 8192);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 8192;
+}
+
+function getGeminiFileModel(): string {
+    return process.env.GEMINI_FILE_MODEL || DEFAULT_GEMINI_FILE_MODEL;
+}
+
+function shouldUseInlineTransport(): boolean {
+    const configured = (process.env.GEMINI_FILE_TRANSPORT || "").trim().toLowerCase();
+    if (configured === "file" || configured === "upload") return false;
+    if (configured === "inline" || configured === "nova-inline") return true;
+    return /novaiapi\.com/i.test(process.env.GEMINI_BASE_URL || "");
+}
+
+function extractTextFromGenerateContent(payload: any): string {
+    const parts = payload?.candidates?.[0]?.content?.parts;
+    if (!Array.isArray(parts)) return "";
+    return parts
+        .map((part: any) => typeof part?.text === "string" ? part.text : "")
+        .join("")
+        .trim();
+}
+
+async function renderPdfFirstPageToPng(localPath: string): Promise<{ filePath: string; cleanup: () => Promise<void> }> {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "flowmind-gemini-inline-"));
+    const outputPrefix = path.join(tempDir, "page");
+    try {
+        await execFileAsync(
+            "pdftoppm",
+            ["-f", "1", "-l", "1", "-png", "-r", String(getInlinePdfDpi()), "-singlefile", localPath, outputPrefix],
+            { windowsHide: true, timeout: 45_000, maxBuffer: 10 * 1024 * 1024 }
+        );
+        const filePath = `${outputPrefix}.png`;
+        await fs.access(filePath);
+        return {
+            filePath,
+            cleanup: () => fs.rm(tempDir, { recursive: true, force: true })
+        };
+    } catch (err) {
+        await fs.rm(tempDir, { recursive: true, force: true });
+        throw err;
+    }
+}
+
+async function buildInlinePart(localPath: string, filename: string) {
+    const mimeType = getMimeType(filename);
+    if (mimeType === "application/pdf") {
+        const rendered = await renderPdfFirstPageToPng(localPath);
+        const buffer = await fs.readFile(rendered.filePath);
+        return {
+            mimeType: "image/png",
+            data: buffer.toString("base64"),
+            cleanup: rendered.cleanup
+        };
+    }
+
+    const buffer = await fs.readFile(localPath);
+    return {
+        mimeType,
+        data: buffer.toString("base64"),
+        cleanup: async () => {}
+    };
+}
+
+async function extractTextWithGeminiInline(
+    localPath: string,
+    filename: string,
+    prompt: string,
+    options?: { cancellationCheck?: GeminiCancellationCheck }
+): Promise<string> {
+    const totalStartMs = Date.now();
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) throw new Error("[GeminiFile] GEMINI_API_KEY not configured");
+
+    await throwIfCancelled(options?.cancellationCheck);
+    const inline = await buildInlinePart(localPath, filename);
+    try {
+        await throwIfCancelled(options?.cancellationCheck);
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), getInlineTimeoutMs());
+        const model = getGeminiFileModel();
+        const url = `${getGeminiBaseUrl()}/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const inferStartMs = Date.now();
+        try {
+            const response = await fetch(url, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    contents: [
+                        {
+                            role: "user",
+                            parts: [
+                                { inlineData: { mimeType: inline.mimeType, data: inline.data } },
+                                { text: prompt },
+                            ],
+                        },
+                    ],
+                    generationConfig: {
+                        temperature: 0,
+                        maxOutputTokens: getInlineMaxOutputTokens()
+                    }
+                }),
+                signal: controller.signal
+            });
+
+            const raw = await response.text();
+            if (!response.ok) {
+                throw new Error(`[GeminiFile] Inline generateContent failed ${response.status}: ${raw.slice(0, 1000)}`);
+            }
+
+            const text = extractTextFromGenerateContent(JSON.parse(raw));
+            console.log(
+                `[GeminiFile] Inline extracted ${text.length} chars from ${filename} model=${model} mime=${inline.mimeType} inferMs=${Date.now() - inferStartMs} totalMs=${Date.now() - totalStartMs}`
+            );
+            return text;
+        } finally {
+            clearTimeout(timeout);
+        }
+    } finally {
+        await inline.cleanup();
+    }
 }
 
 /**
@@ -90,9 +243,13 @@ export async function extractTextWithGemini(
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) throw new Error("[GeminiFile] GEMINI_API_KEY not configured");
 
+    if (shouldUseInlineTransport()) {
+        return extractTextWithGeminiInline(localPath, filename, prompt, options);
+    }
+
     const ai = new GoogleGenAI({
         apiKey,
-        httpOptions: process.env.GEMINI_BASE_URL ? { baseUrl: process.env.GEMINI_BASE_URL } : undefined
+        httpOptions: getGeminiHttpOptions()
     });
     const mimeType = getMimeType(filename);
 
@@ -102,7 +259,7 @@ export async function extractTextWithGemini(
         await throwIfCancelled(options?.cancellationCheck);
         const inferStartMs = Date.now();
         const response = await ai.models.generateContent({
-            model: GEMINI_FILE_MODEL,
+            model: getGeminiFileModel(),
             contents: [
                 {
                     role: "user",
@@ -119,7 +276,7 @@ export async function extractTextWithGemini(
         const text = response.text ?? "";
         const totalElapsedMs = Date.now() - totalStartMs;
         console.log(
-            `[GeminiFile] Extracted ${text.length} chars from ${filename} model=${GEMINI_FILE_MODEL} inferMs=${inferElapsedMs} totalMs=${totalElapsedMs}`
+            `[GeminiFile] Extracted ${text.length} chars from ${filename} model=${getGeminiFileModel()} inferMs=${inferElapsedMs} totalMs=${totalElapsedMs}`
         );
         return text;
     } finally {
@@ -142,10 +299,13 @@ export async function uploadToGemini(
 ): Promise<{ uri: string; name: string; mimeType: string }> {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) throw new Error("[GeminiFile] GEMINI_API_KEY not configured");
+    if (shouldUseInlineTransport()) {
+        throw new Error("[GeminiFile] Gemini File upload is not available for inline transport");
+    }
 
     const ai = new GoogleGenAI({
         apiKey,
-        httpOptions: process.env.GEMINI_BASE_URL ? { baseUrl: process.env.GEMINI_BASE_URL } : undefined
+        httpOptions: getGeminiHttpOptions()
     });
     const mimeType = getMimeType(filename);
 
@@ -163,7 +323,7 @@ export async function deleteGeminiFile(fileName: string): Promise<void> {
     if (!apiKey) return;
     const ai = new GoogleGenAI({
         apiKey,
-        httpOptions: process.env.GEMINI_BASE_URL ? { baseUrl: process.env.GEMINI_BASE_URL } : undefined
+        httpOptions: getGeminiHttpOptions()
     });
     try {
         await ai.files.delete({ name: fileName });
