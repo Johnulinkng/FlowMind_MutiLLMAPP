@@ -819,13 +819,19 @@ export class DocumentsService {
 
         const cachePath = this.getTextCachePath(filePath, parseMode);
         let text = "";
+        let shouldRefreshTextCache = false;
 
         try {
             await this.throwIfCancelled(docId, parseMode);
-            text = await this.readCachedText(cachePath);
-            if (text) {
+            const cachedText = await this.readCachedText(cachePath);
+            if (cachedText && hasMeaningfulExtractedText(cachedText)) {
+                text = cachedText;
                 console.log(`[DocumentService] Using cached ${parseMode} text for ${filename}`);
             } else {
+                if (cachedText) {
+                    console.warn(`[DocumentService] Ignoring invalid ${parseMode} text cache for ${filename}`);
+                }
+                shouldRefreshTextCache = true;
                 const strategy = ParserRouter.resolve(path.extname(filename), parseMode);
                 text = await this.extractTextByStrategy(strategy, { docId, filePath, filename, parseMode });
             }
@@ -835,7 +841,8 @@ export class DocumentsService {
             }
 
             await this.throwIfCancelled(docId, parseMode);
-            if (!await this.readCachedText(cachePath)) {
+            const persistedBeforeWrite = await this.readCachedText(cachePath);
+            if (shouldRefreshTextCache || !hasMeaningfulExtractedText(persistedBeforeWrite)) {
                 await fs.writeFile(cachePath, text, "utf-8");
             }
 
