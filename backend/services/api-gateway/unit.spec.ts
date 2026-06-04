@@ -1600,6 +1600,105 @@ test("DocumentsService.processDocumentInternal: exact pdf tolerates partial page
     }
 });
 
+test("DocumentsService.processDocumentInternal: exact pdf fails when all page OCR fails", async (t) => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+
+    const originalFetch = globalThis.fetch;
+    const originalArkApiKey = process.env.ARK_API_KEY;
+    const originalProvider = process.env.DOCUMENT_OCR_PROVIDER;
+    process.env.DOCUMENT_OCR_PROVIDER = "ark";
+    process.env.ARK_API_KEY = "ark_test_key";
+
+    let fileUploadCount = 0;
+    globalThis.fetch = (async (url: any, init?: any) => {
+        const method = init?.method || "GET";
+        const urlStr = String(url);
+
+        if (urlStr.endsWith("/files") && method === "POST") {
+            fileUploadCount += 1;
+            return new Response(JSON.stringify({ id: `file_all_failed_${fileUploadCount}` }), { status: 200 });
+        }
+        if (/\/files\/file_all_failed_\d+$/.test(urlStr) && method === "GET") {
+            return new Response(JSON.stringify({ state: "active" }), { status: 200 });
+        }
+        if (urlStr.endsWith("/responses") && method === "POST") {
+            return new Response(JSON.stringify({ error: { message: "mock every page failure" } }), { status: 500 });
+        }
+        if (/\/files\/file_all_failed_\d+$/.test(urlStr) && method === "DELETE") {
+            return new Response("", { status: 200 });
+        }
+
+        return new Response("unexpected call", { status: 500 });
+    }) as any;
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-exact-all-page-failure-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+
+    const storagePath = path.join(tmpDir, "sample.pdf");
+    await fs.writeFile(storagePath, "pdf-bytes", "utf-8");
+
+    const docState: any = {
+        parseStatusByMode: { default: "pending", exact: "pending" },
+        parseErrorByMode: {}
+    };
+
+    const store: any = {
+        documents: {
+            updateOne: async (_query: any, update: any) => {
+                if (update?.$set) {
+                    for (const [key, value] of Object.entries(update.$set)) {
+                        if (key.startsWith("parseStatusByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseStatusByMode[mode] = value;
+                        }
+                        if (key.startsWith("parseErrorByMode.")) {
+                            const mode = key.split(".")[1];
+                            docState.parseErrorByMode[mode] = value;
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    const service = new DocumentsService(
+        store,
+        { extractDocumentIntelligence: async () => ({}) } as any,
+        { isCancellationRequested: async () => false } as any
+    );
+
+    (service as any).runCommand = async (command: string, args: string[]) => {
+        if (command !== "pdfseparate") {
+            throw new Error(`unexpected command: ${command}`);
+        }
+        const outPattern = args[1]!;
+        await fs.writeFile(outPattern.replace("%d", "1"), "p1", "utf-8");
+        await fs.writeFile(outPattern.replace("%d", "2"), "p2", "utf-8");
+    };
+
+    try {
+        await assert.rejects(
+            () => service.processDocumentInternal(
+                "doc_exact_all_failed",
+                "case_1",
+                storagePath,
+                "sample.pdf",
+                "translation",
+                "exact"
+            ),
+            /Exact paged OCR failed for all 2 pages/
+        );
+
+        assert.strictEqual(docState.parseStatusByMode.exact, "failed");
+        assert.match(docState.parseErrorByMode.exact, /Exact paged OCR failed for all 2 pages/);
+        await assert.rejects(() => fs.readFile(`${storagePath}.exact.txt`, "utf-8"), /ENOENT/);
+    } finally {
+        globalThis.fetch = originalFetch;
+        process.env.ARK_API_KEY = originalArkApiKey;
+        process.env.DOCUMENT_OCR_PROVIDER = originalProvider;
+    }
+});
+
 test("DocumentsService.processDocumentInternal: exact pdf fails when page split yields no files", async (t) => {
     const { DocumentsService } = await import("./src/modules/cases/documents.service");
 

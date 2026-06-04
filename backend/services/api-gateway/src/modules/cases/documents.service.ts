@@ -22,6 +22,14 @@ const EXACT_PAGED_OCR_CONCURRENCY = 8;
 const EXACT_PAGE_FAILED_PLACEHOLDER = "[PAGE_OCR_FAILED]";
 const TOFU_CHAR_PATTERN = /[■□▢▣▤▥▦▧▨▩▪▫◼◻◾◽█▓▒]+/g;
 
+function hasMeaningfulExtractedText(text: string): boolean {
+    const normalized = String(text || "")
+        .replace(/<§§FM_PAGE:\d+§§>/g, "")
+        .split(EXACT_PAGE_FAILED_PLACEHOLDER).join("")
+        .trim();
+    return normalized.length > 0;
+}
+
 const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
 const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
 const CASES_COLLECTION = "cases_collection";
@@ -292,11 +300,11 @@ export class DocumentsService {
         }
 
         const requested = await this.readCachedText(this.getTextCachePath(doc.storagePath, parseMode));
-        if (requested) return { text: requested, sourceParseMode: parseMode };
+        if (requested && hasMeaningfulExtractedText(requested)) return { text: requested, sourceParseMode: parseMode };
 
         if (parseMode === "default") {
             const exact = await this.readCachedText(this.getTextCachePath(doc.storagePath, "exact"));
-            if (exact) return { text: exact, sourceParseMode: "exact" };
+            if (exact && hasMeaningfulExtractedText(exact)) return { text: exact, sourceParseMode: "exact" };
         }
 
         return { text: "", sourceParseMode: parseMode };
@@ -651,7 +659,12 @@ export class DocumentsService {
                         const pageText = await extractTextWithDocumentOcr(pagePdf, path.basename(pagePdf), undefined, {
                             cancellationCheck: async () => this.isCancellationRequested(docId, parseMode)
                         });
-                        const normalized = pageText.trim() || EXACT_PAGE_FAILED_PLACEHOLDER;
+                        const normalized = pageText.trim();
+                        if (!normalized) {
+                            failedPageCount += 1;
+                            pageTexts[currentIndex] = `${PAGE_SEPARATOR_PREFIX}:${pageNo}§§>\n${EXACT_PAGE_FAILED_PLACEHOLDER}`;
+                            continue;
+                        }
                         pageTexts[currentIndex] = `${PAGE_SEPARATOR_PREFIX}:${pageNo}§§>\n${normalized}`;
                     } catch (err: any) {
                         failedPageCount += 1;
@@ -669,7 +682,12 @@ export class DocumentsService {
                 `[DocumentService] Exact paged OCR finished docId=${docId} provider=${getDocumentOcrProvider()} totalPages=${pagePdfs.length} failedPages=${failedPageCount} elapsedMs=${Date.now() - startedAt}`
             );
 
-            return pageTexts.join("\n\n");
+            const joinedText = pageTexts.join("\n\n");
+            if (failedPageCount >= pagePdfs.length || !hasMeaningfulExtractedText(joinedText)) {
+                throw new Error(`Exact paged OCR failed for all ${pagePdfs.length} pages`);
+            }
+
+            return joinedText;
         } finally {
             await fs.rm(tempDir, { recursive: true, force: true });
         }
@@ -812,7 +830,7 @@ export class DocumentsService {
                 text = await this.extractTextByStrategy(strategy, { docId, filePath, filename, parseMode });
             }
 
-            if (!text || text.trim().length === 0) {
+            if (!text || !hasMeaningfulExtractedText(text)) {
                 throw new Error("Extracted text is empty");
             }
 
