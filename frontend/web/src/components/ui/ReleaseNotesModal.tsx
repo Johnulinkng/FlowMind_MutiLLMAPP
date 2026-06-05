@@ -3,23 +3,23 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, Sparkles, Wrench, X } from "lucide-react";
 
-export const CURRENT_VERSION = "v1.1.2";
+export const CURRENT_VERSION = "v1.1.3";
 
 export const RELEASE_NOTES = [
     {
         type: "feature",
-        title: "Canvas 视觉精细化",
-        description: "翻译 / OA 两大画布统一纸张卡片质感，段落层级、间距和交互状态全面对齐。"
+        title: "OA 答复流与画布联动",
+        description: "支持交互式 OA 答复策略卡片选择，并在开始起草时自动唤起双栏专利对照画布。"
     },
     {
         type: "enhance",
-        title: "顶栏与弹窗去模板感",
-        description: "版本入口、更新弹窗回归扁平统一风格，去掉多余渐变和脉冲动画。"
+        title: "富文本与 HTML 样式支持",
+        description: "增强安全渲染，支持翻译文档中如居中对齐、文本高亮等 HTML 格式的正确解析。"
     },
     {
         type: "fix",
-        title: "对照按钮与 Tab 优化",
-        description: "翻译对照按钮改为暖色调 pill，OA Tab 段落增加纸张卡片底色和微阴影。"
+        title: "段落编辑与格式保存",
+        description: "双击翻译段落改用高度自适应的源码输入框，彻底修复保存后 Markdown 格式失效及高度截断问题。"
     }
 ] as const;
 
