@@ -73,7 +73,7 @@ async function main() {
 
     console.log(`3. Uploading document to case ${caseId}...`);
     const uploadRes = await postJson(`/api/v1/cases/${caseId}/documents`, {
-        filename: '对比文件3.pdf',
+        filename: '审查意见通知书.pdf',
         base64Content: pdfBase64,
         intent: 'agent_read'
     }, { Cookie: cookie });
@@ -87,7 +87,7 @@ async function main() {
     console.log(`Upload successful! docId=${docId}`);
 
     console.log('4. Starting OA analysis stream...');
-    const userPrompt = `帮我分析一下这个审查意见通知书，给一些答复策略。\n\n已附文档：\nstorage://${caseId}/${docId}`;
+    const userPrompt = `这个文件就是审查意见通知书，帮我分析一下，给一些答复策略建议。\n\n已附文档：\nstorage://${caseId}/${docId}`;
     const query = encodeURIComponent(userPrompt);
     const streamReq = http.request({
         hostname: SERVER_HOST,
