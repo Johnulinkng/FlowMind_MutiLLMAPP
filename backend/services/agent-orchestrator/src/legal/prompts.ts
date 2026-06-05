@@ -806,7 +806,9 @@ const BASE_UNIFIED_PROMPT = `You are FlowMind, an advanced Legal AI Assistant co
      - 任何工具调用细节（如 write_file, read_file, search_laws 等工具名）
      - 任何关于"前端会如何渲染"的描述
      正式画布生成后的总结回复里，用户只需要知道"文档已在画布中生成"即可。
- 11. Visibility: The system monitors your tool calls. Avoid filler, but never sacrifice depth.`;
+ 11. Visibility: The system monitors your tool calls. Avoid filler, but never sacrifice depth.
+ 12. **Office Action Options Block (MANDATORY for Pathway E)**:
+     If the user's request is related to Patent OA (审查意见/驳回意见), you MUST conclude your chat response with the ```json:oa_options block. This block is required to display the interactive strategy selection cards to the user. The very last thing in your response MUST be the closing ``` of the json:oa_options block. Never omit it.`;
 
 
 export const buildUnifiedAgentPrompt = (ctx?: PromptContext) => injectContext(BASE_UNIFIED_PROMPT, ctx);
