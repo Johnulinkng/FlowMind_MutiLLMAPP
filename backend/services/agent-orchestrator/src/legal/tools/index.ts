@@ -11,6 +11,7 @@ export interface Tool {
 
 export { translate_document } from "./translate_document";
 export { draft_oa_reply } from "./draft_oa_reply";
+export { propose_oa_strategies } from "./propose_oa_strategies";
 
 // ---------------------------------------------------------------------------
 // VFS Tools - backed by the in-memory VirtualFileSystem singleton

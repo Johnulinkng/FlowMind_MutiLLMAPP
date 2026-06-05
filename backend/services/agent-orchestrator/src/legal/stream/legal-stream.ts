@@ -7,7 +7,7 @@ import { resolveModelByRole } from "../llm/model-routing";
 import { chatCompletion, chatCompletionStream } from "../llm/client";
 
 // Tools
-import { search_laws, search_cases, search_patents, write_file, write_canvas_artifacts, read_file, write_todos, translate_document, draft_oa_reply, fetch_prior_art } from "../tools";
+import { search_laws, search_cases, search_patents, write_file, write_canvas_artifacts, read_file, write_todos, translate_document, draft_oa_reply, fetch_prior_art, propose_oa_strategies } from "../tools";
 import { TodoListMiddleware, FilesystemMiddleware } from "../middleware";
 
 let didLogModelRouting = false;
@@ -367,7 +367,7 @@ export async function runLegalStream(
 
     try {
         await globalVFS.runWithThread(threadId, async () => {
-            const allTools = [search_laws, search_cases, search_patents, write_file, write_canvas_artifacts, read_file, write_todos, translate_document, draft_oa_reply, fetch_prior_art];
+            const allTools = [search_laws, search_cases, search_patents, write_file, write_canvas_artifacts, read_file, write_todos, translate_document, draft_oa_reply, fetch_prior_art, propose_oa_strategies];
             const middlewares = [new TodoListMiddleware(), new FilesystemMiddleware()];
 
             const agent = new DeepAgent("assistant", middlewares, allTools);
