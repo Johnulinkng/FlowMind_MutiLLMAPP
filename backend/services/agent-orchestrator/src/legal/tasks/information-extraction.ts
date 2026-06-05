@@ -129,7 +129,8 @@ export async function processDocumentExtraction(type: string, text: string) {
 export async function processMemoryAnalysis(lawyerId: string, conversation: string, existingPrefs: string) {
     const prompt = buildMemoryAnalyzerPrompt(existingPrefs, conversation);
     const messages: LLMMessage[] = [
-        { role: "system", content: prompt }
+        { role: "system", content: prompt },
+        { role: "user", content: "Analyze the conversation above and output updated key-value JSON preferences." }
     ];
 
     try {
