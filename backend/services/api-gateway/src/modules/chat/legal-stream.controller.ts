@@ -680,6 +680,31 @@ export class LegalStreamController {
                 }).join("\n")
                 : "";
 
+            let previousVfsFiles: Record<string, string> = {};
+            for (let i = rawMsgs.length - 1; i >= 0; i--) {
+                const msg = rawMsgs[i];
+                if (msg.role === "assistant" && msg?.content?.includes("__VFS_FILES__:")) {
+                    const lines = msg.content.split(/\r?\n/);
+                    for (const line of lines) {
+                        if (line.startsWith("__VFS_FILES__:")) {
+                            const encodedVfs = line.slice("__VFS_FILES__:".length).trim();
+                            try {
+                                const decoded = JSON.parse(Buffer.from(encodedVfs, "base64").toString("utf8"));
+                                if (decoded && typeof decoded === "object" && !Array.isArray(decoded)) {
+                                    previousVfsFiles = decoded;
+                                }
+                            } catch (e) {
+                                console.warn("[LegalStream] Failed to decode previous VFS files", e);
+                            }
+                            break;
+                        }
+                    }
+                    if (Object.keys(previousVfsFiles).length > 0) {
+                        break;
+                    }
+                }
+            }
+
             const promptContext: Record<string, any> = {
                 structuredHistory,
                 inlineDocumentBlocks: textDocBlocks,
@@ -701,6 +726,8 @@ export class LegalStreamController {
                 translationTargetLanguage,
                 orgId: user.orgId,
                 userId: user.id,
+                previousVfsFiles,
+                vfsFilesList: Object.keys(previousVfsFiles),
             };
 
             // Pass Gemini File API references for real-time inference

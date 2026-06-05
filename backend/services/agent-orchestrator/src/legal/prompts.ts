@@ -25,6 +25,8 @@ export interface PromptContext {
    translationTargetLanguage?: string | null;
    orgId?: string;
    userId?: string;
+   previousVfsFiles?: Record<string, string>;
+   vfsFilesList?: string[];
 }
 
 export interface TranslationTerminologyEntry {
@@ -60,6 +62,10 @@ function injectContext(basePrompt: string, ctx?: PromptContext): string {
       prompt += `\n\n[ATTACHMENT STATUS]\nThis request has ${attachmentCount} attached file(s). You can read their content directly from the context above.`;
    } else {
       prompt += `\n\n[ATTACHMENT STATUS]\nNo files attached in this request.`;
+   }
+
+   if (ctx?.vfsFilesList && ctx.vfsFilesList.length > 0) {
+      prompt += `\n\n[VFS WORKSPACE FILES]\nThe following files have already been drafted/created in the virtual workspace. You can read them using the read_file tool:\n${ctx.vfsFilesList.map(f => `- ${f}`).join("\n")}`;
    }
 
    return prompt;

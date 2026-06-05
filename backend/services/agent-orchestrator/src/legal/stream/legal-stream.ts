@@ -358,6 +358,13 @@ export async function runLegalStream(
     globalVFS.clear(threadId);
     globalVFS.attachThread(threadId);
 
+    if (promptContext?.previousVfsFiles) {
+        for (const [filePath, content] of Object.entries(promptContext.previousVfsFiles)) {
+            globalVFS.write(filePath, content);
+            bus.emit_vfs(filePath, content);
+        }
+    }
+
     try {
         await globalVFS.runWithThread(threadId, async () => {
             const allTools = [search_laws, search_cases, search_patents, write_file, write_canvas_artifacts, read_file, write_todos, translate_document, draft_oa_reply, fetch_prior_art];
