@@ -196,9 +196,13 @@ function decodeCanvasFiles(encoded: string): Record<string, string> {
 
 function inferCanvasIntent(text: string): string {
   const normalized = text.toLowerCase();
-  return normalized.includes("翻译") || normalized.includes("translate") || normalized.includes("双语")
-    ? "translation"
-    : "document_drafting";
+  if (normalized.includes("翻译") || normalized.includes("translate") || normalized.includes("双语")) {
+    return "translation";
+  }
+  if (normalized.includes("oa") || normalized.includes("审查意见") || normalized.includes("office action")) {
+    return "oa_drafting";
+  }
+  return "document_drafting";
 }
 
 function isTranslationIntent(intent: string | null | undefined): boolean {
@@ -915,6 +919,11 @@ export default function WorkbenchPage() {
     !!state.canvasIntent || !!effectiveDraft
   );
   const hasLiveCanvasSignal = hasStreamingCanvasSignal || hasDoneCanvasSignal;
+  useEffect(() => {
+    if (hasLiveCanvasSignal) {
+      setCanvasDismissed(false);
+    }
+  }, [hasLiveCanvasSignal]);
   const hasCanvasAvailable = hasStreamingCanvasSignal || hasDoneCanvasSignal || activeCanvasMsgId !== null || hasHistoryCanvas;
   const showCanvas = !canvasDismissed && hasCanvasAvailable;
   const sourcesContent = state.vfsFiles["facts.txt"] ?? "";
