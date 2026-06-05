@@ -1216,6 +1216,17 @@ export const draft_oa_reply = {
             };
 
             bus?.emit_status("drafter", "working", "正在提取 OA 法律推理结构...");
+            bus?.emit_canvas_intent("oa_drafting");
+            writeOaCanvasArtifacts([
+                buildOaProgressArtifact(
+                    "oa_opinion",
+                    "意见陈述书",
+                    "oa_opinion",
+                    "",
+                    "streaming",
+                    "正在提取 OA 法律推理结构..."
+                ),
+            ]);
             console.log(`[draft_oa_reply] stage=stage0_legal_reasoning start geminiFileRefs=${geminiFileRefs.length} selectedOption=${Boolean(selectedOaOption)}`);
             const stage0 = await runStage0Reasoning(stage0Input, geminiFileRefs);
             console.log(`[draft_oa_reply] stage=stage0_legal_reasoning success usedGeminiFileRefs=${stage0.usedGeminiFileRefs} ragQueries=${stage0.retrievalQueries.length}`);

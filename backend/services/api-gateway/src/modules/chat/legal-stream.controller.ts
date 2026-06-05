@@ -209,6 +209,11 @@ export class LegalStreamController {
         // Send an immediate connected event so client/proxy see real SSE data
         write({ type: "connected", data: { threadId, ts: Date.now() } });
 
+        const isOaSelectedOption = normalizedQuery.includes("oa_selected_option");
+        if (isOaSelectedOption) {
+            write({ type: "canvas_intent", data: { intent: "oa_drafting" } });
+        }
+
         try {
             // Auto-create case and session if missing, so chat can proceed simply
             if (!currentSessionId) {

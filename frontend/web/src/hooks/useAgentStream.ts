@@ -157,7 +157,14 @@ export function useAgentStream() {
         const controller = new AbortController();
         abortRef.current = controller;
 
-        setState({ ...INITIAL_STATE, isStreaming: true, agentStatus: "supervisor", sessionId: sessionId || null });
+        const isOaSelected = query.includes("oa_selected_option");
+        setState({
+            ...INITIAL_STATE,
+            isStreaming: true,
+            agentStatus: "supervisor",
+            sessionId: sessionId || null,
+            ...(isOaSelected ? { canvasIntent: "oa_drafting" } : {}),
+        });
 
         const qs = new URLSearchParams();
         qs.set("q", query);
