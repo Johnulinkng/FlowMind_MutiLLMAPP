@@ -46,13 +46,17 @@ function parseCookie(setCookieHeaders) {
     return '';
 }
 
-function runOaStream(caseId, promptText, cookie) {
+function runOaStream(caseId, sessionId, promptText, cookie) {
     return new Promise((resolve, reject) => {
         const query = encodeURIComponent(promptText);
+        let path = `/api/v1/legal/stream?q=${query}&caseId=${caseId}`;
+        if (sessionId) {
+            path += `&sessionId=${sessionId}`;
+        }
         const streamReq = http.request({
             hostname: SERVER_HOST,
             port: SERVER_PORT,
-            path: `/api/v1/legal/stream?q=${query}&caseId=${caseId}`,
+            path: path,
             method: 'GET',
             headers: {
                 'Accept': 'text/event-stream',
@@ -60,6 +64,9 @@ function runOaStream(caseId, promptText, cookie) {
             }
         }, (res) => {
             console.log(`Stream connected! Status: ${res.statusCode}`);
+            const returnedSessionId = res.headers['x-session-id'] || res.headers['X-Session-Id'];
+            console.log(`Returned Session ID from headers: ${returnedSessionId}`);
+            
             let buffer = '';
             let replyText = '';
             let vfsUpdates = [];
@@ -89,7 +96,7 @@ function runOaStream(caseId, promptText, cookie) {
                             vfsUpdates.push(event.data);
                         } else if (event.type === 'done') {
                             console.log('\n\n[Done] Stream completed successfully!');
-                            resolve({ replyText, vfsUpdates, canvasIntents });
+                            resolve({ replyText, vfsUpdates, canvasIntents, sessionId: returnedSessionId });
                         } else if (event.type === 'error') {
                             console.error('[Error Event]', event);
                         }
@@ -100,7 +107,7 @@ function runOaStream(caseId, promptText, cookie) {
             });
 
             res.on('end', () => {
-                resolve({ replyText, vfsUpdates, canvasIntents });
+                resolve({ replyText, vfsUpdates, canvasIntents, sessionId: returnedSessionId });
             });
         });
 
@@ -159,13 +166,13 @@ async function main() {
 【本申请技术方案】：
 我们的发明要解决在完全无光/黑暗环境下的机器人高精度定位问题，通过主动发光路标定时闪烁并携带特定的二进制编码频率，从而在夜间实现超长距离识别。而D1仅能用于有外界光源的白天场景。
 
-请基于上述对比分析和驳回理由，给出可行的答复策略 and 建议。
+请基于上述对比分析 and 驳回理由，给出可行的答复策略和建议。
 
 已附对比文件：
 storage://${caseId}/${docId}`;
 
-    const stage1Result = await runOaStream(caseId, userPrompt, cookie);
-    console.log('\nStage 1 complete.');
+    const stage1Result = await runOaStream(caseId, null, userPrompt, cookie);
+    console.log('\nStage 1 complete. Session ID:', stage1Result.sessionId);
 
     // Now look for json:oa_options block
     const match = stage1Result.replyText.match(/```json:oa_options\s*([\s\S]*?)\s*```/);
@@ -204,7 +211,7 @@ storage://${caseId}/${docId}`;
     ].join("\n");
 
     console.log('\n5. Starting Stage 2 (Drafting OA reply)...');
-    const stage2Result = await runOaStream(caseId, followUpPrompt, cookie);
+    const stage2Result = await runOaStream(caseId, stage1Result.sessionId, followUpPrompt, cookie);
     console.log('\nStage 2 complete.');
 
     console.log('--- Stage 2 VFS Updates ---');
