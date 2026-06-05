@@ -25,6 +25,27 @@ const riskSanitizeSchema = {
     },
 } as unknown as Parameters<typeof rehypeSanitize>[0];
 
+const generalSanitizeSchema = {
+    ...defaultSchema,
+    tagNames: [...(defaultSchema.tagNames || []), "mark", "span", "font"],
+    attributes: {
+        ...(defaultSchema.attributes || {}),
+        p: [...(defaultSchema.attributes?.p || []), "align", "style"],
+        div: [...(defaultSchema.attributes?.div || []), "align", "style"],
+        h1: [...(defaultSchema.attributes?.h1 || []), "align", "style"],
+        h2: [...(defaultSchema.attributes?.h2 || []), "align", "style"],
+        h3: [...(defaultSchema.attributes?.h3 || []), "align", "style"],
+        h4: [...(defaultSchema.attributes?.h4 || []), "align", "style"],
+        h5: [...(defaultSchema.attributes?.h5 || []), "align", "style"],
+        h6: [...(defaultSchema.attributes?.h6 || []), "align", "style"],
+        span: [...(defaultSchema.attributes?.span || []), "style", "class"],
+        mark: [
+            ...((defaultSchema.attributes?.mark as any[]) || []),
+            ["risk", /^(safe|warn|danger)$/],
+        ],
+    },
+} as unknown as Parameters<typeof rehypeSanitize>[0];
+
 const MonacoEditor = dynamic(() => import('@monaco-editor/react').then(mod => mod.Editor), {
     ssr: false,
     loading: () => <div style={{padding: '20px', textAlign: 'center', color: 'var(--ink-muted)'}}><span className="spin">↻</span> Loading Monaco...</div>
@@ -186,7 +207,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     const handleScroll = usePaneScrollSync(sourcePaneRef, transPaneRef, srcToTransMap, transToSrcMap);
     // Which paragraph is currently being edited in textarea
     const [editingParagraph, setEditingParagraph] = useState<number | null>(null);
-    const [editingParagraphHtml, setEditingParagraphHtml] = useState<string>("");
+    const [editingParagraphText, setEditingParagraphText] = useState<string>("");
     const [editStartSnapshots, setEditStartSnapshots] = useState<Record<number, string>>({});
     const [translationOverrides, setTranslationOverrides] = useState<Record<number, string>>({});
     const [termSuggestions, setTermSuggestions] = useState<Record<number, ParagraphTermSuggestion>>({});
@@ -312,7 +333,27 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
     function cleanTranslationText(text: string): string {
         if (!text) return "";
-        const withoutLineNumbers = text.replace(/^(?:\s*\d+[\s:\|]+)(.*)/gm, "$1").replace(/^(?:\s*\d+\s+)(.*)/gm, "$1");
+        let cleaned = text.trim();
+        // Remove leading markdown code block start (e.g. ```markdown, ```md, ```)
+        cleaned = cleaned.replace(/^```(?:markdown|md|text|json)?\s*\n?/i, "");
+        // Remove trailing markdown code block end (e.g. ```)
+        cleaned = cleaned.replace(/\n?```$/i, "");
+        // Remove leading "markdown" or "md" keyword if followed by newline/whitespace
+        cleaned = cleaned.replace(/^(?:markdown|md)\s+/i, "");
+        // Strip any residual surrounding backticks if they wrap the entire string
+        if (cleaned.startsWith("```") && cleaned.endsWith("```") && cleaned.length >= 6) {
+            cleaned = cleaned.slice(3, -3).trim();
+        } else if (cleaned.startsWith("`") && cleaned.endsWith("`") && cleaned.length >= 2) {
+            cleaned = cleaned.slice(1, -1).trim();
+        }
+        if (cleaned.startsWith("```")) {
+            cleaned = cleaned.replace(/^```(?:markdown|md|text)?\s*/i, "");
+        }
+        if (cleaned.endsWith("```")) {
+            cleaned = cleaned.replace(/\s*```$/g, "");
+        }
+
+        const withoutLineNumbers = cleaned.replace(/^(?:\s*\d+[\s:\|]+)(.*)/gm, "$1").replace(/^(?:\s*\d+\s+)(.*)/gm, "$1");
         return normalizeSpacing(withoutLineNumbers);
     }
 
@@ -607,6 +648,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         return (
             <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
+                rehypePlugins={[rehypeRaw, [rehypeSanitize, generalSanitizeSchema]]}
                 components={{
                     p: ({ children }) => <p>{enhanceTerminologyChildren(children, side, sourceContext)}</p>,
                     li: ({ children }) => <li>{enhanceTerminologyChildren(children, side, sourceContext)}</li>,
@@ -968,8 +1010,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         }
     }
 
-    function startParagraphEdit(idx: number, para: string, html: string) {
-        setEditingParagraphHtml(html);
+    function startParagraphEdit(idx: number, para: string) {
+        setEditingParagraphText(para);
         setEditStartSnapshots(prev => ({ ...prev, [idx]: para }));
         setActiveTransIndex(idx);
         setEditingParagraph(idx);
@@ -1255,9 +1297,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             </button>
                                             <button type="button" className="term-action-edit" onClick={() => {
                                                 setOpenSuggestionIndex(null);
-                                                const block = document.querySelector(`[data-trans-idx="${idx}"] > div`);
-                                                const html = block ? block.innerHTML : (displayParagraphs[idx] ?? "");
-                                                startParagraphEdit(idx, displayParagraphs[idx] ?? "", html);
+
+                                                startParagraphEdit(idx, displayParagraphs[idx] ?? "");
                                             }}>
                                                 编辑
                                             </button>
@@ -1649,7 +1690,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             }
         }
         const safeText = stripPageBreakMarkers(text);
-        return <div className="doc-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{preprocessMarkdownMath(safeText)}</ReactMarkdown></div>;
+        return <div className="doc-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw, [rehypeSanitize, generalSanitizeSchema]]}>{preprocessMarkdownMath(safeText)}</ReactMarkdown></div>;
     }
 
     /** Parse <mark risk="...">text</mark> into highlighted spans */
@@ -1805,7 +1846,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                 style={{ position: "relative" }}
                                             >
                                                 {isClaimsTab ? renderRiskAwareMarkdown(para) : (
-                                                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{preprocessMarkdownMath(para)}</ReactMarkdown>
+                                                    <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw, [rehypeSanitize, generalSanitizeSchema]]}>{preprocessMarkdownMath(para)}</ReactMarkdown>
                                                 )}
 
                                                 {isStarred && (
@@ -1907,7 +1948,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             style={{ position: "relative" }}
                                         >
                                             {isClaimsTab ? renderRiskAwareMarkdown(para) : (
-                                                <ReactMarkdown remarkPlugins={[remarkGfm]}>{preprocessMarkdownMath(para)}</ReactMarkdown>
+                                                <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw, [rehypeSanitize, generalSanitizeSchema]]}>{preprocessMarkdownMath(para)}</ReactMarkdown>
                                             )}
 
                                             {isStarred && (
@@ -2071,44 +2112,49 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                     data-trans-idx={idx}
                                 >
                                     {editingParagraph === idx ? (
-                                        <div
+                                        <textarea
                                             className="translation-paragraph-textarea markdown-editable-container"
-                                            contentEditable
-                                            suppressContentEditableWarning
-                                            dangerouslySetInnerHTML={{ __html: editingParagraphHtml }}
+                                            value={editingParagraphText}
+                                            onChange={(e) => {
+                                                setEditingParagraphText(e.target.value);
+                                                autoSizeTranslationTextarea(e.target);
+                                            }}
                                             ref={(el) => {
                                                 if (!el) return;
-                                                window.requestAnimationFrame(() => {
-                                                    el.focus();
-                                                    const range = document.createRange();
-                                                    range.selectNodeContents(el);
-                                                    range.collapse(false);
-                                                    const selection = window.getSelection();
-                                                    selection?.removeAllRanges();
-                                                    selection?.addRange(range);
-                                                });
+                                                el.focus();
+                                                autoSizeTranslationTextarea(el);
                                             }}
-                                            onFocus={() => {
-                                                setEditStartSnapshots(prev => ({ ...prev, [idx]: para }));
-                                                setActiveTransIndex(idx);
-                                                const mappedSourceIdx = transToSrcMap[idx] ?? -1;
-                                                setActiveSourceIndex(mappedSourceIdx >= 0 ? mappedSourceIdx : null);
+                                            onFocus={(e) => {
+                                                autoSizeTranslationTextarea(e.target);
                                             }}
                                             onBlur={(e) => {
-                                                const html = e.currentTarget.innerHTML;
-                                                const md = htmlToMarkdown(html, para);
-                                                finishParagraphEdit(idx, md);
+                                                finishParagraphEdit(idx, e.target.value);
                                             }}
                                             onKeyDown={(e) => {
                                                 if (e.key === "Escape") {
                                                     e.currentTarget.blur();
                                                 }
                                             }}
-                                            style={{ outline: "none", cursor: "text", width: "100%", padding: 0, border: "none", background: "transparent", minHeight: "unset" }}
+                                            style={{
+                                                outline: "none",
+                                                cursor: "text",
+                                                width: "100%",
+                                                padding: "6px 10px",
+                                                border: "1px solid var(--border)",
+                                                borderRadius: "6px",
+                                                background: "var(--bg-elevated)",
+                                                fontFamily: "inherit",
+                                                fontSize: "inherit",
+                                                lineHeight: "inherit",
+                                                resize: "none",
+                                                overflowY: "hidden",
+                                                boxSizing: "border-box",
+                                                display: "block"
+                                            }}
                                         />
                                      ) : (
                                         <div 
-                                            onClick={(e) => startParagraphEdit(idx, para, e.currentTarget.innerHTML)}
+                                            onClick={() => startParagraphEdit(idx, para)}
                                             style={{ cursor: "text" }}
                                         >
                                             {editedParaIndices.has(idx) && termSuggestions[idx]?.diffs && !savedTermParaIndices.has(idx)
@@ -2449,7 +2495,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                             </div>
                         ) : (
                             <div className="source-markdown-body">
-                                <ReactMarkdown remarkPlugins={[remarkGfm]}>{preprocessMarkdownMath(referenceContent)}</ReactMarkdown>
+                                <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw, [rehypeSanitize, generalSanitizeSchema]]}>{preprocessMarkdownMath(referenceContent)}</ReactMarkdown>
                             </div>
                         )}
                     </div>

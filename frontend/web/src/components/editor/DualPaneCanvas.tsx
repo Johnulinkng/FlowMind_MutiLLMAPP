@@ -8,6 +8,30 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { preprocessMarkdownMath } from "@/lib/format";
 import { usePaneScrollSync } from "@/hooks/usePaneScrollSync";
+import rehypeRaw from "rehype-raw";
+import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
+
+const generalSanitizeSchema = {
+    ...defaultSchema,
+    tagNames: [...(defaultSchema.tagNames || []), "mark", "span", "font"],
+    attributes: {
+        ...(defaultSchema.attributes || {}),
+        p: [...(defaultSchema.attributes?.p || []), "align", "style"],
+        div: [...(defaultSchema.attributes?.div || []), "align", "style"],
+        h1: [...(defaultSchema.attributes?.h1 || []), "align", "style"],
+        h2: [...(defaultSchema.attributes?.h2 || []), "align", "style"],
+        h3: [...(defaultSchema.attributes?.h3 || []), "align", "style"],
+        h4: [...(defaultSchema.attributes?.h4 || []), "align", "style"],
+        h5: [...(defaultSchema.attributes?.h5 || []), "align", "style"],
+        h6: [...(defaultSchema.attributes?.h6 || []), "align", "style"],
+        span: [...(defaultSchema.attributes?.span || []), "style", "class"],
+        mark: [
+            ...((defaultSchema.attributes?.mark as any[]) || []),
+            ["risk", /^(safe|warn|danger)$/],
+        ],
+    },
+} as unknown as Parameters<typeof rehypeSanitize>[0];
+
 
 interface Segment {
   id: string;
@@ -83,6 +107,7 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">("idle");
   const [title, setTitle] = useState("Document Editor");
   const [activeSegmentId, setActiveSegmentId] = useState<string | null>(null);
+  const [activeSegmentText, setActiveSegmentText] = useState<string>("");
 
   const leftPaneRef = useRef<HTMLDivElement>(null);
   const rightPaneRef = useRef<HTMLDivElement>(null);
@@ -204,6 +229,7 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
     return (
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
+        rehypePlugins={[rehypeRaw, [rehypeSanitize, generalSanitizeSchema]]}
         components={{
           p: ({ children }) => <p style={{ margin: "0 0 10px 0" }}>{enhanceChildren(children)}</p>,
           span: ({ children }) => <span>{enhanceChildren(children)}</span>,
@@ -337,37 +363,54 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
               >
                 <div className={styles.blockId}>{seg.id}</div>
                 {activeSegmentId === seg.id ? (
-                  <div
+                  <textarea
                     className={`${styles.blockContentReadonly} translation-edit-surface`}
-                    contentEditable
-                    suppressContentEditableWarning
+                    value={activeSegmentText}
+                    onChange={(e) => {
+                      setActiveSegmentText(e.target.value);
+                      e.target.style.height = "auto";
+                      e.target.style.height = `${e.target.scrollHeight}px`;
+                    }}
                     ref={(el) => {
                       if (el) {
-                        window.requestAnimationFrame(() => {
-                          el.focus();
-                          const range = document.createRange();
-                          range.selectNodeContents(el);
-                          range.collapse(false);
-                          const selection = window.getSelection();
-                          selection?.removeAllRanges();
-                          selection?.addRange(range);
-                        });
+                        el.focus();
+                        el.style.height = "auto";
+                        el.style.height = `${el.scrollHeight}px`;
                       }
                     }}
                     onBlur={(e) => {
-                      const html = e.currentTarget.innerHTML;
-                      const md = htmlToMarkdown(html, seg.target || "");
-                      handleUpdate(seg.id, md);
+                      handleUpdate(seg.id, e.target.value);
                       setActiveSegmentId(null);
                     }}
-                    style={{ outline: "none", cursor: "text", width: "100%" }}
-                  >
-                    {renderMarkdownWithHighlight(seg.target || "")}
-                  </div>
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        e.currentTarget.blur();
+                      }
+                    }}
+                    style={{
+                      outline: "none",
+                      cursor: "text",
+                      width: "100%",
+                      fontFamily: "inherit",
+                      fontSize: "inherit",
+                      lineHeight: "inherit",
+                      resize: "none",
+                      border: "1px solid var(--border)",
+                      borderRadius: "4px",
+                      padding: "8px",
+                      background: "var(--bg-elevated)",
+                      overflowY: "hidden",
+                      boxSizing: "border-box",
+                      display: "block"
+                    }}
+                  />
                 ) : (
                   <div
                     className={styles.blockContentReadonly}
-                    onClick={() => setActiveSegmentId(seg.id)}
+                    onClick={() => {
+                      setActiveSegmentId(seg.id);
+                      setActiveSegmentText(seg.target || "");
+                    }}
                     style={{ cursor: "text" }}
                   >
                     {renderMarkdownWithHighlight(seg.target || "")}
