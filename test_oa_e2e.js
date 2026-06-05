@@ -46,6 +46,69 @@ function parseCookie(setCookieHeaders) {
     return '';
 }
 
+function runOaStream(caseId, promptText, cookie) {
+    return new Promise((resolve, reject) => {
+        const query = encodeURIComponent(promptText);
+        const streamReq = http.request({
+            hostname: SERVER_HOST,
+            port: SERVER_PORT,
+            path: `/api/v1/legal/stream?q=${query}&caseId=${caseId}`,
+            method: 'GET',
+            headers: {
+                'Accept': 'text/event-stream',
+                'Cookie': cookie
+            }
+        }, (res) => {
+            console.log(`Stream connected! Status: ${res.statusCode}`);
+            let buffer = '';
+            let replyText = '';
+            let vfsUpdates = [];
+            let canvasIntents = [];
+
+            res.on('data', (chunk) => {
+                buffer += chunk.toString();
+                const lines = buffer.split('\n\n');
+                buffer = lines.pop() || '';
+                for (const line of lines) {
+                    const cleanLine = line.replace(/^data:\s*/, '').trim();
+                    if (!cleanLine) continue;
+                    try {
+                        const event = JSON.parse(cleanLine);
+                        if (event.type === 'processing_stage') {
+                            console.log(`[Stage] ${event.data.stage} -> ${event.data.status}`);
+                        } else if (event.type === 'agent_status') {
+                            console.log(`[Agent] ${event.data.agent}: ${event.data.status} - ${event.data.message || ''}`);
+                        } else if (event.type === 'reply_chunk') {
+                            replyText += event.data.text;
+                            process.stdout.write(event.data.text);
+                        } else if (event.type === 'canvas_intent') {
+                            console.log(`\n\n[Canvas Intent] type=${event.data.intent}`);
+                            canvasIntents.push(event.data.intent);
+                        } else if (event.type === 'vfs_update') {
+                            console.log(`\n\n[VFS Update] path=${event.data.path}, content_bytes=${event.data.content ? Buffer.byteLength(event.data.content) : 0}`);
+                            vfsUpdates.push(event.data);
+                        } else if (event.type === 'done') {
+                            console.log('\n\n[Done] Stream completed successfully!');
+                            resolve({ replyText, vfsUpdates, canvasIntents });
+                        } else if (event.type === 'error') {
+                            console.error('[Error Event]', event);
+                        }
+                    } catch (e) {
+                        // Ignore incomplete/non-JSON chunks
+                    }
+                }
+            });
+
+            res.on('end', () => {
+                resolve({ replyText, vfsUpdates, canvasIntents });
+            });
+        });
+
+        streamReq.on('error', reject);
+        streamReq.end();
+    });
+}
+
 async function main() {
     console.log('1. Logging in as admin...');
     const loginRes = await postJson('/api/auth/login', {
@@ -86,7 +149,7 @@ async function main() {
     const docId = uploadBody.id;
     console.log(`Upload successful! docId=${docId}`);
 
-    console.log('4. Starting OA analysis stream...');
+    console.log('\n4. Starting Stage 1 (OA Strategy recommendation)...');
     const userPrompt = `帮我分析一下这个审查意见通知书，并给出答复策略建议。
     
 【审查意见通知书驳回理由】：
@@ -96,67 +159,62 @@ async function main() {
 【本申请技术方案】：
 我们的发明要解决在完全无光/黑暗环境下的机器人高精度定位问题，通过主动发光路标定时闪烁并携带特定的二进制编码频率，从而在夜间实现超长距离识别。而D1仅能用于有外界光源的白天场景。
 
-请基于上述对比分析和驳回理由，给出可行的答复策略和建议。
+请基于上述对比分析和驳回理由，给出可行的答复策略 and 建议。
 
 已附对比文件：
 storage://${caseId}/${docId}`;
-    const query = encodeURIComponent(userPrompt);
-    const streamReq = http.request({
-        hostname: SERVER_HOST,
-        port: SERVER_PORT,
-        path: `/api/v1/legal/stream?q=${query}&caseId=${caseId}`,
-        method: 'GET',
-        headers: {
-            'Accept': 'text/event-stream',
-            'Cookie': cookie
-        }
-    }, (res) => {
-        console.log(`Stream connected! Status: ${res.statusCode}`);
-        let buffer = '';
-        let replyText = '';
-        res.on('data', (chunk) => {
-            buffer += chunk.toString();
-            const lines = buffer.split('\n\n');
-            buffer = lines.pop() || '';
-            for (const line of lines) {
-                const cleanLine = line.replace(/^data:\s*/, '').trim();
-                if (!cleanLine) continue;
-                try {
-                    const event = JSON.parse(cleanLine);
-                    if (event.type === 'processing_stage') {
-                        console.log(`[Stage] ${event.data.stage} -> ${event.data.status}`);
-                    } else if (event.type === 'agent_status') {
-                        console.log(`[Agent] ${event.data.agent}: ${event.data.status} - ${event.data.message}`);
-                    } else if (event.type === 'reply_chunk') {
-                        replyText += event.data.text;
-                        process.stdout.write(event.data.text);
-                    } else if (event.type === 'canvas_intent') {
-                        console.log(`\n\n[Canvas Intent] type=${event.data.intent}`);
-                    } else if (event.type === 'done') {
-                        console.log('\n\n[Done] Stream completed successfully!');
-                        console.log('\n--- Final Reply Text Preview ---');
-                        console.log(replyText.substring(Math.max(0, replyText.length - 800)));
-                        console.log('--------------------------------');
-                        process.exit(0);
-                    } else if (event.type === 'error') {
-                        console.error('[Error Event]', event);
-                    }
-                } catch (e) {
-                    // Ignore non-json or incomplete json
-                }
-            }
-        });
 
-        res.on('end', () => {
-            console.log('\nStream connection closed.');
-            process.exit(0);
-        });
-    });
+    const stage1Result = await runOaStream(caseId, userPrompt, cookie);
+    console.log('\nStage 1 complete.');
 
-    streamReq.on('error', (err) => {
-        console.error('Stream request error:', err);
-    });
-    streamReq.end();
+    // Now look for json:oa_options block
+    const match = stage1Result.replyText.match(/```json:oa_options\s*([\s\S]*?)\s*```/);
+    if (!match) {
+        console.error('ERROR: Could not find json:oa_options block in assistant reply!');
+        process.exit(1);
+    }
+
+    let parsedOptions;
+    try {
+        parsedOptions = JSON.parse(match[1]);
+    } catch (e) {
+        console.error('Failed to parse json:oa_options JSON content:', e);
+        console.log('Raw content:', match[1]);
+        process.exit(1);
+    }
+
+    console.log('\n--- Parsed Options ---');
+    console.log(JSON.stringify(parsedOptions, null, 2));
+
+    const selectedOption = parsedOptions.options[0];
+    if (!selectedOption) {
+        console.error('No options returned in JSON block!');
+        process.exit(1);
+    }
+    console.log(`Selecting Option: ${selectedOption.label} (ID: ${selectedOption.id})`);
+
+    const followUpPrompt = [
+        "我确认采用下面这条 OA 策略，请开始正式起草。",
+        "",
+        "```json:oa_selected_option",
+        JSON.stringify({ question: parsedOptions.question, selectedOption }, null, 2),
+        "```",
+        "",
+        selectedOption.prompt,
+    ].join("\n");
+
+    console.log('\n5. Starting Stage 2 (Drafting OA reply)...');
+    const stage2Result = await runOaStream(caseId, followUpPrompt, cookie);
+    console.log('\nStage 2 complete.');
+
+    console.log('--- Stage 2 VFS Updates ---');
+    console.log(JSON.stringify(stage2Result.vfsUpdates.map(u => u.path), null, 2));
+
+    console.log('--- Stage 2 Canvas Intents ---');
+    console.log(JSON.stringify(stage2Result.canvasIntents, null, 2));
+
+    console.log('All E2E flow steps completed successfully!');
+    process.exit(0);
 }
 
 main().catch(console.error);
