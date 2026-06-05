@@ -27,6 +27,11 @@ export class VirtualFileSystem {
         return this.filesForCurrentThread().get(path) ?? null;
     }
 
+    writeSilent(path: string, content: string): void {
+        const threadId = this.currentThreadId();
+        this.filesForThread(threadId).set(path, content);
+    }
+
     write(path: string, content: string): void {
         const threadId = this.currentThreadId();
         this.filesForThread(threadId).set(path, content);

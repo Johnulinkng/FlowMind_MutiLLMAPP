@@ -147,6 +147,20 @@ export class CasesService {
             createdAt: new Date().toISOString()
         };
         await this.store.messages.insertOne(msg);
+
+        // Update session and case updatedAt timestamps to sort the active thread at the top
+        const now = msg.createdAt;
+        await this.store.sessions.updateOne(
+            { id: sessionId },
+            { $set: { updatedAt: now } }
+        );
+        const session = await this.store.sessions.findOne({ id: sessionId });
+        if (session && session.caseId) {
+            await this.store.cases.updateOne(
+                { id: session.caseId },
+                { $set: { updatedAt: now } }
+            );
+        }
         return msg;
     }
 

@@ -360,8 +360,8 @@ export async function runLegalStream(
 
     if (promptContext?.previousVfsFiles) {
         for (const [filePath, content] of Object.entries(promptContext.previousVfsFiles)) {
-            globalVFS.write(filePath, content);
-            bus.emit_vfs(filePath, content);
+            globalVFS.writeSilent(filePath, content);
+
         }
     }
 
