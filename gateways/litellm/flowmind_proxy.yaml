@@ -2,22 +2,25 @@ model_list:
   # ── Primary: Gemini 3.1 Flash Lite ──────────────────────────────────
   - model_name: gemini/gemini-3.1-flash-lite-preview
     litellm_params:
-      model: gemini/gemini-3.5-flash
+      model: gemini-3.5-flash
+      custom_llm_provider: openai
       api_key: os.environ/GEMINI_API_KEY
-      api_base: os.environ/GEMINI_BASE_URL
+      api_base: https://us.novaiapi.com/v1
 
   # Backwards-compat aliases → same Gemini model
   - model_name: gemini/gemini-3.1-pro-preview
     litellm_params:
-      model: gemini/gemini-3.1-pro-preview
+      model: gemini-3.1-pro-preview
+      custom_llm_provider: openai
       api_key: os.environ/GEMINI_API_KEY
-      api_base: os.environ/GEMINI_BASE_URL
+      api_base: https://us.novaiapi.com/v1
 
   - model_name: gemini/gemini-3.1-flash
     litellm_params:
-      model: gemini/gemini-3.5-flash
+      model: gemini-3.5-flash
+      custom_llm_provider: openai
       api_key: os.environ/GEMINI_API_KEY
-      api_base: os.environ/GEMINI_BASE_URL
+      api_base: https://us.novaiapi.com/v1
 
   - model_name: legal-drafting
     litellm_params:
@@ -77,15 +80,15 @@ model_list:
   # ── Fallback: Gemini (for Claude failures) ──────────────────────────
   - model_name: gemini-fallback
     litellm_params:
-      model: gemini/gemini-3.1-pro-preview
+      model: gemini-3.5-flash
+      custom_llm_provider: openai
       api_key: os.environ/GEMINI_API_KEY
-      api_base: os.environ/GEMINI_BASE_URL
+      api_base: https://us.novaiapi.com/v1
 
   - model_name: gemini-embedding
     litellm_params:
-      model: gemini/gemini-embedding-001
-      api_key: os.environ/GEMINI_API_KEY
-      api_base: os.environ/GEMINI_BASE_URL
+      model: dashscope/text-embedding-v3
+      api_key: os.environ/DASHSCOPE_API_KEY
 
   # ── Fallback: GPT 5.4 through the same OpenAI-compatible relay ─────
   # The relay also serves Claude aliases above. Keep the public model
@@ -108,10 +111,8 @@ model_list:
   # ── Embedding: OpenAI-compatible text-embedding-3-small (1536 dims) ─
   - model_name: openai-embedding
     litellm_params:
-      model: text-embedding-3-small
-      custom_llm_provider: openai
-      api_key: os.environ/ANTHROPIC_API_KEY
-      api_base: https://us.novaiapi.com/v1
+      model: dashscope/text-embedding-v3
+      api_key: os.environ/DASHSCOPE_API_KEY
 
 litellm_settings:
   drop_params: true
