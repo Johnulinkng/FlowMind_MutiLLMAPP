@@ -49,10 +49,8 @@ function parseCookie(setCookieHeaders) {
 function runOaStream(caseId, sessionId, promptText, cookie) {
     return new Promise((resolve, reject) => {
         const query = encodeURIComponent(promptText);
-        let path = `/api/v1/legal/stream?q=${query}&caseId=${caseId}`;
-        if (sessionId) {
-            path += `&sessionId=${sessionId}`;
-        }
+        const path = `/api/v1/legal/stream?q=${query}&caseId=${caseId}&sessionId=${sessionId}`;
+        
         const streamReq = http.request({
             hostname: SERVER_HOST,
             port: SERVER_PORT,
@@ -64,9 +62,6 @@ function runOaStream(caseId, sessionId, promptText, cookie) {
             }
         }, (res) => {
             console.log(`Stream connected! Status: ${res.statusCode}`);
-            const returnedSessionId = res.headers['x-session-id'] || res.headers['X-Session-Id'];
-            console.log(`Returned Session ID from headers: ${returnedSessionId}`);
-            
             let buffer = '';
             let replyText = '';
             let vfsUpdates = [];
@@ -96,7 +91,7 @@ function runOaStream(caseId, sessionId, promptText, cookie) {
                             vfsUpdates.push(event.data);
                         } else if (event.type === 'done') {
                             console.log('\n\n[Done] Stream completed successfully!');
-                            resolve({ replyText, vfsUpdates, canvasIntents, sessionId: returnedSessionId });
+                            resolve({ replyText, vfsUpdates, canvasIntents });
                         } else if (event.type === 'error') {
                             console.error('[Error Event]', event);
                         }
@@ -107,7 +102,7 @@ function runOaStream(caseId, sessionId, promptText, cookie) {
             });
 
             res.on('end', () => {
-                resolve({ replyText, vfsUpdates, canvasIntents, sessionId: returnedSessionId });
+                resolve({ replyText, vfsUpdates, canvasIntents });
             });
         });
 
@@ -135,13 +130,36 @@ async function main() {
     }
     console.log('Login successful! Session cookie obtained:', cookie.slice(0, 30) + '...');
 
-    const caseId = 'session_oa_e2e_' + Date.now();
+    console.log('2. Creating Case...');
+    const createCaseRes = await postJson('/api/v1/cases', {
+        title: 'OA E2E Verification Case'
+    }, { Cookie: cookie });
+    if (createCaseRes.statusCode !== 201 && createCaseRes.statusCode !== 200) {
+        console.error('Create case failed:', createCaseRes.statusCode, createCaseRes.body);
+        return;
+    }
+    const caseObj = JSON.parse(createCaseRes.body);
+    const caseId = caseObj.id;
+    console.log(`Case created: ${caseId}`);
+
+    console.log('3. Creating Session...');
+    const createSessionRes = await postJson(`/api/v1/cases/${caseId}/sessions`, {
+        title: 'OA E2E Verification Session'
+    }, { Cookie: cookie });
+    if (createSessionRes.statusCode !== 201 && createSessionRes.statusCode !== 200) {
+        console.error('Create session failed:', createSessionRes.statusCode, createSessionRes.body);
+        return;
+    }
+    const sessionObj = JSON.parse(createSessionRes.body);
+    const sessionId = sessionObj.id;
+    console.log(`Session created: ${sessionId}`);
+
     const pdfPath = '/app/uploads/对比文件3.pdf'; 
     const targetPath = fs.existsSync(pdfPath) ? pdfPath : '/tmp/对比文件3.pdf';
-    console.log(`2. Reading file: ${targetPath}`);
+    console.log(`4. Reading file: ${targetPath}`);
     const pdfBase64 = fs.readFileSync(targetPath).toString('base64');
 
-    console.log(`3. Uploading document to case ${caseId}...`);
+    console.log(`5. Uploading document to case ${caseId}...`);
     const uploadRes = await postJson(`/api/v1/cases/${caseId}/documents`, {
         filename: '审查意见通知书.pdf',
         base64Content: pdfBase64,
@@ -156,7 +174,7 @@ async function main() {
     const docId = uploadBody.id;
     console.log(`Upload successful! docId=${docId}`);
 
-    console.log('\n4. Starting Stage 1 (OA Strategy recommendation)...');
+    console.log('\n6. Starting Stage 1 (OA Strategy recommendation)...');
     const userPrompt = `帮我分析一下这个审查意见通知书，并给出答复策略建议。
     
 【审查意见通知书驳回理由】：
@@ -166,13 +184,13 @@ async function main() {
 【本申请技术方案】：
 我们的发明要解决在完全无光/黑暗环境下的机器人高精度定位问题，通过主动发光路标定时闪烁并携带特定的二进制编码频率，从而在夜间实现超长距离识别。而D1仅能用于有外界光源的白天场景。
 
-请基于上述对比分析 and 驳回理由，给出可行的答复策略和建议。
+请基于上述对比分析和驳回理由，给出可行的答复策略和建议。
 
 已附对比文件：
 storage://${caseId}/${docId}`;
 
-    const stage1Result = await runOaStream(caseId, null, userPrompt, cookie);
-    console.log('\nStage 1 complete. Session ID:', stage1Result.sessionId);
+    const stage1Result = await runOaStream(caseId, sessionId, userPrompt, cookie);
+    console.log('\nStage 1 complete.');
 
     // Now look for json:oa_options block
     const match = stage1Result.replyText.match(/```json:oa_options\s*([\s\S]*?)\s*```/);
@@ -210,8 +228,8 @@ storage://${caseId}/${docId}`;
         selectedOption.prompt,
     ].join("\n");
 
-    console.log('\n5. Starting Stage 2 (Drafting OA reply)...');
-    const stage2Result = await runOaStream(caseId, stage1Result.sessionId, followUpPrompt, cookie);
+    console.log('\n7. Starting Stage 2 (Drafting OA reply)...');
+    const stage2Result = await runOaStream(caseId, sessionId, followUpPrompt, cookie);
     console.log('\nStage 2 complete.');
 
     console.log('--- Stage 2 VFS Updates ---');
