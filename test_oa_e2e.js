@@ -87,7 +87,19 @@ async function main() {
     console.log(`Upload successful! docId=${docId}`);
 
     console.log('4. Starting OA analysis stream...');
-    const userPrompt = `这个文件就是审查意见通知书，帮我分析一下，给一些答复策略建议。\n\n已附文档：\nstorage://${caseId}/${docId}`;
+    const userPrompt = `帮我分析一下这个审查意见通知书，并给出答复策略建议。
+    
+【审查意见通知书驳回理由】：
+本申请独权1相对于对比文件1（D1: CN 105841687 A）不具备创造性。
+审查员指出：D1已经公开了步骤A、步骤B、步骤C。本申请独权1与D1的区别仅在于本申请在步骤C中使用了“主动发光路标”，而D1使用的是“被动反光路标”。审查员认为“主动发光”属于本领域技术人员为了提高低光照环境下的识别率而极易想到的公知常识。
+
+【本申请技术方案】：
+我们的发明要解决在完全无光/黑暗环境下的机器人高精度定位问题，通过主动发光路标定时闪烁并携带特定的二进制编码频率，从而在夜间实现超长距离识别。而D1仅能用于有外界光源的白天场景。
+
+请基于上述对比分析和驳回理由，给出可行的答复策略和建议。
+
+已附对比文件：
+storage://${caseId}/${docId}`;
     const query = encodeURIComponent(userPrompt);
     const streamReq = http.request({
         hostname: SERVER_HOST,
