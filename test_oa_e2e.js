@@ -115,7 +115,7 @@ async function main() {
                         console.log(`[Stage] ${event.data.stage} -> ${event.data.status}`);
                     } else if (event.type === 'agent_status') {
                         console.log(`[Agent] ${event.data.agent}: ${event.data.status} - ${event.data.message}`);
-                    } else if (event.type === 'reply') {
+                    } else if (event.type === 'reply_chunk') {
                         replyText += event.data.text;
                         process.stdout.write(event.data.text);
                     } else if (event.type === 'canvas_intent') {
