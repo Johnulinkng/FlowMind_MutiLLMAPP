@@ -230,6 +230,14 @@ type OaStrategyPayload = {
     }>;
 };
 
+type OaDocumentContext = {
+    text: string;
+    sourceCount: number;
+    titles: string[];
+    totalChars: number;
+    truncated: boolean;
+};
+
 function cleanShortText(value: unknown): string {
     return typeof value === "string" ? value.trim() : "";
 }
@@ -255,34 +263,101 @@ function normalizeOaStrategyPayload(raw: any): OaStrategyPayload | null {
     };
 }
 
-function clipOaContext(text: string, maxChars = 80_000): string {
-    const trimmed = text.trim();
-    if (trimmed.length <= maxChars) return trimmed;
-    return `${trimmed.slice(0, maxChars)}\n\n...(OA 原文较长，以上为前部上下文，请基于可见事实给出稳妥策略)...`;
+function clipSourceForOa(source: TranslationSource, maxChars: number): { text: string; truncated: boolean } {
+    const text = source.text.trim();
+    if (text.length <= maxChars) return { text, truncated: false };
+
+    const tailChars = Math.min(4_000, Math.floor(maxChars * 0.25));
+    const headChars = Math.max(1_000, maxChars - tailChars);
+    return {
+        text: [
+            text.slice(0, headChars),
+            "",
+            `...(中间 ${text.length - headChars - tailChars} 字已省略，保留本文件开头和结尾供综合判断)...`,
+            "",
+            text.slice(text.length - tailChars),
+        ].join("\n"),
+        truncated: true,
+    };
 }
 
-async function resolveOaDocumentContext(promptContext?: PromptContext): Promise<string> {
+function mergeSources(primary: TranslationSource[], secondary: TranslationSource[]): TranslationSource[] {
+    const seen = new Set<string>();
+    const merged: TranslationSource[] = [];
+    for (const source of [...primary, ...secondary]) {
+        const key = source.docId || source.id || source.title;
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        merged.push(source);
+    }
+    return merged;
+}
+
+function buildOaDocumentContext(sources: TranslationSource[], maxChars = 160_000): OaDocumentContext {
+    const usable = sources.filter((source) => source.text.trim().length > 0);
+    if (usable.length === 0) {
+        return { text: "", sourceCount: 0, titles: [], totalChars: 0, truncated: false };
+    }
+
+    const perSourceBudget = Math.max(10_000, Math.floor(maxChars / usable.length));
+    let truncated = false;
+    const titles = usable.map((source) => source.title);
+    const totalChars = usable.reduce((sum, source) => sum + source.text.trim().length, 0);
+    const sections: string[] = [
+        `[ATTACHED DOCUMENTS SUMMARY]`,
+        `Resolved files: ${usable.length}`,
+        ...usable.map((source, index) => {
+            const mode = source.parseMode ? `, parseMode=${source.parseMode}` : "";
+            return `${index + 1}. ${source.title} (${source.text.trim().length} chars${mode})`;
+        }),
+        "",
+        "Read every file section below before deciding strategy. If one file is merely background or prior art, say so briefly instead of ignoring it.",
+    ];
+
+    usable.forEach((source, index) => {
+        const clipped = clipSourceForOa(source, perSourceBudget);
+        truncated = truncated || clipped.truncated;
+        sections.push("", `[DOCUMENT ${index + 1}: ${source.title}]`, clipped.text);
+    });
+
+    return {
+        text: sections.join("\n").trim(),
+        sourceCount: usable.length,
+        titles,
+        totalChars,
+        truncated,
+    };
+}
+
+async function resolveOaDocumentContext(promptContext?: PromptContext): Promise<OaDocumentContext> {
     const inline = sourcesFromInlineBlocks(promptContext);
-    if (inline.length > 0) return clipOaContext(combineSources(inline));
+    const inlineDocIds = new Set(inline.map((source) => source.docId).filter((docId): docId is string => Boolean(docId)));
+    const missingDocIds = (promptContext?.attachmentDocIds ?? []).filter((docId) => !inlineDocIds.has(docId));
 
-    const documents = await fetchSourcesFromDocuments(promptContext);
-    if (documents.length > 0) return clipOaContext(combineSources(documents));
+    const documents = missingDocIds.length > 0
+        ? await fetchSourcesFromDocuments({ ...promptContext, attachmentDocIds: missingDocIds })
+        : [];
 
-    return "";
+    return buildOaDocumentContext(mergeSources(inline, documents));
 }
 
-async function generateOaStrategyPayload(userQuery: string, promptContext?: PromptContext): Promise<OaStrategyPayload | null> {
-    const documentContext = await resolveOaDocumentContext(promptContext);
-    if (!documentContext) return null;
+async function generateOaStrategyPayload(
+    userQuery: string,
+    promptContext?: PromptContext,
+    resolvedContext?: OaDocumentContext
+): Promise<OaStrategyPayload | null> {
+    const documentContext = resolvedContext ?? await resolveOaDocumentContext(promptContext);
+    if (!documentContext.text) return null;
 
     const messages = [
         {
             role: "system" as const,
             content: [
                 "You are FlowMind's patent OA strategy planner.",
-                "Read the latest request and the attached OA context. Return JSON only.",
+                "Read the latest request and every attached document section. Return JSON only.",
                 "Do not draft a formal response. Produce 2-3 practical strategy cards the user can choose from.",
-                "Each option must have a stable id, short label, one or two sentence description, concise risk/tradeoff, and a prompt that can drive formal OA drafting if selected."
+                "Each option must have a stable id, short label, one or two sentence description, concise risk/tradeoff, and a prompt that can drive formal OA drafting if selected.",
+                "Your intro should mention the resolved file count and the key documents considered, not just one OA or one prior-art file."
             ].join("\n")
         },
         {
@@ -292,7 +367,7 @@ async function generateOaStrategyPayload(userQuery: string, promptContext?: Prom
                 userQuery,
                 "",
                 "OA document context:",
-                documentContext,
+                documentContext.text,
                 "",
                 "Return JSON shape:",
                 '{"intro":"short user-facing note","question":"short choice question","options":[{"id":"...","label":"...","description":"...","risk":"...","prompt":"..."}]}'
@@ -317,13 +392,18 @@ async function runOaStrategyFastPath(threadId: string, userQuery: string, prompt
     const bus = getBus(threadId);
     bus?.emit_status("assistant", "working", "正在整理 OA 答复策略...");
 
-    const payload = await generateOaStrategyPayload(userQuery, promptContext);
+    const context = await resolveOaDocumentContext(promptContext);
+    const payload = context.text ? await generateOaStrategyPayload(userQuery, promptContext, context) : null;
     if (!payload) {
         bus?.emit_reply_chunk("请先上传审查意见通知书或相关 OA 文件，我再帮你整理可选答复策略。");
         return;
     }
 
-    const visibleIntro = payload.intro || payload.question;
+    const resolvedTitles = context.titles.slice(0, 5).join("、");
+    const contextNotice = context.sourceCount > 0
+        ? `我已读取 ${context.sourceCount} 个附件${resolvedTitles ? `（${resolvedTitles}${context.titles.length > 5 ? "等" : ""}）` : ""}，下面按这些材料合并给出策略。\n\n`
+        : "";
+    const visibleIntro = `${contextNotice}${payload.intro || payload.question}`;
     if (visibleIntro) {
         bus?.emit_reply_chunk(`${visibleIntro.trim()}\n\n`);
     }
@@ -365,7 +445,7 @@ async function generateOaDraftInstruction(userQuery: string, promptContext?: Pro
                 userQuery,
                 "",
                 "OA context:",
-                documentContext || "(No extracted document context available.)"
+                documentContext.text || "(No extracted document context available.)"
             ].join("\n")
         }
     ];
@@ -410,7 +490,7 @@ async function runOaDraftFastPath(threadId: string, userQuery: string, promptCon
         __intent: "patent_oa_draft",
         __attachmentDocIds: promptContext?.attachmentDocIds ?? [],
         __geminiFileRefs: promptContext?.geminiFileRefs,
-        __documentContext: documentContext,
+        __documentContext: documentContext.text,
         __structuredHistory: promptContext?.structuredHistory,
         __currentUserQuery: userQuery,
         __orgId: promptContext?.orgId,

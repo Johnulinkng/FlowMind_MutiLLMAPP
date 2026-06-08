@@ -431,6 +431,51 @@ function cleanTranslationOutput(text: string): string {
     return cleaned.trim();
 }
 
+function fencedCodeMatch(text: string): { fence: string; language: string; body: string } | null {
+    const trimmed = text.trim();
+    const match = trimmed.match(/^(```+|~~~+)([A-Za-z0-9_-]*)[^\n]*\n([\s\S]*?)\n\1\s*$/);
+    if (!match) return null;
+    return {
+        fence: match[1]!,
+        language: match[2] || "",
+        body: match[3] || "",
+    };
+}
+
+function normalizeCodeBlockTranslation(source: string, target: string): string {
+    const sourceFence = fencedCodeMatch(source);
+    if (!sourceFence) return target.trim();
+
+    let cleaned = target.trim();
+    const outerMarkdown = cleaned.match(/^```(?:markdown|md|text)\s*\n([\s\S]*?)\n```\s*$/i);
+    if (outerMarkdown?.[1]?.trim().startsWith("```")) {
+        cleaned = outerMarkdown[1].trim();
+    }
+
+    const translatedFence = fencedCodeMatch(cleaned);
+    if (translatedFence) {
+        const language = translatedFence.language || sourceFence.language;
+        return `${sourceFence.fence}${language}\n${translatedFence.body.trim()}\n${sourceFence.fence}`;
+    }
+
+    let body = cleaned
+        .replace(/^```[A-Za-z0-9_-]*\s*\n?/i, "")
+        .replace(/\n?```\s*$/i, "")
+        .trim();
+
+    if (sourceFence.language && body.toLowerCase().startsWith(`${sourceFence.language.toLowerCase()}\n`)) {
+        body = body.slice(sourceFence.language.length).trim();
+    }
+
+    return `${sourceFence.fence}${sourceFence.language}\n${body}\n${sourceFence.fence}`;
+}
+
+function cleanTranslatedSegment(source: string, target: string): string {
+    return fencedCodeMatch(source)
+        ? normalizeCodeBlockTranslation(source, target)
+        : cleanTranslationOutput(target);
+}
+
 function detectTextLanguage(text: string): SupportedTranslationLanguage {
     const japaneseKana = (text.match(/[\u3040-\u30ff]/g) ?? []).length;
     const korean = (text.match(/[\uac00-\ud7af]/g) ?? []).length;
@@ -444,6 +489,25 @@ function detectTextLanguage(text: string): SupportedTranslationLanguage {
 
 function detectTargetLanguage(sourceText: string): SupportedTranslationLanguage {
     return detectTextLanguage(sourceText) === "zh" ? "en" : "zh";
+}
+
+function comparableText(text: string): string {
+    return String(text || "")
+        .replace(/```[\s\S]*?```/g, " ")
+        .replace(/<[^>]+>/g, " ")
+        .replace(/[#>*_`~\[\]()[\]{}|\\:;,.，。！？!?、\s-]+/g, "")
+        .toLowerCase();
+}
+
+function looksCopiedFromSource(source: string, target: string, targetLanguage: SupportedTranslationLanguage): boolean {
+    const sourceLanguage = detectTextLanguage(source);
+    if (sourceLanguage === targetLanguage) return false;
+
+    const sourceText = comparableText(source);
+    const targetText = comparableText(target);
+    if (sourceText.length < 16 || targetText.length < 16) return false;
+
+    return sourceText === targetText;
 }
 
 function normalizeGlossaryEntry(entry: TranslationTerminologyEntry): TranslationTerminologyEntry | null {
@@ -656,10 +720,9 @@ async function translateBatchOnce(
             const target = translations[segmentId];
             if (typeof target === "string") {
                 const originalSegment = batchSegments.find(s => s.id === segmentId);
-                const isOriginalCodeBlock = originalSegment ? (originalSegment.source.trim().startsWith("```") && originalSegment.source.trim().endsWith("```")) : false;
-                let cleaned = target.trim();
-                if (!isOriginalCodeBlock) {
-                    cleaned = cleanTranslationOutput(cleaned);
+                let cleaned = originalSegment ? cleanTranslatedSegment(originalSegment.source, target) : cleanTranslationOutput(target);
+                if (originalSegment && looksCopiedFromSource(originalSegment.source, cleaned, targetLanguage)) {
+                    throw new Error(`Untranslated segment ${segmentId}: output still matches source language`);
                 }
                 out[segmentId] = cleaned;
             }
@@ -676,10 +739,9 @@ async function translateBatchOnce(
     for (const row of rows) {
         if (!row || typeof row.id !== "string" || typeof row.target !== "string") continue;
         const originalSegment = batchSegments.find(s => s.id === row.id);
-        const isOriginalCodeBlock = originalSegment ? (originalSegment.source.trim().startsWith("```") && originalSegment.source.trim().endsWith("```")) : false;
-        let cleaned = row.target.trim();
-        if (!isOriginalCodeBlock) {
-            cleaned = cleanTranslationOutput(cleaned);
+        let cleaned = originalSegment ? cleanTranslatedSegment(originalSegment.source, row.target) : cleanTranslationOutput(row.target);
+        if (originalSegment && looksCopiedFromSource(originalSegment.source, cleaned, targetLanguage)) {
+            throw new Error(`Untranslated segment ${row.id}: output still matches source language`);
         }
         out[row.id] = cleaned;
     }

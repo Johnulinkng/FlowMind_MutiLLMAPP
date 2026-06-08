@@ -595,6 +595,7 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         buildOATextFinalQualityExpansionPrompt,
         buildOATextFinalQualityInstructions,
         buildOATextFinalOpinionPrompt,
+        buildTranslationSystemPrompt,
     } = await import("./prompts");
 
     await t.test("returns non-empty string", () => {
@@ -649,6 +650,13 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         const draftPrompt = buildUnifiedAgentPrompt({ classifiedIntent: "patent_oa_draft", attachmentDocIds: ["doc_1"] });
         assert.ok(draftPrompt.includes("[ROUTING DECISION]"));
         assert.ok(draftPrompt.includes("draft_oa_reply"));
+    });
+
+    await t.test("translation prompt expands ja/ko target language names", () => {
+        assert.ok(buildTranslationSystemPrompt("ja").includes("Japanese"));
+        assert.ok(buildTranslationSystemPrompt("ko").includes("Korean"));
+        assert.ok(buildTranslationSystemPrompt("zh").includes("Chinese"));
+        assert.ok(buildTranslationSystemPrompt("en").includes("English"));
     });
 
     await t.test("Stage 0 prompt keeps checklist user-facing", async () => {

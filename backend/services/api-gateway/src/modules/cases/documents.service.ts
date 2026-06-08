@@ -97,6 +97,45 @@ async function createQdrantCollection(collectionUrl: string) {
         throw new Error(`Qdrant collection creation failed: ${created.response.status} ${created.text}`);
     }
 }
+
+function stableQdrantPointId(docId: string, chunkIndex: number): string {
+    const hex = crypto
+        .createHash("sha256")
+        .update(`${docId}:${chunkIndex}`)
+        .digest("hex");
+    return [
+        hex.slice(0, 8),
+        hex.slice(8, 12),
+        hex.slice(12, 16),
+        hex.slice(16, 20),
+        hex.slice(20, 32),
+    ].join("-");
+}
+
+async function deleteQdrantVectorsForDocument(qdrantUrl: string, collectionName: string, docId: string): Promise<void> {
+    try {
+        const deleteRes = await fetch(`${qdrantUrl}/collections/${collectionName}/points/delete?wait=true`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                filter: {
+                    must: [
+                        {
+                            key: "docId",
+                            match: { value: docId }
+                        }
+                    ]
+                }
+            })
+        });
+        if (!deleteRes.ok) {
+            console.warn(`[DocumentService] Qdrant deletion response not OK: ${await deleteRes.text()}`);
+        }
+    } catch (err) {
+        console.error(`[DocumentService] Failed to delete Qdrant points for Document ${docId}:`, err);
+    }
+}
+
 const execFileAsync = promisify(execFile);
 
 function sleep(ms: number): Promise<void> {
@@ -884,6 +923,7 @@ export class DocumentsService {
             await this.throwIfCancelled(docId, "default");
             const QDRANT_URL = process.env.QDRANT_URL || "http://qdrant:6333";
             await ensureQdrantCollection(QDRANT_URL, CASES_COLLECTION);
+            await deleteQdrantVectorsForDocument(QDRANT_URL, CASES_COLLECTION, docId);
 
             const embeddingStart = Date.now();
             let totalVecCount = 0;
@@ -922,12 +962,13 @@ export class DocumentsService {
                     }
                     
                     const points = embs.data.map((embObj: any, idx: number) => ({
-                        id: require("crypto").randomUUID(),
+                        id: stableQdrantPointId(docId, i + idx),
                         vector: embObj.embedding,
                         payload: {
                             caseId,
                             docId,
                             filename,
+                            parseMode: "default",
                             chunkIndex: i + idx,
                             text: chunkBatch[idx]
                         }
@@ -1030,23 +1071,7 @@ export class DocumentsService {
         // 1. Delete vectors from Qdrant associated with the docId
         try {
             console.log(`[DocumentService] Deleting Qdrant vectors for Document ${docId}`);
-            const deleteRes = await fetch(`${QDRANT_URL}/collections/${CASES_COLLECTION}/points/delete?wait=true`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    filter: {
-                        must: [
-                            {
-                                key: "docId",
-                                match: { value: docId }
-                            }
-                        ]
-                    }
-                })
-            });
-            if (!deleteRes.ok) {
-                console.warn(`[DocumentService] Qdrant deletion response not OK: ${await deleteRes.text()}`);
-            }
+            await deleteQdrantVectorsForDocument(QDRANT_URL, CASES_COLLECTION, docId);
         } catch (err) {
             console.error(`[DocumentService] Failed to delete Qdrant points for Document ${docId}:`, err);
         }

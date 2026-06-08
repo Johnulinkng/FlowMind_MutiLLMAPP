@@ -96,9 +96,12 @@ function injectContext(basePrompt: string, ctx?: PromptContext): string {
 }
 
 export function buildTranslationSystemPrompt(targetLanguage: string, glossaryText = ""): string {
-   const isEnglish = targetLanguage === "en" || targetLanguage.toLowerCase() === "english";
-   const isChinese = targetLanguage === "zh" || targetLanguage.toLowerCase() === "chinese" || targetLanguage.includes("中");
-   const langName = isEnglish ? "English" : isChinese ? "Chinese" : targetLanguage;
+   const normalizedTarget = targetLanguage.trim().toLowerCase();
+   const isEnglish = normalizedTarget === "en" || normalizedTarget === "english";
+   const isChinese = normalizedTarget === "zh" || normalizedTarget === "chinese" || targetLanguage.includes("中");
+   const isJapanese = normalizedTarget === "ja" || normalizedTarget === "jp" || normalizedTarget === "japanese" || targetLanguage.includes("日");
+   const isKorean = normalizedTarget === "ko" || normalizedTarget === "kr" || normalizedTarget === "korean" || targetLanguage.includes("韩") || targetLanguage.includes("韓");
+   const langName = isEnglish ? "English" : isChinese ? "Chinese" : isJapanese ? "Japanese" : isKorean ? "Korean" : targetLanguage;
 
    const lines = [
       "You are FlowMind's legal translator.",
@@ -107,6 +110,7 @@ export function buildTranslationSystemPrompt(targetLanguage: string, glossaryTex
       "Return JSON only in this shape: {\"translations\":{\"seg_0001\":\"...\"}}.",
       "Every requested segment id appears once, and segment boundaries stay unchanged.",
       "Preserve markdown markers and table row structure if present in the source.",
+      "Preserve structural HTML tags such as <center>, <b>, <strong>, and <br>; translate only the visible text inside them.",
       `If a segment is a code block (such as a mermaid diagram starting with \`\`\`mermaid and ending with \`\`\`), you must preserve the outer code block fences and all syntax structure (e.g. 'graph TD', 'classDef', connections like '-->', comments like '%%'). Only translate the human-readable text labels/descriptions inside the syntax components (such as node labels inside brackets/quotes like 'A[Some Text]') into the target language (${langName}). Do not duplicate or mix Chinese and English inside the labels unless the source did so for a specific reason and the target language demands it (for target language Chinese, output only Chinese text; for English, output only English text). Ensure the translated code block is fully syntactically valid. Do NOT flatten the code block into a single line; preserve all original line breaks (using \\n in JSON).`,
       `Target language is ${langName}.`,
       "CRITICAL TRANSLATION QUALITY RULES:",

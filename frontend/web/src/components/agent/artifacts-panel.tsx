@@ -7,6 +7,7 @@ import remarkGfm from "remark-gfm";
 import { preprocessMarkdownMath } from "@/lib/format";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
+import { MarkdownCodeBlock } from "./markdown-code";
 import { getVisibleCanvasArtifacts, isOaDraftingIntent, parseCanvasArtifacts, resolveOaDualDocsFromVfs } from "@/lib/canvas-artifacts";
 import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
 import { derivePageBreaksFromSegments, parsePageBreakAnnotatedText, stripPageBreakMarkers, type ParsedPageBreak } from "@/lib/page-breaks";
@@ -15,7 +16,7 @@ import { usePaneScrollSync } from "@/hooks/usePaneScrollSync";
 
 const riskSanitizeSchema = {
     ...defaultSchema,
-    tagNames: [...(defaultSchema.tagNames || []), "mark"],
+    tagNames: [...(defaultSchema.tagNames || []), "mark", "center"],
     attributes: {
         ...(defaultSchema.attributes || {}),
         mark: [
@@ -27,9 +28,10 @@ const riskSanitizeSchema = {
 
 const generalSanitizeSchema = {
     ...defaultSchema,
-    tagNames: [...(defaultSchema.tagNames || []), "mark", "span", "font"],
+    tagNames: [...(defaultSchema.tagNames || []), "mark", "span", "font", "center"],
     attributes: {
         ...(defaultSchema.attributes || {}),
+        center: [...(defaultSchema.attributes?.center || []), "style"],
         p: [...(defaultSchema.attributes?.p || []), "align", "style"],
         div: [...(defaultSchema.attributes?.div || []), "align", "style"],
         h1: [...(defaultSchema.attributes?.h1 || []), "align", "style"],
@@ -703,16 +705,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     em: ({ children }) => <em>{enhanceTerminologyChildren(children, side, sourceContext)}</em>,
                     td: ({ children }) => <td>{enhanceTerminologyChildren(children, side, sourceContext)}</td>,
                     th: ({ children }) => <th>{enhanceTerminologyChildren(children, side, sourceContext)}</th>,
-                    code({ className, children, ...props }) {
-                        const match = /language-(\w+)/.exec(className || '');
-                        return match ? (
-                            <pre style={{ background: 'var(--bg-elevated)', color: 'var(--ink)', border: '1px solid var(--border)', padding: '12px 16px', borderRadius: '8px', overflowX: 'auto', fontFamily: 'monospace', fontSize: '0.85rem', lineHeight: '1.5', margin: '8px 0', width: '100%' }}>
-                                <code className={className} {...props}>{children}</code>
-                            </pre>
-                        ) : (
-                            <code className={className} {...props} style={{ background: 'var(--bg-elevated)', color: 'var(--brand)', border: '1px solid var(--border)', padding: '2px 4px', borderRadius: '4px', fontFamily: 'monospace' }}>{children}</code>
-                        );
-                    }
+                    code: MarkdownCodeBlock,
                 }}
             >
                 {preprocessMarkdownMath(cleanContent)}
@@ -778,6 +771,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     }
 
     function renderParagraphWithDiffs(text: string, diffs: EditDiff[]): ReactNode {
+        if (hasStructuralMarkdown(text)) return renderTerminologyMarkdown(text, "target");
         if (!diffs || diffs.length === 0) return text;
         const searchEntries = diffs
             .map(d => {
@@ -802,6 +796,17 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         }
         if (cursor < text.length) parts.push(text.slice(cursor));
         return <p style={{ margin: "0 0 10px 0", lineHeight: 1.85 }}>{parts}</p>;
+    }
+
+    function hasStructuralMarkdown(text: string): boolean {
+        const value = String(text || "");
+        return (
+            value.includes("```") ||
+            value.includes("~~~") ||
+            /<\/?[A-Za-z][^>]*>/.test(value) ||
+            /\n\s*:?-{3,}:?\s*(?:\||$)/.test(value) ||
+            /\|[^\n]*\n\s*:?-{3,}:?\s*\|?/.test(value)
+        );
     }
 
     function mergeTerminologyTerms(current: TermEntry[], incoming: TermEntry[]): TermEntry[] {
@@ -1796,7 +1801,17 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             }
         }
         const safeText = stripPageBreakMarkers(text);
-        return <div className="doc-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw, [rehypeSanitize, generalSanitizeSchema]]}>{preprocessMarkdownMath(safeText)}</ReactMarkdown></div>;
+        return (
+            <div className="doc-markdown">
+                <ReactMarkdown
+                    remarkPlugins={[remarkGfm]}
+                    rehypePlugins={[rehypeRaw, [rehypeSanitize, generalSanitizeSchema]]}
+                    components={{ code: MarkdownCodeBlock }}
+                >
+                    {preprocessMarkdownMath(safeText)}
+                </ReactMarkdown>
+            </div>
+        );
     }
 
     /** Parse <mark risk="...">text</mark> into highlighted spans */
@@ -1843,6 +1858,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                 </span>
                             );
                         },
+                        code: MarkdownCodeBlock,
                     }}
                 >
                     {preprocessMarkdownMath(safeText)}
@@ -1952,7 +1968,13 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                 style={{ position: "relative" }}
                                             >
                                                 {isClaimsTab ? renderRiskAwareMarkdown(para) : (
-                                                    <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw, [rehypeSanitize, generalSanitizeSchema]]}>{preprocessMarkdownMath(para)}</ReactMarkdown>
+                                                    <ReactMarkdown
+                                                        remarkPlugins={[remarkGfm]}
+                                                        rehypePlugins={[rehypeRaw, [rehypeSanitize, generalSanitizeSchema]]}
+                                                        components={{ code: MarkdownCodeBlock }}
+                                                    >
+                                                        {preprocessMarkdownMath(para)}
+                                                    </ReactMarkdown>
                                                 )}
 
                                                 {isStarred && (
@@ -2054,7 +2076,13 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             style={{ position: "relative" }}
                                         >
                                             {isClaimsTab ? renderRiskAwareMarkdown(para) : (
-                                                <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw, [rehypeSanitize, generalSanitizeSchema]]}>{preprocessMarkdownMath(para)}</ReactMarkdown>
+                                                <ReactMarkdown
+                                                    remarkPlugins={[remarkGfm]}
+                                                    rehypePlugins={[rehypeRaw, [rehypeSanitize, generalSanitizeSchema]]}
+                                                    components={{ code: MarkdownCodeBlock }}
+                                                >
+                                                    {preprocessMarkdownMath(para)}
+                                                </ReactMarkdown>
                                             )}
 
                                             {isStarred && (
@@ -2604,7 +2632,13 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                             </div>
                         ) : (
                             <div className="source-markdown-body">
-                                <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw, [rehypeSanitize, generalSanitizeSchema]]}>{preprocessMarkdownMath(referenceContent)}</ReactMarkdown>
+                                <ReactMarkdown
+                                    remarkPlugins={[remarkGfm]}
+                                    rehypePlugins={[rehypeRaw, [rehypeSanitize, generalSanitizeSchema]]}
+                                    components={{ code: MarkdownCodeBlock }}
+                                >
+                                    {preprocessMarkdownMath(referenceContent)}
+                                </ReactMarkdown>
                             </div>
                         )}
                     </div>

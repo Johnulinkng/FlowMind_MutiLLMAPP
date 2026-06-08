@@ -10,12 +10,14 @@ import { preprocessMarkdownMath } from "@/lib/format";
 import { usePaneScrollSync } from "@/hooks/usePaneScrollSync";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
+import { MarkdownCodeBlock } from "@/components/agent/markdown-code";
 
 const generalSanitizeSchema = {
     ...defaultSchema,
-    tagNames: [...(defaultSchema.tagNames || []), "mark", "span", "font"],
+    tagNames: [...(defaultSchema.tagNames || []), "mark", "span", "font", "center"],
     attributes: {
         ...(defaultSchema.attributes || {}),
+        center: [...(defaultSchema.attributes?.center || []), "style"],
         p: [...(defaultSchema.attributes?.p || []), "align", "style"],
         div: [...(defaultSchema.attributes?.div || []), "align", "style"],
         h1: [...(defaultSchema.attributes?.h1 || []), "align", "style"],
@@ -244,16 +246,7 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
           em: ({ children }) => <em>{enhanceChildren(children)}</em>,
           td: ({ children }) => <td>{enhanceChildren(children)}</td>,
           th: ({ children }) => <th>{enhanceChildren(children)}</th>,
-          code({ className, children, ...props }) {
-            const match = /language-(\w+)/.exec(className || '');
-            return match ? (
-              <pre style={{ background: '#1e1e1e', color: '#d4d4d4', padding: '12px 16px', borderRadius: '8px', overflowX: 'auto', fontFamily: 'monospace', fontSize: '0.85rem', lineHeight: '1.5', margin: '8px 0', width: '100%' }}>
-                <code className={className} {...props}>{children}</code>
-              </pre>
-            ) : (
-              <code className={className} {...props} style={{ background: 'rgba(0,0,0,0.06)', padding: '2px 4px', borderRadius: '4px', fontFamily: 'monospace' }}>{children}</code>
-            );
-          }
+          code: MarkdownCodeBlock,
         }}
       >
         {preprocessMarkdownMath(content)}

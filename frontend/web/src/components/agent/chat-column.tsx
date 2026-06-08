@@ -8,6 +8,7 @@ import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { extractOaOptionsFromText, extractOaSelectedOptionFromText } from "@/lib/oa-options";
 import { preprocessMarkdownMath } from "@/lib/format";
 import type { ChatMsg } from "./chat-types";
+import { MarkdownCodeBlock } from "./markdown-code";
 
 interface Suggestion { label: string; body: string; }
 
@@ -141,6 +142,14 @@ function buildOaOptionSubmitPrompt(question: string, option: OaOptionItem): stri
     "",
     option.prompt,
   ].join("\n");
+}
+
+function caseIdFromStorageUri(uri: string | undefined): string | undefined {
+  const prefix = "storage://";
+  if (!uri?.startsWith(prefix)) return undefined;
+  const rest = uri.slice(prefix.length);
+  const slash = rest.indexOf("/");
+  return slash > 0 ? rest.slice(0, slash) : undefined;
 }
 
 function latestUserMessageIndex(messages: ChatMsg[]): number {
@@ -506,6 +515,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
       const uploadedUrls = uploadedFiles.map(f => f.uri).filter(Boolean) as string[];
       if (uploadedUrls.length > 0) {
           queryWithContext = `${query}\n\n${text.attachedDocuments}\n${uploadedUrls.join("\n")}`;
+          usedCaseId = caseIdFromStorageUri(uploadedUrls[0]);
           setMessages(prev => prev.map(m => m.id === userMsg.id ? { ...m, storageUris: uploadedUrls } : m));
       }
     }
@@ -801,7 +811,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                         return (
                           <>
                           <div className="msg-bubble msg-markdown" style={{ maxWidth: "100%" }}>
-                            <ReactMarkdown remarkPlugins={[remarkGfm]}>{preprocessMarkdownMath(cleanText)}</ReactMarkdown>
+                            <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ code: MarkdownCodeBlock }}>{preprocessMarkdownMath(cleanText)}</ReactMarkdown>
                           </div>
                           {inlineOaOpts && (
                             <div className="oa-options-container">
@@ -915,7 +925,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
               <div className="msg-row assistant">
                 <div className="msg-inner">
                   <div className="msg-bubble msg-markdown">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{preprocessMarkdownMath(displayReply)}</ReactMarkdown>
+                    <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ code: MarkdownCodeBlock }}>{preprocessMarkdownMath(displayReply)}</ReactMarkdown>
                     <span className="typewriter-caret" />
                   </div>
                 </div>
@@ -1127,7 +1137,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                 </div>
               ) : (
                 <div className="doc-markdown" style={{ fontSize: "0.85rem", lineHeight: 1.9, padding: "20px 24px" }}>
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{preprocessMarkdownMath(stripPageBreakMarkers(filePreview.text))}</ReactMarkdown>
+                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ code: MarkdownCodeBlock }}>{preprocessMarkdownMath(stripPageBreakMarkers(filePreview.text))}</ReactMarkdown>
                 </div>
               )}
             </div>
