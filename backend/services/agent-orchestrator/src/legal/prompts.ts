@@ -21,7 +21,7 @@ export interface PromptContext {
    attachmentDocIds?: string[];
    documentParseMode?: "default" | "exact";
    translationSourceParseModeByDocId?: Record<string, "default" | "exact">;
-   classifiedIntent?: "translation" | "other";
+   classifiedIntent?: LegalClassifiedIntent;
    translationTargetLanguage?: string | null;
    orgId?: string;
    userId?: string;
@@ -35,6 +35,8 @@ export interface TranslationTerminologyEntry {
    domain?: string;
    source?: string;
 }
+
+export type LegalClassifiedIntent = "translation" | "patent_oa_strategy" | "patent_oa_draft" | "other";
 
 function injectContext(basePrompt: string, ctx?: PromptContext): string {
    let prompt = basePrompt;
@@ -62,6 +64,22 @@ function injectContext(basePrompt: string, ctx?: PromptContext): string {
       prompt += `\n\n[ATTACHMENT STATUS]\nThis request has ${attachmentCount} attached file(s). You can read their content directly from the context above.`;
    } else {
       prompt += `\n\n[ATTACHMENT STATUS]\nNo files attached in this request.`;
+   }
+
+   if (ctx?.classifiedIntent === "patent_oa_strategy") {
+      prompt += [
+         "",
+         "[ROUTING DECISION]",
+         "The LLM intent layer judged the latest request as Patent OA strategy selection.",
+         "Use Pathway E stage 1: analyze the attached/current OA material, then call propose_oa_strategies with 2-3 practical cards before finishing. Do not draft the formal response yet."
+      ].join("\n");
+   } else if (ctx?.classifiedIntent === "patent_oa_draft") {
+      prompt += [
+         "",
+         "[ROUTING DECISION]",
+         "The LLM intent layer judged the latest request as formal Patent OA response drafting.",
+         "Use Pathway E stage 2: call draft_oa_reply before your final chat reply. If the user did not choose a card, use a balanced argument plus narrow-amendment strategy unless the file clearly supports pure argument."
+      ].join("\n");
    }
 
    if (ctx?.vfsFilesList && ctx.vfsFilesList.length > 0) {
@@ -793,10 +811,10 @@ export const buildCanvasReadyReplyPrompt = () =>
    "画布里的文档已经准备好了。请用和用户相同的语言，用一两句话自然说明你刚完成了什么，以及用户接下来可以重点看哪里。不要提工具名、文件名或内部实现。";
 
 export const buildLegalIntentClassifierPrompt = () =>
-   `You decide whether the user's latest message is requesting a translation output.
+   `You route the user's latest message for FlowMind's legal agent.
 
 Return JSON only:
-{"intent":"translation"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null,"sourceScope":"attached_files"|"inline_text"|"none"}
+{"intent":"translation"|"patent_oa_strategy"|"patent_oa_draft"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null,"sourceScope":"attached_files"|"inline_text"|"none"}
 
 targetLanguage: the target language the user specified (e.g. "Korean", "Chinese"). 
 Null if unspecified.
@@ -808,8 +826,12 @@ TRANSLATION — choose this when the user wants FlowMind to produce translated t
 - Asking for bilingual comparison output
 - Any use of "翻译" as an action verb directed at FlowMind
 
+PATENT OA STRATEGY — choose "patent_oa_strategy" when the latest request is about a patent Office Action / 审查意见 / 驳回意见 and asks to analyze, plan, compare response routes, give strategy suggestions, or show strategy cards/buttons before drafting.
+
+PATENT OA DRAFT — choose "patent_oa_draft" when the latest request asks to generate, draft, write, or continue a formal OA response document/意见陈述书/答复文件, or confirms a previously discussed OA strategy. This includes short follow-ups like "生成答复文件" when the available documents or conversation are OA-related.
+
 NOT TRANSLATION — choose "other" for:
-- Legal research, drafting, summarizing
+- Legal research, non-OA drafting, summarizing
 - Reviewing or discussing an existing translation
 - Talking about translation as a concept
 - Asking what a word, phrase, or term means, such as "mentor 是什么意思"; answer these as ordinary Q&A, not document translation.
@@ -818,14 +840,14 @@ Note: Attachment metadata (storage://...) is a file reference, not the user's go
 Read the natural-language request to determine intent.`;
 
 export const buildLegalIntentClassifierReviewPrompt = () =>
-   `Re-evaluate whether the user is asking FlowMind to produce a translation right now.
+   `Re-evaluate the user's latest legal-agent intent.
 
 Return JSON only:
-{"intent":"translation"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null,"sourceScope":"attached_files"|"inline_text"|"none"}
+{"intent":"translation"|"patent_oa_strategy"|"patent_oa_draft"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null,"sourceScope":"attached_files"|"inline_text"|"none"}
 
 Apply the same criteria as the primary classifier. 
-Focus specifically on: did the user issue a translation command, 
-even if the source text is only referenced by file attachment? If the user is only asking the meaning of a word or term, keep it as "other".
+Focus on whether the user issued a translation command, an OA strategy request, or an OA formal-drafting request.
+If the user is only asking the meaning of a word or term, keep it as "other".
 
 Do not add explanations.`;
 

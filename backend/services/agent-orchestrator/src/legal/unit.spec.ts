@@ -641,6 +641,16 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         assert.ok(prompt.includes("权利要求修改方案"), "Prompt must mention OA claim amendment drafting");
     });
 
+    await t.test("injects current OA routing decisions", () => {
+        const strategyPrompt = buildUnifiedAgentPrompt({ classifiedIntent: "patent_oa_strategy", attachmentDocIds: ["doc_1"] });
+        assert.ok(strategyPrompt.includes("[ROUTING DECISION]"));
+        assert.ok(strategyPrompt.includes("propose_oa_strategies"));
+
+        const draftPrompt = buildUnifiedAgentPrompt({ classifiedIntent: "patent_oa_draft", attachmentDocIds: ["doc_1"] });
+        assert.ok(draftPrompt.includes("[ROUTING DECISION]"));
+        assert.ok(draftPrompt.includes("draft_oa_reply"));
+    });
+
     await t.test("Stage 0 prompt keeps checklist user-facing", async () => {
         const { buildOALegalReasoningExtractionPrompt } = await import("./prompts");
         const prompt = buildOALegalReasoningExtractionPrompt();
@@ -803,6 +813,60 @@ test("Intent classifier: word meaning question with prior attachment stays non-t
         assert.strictEqual(result.intent, "other");
         assert.strictEqual(result.isTranslation, false);
         assert.strictEqual(result.sourceScope, "none");
+    } finally {
+        globalThis.fetch = originalFetch;
+        process.env.LITELLM_PROXY_BASE_URL = originalLitellm;
+        process.env.LITELLM_MASTER_KEY = originalKey;
+    }
+});
+
+test("Intent classifier: Patent OA strategy and draft intents pass through", async () => {
+    const originalFetch = globalThis.fetch;
+    const originalLitellm = process.env.LITELLM_PROXY_BASE_URL;
+    const originalKey = process.env.LITELLM_MASTER_KEY;
+
+    process.env.LITELLM_PROXY_BASE_URL = "https://litellm.test";
+    process.env.LITELLM_MASTER_KEY = "test_key";
+    const { classifyLegalIntent } = await import("./planning/intent-classifier");
+
+    try {
+        const responses = [
+            '{"intent":"patent_oa_strategy","isTranslation":false,"confidence":0.97,"targetLanguage":null,"sourceScope":"none"}',
+            '{"intent":"patent_oa_draft","isTranslation":false,"confidence":0.95,"targetLanguage":null,"sourceScope":"none"}',
+        ];
+        let callCount = 0;
+        globalThis.fetch = (async () => {
+            const content = responses[callCount++] || responses[responses.length - 1];
+            return new Response(
+                JSON.stringify({
+                    id: `resp_oa_${callCount}`,
+                    choices: [
+                        {
+                            message: {
+                                role: "assistant",
+                                content
+                            },
+                            finish_reason: "stop"
+                        }
+                    ]
+                }),
+                { status: 200 }
+            );
+        }) as any;
+
+        const strategy = await classifyLegalIntent(
+            "Latest user request:\n请分析这份专利 OA 审查意见通知书，先给我可选的答复策略卡片，不要直接生成正式答复文件。\n\nCurrent attached documents (1):\n1. 审查意见通知书.pdf"
+        );
+        assert.strictEqual(strategy.intent, "patent_oa_strategy");
+        assert.strictEqual(strategy.isTranslation, false);
+        assert.strictEqual(strategy.sourceScope, "none");
+
+        const draft = await classifyLegalIntent(
+            "Latest user request:\n给我生成答复文件\n\nPreviously available documents (1):\n1. 审查意见通知书.pdf"
+        );
+        assert.strictEqual(draft.intent, "patent_oa_draft");
+        assert.strictEqual(draft.isTranslation, false);
+        assert.strictEqual(draft.sourceScope, "none");
     } finally {
         globalThis.fetch = originalFetch;
         process.env.LITELLM_PROXY_BASE_URL = originalLitellm;

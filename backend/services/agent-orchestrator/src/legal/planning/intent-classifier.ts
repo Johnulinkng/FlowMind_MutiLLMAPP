@@ -1,9 +1,9 @@
 import { chatCompletion } from "../llm/client";
 import { resolveModelByRole } from "../llm/model-routing";
-import { buildLegalIntentClassifierPrompt, buildLegalIntentClassifierReviewPrompt } from "../prompts";
+import { buildLegalIntentClassifierPrompt, buildLegalIntentClassifierReviewPrompt, type LegalClassifiedIntent } from "../prompts";
 
 export interface LegalIntentClassificationResult {
-    intent: "translation" | "other";
+    intent: LegalClassifiedIntent;
     isTranslation: boolean;
     confidence: number;
     targetLanguage?: string | null;
@@ -53,6 +53,10 @@ async function requestIntentClassification(
             { role: "assistant", content: '{"intent":"other","isTranslation":false,"confidence":0.94,"targetLanguage":null,"sourceScope":"none"}' },
             { role: "user", content: `Query to classify:\n\"\"\"\n请把下面这段英文翻译成中文：This Agreement is governed by Singapore law.\n\"\"\"` },
             { role: "assistant", content: '{"intent":"translation","isTranslation":true,"confidence":0.98,"targetLanguage":"Chinese","sourceScope":"inline_text"}' },
+            { role: "user", content: `Query to classify:\n\"\"\"\nLatest user request:\n请分析这份专利 OA 审查意见通知书，先给我可选的答复策略卡片，不要直接生成正式答复文件。\n\nstorage://case_abc/doc_123\n\nCurrent attached documents (1):\n1. 审查意见通知书.pdf\n\"\"\"` },
+            { role: "assistant", content: '{"intent":"patent_oa_strategy","isTranslation":false,"confidence":0.97,"targetLanguage":null,"sourceScope":"none"}' },
+            { role: "user", content: `Query to classify:\n\"\"\"\nLatest user request:\n给我生成答复文件\n\nPreviously available documents (1):\n1. 审查意见通知书.pdf\n\"\"\"` },
+            { role: "assistant", content: '{"intent":"patent_oa_draft","isTranslation":false,"confidence":0.95,"targetLanguage":null,"sourceScope":"none"}' },
             { role: "user", content: `Query to classify:\n\"\"\"\nmentor是什么意思\n\nPreviously available documents (1):\n1. 审查意见通知书.pdf\n\"\"\"` },
             { role: "assistant", content: '{"intent":"other","isTranslation":false,"confidence":0.96,"targetLanguage":null,"sourceScope":"none"}' },
             { role: "user", content: `Query to classify:\n\"\"\"\n${userPrompt}\n\"\"\"` }
@@ -70,7 +74,7 @@ async function requestIntentClassification(
                         type: "object",
                         additionalProperties: false,
                         properties: {
-                            intent: { type: "string", enum: ["translation", "other"] },
+                            intent: { type: "string", enum: ["translation", "patent_oa_strategy", "patent_oa_draft", "other"] },
                             isTranslation: { type: "boolean" },
                             confidence: { type: "number", minimum: 0, maximum: 1 },
                             targetLanguage: { anyOf: [{ type: "string" }, { type: "null" }] },
@@ -88,7 +92,11 @@ async function requestIntentClassification(
     const parsed = typeof raw === "string" ? safeParseJson(raw) : null;
 
     const intentValue = String((parsed as any)?.intent ?? "").toLowerCase();
-    const validIntent = intentValue === "translation" || intentValue === "other";
+    const validIntent =
+        intentValue === "translation" ||
+        intentValue === "patent_oa_strategy" ||
+        intentValue === "patent_oa_draft" ||
+        intentValue === "other";
     const validIsTranslation = typeof (parsed as any)?.isTranslation === "boolean";
     const validConfidence = Number.isFinite(Number((parsed as any)?.confidence));
     const sourceScopeValue = String((parsed as any)?.sourceScope ?? "").toLowerCase();
@@ -118,8 +126,13 @@ async function requestIntentClassification(
     }
 
     const isTranslation = parsed!.isTranslation === true || intentValue === "translation";
+    const normalizedIntent: LegalClassifiedIntent = isTranslation
+        ? "translation"
+        : validIntent
+            ? (intentValue as LegalClassifiedIntent)
+            : "other";
     return {
-        intent: isTranslation ? "translation" : "other",
+        intent: normalizedIntent,
         isTranslation,
         confidence: normalizeConfidence(parsed!.confidence, isTranslation ? 0.72 : 0.68),
         targetLanguage: parsed!.targetLanguage || null,
@@ -144,7 +157,7 @@ export async function classifyLegalIntent(query: string): Promise<LegalIntentCla
             "primary"
         );
 
-        if (primary.isTranslation) {
+        if (primary.intent !== "other") {
             return primary;
         }
 
@@ -159,8 +172,8 @@ export async function classifyLegalIntent(query: string): Promise<LegalIntentCla
                 `Previous result: ${JSON.stringify(primary)}\n\nLatest user message:\n${prompt}`,
                 "review"
             );
-            if (review.isTranslation) {
-                console.log("[IntentClassifier] review_overrode_primary=translation");
+            if (review.intent !== "other") {
+                console.log(`[IntentClassifier] review_overrode_primary=${review.intent}`);
                 return review;
             }
         } catch (reviewErr: any) {

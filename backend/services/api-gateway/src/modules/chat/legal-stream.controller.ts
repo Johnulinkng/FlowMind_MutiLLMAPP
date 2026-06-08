@@ -27,6 +27,14 @@ const PARSE_MODE_STRATEGY_VERSION = "ziwen-intent-hard-fail-v2";
 let didLogParseModeStrategy = false;
 
 type GeminiFileRef = { uri: string; name: string; mimeType: string; displayName: string };
+type LegalStreamIntent = "translation" | "patent_oa_strategy" | "patent_oa_draft" | "other";
+
+function normalizeLegalStreamIntent(value: unknown, isTranslation: boolean): LegalStreamIntent {
+    if (isTranslation) return "translation";
+    const normalized = String(value || "").trim();
+    if (normalized === "patent_oa_strategy" || normalized === "patent_oa_draft") return normalized;
+    return "other";
+}
 
 function shouldInlineExtractedDocument(isTranslationIntent: boolean, text: string): boolean {
     return !isTranslationIntent && text.trim().length > 0;
@@ -254,6 +262,7 @@ export class LegalStreamController {
 
         let expandedQuery = normalizedQuery;
         let parseMode: ParseMode = "default";
+        let classifiedIntent: LegalStreamIntent = "other";
         let isTranslationIntent = false;
         let translationTargetLanguage: string | null = null;
         let translationSourceScope: "attached_files" | "inline_text" | "none" = "none";
@@ -394,7 +403,8 @@ export class LegalStreamController {
                     ].join("\n");
                 }
                 const intent = await this.agentClientService.classifyLegalIntent(classifierQuery);
-                isTranslationIntent = Boolean(intent?.isTranslation);
+                isTranslationIntent = Boolean(intent?.isTranslation || intent?.intent === "translation");
+                classifiedIntent = normalizeLegalStreamIntent(intent?.intent, isTranslationIntent);
                 translationTargetLanguage = intent?.targetLanguage || null;
                 translationSourceScope = intent?.sourceScope === "attached_files" || intent?.sourceScope === "inline_text"
                     ? intent.sourceScope
@@ -405,6 +415,9 @@ export class LegalStreamController {
                 }
                 if (shouldEmitStages) {
                     emitProcessingStage("intent_classifying", "done");
+                }
+                if (classifiedIntent === "patent_oa_draft" && classifierAttachmentDocIds.length > 0) {
+                    write({ type: "canvas_intent", data: { intent: "oa_drafting" } });
                 }
             } catch (err: any) {
                 const code =
@@ -441,7 +454,7 @@ export class LegalStreamController {
                 type: "document_parse_mode",
                 data: {
                     parseMode,
-                    intent: isTranslationIntent ? "translation" : "other",
+                    intent: classifiedIntent,
                     sourceScope: translationSourceScope,
                     sourceParseModeByDocId: translationSourceParseModeByDocId
                 }
@@ -736,7 +749,7 @@ export class LegalStreamController {
                     : Array.from(hydratedDocIds),
                 documentParseMode: parseMode,
                 translationSourceParseModeByDocId,
-                classifiedIntent: isTranslationIntent ? "translation" : "other",
+                classifiedIntent,
                 translationTargetLanguage,
                 orgId: user.orgId,
                 userId: user.id,

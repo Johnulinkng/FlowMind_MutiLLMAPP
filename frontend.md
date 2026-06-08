@@ -307,19 +307,20 @@ type ToolExecutionEvent = {
 | `read_file` | Read from VFS or `storage://` document URIs |
 | `ls` | List files in VFS |
 | `write_todos` | Update task list in todos.txt |
-| `generate_oa_reply` | Generate Office Action reply draft |
+| `propose_oa_strategies` | Emit interactive Patent OA strategy cards via `oa_options` |
+| `draft_oa_reply` | Generate staged Patent OA response drafts and canvas artifacts |
 | `translate_document` | Translate document with terminology glossary |
 
 ### Translation Events
 
-`document_parse_mode` is emitted after LLM intent classification and before document hydration starts. Translation requests use `parseMode: "exact"` as the user-facing intent. For attached Word documents, the gateway now pre-warms `ensureDocumentText(..., parseMode: "exact")`, which routes through Word -> headless PDF -> paged OCR before the agent translates. If exact extraction fails, `sourceParseModeByDocId` may report a `default` fallback for that document. If the first LLM pass classifies the message as `other`, the backend runs a short LLM review pass before blocking translation so pasted-text requests like "translate the following paragraph" still reach the canvas path. For attachment turns, the gateway sends the clean user request plus current attachment filenames to the classifier; the LLM still makes the intent decision.
+`document_parse_mode` is emitted after LLM intent classification and before document hydration starts. Translation requests use `parseMode: "exact"` as the user-facing intent. Patent OA requests may report `intent: "patent_oa_strategy"` for strategy-card selection or `intent: "patent_oa_draft"` for formal OA drafting; render strategy buttons from the later `oa_options` event and open OA drafting canvas from `canvas_intent: "oa_drafting"`. For attached Word documents, the gateway now pre-warms `ensureDocumentText(..., parseMode: "exact")`, which routes through Word -> headless PDF -> paged OCR before the agent translates. If exact extraction fails, `sourceParseModeByDocId` may report a `default` fallback for that document. If the first LLM pass classifies the message as `other`, the backend runs a short LLM review pass before blocking translation so pasted-text requests like "translate the following paragraph" still reach the canvas path. For attachment turns, the gateway sends the clean user request plus current attachment filenames to the classifier; the LLM still makes the intent decision.
 
 ```typescript
 type DocumentParseModeEvent = {
   type: "document_parse_mode";
   data: {
     parseMode: "default" | "exact";
-    intent: "translation" | "other";
+    intent: "translation" | "patent_oa_strategy" | "patent_oa_draft" | "other";
     sourceScope?: "attached_files" | "inline_text" | "none";
     sourceParseModeByDocId?: Record<string, "default" | "exact">;
   };
