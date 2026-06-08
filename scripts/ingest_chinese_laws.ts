@@ -66,7 +66,8 @@ async function getEmbeddings(texts: string[]): Promise<number[][]> {
         body: JSON.stringify({
             model: EMBEDDING_MODEL,
             input: texts,
-            dimensions: EMBEDDING_DIMENSIONS,
+            encoding_format: "float",
+            extra_body: { dimensions: EMBEDDING_DIMENSIONS },
             drop_params: true
         })
     });

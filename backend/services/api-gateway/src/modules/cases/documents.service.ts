@@ -901,7 +901,8 @@ export class DocumentsService {
                     body: JSON.stringify({
                         model: EMBEDDING_MODEL,
                         input: chunkBatch,
-                        dimensions: EMBEDDING_DIMENSIONS,
+                        encoding_format: "float",
+                        extra_body: { dimensions: EMBEDDING_DIMENSIONS },
                         drop_params: true
                     })
                 });

@@ -598,7 +598,7 @@ Content-Type: application/json
 1. Real-time agent reading: current-case PDFs/images are uploaded to Gemini File API as native file references for non-translation analysis; DOC/DOCX are supplied as extracted text because Gemini native `generateContent` does not reliably accept Office binaries.
 2. Chat startup must not block on `parseMode=exact` OCR for ordinary analysis. Translation is the exception: current attached files are hydrated before the agent starts so the segmented translation tool can read complete `source.txt` from the internal document text endpoint. For Word translation, exact hydration uses Word -> headless PDF -> paged OCR and may fall back to default extraction if exact fails.
 3. Canvas source text: `source.txt` is persisted in `__VFS_FILES__` when available so live and historical translation/OA canvases keep original and generated content separated. Background persistence still runs mammoth / Gemini OCR and intelligent extraction after upload.
-4. Long-term retrieval: text chunking → LiteLLM proxy embedding (`openai-embedding` → `text-embedding-3-small`, 1536 dims) → Qdrant (`cases_collection`, 1536-dim Cosine).
+4. Long-term retrieval: text chunking → LiteLLM proxy embedding (`openai-embedding` → DashScope OpenAI-compatible `text-embedding-v4`, 1536 dims) → Qdrant (`cases_collection`, 1536-dim Cosine). The LiteLLM embedding upstream is configured by `DASHSCOPE_COMPATIBLE_BASE_URL`, defaulting to `https://dashscope.aliyuncs.com/compatible-mode/v1`.
 
 **Supported file types:** `.pdf`, `.docx`, `.txt`, `.png`, `.jpg`, `.jpeg`
 

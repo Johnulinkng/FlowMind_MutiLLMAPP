@@ -85,10 +85,12 @@ model_list:
       api_key: os.environ/GEMINI_API_KEY
       api_base: https://us.novaiapi.com/v1
 
+  # Legacy alias kept so older EMBEDDING_MODEL values still resolve.
   - model_name: gemini-embedding
     litellm_params:
-      model: dashscope/text-embedding-v3
+      model: openai/text-embedding-v4
       api_key: os.environ/DASHSCOPE_API_KEY
+      api_base: os.environ/DASHSCOPE_COMPATIBLE_BASE_URL
 
   # ── Fallback: GPT 5.4 through the same OpenAI-compatible relay ─────
   # The relay also serves Claude aliases above. Keep the public model
@@ -108,11 +110,12 @@ model_list:
       api_key: os.environ/ANTHROPIC_API_KEY
       api_base: https://us.novaiapi.com/v1
 
-  # ── Embedding: OpenAI-compatible text-embedding-3-small (1536 dims) ─
+  # ── Embedding: DashScope OpenAI-compatible text-embedding-v4 (1536 dims) ─
   - model_name: openai-embedding
     litellm_params:
-      model: dashscope/text-embedding-v3
+      model: openai/text-embedding-v4
       api_key: os.environ/DASHSCOPE_API_KEY
+      api_base: os.environ/DASHSCOPE_COMPATIBLE_BASE_URL
 
 litellm_settings:
   drop_params: true
