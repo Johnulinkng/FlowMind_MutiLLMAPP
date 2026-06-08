@@ -209,6 +209,213 @@ function combineSources(sources: TranslationSource[]): string {
     return sources.map((source) => `[${source.title}]\n${source.text}`).join("\n\n").trim();
 }
 
+type OaStrategyPayload = {
+    intro?: string;
+    question: string;
+    options: Array<{
+        id: string;
+        label: string;
+        description: string;
+        risk: string;
+        prompt: string;
+    }>;
+};
+
+function cleanShortText(value: unknown): string {
+    return typeof value === "string" ? value.trim() : "";
+}
+
+function normalizeOaStrategyPayload(raw: any): OaStrategyPayload | null {
+    const question = cleanShortText(raw?.question) || "请选择本次 OA 答复策略。";
+    const options = (Array.isArray(raw?.options) ? raw.options : [])
+        .map((option: any, index: number) => ({
+            id: cleanShortText(option?.id) || `option_${index + 1}`,
+            label: cleanShortText(option?.label),
+            description: cleanShortText(option?.description),
+            risk: cleanShortText(option?.risk),
+            prompt: cleanShortText(option?.prompt),
+        }))
+        .filter((option: OaStrategyPayload["options"][number]) => option.label && option.description && option.prompt)
+        .slice(0, 3);
+
+    if (options.length < 2) return null;
+    return {
+        intro: cleanShortText(raw?.intro),
+        question,
+        options
+    };
+}
+
+function clipOaContext(text: string, maxChars = 80_000): string {
+    const trimmed = text.trim();
+    if (trimmed.length <= maxChars) return trimmed;
+    return `${trimmed.slice(0, maxChars)}\n\n...(OA 原文较长，以上为前部上下文，请基于可见事实给出稳妥策略)...`;
+}
+
+async function resolveOaDocumentContext(promptContext?: PromptContext): Promise<string> {
+    const inline = sourcesFromInlineBlocks(promptContext);
+    if (inline.length > 0) return clipOaContext(combineSources(inline));
+
+    const documents = await fetchSourcesFromDocuments(promptContext);
+    if (documents.length > 0) return clipOaContext(combineSources(documents));
+
+    return "";
+}
+
+async function generateOaStrategyPayload(userQuery: string, promptContext?: PromptContext): Promise<OaStrategyPayload | null> {
+    const documentContext = await resolveOaDocumentContext(promptContext);
+    if (!documentContext) return null;
+
+    const messages = [
+        {
+            role: "system" as const,
+            content: [
+                "You are FlowMind's patent OA strategy planner.",
+                "Read the latest request and the attached OA context. Return JSON only.",
+                "Do not draft a formal response. Produce 2-3 practical strategy cards the user can choose from.",
+                "Each option must have a stable id, short label, one or two sentence description, concise risk/tradeoff, and a prompt that can drive formal OA drafting if selected."
+            ].join("\n")
+        },
+        {
+            role: "user" as const,
+            content: [
+                "Latest user request:",
+                userQuery,
+                "",
+                "OA document context:",
+                documentContext,
+                "",
+                "Return JSON shape:",
+                '{"intro":"short user-facing note","question":"short choice question","options":[{"id":"...","label":"...","description":"...","risk":"...","prompt":"..."}]}'
+            ].join("\n")
+        }
+    ];
+
+    const response = await chatCompletion(
+        resolveModelByRole("review"),
+        messages,
+        undefined,
+        4096,
+        0,
+        { responseFormat: { type: "json_object" } }
+    );
+
+    const parsed = parseJsonObject(response.choices?.[0]?.message?.content);
+    return normalizeOaStrategyPayload(parsed);
+}
+
+async function runOaStrategyFastPath(threadId: string, userQuery: string, promptContext?: PromptContext): Promise<void> {
+    const bus = getBus(threadId);
+    bus?.emit_status("assistant", "working", "正在整理 OA 答复策略...");
+
+    const payload = await generateOaStrategyPayload(userQuery, promptContext);
+    if (!payload) {
+        bus?.emit_reply_chunk("请先上传审查意见通知书或相关 OA 文件，我再帮你整理可选答复策略。");
+        return;
+    }
+
+    const visibleIntro = payload.intro || payload.question;
+    if (visibleIntro) {
+        bus?.emit_reply_chunk(`${visibleIntro.trim()}\n\n`);
+    }
+
+    const startedAt = Date.now();
+    bus?.emit_tool("propose_oa_strategies", "running", payload.question);
+    const result = await propose_oa_strategies.execute({
+        question: payload.question,
+        options: payload.options,
+        __threadId: threadId
+    });
+
+    if ((result as any)?.error) {
+        bus?.emit_tool("propose_oa_strategies", "error", String((result as any).error), Date.now() - startedAt);
+        bus?.emit_status("assistant", "error", String((result as any).error));
+        bus?.emit_reply_chunk("OA 策略卡片生成失败，请稍后重试。");
+        return;
+    }
+
+    bus?.emit_tool("propose_oa_strategies", "success", String(payload.options.length), Date.now() - startedAt);
+    bus?.emit_status("assistant", "done", "OA strategy cards ready");
+}
+
+async function generateOaDraftInstruction(userQuery: string, promptContext?: PromptContext): Promise<{ strategyInstruction: string; caseNotes?: string }> {
+    const documentContext = await resolveOaDocumentContext(promptContext);
+    const messages = [
+        {
+            role: "system" as const,
+            content: [
+                "You prepare a concise drafting instruction for FlowMind's formal patent OA drafting tool.",
+                "Return JSON only: {\"strategyInstruction\":\"...\",\"caseNotes\":\"...\"}.",
+                "If the user did not choose a strategy, choose a balanced argument plus narrow-amendment route unless the OA context clearly supports pure argument."
+            ].join("\n")
+        },
+        {
+            role: "user" as const,
+            content: [
+                "Latest user request:",
+                userQuery,
+                "",
+                "OA context:",
+                documentContext || "(No extracted document context available.)"
+            ].join("\n")
+        }
+    ];
+
+    try {
+        const response = await chatCompletion(
+            resolveModelByRole("review"),
+            messages,
+            undefined,
+            2048,
+            0,
+            { responseFormat: { type: "json_object" } }
+        );
+        const parsed = parseJsonObject(response.choices?.[0]?.message?.content);
+        const strategyInstruction = cleanShortText(parsed?.strategyInstruction);
+        if (strategyInstruction) {
+            return {
+                strategyInstruction,
+                caseNotes: cleanShortText(parsed?.caseNotes)
+            };
+        }
+    } catch (err: any) {
+        console.warn(`[runOaDraftFastPath] Draft instruction generation failed: ${err?.message || err}`);
+    }
+
+    return {
+        strategyInstruction: `${userQuery}\n\n请基于当前 OA 材料采用稳妥的“创造性争辩 + 必要时窄幅修改权利要求”路线起草正式答复文件。`,
+    };
+}
+
+async function runOaDraftFastPath(threadId: string, userQuery: string, promptContext?: PromptContext): Promise<void> {
+    const bus = getBus(threadId);
+    bus?.emit_status("drafter", "working", "正在准备 OA 正式答复文件...");
+
+    const documentContext = await resolveOaDocumentContext(promptContext);
+    const instruction = await generateOaDraftInstruction(userQuery, promptContext);
+    const result = await draft_oa_reply.execute({
+        strategyInstruction: instruction.strategyInstruction,
+        caseNotes: instruction.caseNotes,
+        __threadId: threadId,
+        __parseMode: promptContext?.documentParseMode || "default",
+        __intent: "patent_oa_draft",
+        __attachmentDocIds: promptContext?.attachmentDocIds ?? [],
+        __geminiFileRefs: promptContext?.geminiFileRefs,
+        __documentContext: documentContext,
+        __structuredHistory: promptContext?.structuredHistory,
+        __currentUserQuery: userQuery,
+        __orgId: promptContext?.orgId,
+    });
+
+    if ((result as any)?.error) {
+        bus?.emit_status("drafter", "error", String((result as any).error));
+        bus?.emit_reply_chunk("这次 OA 正式答复文件没有生成成功，请稍后重试或补充审查意见文件。");
+        return;
+    }
+
+    bus?.emit_reply_chunk("OA 答复文件已经在画布中生成，请重点核对意见陈述书和权利要求修改部分。");
+}
+
 async function emitTranslationSummary(threadId: string, userQuery: string, sourceText: string, draftText: string) {
     const bus = getBus(threadId);
     if (!bus) return;
@@ -380,6 +587,16 @@ export async function runLegalStream(
 
             if (promptContext?.classifiedIntent === "translation") {
                 await runTranslationFastPath(threadId, userQuery, promptContext);
+                return;
+            }
+
+            if (promptContext?.classifiedIntent === "patent_oa_strategy") {
+                await runOaStrategyFastPath(threadId, userQuery, promptContext);
+                return;
+            }
+
+            if (promptContext?.classifiedIntent === "patent_oa_draft") {
+                await runOaDraftFastPath(threadId, userQuery, promptContext);
                 return;
             }
 

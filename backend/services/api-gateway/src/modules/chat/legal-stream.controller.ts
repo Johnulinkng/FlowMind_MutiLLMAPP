@@ -323,7 +323,7 @@ export class LegalStreamController {
                         if (toolStatus === "running") emitProcessingStage("translation", "running");
                         if (toolStatus === "success") emitProcessingStage("translation", "done");
                         if (toolStatus === "error") emitProcessingStage("translation", "error");
-                    } else if (toolName === "draft_oa_reply") {
+                    } else if (toolName === "draft_oa_reply" || toolName === "propose_oa_strategies") {
                         if (toolStatus === "running") emitProcessingStage("oa_planning", "running");
                         if (toolStatus === "success") emitProcessingStage("oa_planning", "done");
                         if (toolStatus === "error") emitProcessingStage("oa_planning", "error");
