@@ -10,6 +10,7 @@ export interface LegalIntentClassification {
   isTranslation: boolean;
   confidence: number;
   targetLanguage?: string | null;
+  sourceScope?: "attached_files" | "inline_text" | "none";
 }
 
 export interface SessionTitleGenerationResult {

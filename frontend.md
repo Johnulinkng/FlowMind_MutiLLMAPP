@@ -320,6 +320,7 @@ type DocumentParseModeEvent = {
   data: {
     parseMode: "default" | "exact";
     intent: "translation" | "other";
+    sourceScope?: "attached_files" | "inline_text" | "none";
     sourceParseModeByDocId?: Record<string, "default" | "exact">;
   };
 };

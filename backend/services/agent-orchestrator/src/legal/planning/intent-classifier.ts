@@ -7,6 +7,7 @@ export interface LegalIntentClassificationResult {
     isTranslation: boolean;
     confidence: number;
     targetLanguage?: string | null;
+    sourceScope?: "attached_files" | "inline_text" | "none";
 }
 
 export class IntentClassificationError extends Error {
@@ -47,11 +48,13 @@ async function requestIntentClassification(
         [
             { role: "system", content: systemPrompt },
             { role: "user", content: `Query to classify:\n\"\"\"\n请翻译附件中的两个文档，并按文件分别输出。\n\"\"\"` },
-            { role: "assistant", content: '{"intent":"translation","isTranslation":true,"confidence":0.98,"targetLanguage":null}' },
+            { role: "assistant", content: '{"intent":"translation","isTranslation":true,"confidence":0.98,"targetLanguage":null,"sourceScope":"attached_files"}' },
             { role: "user", content: `Query to classify:\n\"\"\"\n帮我看看这份合同有没有风险。\n\"\"\"` },
-            { role: "assistant", content: '{"intent":"other","isTranslation":false,"confidence":0.94,"targetLanguage":null}' },
+            { role: "assistant", content: '{"intent":"other","isTranslation":false,"confidence":0.94,"targetLanguage":null,"sourceScope":"none"}' },
             { role: "user", content: `Query to classify:\n\"\"\"\n请把下面这段英文翻译成中文：This Agreement is governed by Singapore law.\n\"\"\"` },
-            { role: "assistant", content: '{"intent":"translation","isTranslation":true,"confidence":0.98,"targetLanguage":"Chinese"}' },
+            { role: "assistant", content: '{"intent":"translation","isTranslation":true,"confidence":0.98,"targetLanguage":"Chinese","sourceScope":"inline_text"}' },
+            { role: "user", content: `Query to classify:\n\"\"\"\nmentor是什么意思\n\nPreviously available documents (1):\n1. 审查意见通知书.pdf\n\"\"\"` },
+            { role: "assistant", content: '{"intent":"other","isTranslation":false,"confidence":0.96,"targetLanguage":null,"sourceScope":"none"}' },
             { role: "user", content: `Query to classify:\n\"\"\"\n${userPrompt}\n\"\"\"` }
         ],
         undefined,
@@ -70,9 +73,10 @@ async function requestIntentClassification(
                             intent: { type: "string", enum: ["translation", "other"] },
                             isTranslation: { type: "boolean" },
                             confidence: { type: "number", minimum: 0, maximum: 1 },
-                            targetLanguage: { anyOf: [{ type: "string" }, { type: "null" }] }
+                            targetLanguage: { anyOf: [{ type: "string" }, { type: "null" }] },
+                            sourceScope: { type: "string", enum: ["attached_files", "inline_text", "none"] }
                         },
-                        required: ["intent", "isTranslation", "confidence", "targetLanguage"]
+                        required: ["intent", "isTranslation", "confidence", "targetLanguage", "sourceScope"]
                     }
                 }
             }
@@ -87,7 +91,9 @@ async function requestIntentClassification(
     const validIntent = intentValue === "translation" || intentValue === "other";
     const validIsTranslation = typeof (parsed as any)?.isTranslation === "boolean";
     const validConfidence = Number.isFinite(Number((parsed as any)?.confidence));
-    const schemaPassed = Boolean(parsed && validIntent && validIsTranslation && validConfidence);
+    const sourceScopeValue = String((parsed as any)?.sourceScope ?? "").toLowerCase();
+    const validSourceScope = sourceScopeValue === "attached_files" || sourceScopeValue === "inline_text" || sourceScopeValue === "none";
+    const schemaPassed = Boolean(parsed && validIntent && validIsTranslation && validConfidence && validSourceScope);
     console.log(
         `[IntentClassifier] phase=${phase} model=${model} finish_reason=${finishReason || "unknown"} schema_pass=${schemaPassed}`
     );
@@ -117,6 +123,7 @@ async function requestIntentClassification(
         isTranslation,
         confidence: normalizeConfidence(parsed!.confidence, isTranslation ? 0.72 : 0.68),
         targetLanguage: parsed!.targetLanguage || null,
+        sourceScope: isTranslation ? sourceScopeValue as LegalIntentClassificationResult["sourceScope"] : "none",
     };
 }
 
@@ -172,7 +179,8 @@ export async function classifyLegalIntent(query: string): Promise<LegalIntentCla
         return {
             intent: "other",
             isTranslation: false,
-            confidence: 0.5
+            confidence: 0.5,
+            sourceScope: "none"
         };
     }
 }

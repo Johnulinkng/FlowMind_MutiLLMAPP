@@ -256,6 +256,7 @@ export class LegalStreamController {
         let parseMode: ParseMode = "default";
         let isTranslationIntent = false;
         let translationTargetLanguage: string | null = null;
+        let translationSourceScope: "attached_files" | "inline_text" | "none" = "none";
         const docRegex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
         let match;
         const imageBase64Uris: string[] = [];
@@ -356,8 +357,10 @@ export class LegalStreamController {
                 if (shouldEmitStages) {
                     emitProcessingStage("intent_classifying", "running");
                 }
-                classifierAttachmentDocIds = extractStorageDocIds(normalizedQuery);
-                if (classifierAttachmentDocIds.length === 0 && rawMsgs.length > 0) {
+                const currentClassifierAttachmentDocIds = extractStorageDocIds(normalizedQuery);
+                classifierAttachmentDocIds = currentClassifierAttachmentDocIds;
+                const classifierUsesHistoricalAttachments = classifierAttachmentDocIds.length === 0 && rawMsgs.length > 0;
+                if (classifierUsesHistoricalAttachments) {
                     const lastIdx = rawMsgs.length - 1;
                     const startIdx = (rawMsgs[lastIdx]?.content === normalizedQuery) ? lastIdx - 1 : lastIdx;
                     for (let i = startIdx; i >= 0; i--) {
@@ -384,13 +387,18 @@ export class LegalStreamController {
                         "Latest user request:",
                         cleanRequest,
                         "",
-                        `Current attached documents (${classifierAttachmentDocIds.length}):`,
+                        classifierUsesHistoricalAttachments
+                            ? `Previously available documents (${classifierAttachmentDocIds.length}):`
+                            : `Current attached documents (${classifierAttachmentDocIds.length}):`,
                         attachmentNames.map((name, index) => `${index + 1}. ${name}`).join("\n")
                     ].join("\n");
                 }
                 const intent = await this.agentClientService.classifyLegalIntent(classifierQuery);
                 isTranslationIntent = Boolean(intent?.isTranslation);
                 translationTargetLanguage = intent?.targetLanguage || null;
+                translationSourceScope = intent?.sourceScope === "attached_files" || intent?.sourceScope === "inline_text"
+                    ? intent.sourceScope
+                    : "none";
                 if (isTranslationIntent && !shouldEmitStages) {
                     shouldEmitStages = true;
                     write({ type: "processing_stage", data: { stage: "intent_classifying", status: "running", ts: Date.now() - 500 } });
@@ -434,6 +442,7 @@ export class LegalStreamController {
                 data: {
                     parseMode,
                     intent: isTranslationIntent ? "translation" : "other",
+                    sourceScope: translationSourceScope,
                     sourceParseModeByDocId: translationSourceParseModeByDocId
                 }
             });
@@ -446,7 +455,12 @@ export class LegalStreamController {
                 }
             }
 
-            if (attachmentDocIds.length === 0 && classifierAttachmentDocIds.length > 0) {
+            if (
+                attachmentDocIds.length === 0 &&
+                classifierAttachmentDocIds.length > 0 &&
+                isTranslationIntent &&
+                translationSourceScope === "attached_files"
+            ) {
                 for (const docId of classifierAttachmentDocIds) {
                     if (!attachmentDocIds.includes(docId)) {
                         attachmentDocIds.push(docId);
@@ -717,8 +731,8 @@ export class LegalStreamController {
                     source: t.source
                 })),
                 fileUris: imageBase64Uris,   // vision images
-                attachmentDocIds: isTranslationIntent && attachmentDocIds.length > 0
-                    ? attachmentDocIds
+                attachmentDocIds: isTranslationIntent
+                    ? (translationSourceScope === "attached_files" ? attachmentDocIds : [])
                     : Array.from(hydratedDocIds),
                 documentParseMode: parseMode,
                 translationSourceParseModeByDocId,

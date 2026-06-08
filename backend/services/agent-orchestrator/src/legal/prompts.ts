@@ -796,14 +796,15 @@ export const buildLegalIntentClassifierPrompt = () =>
    `You decide whether the user's latest message is requesting a translation output.
 
 Return JSON only:
-{"intent":"translation"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null}
+{"intent":"translation"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null,"sourceScope":"attached_files"|"inline_text"|"none"}
 
 targetLanguage: the target language the user specified (e.g. "Korean", "Chinese"). 
 Null if unspecified.
+sourceScope: use "attached_files" only when the user is asking to translate current or previously available files/documents; use "inline_text" only when the user pasted or named text to translate; use "none" for non-translation.
 
 TRANSLATION — choose this when the user wants FlowMind to produce translated text now:
 - Pasting text and asking to translate it
-- Asking to translate one or more attached files
+- Asking to translate one or more current or previously available files, documents, attachments, or "the above file"
 - Asking for bilingual comparison output
 - Any use of "翻译" as an action verb directed at FlowMind
 
@@ -811,6 +812,7 @@ NOT TRANSLATION — choose "other" for:
 - Legal research, drafting, summarizing
 - Reviewing or discussing an existing translation
 - Talking about translation as a concept
+- Asking what a word, phrase, or term means, such as "mentor 是什么意思"; answer these as ordinary Q&A, not document translation.
 
 Note: Attachment metadata (storage://...) is a file reference, not the user's goal. 
 Read the natural-language request to determine intent.`;
@@ -819,11 +821,11 @@ export const buildLegalIntentClassifierReviewPrompt = () =>
    `Re-evaluate whether the user is asking FlowMind to produce a translation right now.
 
 Return JSON only:
-{"intent":"translation"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null}
+{"intent":"translation"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null,"sourceScope":"attached_files"|"inline_text"|"none"}
 
 Apply the same criteria as the primary classifier. 
 Focus specifically on: did the user issue a translation command, 
-even if the source text is only referenced by file attachment?
+even if the source text is only referenced by file attachment? If the user is only asking the meaning of a word or term, keep it as "other".
 
 Do not add explanations.`;
 

@@ -689,7 +689,7 @@ test("Intent classifier: model success + fail-closed unavailable path", async ()
                         {
                             message: {
                                 role: "assistant",
-                                content: '{"intent":"translation","isTranslation":true,"confidence":0.93}'
+                                content: '{"intent":"translation","isTranslation":true,"confidence":0.93,"targetLanguage":"English","sourceScope":"attached_files"}'
                             },
                             finish_reason: "stop"
                         }
@@ -703,6 +703,7 @@ test("Intent classifier: model success + fail-closed unavailable path", async ()
         assert.strictEqual(result.intent, "translation");
         assert.strictEqual(result.isTranslation, true);
         assert.ok(result.confidence >= 0.5);
+        assert.strictEqual(result.sourceScope, "attached_files");
 
         globalThis.fetch = (async () => {
             throw new Error("timeout");
@@ -712,6 +713,7 @@ test("Intent classifier: model success + fail-closed unavailable path", async ()
         assert.strictEqual(fallbackResult.intent, "other");
         assert.strictEqual(fallbackResult.isTranslation, false);
         assert.strictEqual(fallbackResult.confidence, 0.5);
+        assert.strictEqual(fallbackResult.sourceScope, "none");
     } finally {
         globalThis.fetch = originalFetch;
         process.env.LITELLM_PROXY_BASE_URL = originalLitellm;
@@ -740,8 +742,8 @@ test("Intent classifier: review pass can rescue pasted-text translation", async 
                             message: {
                                 role: "assistant",
                                 content: callCount === 1
-                                    ? '{"intent":"other","isTranslation":false,"confidence":0.81}'
-                                    : '{"intent":"translation","isTranslation":true,"confidence":0.9}'
+                                    ? '{"intent":"other","isTranslation":false,"confidence":0.81,"targetLanguage":null,"sourceScope":"none"}'
+                                    : '{"intent":"translation","isTranslation":true,"confidence":0.9,"targetLanguage":"Chinese","sourceScope":"inline_text"}'
                             },
                             finish_reason: "stop"
                         }
@@ -758,6 +760,49 @@ test("Intent classifier: review pass can rescue pasted-text translation", async 
         assert.strictEqual(callCount, 2);
         assert.strictEqual(result.intent, "translation");
         assert.strictEqual(result.isTranslation, true);
+        assert.strictEqual(result.sourceScope, "inline_text");
+    } finally {
+        globalThis.fetch = originalFetch;
+        process.env.LITELLM_PROXY_BASE_URL = originalLitellm;
+        process.env.LITELLM_MASTER_KEY = originalKey;
+    }
+});
+
+test("Intent classifier: word meaning question with prior attachment stays non-translation", async () => {
+    const originalFetch = globalThis.fetch;
+    const originalLitellm = process.env.LITELLM_PROXY_BASE_URL;
+    const originalKey = process.env.LITELLM_MASTER_KEY;
+
+    process.env.LITELLM_PROXY_BASE_URL = "https://litellm.test";
+    process.env.LITELLM_MASTER_KEY = "test_key";
+    const { classifyLegalIntent } = await import("./planning/intent-classifier");
+
+    try {
+        globalThis.fetch = (async () => {
+            return new Response(
+                JSON.stringify({
+                    id: "resp_word_meaning",
+                    choices: [
+                        {
+                            message: {
+                                role: "assistant",
+                                content: '{"intent":"other","isTranslation":false,"confidence":0.96,"targetLanguage":null,"sourceScope":"none"}'
+                            },
+                            finish_reason: "stop"
+                        }
+                    ]
+                }),
+                { status: 200 }
+            );
+        }) as any;
+
+        const result = await classifyLegalIntent(
+            "Latest user request:\nmentor是什么意思\n\nPreviously available documents (1):\n1. 审查意见通知书.pdf"
+        );
+
+        assert.strictEqual(result.intent, "other");
+        assert.strictEqual(result.isTranslation, false);
+        assert.strictEqual(result.sourceScope, "none");
     } finally {
         globalThis.fetch = originalFetch;
         process.env.LITELLM_PROXY_BASE_URL = originalLitellm;
