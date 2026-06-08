@@ -12,7 +12,7 @@ import { TodoListMiddleware, FilesystemMiddleware } from "../middleware";
 
 let didLogModelRouting = false;
 
-type TranslationTargetLanguage = "zh" | "en";
+type TranslationTargetLanguage = "zh" | "en" | "ja" | "ko";
 
 type TranslationSource = {
     id: string;
@@ -47,6 +47,12 @@ export function normalizeTargetLanguage(value: unknown): TranslationTargetLangua
     if (lower === "en" || lower === "english" || lower.includes("英文") || lower.includes("英语") || lower === "us" || lower === "uk") {
         return "en";
     }
+    if (lower === "ja" || lower === "jp" || lower === "japanese" || lower.includes("日文") || lower.includes("日语") || lower.includes("日本語")) {
+        return "ja";
+    }
+    if (lower === "ko" || lower === "kr" || lower === "korean" || lower.includes("韩文") || lower.includes("韩语") || lower.includes("한국어")) {
+        return "ko";
+    }
     return undefined;
 }
 
@@ -69,6 +75,7 @@ function inlineDocumentTitle(block: string, index: number): string {
 
 function sourcesFromInlineBlocks(promptContext?: PromptContext): TranslationSource[] {
     const blocks = promptContext?.inlineDocumentBlocks ?? [];
+    const targetLanguage = normalizeTargetLanguage(promptContext?.translationTargetLanguage);
     return blocks
         .map((block, index): TranslationSource | null => {
             const raw = String(block || "");
@@ -81,6 +88,7 @@ function sourcesFromInlineBlocks(promptContext?: PromptContext): TranslationSour
                 text,
                 docId,
                 parseMode: docId ? promptContext?.translationSourceParseModeByDocId?.[docId] : undefined,
+                targetLanguage,
             } satisfies TranslationSource;
         })
         .filter((source): source is TranslationSource => Boolean(source));
@@ -111,7 +119,7 @@ async function extractInlineTranslationSource(userQuery: string): Promise<Transl
                             additionalProperties: false,
                             properties: {
                                 sourceText: { type: "string" },
-                                targetLanguage: { anyOf: [{ type: "string", enum: ["zh", "en"] }, { type: "null" }] },
+                                targetLanguage: { anyOf: [{ type: "string", enum: ["zh", "en", "ja", "ko"] }, { type: "null" }] },
                             },
                             required: ["sourceText", "targetLanguage"],
                         },
@@ -176,13 +184,14 @@ export async function fetchSourcesFromDocuments(promptContext?: PromptContext): 
     const apiGatewayUrl = process.env.API_GATEWAY_URL || "http://api-gateway:4300";
     const sources: TranslationSource[] = [];
     const parseModeByDocId = promptContext?.translationSourceParseModeByDocId ?? {};
+    const targetLanguage = normalizeTargetLanguage(promptContext?.translationTargetLanguage);
 
     for (let index = 0; index < docIds.length; index++) {
         const docId = docIds[index]!;
         const parseMode = parseModeByDocId[docId] || promptContext?.documentParseMode || "exact";
         const allowDefaultFallback = promptContext?.classifiedIntent !== "translation";
         const source = await fetchDocumentSource(apiGatewayUrl, docId, parseMode, allowDefaultFallback);
-        if (source) sources.push({ ...source, id: safeTranslationId(source.id, `document_${index + 1}`) });
+        if (source) sources.push({ ...source, id: safeTranslationId(source.id, `document_${index + 1}`), targetLanguage });
     }
 
     return sources;

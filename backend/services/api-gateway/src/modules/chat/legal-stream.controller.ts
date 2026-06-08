@@ -700,11 +700,23 @@ export class LegalStreamController {
 
             // Personal terminology glossary: isolated per user inside the org.
             const terms = await this.termsService.listTerms(user.orgId, user.id);
-            const formattedTerms = terms.length > 0 
+            const languageOrder = ["zh", "en", "ja", "ko"] as const;
+            const normalizeTermMap = (term: any) => ({
+                zh: String(term?.terms?.zh ?? term?.zh ?? "").trim(),
+                en: String(term?.terms?.en ?? term?.en ?? "").trim(),
+                ja: String(term?.terms?.ja ?? term?.ja ?? "").trim(),
+                ko: String(term?.terms?.ko ?? term?.ko ?? "").trim(),
+            });
+            const formattedTerms = terms.length > 0
                 ? terms.map(t => {
+                    const termMap = normalizeTermMap(t);
+                    const pairs = languageOrder
+                        .filter(lang => termMap[lang])
+                        .map(lang => `${lang}: ${termMap[lang]}`)
+                        .join(" | ");
                     const meta = [t.domain, t.source].filter(Boolean).join(", ");
-                    return `- ${t.zh} -> ${t.en}${meta ? ` (${meta})` : ""}`;
-                }).join("\n")
+                    return pairs ? `- ${pairs}${meta ? ` (${meta})` : ""}` : "";
+                }).filter(Boolean).join("\n")
                 : "";
 
             let previousVfsFiles: Record<string, string> = {};
@@ -737,12 +749,18 @@ export class LegalStreamController {
                 inlineDocumentBlocks: textDocBlocks,
                 userPreferences: prefs?.preferences,
                 customTerminology: formattedTerms,
-                translationTerminology: terms.map(t => ({
-                    zh: t.zh,
-                    en: t.en,
-                    domain: t.domain,
-                    source: t.source
-                })),
+                translationTerminology: terms.map(t => {
+                    const termMap = normalizeTermMap(t);
+                    return {
+                        terms: termMap,
+                        zh: termMap.zh,
+                        en: termMap.en,
+                        ja: termMap.ja,
+                        ko: termMap.ko,
+                        domain: t.domain,
+                        source: t.source
+                    };
+                }),
                 fileUris: imageBase64Uris,   // vision images
                 attachmentDocIds: isTranslationIntent
                     ? (translationSourceScope === "attached_files" ? attachmentDocIds : [])

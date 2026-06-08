@@ -21,6 +21,8 @@ export interface TerminologyEditExtractionRequest {
   sourceParagraph: string;
   originalTarget: string;
   revisedTarget: string;
+  sourceLanguage?: "zh" | "en" | "ja" | "ko";
+  targetLanguage?: "zh" | "en" | "ja" | "ko";
   edits?: { before: string; after: string }[];
 }
 

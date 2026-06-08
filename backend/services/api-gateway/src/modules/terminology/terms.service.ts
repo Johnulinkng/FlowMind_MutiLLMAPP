@@ -8,23 +8,64 @@ export class TermsService {
     constructor(private readonly store: StoreService) { }
 
     async listTerms(orgId: string, userId: string, limit = 1000) {
-        return this.store.terms.find({ orgId, userId }).limit(limit).toArray();
+        const terms = await this.store.terms.find({ orgId, userId }).limit(limit).toArray();
+        return terms.map((term) => this.normalizeStoredTerm(term));
     }
 
-    async addTerm(orgId: string, userId: string, data: { zh: string; en: string; domain?: string; source?: string }) {
-        const zh = String(data.zh || "").trim();
-        const en = String(data.en || "").trim();
-        if (!zh || !en) throw new BadRequestException("Chinese and English terms are required");
+    private normalizeLanguageTerms(data: { zh?: string; en?: string; ja?: string; ko?: string; terms?: { zh?: string; en?: string; ja?: string; ko?: string } }) {
+        const terms = {
+            zh: String(data.terms?.zh ?? data.zh ?? "").trim(),
+            en: String(data.terms?.en ?? data.en ?? "").trim(),
+            ja: String(data.terms?.ja ?? data.ja ?? "").trim(),
+            ko: String(data.terms?.ko ?? data.ko ?? "").trim(),
+        };
+        return Object.fromEntries(Object.entries(terms).filter(([, value]) => value)) as { zh?: string; en?: string; ja?: string; ko?: string };
+    }
 
-        const existing = await this.store.terms.find({ orgId, userId, zh, en }).limit(1).toArray();
-        if (existing[0]) return existing[0];
+    private normalizeStoredTerm(term: StoredTerm): StoredTerm {
+        const terms = this.normalizeLanguageTerms(term);
+        return {
+            ...term,
+            terms,
+            zh: terms.zh ?? term.zh ?? "",
+            en: terms.en ?? term.en ?? "",
+            ...(terms.ja ? { ja: terms.ja } : {}),
+            ...(terms.ko ? { ko: terms.ko } : {}),
+        };
+    }
+
+    private termIdentity(orgId: string, userId: string, terms: { zh?: string; en?: string; ja?: string; ko?: string }) {
+        const query: any = { orgId, userId };
+        if (terms.zh) query["terms.zh"] = terms.zh;
+        if (terms.en) query["terms.en"] = terms.en;
+        if (terms.ja) query["terms.ja"] = terms.ja;
+        if (terms.ko) query["terms.ko"] = terms.ko;
+        return query;
+    }
+
+    async addTerm(orgId: string, userId: string, data: { zh?: string; en?: string; ja?: string; ko?: string; terms?: { zh?: string; en?: string; ja?: string; ko?: string }; domain?: string; source?: string }) {
+        const terms = this.normalizeLanguageTerms(data);
+        const filledCount = Object.values(terms).filter(Boolean).length;
+        if (filledCount < 2) throw new BadRequestException("At least two language terms are required");
+
+        const identity = this.termIdentity(orgId, userId, terms);
+        const legacyOr: any[] = [];
+        if (terms.zh && terms.en) legacyOr.push({ orgId, userId, zh: terms.zh, en: terms.en });
+        if (Object.keys(identity).length > 2) legacyOr.push(identity);
+        const existing = legacyOr.length > 0
+            ? await this.store.terms.find({ $or: legacyOr }).limit(1).toArray()
+            : [];
+        if (existing[0]) return this.normalizeStoredTerm(existing[0]);
 
         const term: StoredTerm = {
             id: `term_${crypto.randomUUID().replace(/-/g, "")}`,
             orgId,
             userId,
-            zh,
-            en,
+            zh: terms.zh ?? "",
+            en: terms.en ?? "",
+            ...(terms.ja ? { ja: terms.ja } : {}),
+            ...(terms.ko ? { ko: terms.ko } : {}),
+            terms,
             domain: data.domain || "general",
             source: (data.source as any) || "manual",
             createdAt: new Date().toISOString(),
@@ -51,20 +92,37 @@ export class TermsService {
             const rows: any[] = xlsx.utils.sheet_to_json(worksheet, { header: 1 });
             
             const termsToInsert: StoredTerm[] = [];
+            const header = (rows[0] ?? []).map((item: unknown) => String(item || "").trim().toLowerCase());
+            const findColumn = (aliases: string[], fallback: number) => {
+                const idx = header.findIndex((cell: string) => aliases.includes(cell));
+                return idx >= 0 ? idx : fallback;
+            };
+            const zhCol = findColumn(["zh", "中文", "中文术语", "chinese"], 0);
+            const enCol = findColumn(["en", "english", "英文", "英文术语"], 1);
+            const jaCol = findColumn(["ja", "jp", "japanese", "日本語", "日文", "日语"], 2);
+            const koCol = findColumn(["ko", "kr", "korean", "한국어", "韩文", "韩语"], 3);
+            const domainCol = findColumn(["domain", "领域", "适用领域"], 4);
             for (let i = 1; i < rows.length; i++) {
                 const row = rows[i];
-                if (row[0] == null || row[1] == null) continue; // Skip invalid rows
-                const zh = String(row[0]).trim();
-                const en = String(row[1]).trim();
-                if (!zh || !en) continue;
+                if (!Array.isArray(row)) continue;
+                const terms = this.normalizeLanguageTerms({
+                    zh: row[zhCol] != null ? String(row[zhCol]).trim() : "",
+                    en: row[enCol] != null ? String(row[enCol]).trim() : "",
+                    ja: row[jaCol] != null ? String(row[jaCol]).trim() : "",
+                    ko: row[koCol] != null ? String(row[koCol]).trim() : "",
+                });
+                if (Object.values(terms).filter(Boolean).length < 2) continue;
                 
                 termsToInsert.push({
                     id: `term_${crypto.randomUUID().replace(/-/g, "")}`,
                     orgId,
                     userId,
-                    zh,
-                    en,
-                    domain: row[2] != null ? String(row[2]).trim() : "general",
+                    zh: terms.zh ?? "",
+                    en: terms.en ?? "",
+                    ...(terms.ja ? { ja: terms.ja } : {}),
+                    ...(terms.ko ? { ko: terms.ko } : {}),
+                    terms,
+                    domain: row[domainCol] != null ? String(row[domainCol]).trim() : "general",
                     source: "import",
                     createdAt: new Date().toISOString(),
                 });

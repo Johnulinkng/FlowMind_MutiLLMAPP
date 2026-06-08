@@ -2,7 +2,7 @@ import type { TranslationSegment, TranslationSegmentMeta } from "@flowmind/contr
 import { chatCompletion, type LLMMessage } from "../llm/client";
 import { resolveModelByRole } from "../llm/model-routing";
 import { getBus } from "../stream/agent-bus";
-import { buildTranslationSystemPrompt, type TranslationTerminologyEntry } from "../prompts";
+import { buildTranslationSystemPrompt, type SupportedTranslationLanguage, type TranslationTerminologyEntry, type TranslationTermMap } from "../prompts";
 
 export interface DraftSegmentValue {
     target: string;
@@ -383,7 +383,7 @@ function batchPromptPayload(batchSegments: TranslationSegment[], batch: Translat
     };
 }
 
-function normalizeTargetLanguage(value: unknown): string | undefined {
+function normalizeTargetLanguage(value: unknown): SupportedTranslationLanguage | undefined {
     if (typeof value !== "string") return undefined;
     const lower = value.trim().toLowerCase();
     if (lower === "zh" || lower === "chinese" || lower.includes("中文") || lower === "cn") {
@@ -391,6 +391,12 @@ function normalizeTargetLanguage(value: unknown): string | undefined {
     }
     if (lower === "en" || lower === "english" || lower.includes("英文") || lower.includes("英语") || lower === "us" || lower === "uk") {
         return "en";
+    }
+    if (lower === "ja" || lower === "jp" || lower === "japanese" || lower.includes("日文") || lower.includes("日语") || lower.includes("日本語")) {
+        return "ja";
+    }
+    if (lower === "ko" || lower === "kr" || lower === "korean" || lower.includes("韩文") || lower.includes("韩语") || lower.includes("한국어")) {
+        return "ko";
     }
     return undefined;
 }
@@ -425,35 +431,52 @@ function cleanTranslationOutput(text: string): string {
     return cleaned.trim();
 }
 
-function detectTargetLanguage(sourceText: string): string {
-    const cjk = (sourceText.match(/[\u3400-\u9fff]/g) ?? []).length;
-    const ascii = (sourceText.match(/[A-Za-z]/g) ?? []).length;
-    return cjk > ascii ? "en" : "zh";
+function detectTextLanguage(text: string): SupportedTranslationLanguage {
+    const japaneseKana = (text.match(/[\u3040-\u30ff]/g) ?? []).length;
+    const korean = (text.match(/[\uac00-\ud7af]/g) ?? []).length;
+    const han = (text.match(/[\u3400-\u9fff]/g) ?? []).length;
+    const ascii = (text.match(/[A-Za-z]/g) ?? []).length;
+    if (korean > 0 && korean >= japaneseKana && korean >= han * 0.35) return "ko";
+    if (japaneseKana > 0 && japaneseKana >= korean) return "ja";
+    if (han > ascii) return "zh";
+    return "en";
+}
+
+function detectTargetLanguage(sourceText: string): SupportedTranslationLanguage {
+    return detectTextLanguage(sourceText) === "zh" ? "en" : "zh";
 }
 
 function normalizeGlossaryEntry(entry: TranslationTerminologyEntry): TranslationTerminologyEntry | null {
-    const zh = String(entry?.zh || "").trim();
-    const en = String(entry?.en || "").trim();
-    if (!zh || !en) return null;
+    const terms = {
+        zh: String(entry?.terms?.zh ?? entry?.zh ?? "").trim(),
+        en: String(entry?.terms?.en ?? entry?.en ?? "").trim(),
+        ja: String(entry?.terms?.ja ?? entry?.ja ?? "").trim(),
+        ko: String(entry?.terms?.ko ?? entry?.ko ?? "").trim(),
+    } satisfies TranslationTermMap;
+    const cleanedTerms = Object.fromEntries(Object.entries(terms).filter(([, value]) => value)) as TranslationTermMap;
+    if (Object.values(cleanedTerms).filter(Boolean).length < 2) return null;
     return {
-        zh,
-        en,
+        terms: cleanedTerms,
+        zh: cleanedTerms.zh,
+        en: cleanedTerms.en,
+        ja: cleanedTerms.ja,
+        ko: cleanedTerms.ko,
         ...(entry.domain ? { domain: String(entry.domain).trim() } : {}),
         ...(entry.source ? { source: String(entry.source).trim() } : {}),
     };
 }
 
-function glossarySourceTerm(entry: TranslationTerminologyEntry, targetLanguage: string): string {
-    return targetLanguage === "en" ? entry.zh : entry.en;
+function glossarySourceTerm(entry: TranslationTerminologyEntry, sourceLanguage: SupportedTranslationLanguage): string {
+    return String(entry.terms?.[sourceLanguage] ?? entry[sourceLanguage] ?? "").trim();
 }
 
-function glossaryTargetTerm(entry: TranslationTerminologyEntry, targetLanguage: string): string {
-    return targetLanguage === "en" ? entry.en : entry.zh;
+function glossaryTargetTerm(entry: TranslationTerminologyEntry, targetLanguage: SupportedTranslationLanguage): string {
+    return String(entry.terms?.[targetLanguage] ?? entry[targetLanguage] ?? "").trim();
 }
 
-function sourceContainsTerm(sourceText: string, term: string, targetLanguage: string): boolean {
+function sourceContainsTerm(sourceText: string, term: string): boolean {
     if (!term) return false;
-    if (targetLanguage === "en") return sourceText.includes(term);
+    if (!/[A-Za-z0-9]/.test(term)) return sourceText.includes(term);
 
     const lowerSource = sourceText.toLowerCase();
     const lowerTerm = term.toLowerCase();
@@ -471,10 +494,11 @@ function sourceContainsTerm(sourceText: string, term: string, targetLanguage: st
 
 function formatGlossaryForBatch(
     batchSegments: TranslationSegment[],
-    targetLanguage: string,
+    targetLanguage: SupportedTranslationLanguage,
     glossary: TranslationTerminologyEntry[] = []
 ): string {
     const sourceText = batchSegments.map((segment) => segment.source).join("\n");
+    const sourceLanguage = detectTextLanguage(sourceText);
     const seen = new Set<string>();
     const rows: string[] = [];
 
@@ -482,9 +506,10 @@ function formatGlossaryForBatch(
         const entry = normalizeGlossaryEntry(rawEntry);
         if (!entry) continue;
 
-        const sourceTerm = glossarySourceTerm(entry, targetLanguage);
+        const sourceTerm = glossarySourceTerm(entry, sourceLanguage);
         const targetTerm = glossaryTargetTerm(entry, targetLanguage);
-        if (!sourceContainsTerm(sourceText, sourceTerm, targetLanguage)) continue;
+        if (!sourceTerm || !targetTerm || sourceTerm === targetTerm) continue;
+        if (!sourceContainsTerm(sourceText, sourceTerm)) continue;
 
         const key = `${sourceTerm}\u0000${targetTerm}`;
         if (seen.has(key)) continue;
@@ -602,7 +627,7 @@ function buildRepairBatch(batch: TranslationBatch, segmentIds: string[], repairR
 async function translateBatchOnce(
     batch: TranslationBatch,
     batchSegments: TranslationSegment[],
-    targetLanguage: string,
+    targetLanguage: SupportedTranslationLanguage,
     glossary: TranslationTerminologyEntry[] = []
 ): Promise<Record<string, string>> {
     const glossaryText = formatGlossaryForBatch(batchSegments, targetLanguage, glossary);
@@ -664,7 +689,7 @@ async function translateBatchOnce(
 async function translateBatch(
     batch: TranslationBatch,
     segmentMap: Map<string, TranslationSegment>,
-    targetLanguage: string,
+    targetLanguage: SupportedTranslationLanguage,
     glossary: TranslationTerminologyEntry[] = []
 ): Promise<Record<string, string>> {
     const batchSegments = batch.segmentIds.map((id) => segmentMap.get(id)).filter((v): v is TranslationSegment => Boolean(v));

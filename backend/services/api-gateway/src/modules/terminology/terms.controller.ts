@@ -5,11 +5,29 @@ import { AgentClientService } from "../agent/agent.service";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 
+const LanguageTermMapSchema = z.object({
+  zh: z.string().optional(),
+  en: z.string().optional(),
+  ja: z.string().optional(),
+  ko: z.string().optional()
+}).optional();
+
 const AddTermSchema = z.object({
-  zh: z.string().min(1),
-  en: z.string().min(1),
+  zh: z.string().optional(),
+  en: z.string().optional(),
+  ja: z.string().optional(),
+  ko: z.string().optional(),
+  terms: LanguageTermMapSchema,
   domain: z.string().optional(),
   source: z.string().optional()
+}).refine((value) => {
+  const terms = value.terms ?? {};
+  const filled = [value.zh, value.en, value.ja, value.ko, terms.zh, terms.en, terms.ja, terms.ko]
+    .map((item) => String(item || "").trim())
+    .filter(Boolean);
+  return new Set(filled).size >= 2;
+}, {
+  message: "At least two language terms are required"
 });
 
 const ImportExcelSchema = z.object({
@@ -24,6 +42,8 @@ const ExtractEditTermSchema = z.object({
   sourceParagraph: z.string().optional().default(""),
   originalTarget: z.string().min(1),
   revisedTarget: z.string().min(1),
+  sourceLanguage: z.enum(["zh", "en", "ja", "ko"]).optional(),
+  targetLanguage: z.enum(["zh", "en", "ja", "ko"]).optional(),
   edits: z.array(z.object({
     before: z.string(),
     after: z.string()

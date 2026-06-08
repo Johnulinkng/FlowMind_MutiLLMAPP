@@ -146,12 +146,22 @@ interface ArtifactsPanelProps {
 type ParagraphBlock = { kind: "paragraph"; paragraphIndex: number; text: string };
 type PageBreakBlock = { kind: "page_break"; pageNumber: number | null; position: number };
 type RenderBlock = ParagraphBlock | PageBreakBlock;
-type TermEntry = { id?: string; _id?: string; zh: string; en: string; domain?: string; source?: string };
+type LanguageCode = "zh" | "en" | "ja" | "ko";
+type LanguageTermMap = Partial<Record<LanguageCode, string>>;
+type TermEntry = { id?: string; _id?: string; zh?: string; en?: string; ja?: string; ko?: string; terms?: LanguageTermMap; domain?: string; source?: string };
 type EditDiff = { before: string; after: string };
 type TermCandidate = {
     id: string;
-    zh: string;
-    en: string;
+    terms: LanguageTermMap;
+    sourceLanguage: LanguageCode;
+    targetLanguage: LanguageCode;
+    sourceTerm: string;
+    targetTerm: string;
+    zh?: string;
+    en?: string;
+    ja?: string;
+    ko?: string;
+    previousTarget?: string;
     previousEn?: string;
     confidence?: number;
     note?: string;
@@ -546,22 +556,58 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         });
     }
 
-    const sourceLooksChinese = useMemo(() => {
-        const sample = sourceParagraphs.join("\n").slice(0, 8000);
-        const cjk = (sample.match(/[\u3400-\u9fff]/g) ?? []).length;
+    const LANGUAGE_ORDER: LanguageCode[] = ["zh", "en", "ja", "ko"];
+
+    function detectTextLanguage(text: string): LanguageCode {
+        const sample = String(text || "");
+        const japaneseKana = (sample.match(/[\u3040-\u30ff]/g) ?? []).length;
+        const korean = (sample.match(/[\uac00-\ud7af]/g) ?? []).length;
+        const han = (sample.match(/[\u3400-\u9fff]/g) ?? []).length;
         const latin = (sample.match(/[A-Za-z]/g) ?? []).length;
-        return cjk >= latin;
+        if (korean > 0 && korean >= japaneseKana && korean >= han * 0.35) return "ko";
+        if (japaneseKana > 0 && japaneseKana >= korean) return "ja";
+        if (han >= latin) return "zh";
+        return "en";
+    }
+
+    const sourceLanguage = useMemo(() => {
+        const sample = sourceParagraphs.join("\n").slice(0, 8000);
+        return detectTextLanguage(sample);
     }, [sourceParagraphs]);
 
+    const targetLanguage = useMemo(() => {
+        const sample = displayParagraphs.join("\n").slice(0, 8000);
+        const detected = detectTextLanguage(sample);
+        return detected === sourceLanguage ? (sourceLanguage === "zh" ? "en" : "zh") : detected;
+    }, [displayParagraphs, sourceLanguage]);
+
+    function termsForEntry(term: TermEntry | TermCandidate): LanguageTermMap {
+        return {
+            zh: String(term.terms?.zh ?? term.zh ?? "").trim(),
+            en: String(term.terms?.en ?? term.en ?? "").trim(),
+            ja: String(term.terms?.ja ?? term.ja ?? "").trim(),
+            ko: String(term.terms?.ko ?? term.ko ?? "").trim(),
+        };
+    }
+
+    function termValue(term: TermEntry | TermCandidate, language: LanguageCode): string {
+        return String(termsForEntry(term)[language] || "").trim();
+    }
+
     function termForSide(term: TermEntry, side: "source" | "target"): string {
-        const sourceField = sourceLooksChinese ? "zh" : "en";
-        const targetField = sourceField === "zh" ? "en" : "zh";
-        return side === "source" ? term[sourceField] : term[targetField];
+        return side === "source" ? termValue(term, sourceLanguage) : termValue(term, targetLanguage);
     }
 
     function termTooltip(term: TermEntry): string {
+        const pairs = LANGUAGE_ORDER
+            .map(lang => {
+                const value = termValue(term, lang);
+                return value ? `${lang.toUpperCase()}: ${value}` : "";
+            })
+            .filter(Boolean)
+            .join(" / ");
         const meta = [term.domain, term.source].filter(Boolean).join(" / ");
-        return `${term.zh} -> ${term.en}${meta ? ` (${meta})` : ""}`;
+        return `${pairs}${meta ? ` (${meta})` : ""}`;
     }
 
     function isLatinTerm(text: string): boolean {
@@ -759,10 +805,11 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     }
 
     function mergeTerminologyTerms(current: TermEntry[], incoming: TermEntry[]): TermEntry[] {
-        const seen = new Set(current.map((term) => `${term.zh}\u0000${term.en}`));
+        const identity = (term: TermEntry) => LANGUAGE_ORDER.map(lang => `${lang}:${termValue(term, lang)}`).filter(part => !part.endsWith(":")).join("\u0000");
+        const seen = new Set(current.map(identity).filter(Boolean));
         const next = [...current];
         for (const term of incoming) {
-            const key = `${term.zh}\u0000${term.en}`;
+            const key = identity(term);
             if (seen.has(key)) continue;
             seen.add(key);
             next.push(term);
@@ -794,6 +841,38 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         return words.some((word) => !functionWords.has(word));
     }
 
+    function isReusableTermForLanguage(value: string, language: LanguageCode): boolean {
+        const text = String(value || "").trim();
+        if (!text || text.length > 120 || /[。！？!?；;\n\r]/.test(text)) return false;
+        if (language === "zh") return isReusableChineseTerm(text);
+        if (language === "en") return looksEnglishTerm(text);
+        if (language === "ja") return /[\u3040-\u30ff\u3400-\u9fff]/.test(text) && text.length <= 60;
+        if (language === "ko") return /[\uac00-\ud7af]/.test(text) && text.length <= 80;
+        return false;
+    }
+
+    function buildCandidate(sourceTerm: string, targetTerm: string, previousTarget: string, confidence: number, note: string): Omit<TermCandidate, "id" | "status"> {
+        const terms: LanguageTermMap = {
+            [sourceLanguage]: sourceTerm,
+            [targetLanguage]: targetTerm,
+        };
+        return {
+            terms,
+            sourceLanguage,
+            targetLanguage,
+            sourceTerm,
+            targetTerm,
+            ...(terms.zh ? { zh: terms.zh } : {}),
+            ...(terms.en ? { en: terms.en } : {}),
+            ...(terms.ja ? { ja: terms.ja } : {}),
+            ...(terms.ko ? { ko: terms.ko } : {}),
+            previousTarget,
+            ...(targetLanguage === "en" ? { previousEn: previousTarget } : {}),
+            confidence,
+            note,
+        };
+    }
+
     function splitParallelTermParts(value: string): string[] {
         return String(value || "")
             .split(/[,\uFF0C、/|()（）\[\]【】]+/g)
@@ -811,7 +890,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         if (targetIndex < 0) return null;
 
         const sourceTerm = sourceParts[targetIndex] ?? "";
-        return isReusableChineseTerm(sourceTerm) ? sourceTerm : null;
+        return isReusableTermForLanguage(sourceTerm, sourceLanguage) ? sourceTerm : null;
     }
 
     function buildAnchoredTermCandidates(
@@ -819,14 +898,13 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         originalTarget: string,
         diffs: EditDiff[],
     ): Omit<TermCandidate, "id" | "status">[] {
-        if (!sourceLooksChinese) return [];
         const seen = new Set<string>();
         const candidates: Omit<TermCandidate, "id" | "status">[] = [];
 
         for (const diff of diffs) {
             const before = diff.before.trim();
             const after = diff.after.trim();
-            if (!before || !after || before === after || !looksEnglishTerm(after)) continue;
+            if (!before || !after || before === after || !isReusableTermForLanguage(after, targetLanguage)) continue;
 
             const existingTerm = terminologyTerms.find((term) => {
                 const sourceTerm = termForSide(term, "source").trim();
@@ -839,19 +917,19 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             const inferredSourceTerm = existingTerm
                 ? termForSide(existingTerm, "source").trim()
                 : inferSourceTermFromParallelParts(sourceParagraph, originalTarget, before);
-            if (!isReusableChineseTerm(inferredSourceTerm || "")) continue;
+            if (!isReusableTermForLanguage(inferredSourceTerm || "", sourceLanguage)) continue;
 
-            const zh = inferredSourceTerm!;
-            const key = `${zh}\u0000${after}`;
+            const sourceTerm = inferredSourceTerm!;
+            const key = `${sourceLanguage}:${sourceTerm}\u0000${targetLanguage}:${after}`;
             if (seen.has(key)) continue;
             seen.add(key);
-            candidates.push({
-                zh,
-                en: after,
-                previousEn: before,
-                confidence: existingTerm ? 0.96 : 0.78,
-                note: existingTerm ? "已按现有术语库匹配原文术语。" : "已按原文/译文并列位置匹配。",
-            });
+            candidates.push(buildCandidate(
+                sourceTerm,
+                after,
+                before,
+                existingTerm ? 0.96 : 0.78,
+                existingTerm ? "已按现有术语库匹配原文术语。" : "已按原文/译文并列位置匹配。"
+            ));
         }
 
         return candidates.slice(0, 5);
@@ -887,9 +965,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     function propagateTermEdits(idx: number, nextParas: string[], candidates: Omit<TermCandidate, "id" | "status">[]) {
         const usable = candidates
             .map(candidate => ({
-                source: candidate.zh.trim(),
-                before: String(candidate.previousEn || "").trim(),
-                after: candidate.en.trim(),
+                source: String(candidate.sourceTerm || termValue(candidate, candidate.sourceLanguage)).trim(),
+                before: String(candidate.previousTarget || candidate.previousEn || "").trim(),
+                after: String(candidate.targetTerm || termValue(candidate, candidate.targetLanguage)).trim(),
             }))
             .filter(candidate => candidate.source && candidate.before && candidate.after && candidate.before !== candidate.after);
         if (usable.length === 0) return { paragraphs: nextParas, changedIndices: [] as number[] };
@@ -943,23 +1021,48 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 method: "POST",
                 credentials: "include",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ sourceParagraph, originalTarget, revisedTarget, edits: diffs }),
+                body: JSON.stringify({ sourceParagraph, originalTarget, revisedTarget, edits: diffs, sourceLanguage, targetLanguage }),
             });
             if (!res.ok) throw new Error("Term extraction failed");
             const data = await res.json();
             const remoteCandidates: Omit<TermCandidate, "id" | "status">[] = (Array.isArray(data?.terms) ? data.terms : [])
-                .map((term: any) => ({
-                    zh: String(term.zh || "").trim(),
-                    en: String(term.en || "").trim(),
-                    previousEn: typeof term.previousEn === "string" ? term.previousEn : undefined,
-                    confidence: typeof term.confidence === "number" ? term.confidence : undefined,
-                    note: typeof term.note === "string" ? term.note : undefined,
-                }))
-                .filter((term: Omit<TermCandidate, "id" | "status">) => isReusableChineseTerm(term.zh) && looksEnglishTerm(term.en));
+                .map((term: any) => {
+                    const remoteSourceLanguage = (LANGUAGE_ORDER.includes(term.sourceLanguage) ? term.sourceLanguage : sourceLanguage) as LanguageCode;
+                    const remoteTargetLanguage = (LANGUAGE_ORDER.includes(term.targetLanguage) ? term.targetLanguage : targetLanguage) as LanguageCode;
+                    const terms = {
+                        zh: String(term.terms?.zh ?? term.zh ?? "").trim(),
+                        en: String(term.terms?.en ?? term.en ?? "").trim(),
+                        ja: String(term.terms?.ja ?? term.ja ?? "").trim(),
+                        ko: String(term.terms?.ko ?? term.ko ?? "").trim(),
+                    } satisfies LanguageTermMap;
+                    const sourceTerm = String(term.sourceTerm ?? terms[remoteSourceLanguage] ?? "").trim();
+                    const targetTerm = String(term.targetTerm ?? terms[remoteTargetLanguage] ?? "").trim();
+                    if (sourceTerm) terms[remoteSourceLanguage] = sourceTerm;
+                    if (targetTerm) terms[remoteTargetLanguage] = targetTerm;
+                    return {
+                        terms,
+                        sourceLanguage: remoteSourceLanguage,
+                        targetLanguage: remoteTargetLanguage,
+                        sourceTerm,
+                        targetTerm,
+                        ...(terms.zh ? { zh: terms.zh } : {}),
+                        ...(terms.en ? { en: terms.en } : {}),
+                        ...(terms.ja ? { ja: terms.ja } : {}),
+                        ...(terms.ko ? { ko: terms.ko } : {}),
+                        previousTarget: typeof term.previousTarget === "string" ? term.previousTarget : term.previousEn,
+                        previousEn: typeof term.previousEn === "string" ? term.previousEn : undefined,
+                        confidence: typeof term.confidence === "number" ? term.confidence : undefined,
+                        note: typeof term.note === "string" ? term.note : undefined,
+                    };
+                })
+                .filter((term: Omit<TermCandidate, "id" | "status">) =>
+                    isReusableTermForLanguage(term.sourceTerm, term.sourceLanguage) &&
+                    isReusableTermForLanguage(term.targetTerm, term.targetLanguage)
+                );
             const merged = [...anchoredCandidates];
-            const seen = new Set(merged.map(term => `${normalizeTermText(term.zh)}\u0000${normalizeTermText(term.en)}`));
+            const seen = new Set(merged.map(term => `${term.sourceLanguage}:${normalizeTermText(term.sourceTerm)}\u0000${term.targetLanguage}:${normalizeTermText(term.targetTerm)}`));
             for (const term of remoteCandidates) {
-                const key = `${normalizeTermText(term.zh)}\u0000${normalizeTermText(term.en)}`;
+                const key = `${term.sourceLanguage}:${normalizeTermText(term.sourceTerm)}\u0000${term.targetLanguage}:${normalizeTermText(term.targetTerm)}`;
                 if (seen.has(key)) continue;
                 seen.add(key);
                 merged.push(term);
@@ -1155,8 +1258,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         const candidates = suggestion.candidates.filter(candidate =>
             candidate.status === "suggested" &&
             (!idSet || idSet.has(candidate.id)) &&
-            candidate.zh.trim() &&
-            candidate.en.trim()
+            candidate.sourceTerm.trim() &&
+            candidate.targetTerm.trim()
         );
         if (candidates.length === 0) return;
 
@@ -1166,8 +1269,11 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
                 terms: candidates.map(candidate => ({
-                    zh: candidate.zh.trim(),
-                    en: candidate.en.trim(),
+                    terms: termsForEntry(candidate),
+                    zh: termValue(candidate, "zh") || undefined,
+                    en: termValue(candidate, "en") || undefined,
+                    ja: termValue(candidate, "ja") || undefined,
+                    ko: termValue(candidate, "ko") || undefined,
                     domain: "translation",
                     source: "translation",
                 })),
@@ -1275,13 +1381,13 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         {allCandidates.map(candidate => (
                             <div key={candidate.id} className={`term-flow-card ${candidate.status}`}>
                                 <div className="term-flow-row">
-                                    <span className="term-flow-chip zh">{candidate.zh}</span>
+                                    <span className="term-flow-chip zh">{candidate.sourceTerm}</span>
                                     <span className="term-flow-arrow">→</span>
-                                    <span className="term-flow-chip old">{candidate.previousEn || candidate.en}</span>
-                                    {candidate.previousEn && (
+                                    <span className="term-flow-chip old">{candidate.previousTarget || candidate.previousEn || candidate.targetTerm}</span>
+                                    {(candidate.previousTarget || candidate.previousEn) && (
                                         <>
                                             <span className="term-flow-arrow">→</span>
-                                            <span className="term-flow-chip new">{candidate.en}</span>
+                                            <span className="term-flow-chip new">{candidate.targetTerm}</span>
                                         </>
                                     )}
                                 </div>
@@ -2000,10 +2106,13 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         Object.values(termSuggestions).forEach(suggestion => {
             if (suggestion.candidates) {
                 suggestion.candidates.forEach(cand => {
-                    if ((cand.status === "suggested" || cand.status === "saved") && cand.previousEn && cand.en) {
-                        if (sourceContext.toLowerCase().includes(cand.zh.toLowerCase()) && text.toLowerCase().includes(cand.en.toLowerCase())) {
-                            if (!activeCandidates.some(c => c.after.toLowerCase() === cand.en.toLowerCase())) {
-                                activeCandidates.push({ before: cand.previousEn, after: cand.en });
+                    const before = String(cand.previousTarget || cand.previousEn || "").trim();
+                    const after = String(cand.targetTerm || termValue(cand, cand.targetLanguage)).trim();
+                    const sourceTerm = String(cand.sourceTerm || termValue(cand, cand.sourceLanguage)).trim();
+                    if ((cand.status === "suggested" || cand.status === "saved") && before && after && sourceTerm) {
+                        if (sourceContext.toLowerCase().includes(sourceTerm.toLowerCase()) && text.toLowerCase().includes(after.toLowerCase())) {
+                            if (!activeCandidates.some(c => c.after.toLowerCase() === after.toLowerCase())) {
+                                activeCandidates.push({ before, after });
                             }
                         }
                     }

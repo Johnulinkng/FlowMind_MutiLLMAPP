@@ -29,9 +29,15 @@ export interface PromptContext {
    vfsFilesList?: string[];
 }
 
+export type SupportedTranslationLanguage = "zh" | "en" | "ja" | "ko";
+export type TranslationTermMap = Partial<Record<SupportedTranslationLanguage, string>>;
+
 export interface TranslationTerminologyEntry {
-   zh: string;
-   en: string;
+   terms?: TranslationTermMap;
+   zh?: string;
+   en?: string;
+   ja?: string;
+   ko?: string;
    domain?: string;
    source?: string;
 }
@@ -124,8 +130,8 @@ export function buildInlineTranslationSourceExtractionPrompt(): string {
       "The user may paste text directly, or they may only refer to attached files.",
       "Return the exact source text that should be translated, without the surrounding request wording.",
       "If there is no pasted source text in the message, return an empty sourceText.",
-      "If the user clearly asks for Chinese or English output, set targetLanguage to zh or en or other language code; otherwise use null.",
-      "Return JSON only: {\"sourceText\":\"...\",\"targetLanguage\":\"zh\"|\"en\"|\"ko\"|\"ja\"|...|null}\"",
+      "If the user clearly asks for Chinese, English, Japanese, or Korean output, set targetLanguage to zh, en, ja, or ko; otherwise use null.",
+      "Return JSON only: {\"sourceText\":\"...\",\"targetLanguage\":\"zh\"|\"en\"|\"ja\"|\"ko\"|null}.",
    ].join("\n");
 }
 
@@ -134,11 +140,12 @@ export function buildTerminologyEditExtractionPrompt(): string {
       "You help maintain a lawyer's personal translation glossary.",
       "The user sends one corresponding source paragraph, the original translation, the revised translation, and the exact edited hunks.",
       "Use the edited hunks as the focus, then use the full paragraph context to identify the smallest reusable source term.",
-      "Extract clear terminology preferences created by the edit, with a Chinese term and its English wording.",
+      "Extract clear terminology preferences created by the edit for Chinese, English, Japanese, or Korean.",
       "Edits like response -> reply or amendment -> fix can be glossary candidates when the source paragraph reveals the matching term.",
-      "Be conservative: if the Chinese side cannot be pinpointed to a specific reusable term, leave it out rather than using a whole sentence.",
+      "Be conservative: if the source side cannot be pinpointed to a specific reusable term, leave it out rather than using a whole sentence.",
       "Style or connector changes such as preposition wording should return an empty list unless they clearly name a source term.",
-      "Return JSON only: {\"terms\":[{\"zh\":\"中文术语\",\"en\":\"English wording\",\"previousEn\":\"old wording\",\"confidence\":0.0,\"note\":\"short reason\"}]}",
+      "Return JSON only: {\"terms\":[{\"sourceLanguage\":\"zh\",\"targetLanguage\":\"ja\",\"sourceTerm\":\"源语言术语\",\"targetTerm\":\"目标语言术语\",\"previousTarget\":\"old wording\",\"terms\":{\"zh\":\"源语言术语\",\"ja\":\"目标语言术语\"},\"confidence\":0.0,\"note\":\"short reason\"}]}",
+      "When the languages are Chinese and English, you may also include legacy zh/en/previousEn fields for compatibility.",
       "If the edit is just grammar, punctuation, or style without a reusable term, return {\"terms\":[]}.",
    ].join("\n");
 }

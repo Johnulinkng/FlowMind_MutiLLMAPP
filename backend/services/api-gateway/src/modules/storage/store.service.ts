@@ -141,6 +141,14 @@ export interface StoredTerm {
   userId?: string;
   zh: string;
   en: string;
+  ja?: string;
+  ko?: string;
+  terms?: {
+    zh?: string;
+    en?: string;
+    ja?: string;
+    ko?: string;
+  };
   domain: string;
   source: "system" | "import" | "manual" | "translation";
   createdAt?: string;
@@ -235,6 +243,7 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
 
       this.terms.createIndex({ id: 1 }, { unique: true }),
       this.terms.createIndex({ orgId: 1, userId: 1, zh: 1, en: 1 }),
+      this.terms.createIndex({ orgId: 1, userId: 1, "terms.zh": 1, "terms.en": 1, "terms.ja": 1, "terms.ko": 1 }),
 
       this.fileRegistry.createIndex({ raw_hash: 1 }, { unique: true }),
       this.fileRegistry.createIndex({ doc_id: 1 })

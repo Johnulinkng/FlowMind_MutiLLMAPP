@@ -5,9 +5,26 @@ import { Search, Plus, Trash2, Loader2, UploadCloud, CheckCircle, AlertTriangle,
 import styles from "./table.module.css";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
-type Term = { _id?: string; id?: string; zh: string; en: string; domain?: string; source?: string };
-type AddForm = { zh: string; en: string; domain: string };
-const EMPTY: AddForm = { zh: "", en: "", domain: "" };
+type LanguageCode = "zh" | "en" | "ja" | "ko";
+type LanguageTermMap = Partial<Record<LanguageCode, string>>;
+type Term = { _id?: string; id?: string; zh?: string; en?: string; ja?: string; ko?: string; terms?: LanguageTermMap; domain?: string; source?: string };
+type AddForm = { zh: string; en: string; ja: string; ko: string; domain: string };
+const EMPTY: AddForm = { zh: "", en: "", ja: "", ko: "", domain: "" };
+const LANGUAGE_ORDER: LanguageCode[] = ["zh", "en", "ja", "ko"];
+
+function termValue(term: Term, language: LanguageCode): string {
+  return String(term.terms?.[language] ?? term[language] ?? "").trim();
+}
+
+function termSummary(term: Term): string {
+  return LANGUAGE_ORDER
+    .map(lang => {
+      const value = termValue(term, lang);
+      return value ? `${lang.toUpperCase()}: ${value}` : "";
+    })
+    .filter(Boolean)
+    .join(" / ");
+}
 
 export default function TerminologyPanel() {
   const [terms, setTerms] = useState<Term[]>([]);
@@ -43,20 +60,32 @@ export default function TerminologyPanel() {
 
   useEffect(() => { fetchTerms(); }, [fetchTerms]);
 
-  const filtered = terms.filter(t =>
-    t.zh.includes(search) || t.en.toLowerCase().includes(search.toLowerCase())
-  );
+  const filtered = terms.filter(t => {
+    const needle = search.trim().toLowerCase();
+    if (!needle) return true;
+    return LANGUAGE_ORDER.some(lang => termValue(t, lang).toLowerCase().includes(needle));
+  });
 
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault();
-    if (!form.zh.trim() || !form.en.trim()) return;
+    const termsMap = {
+      zh: form.zh.trim(),
+      en: form.en.trim(),
+      ja: form.ja.trim(),
+      ko: form.ko.trim(),
+    };
+    if (Object.values(termsMap).filter(Boolean).length < 2) return;
     setAddLoading(true);
     try {
       const res = await fetch("/api/v1/terminology", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ zh: form.zh.trim(), en: form.en.trim(), domain: form.domain.trim() || undefined }),
+        body: JSON.stringify({
+          ...termsMap,
+          terms: termsMap,
+          domain: form.domain.trim() || undefined,
+        }),
       });
       if (!res.ok) throw new Error("Failed to add");
       setForm(EMPTY);
@@ -136,8 +165,8 @@ export default function TerminologyPanel() {
   }
 
   function handleExport() {
-    const tsv = ["ZH\tEN\tDomain\tSource",
-      ...terms.map(t => `${t.zh}\t${t.en}\t${t.domain ?? ""}\t${t.source ?? "system"}`)
+    const tsv = ["ZH\tEN\tJA\tKO\tDomain\tSource",
+      ...terms.map(t => `${termValue(t, "zh")}\t${termValue(t, "en")}\t${termValue(t, "ja")}\t${termValue(t, "ko")}\t${t.domain ?? ""}\t${t.source ?? "system"}`)
     ].join("\n");
     const blob = new Blob([tsv], { type: "text/tab-separated-values" });
     const a = document.createElement("a");
@@ -196,8 +225,10 @@ export default function TerminologyPanel() {
       {/* Add row */}
       {showAdd && (
         <form className={styles.addRow} onSubmit={handleAdd}>
-          <input className={styles.addInput} placeholder="中文术语" value={form.zh} onChange={e => setForm(f => ({ ...f, zh: e.target.value }))} required />
-          <input className={styles.addInput} placeholder="英文或标准映射 (必填)" value={form.en} onChange={e => setForm(f => ({ ...f, en: e.target.value }))} required />
+          <input className={styles.addInput} placeholder="中文术语" value={form.zh} onChange={e => setForm(f => ({ ...f, zh: e.target.value }))} />
+          <input className={styles.addInput} placeholder="英文术语" value={form.en} onChange={e => setForm(f => ({ ...f, en: e.target.value }))} />
+          <input className={styles.addInput} placeholder="日文术语" value={form.ja} onChange={e => setForm(f => ({ ...f, ja: e.target.value }))} />
+          <input className={styles.addInput} placeholder="韩文术语" value={form.ko} onChange={e => setForm(f => ({ ...f, ko: e.target.value }))} />
           <input className={styles.addInput} placeholder="适用领域 (选填)" value={form.domain} onChange={e => setForm(f => ({ ...f, domain: e.target.value }))} />
           <button type="submit" className={styles.addSubmit} disabled={addLoading}>
             {addLoading ? <Loader2 size={14} className={styles.spin} /> : "保存"}
@@ -214,8 +245,10 @@ export default function TerminologyPanel() {
           <table className={styles.table}>
             <thead>
               <tr>
-                <th>原文 (ZH)</th>
-                <th>规范术语翻译 (EN)</th>
+                <th>中文 (ZH)</th>
+                <th>英文 (EN)</th>
+                <th>日文 (JA)</th>
+                <th>韩文 (KO)</th>
                 <th>领域</th>
                 <th>来源</th>
                 <th style={{ width: 48 }}></th>
@@ -226,8 +259,10 @@ export default function TerminologyPanel() {
                 const id = t.id ?? t._id ?? "";
                 return (
                   <tr key={id}>
-                    <td className={styles.termZh}>{t.zh}</td>
-                    <td className={styles.termEn}>{t.en}</td>
+                    <td className={styles.termZh}>{termValue(t, "zh") || "-"}</td>
+                    <td className={styles.termEn}>{termValue(t, "en") || "-"}</td>
+                    <td className={styles.termEn}>{termValue(t, "ja") || "-"}</td>
+                    <td className={styles.termEn}>{termValue(t, "ko") || "-"}</td>
                     <td>{t.domain && <span className={styles.domainBadge}>{t.domain}</span>}</td>
                     <td className={styles.sourceCol}>{t.source ?? "system"}</td>
                     <td>
@@ -247,7 +282,7 @@ export default function TerminologyPanel() {
                 );
               })}
               {filtered.length === 0 && (
-                <tr><td colSpan={5} className={styles.emptyRow}>暂无术语。请新增或上传字典文件以初始化。</td></tr>
+                <tr><td colSpan={7} className={styles.emptyRow}>暂无术语。请新增或上传字典文件以初始化。</td></tr>
               )}
             </tbody>
           </table>
@@ -257,7 +292,7 @@ export default function TerminologyPanel() {
       <ConfirmDialog
         isOpen={confirmOpen}
         title="删除术语确认"
-        message={`您确定要永久删除字典项目 "${termToDelete?.zh} → ${termToDelete?.en}" 吗？此操作将同步至大模型知识库且无法撤销。`}
+        message={`您确定要永久删除字典项目 "${termToDelete ? termSummary(termToDelete) : ""}" 吗？此操作将同步至大模型知识库且无法撤销。`}
         onConfirm={handleDeleteConfirm}
         onCancel={() => setConfirmOpen(false)}
       />
