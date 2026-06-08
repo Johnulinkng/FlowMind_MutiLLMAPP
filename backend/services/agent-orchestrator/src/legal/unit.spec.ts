@@ -527,6 +527,62 @@ test("AgentBus: event emission", async (t) => {
         });
         bus.emit_reply_chunk("chunk text");
     });
+
+    await t.test("emit_oa_options fires structured strategy event", (_, done) => {
+        bus.once("event", (evt: any) => {
+            assert.strictEqual(evt.type, "oa_options");
+            assert.strictEqual(evt.data.question, "请选择策略");
+            assert.strictEqual(evt.data.options[0].id, "argue");
+            (done as any)();
+        });
+        bus.emit_oa_options({
+            question: "请选择策略",
+            options: [{ id: "argue", label: "纯争辩", description: "先争辩。", risk: "可能不稳。", prompt: "采用纯争辩。" }]
+        });
+    });
+});
+
+test("propose_oa_strategies emits live cards and replay marker", async () => {
+    const { createBus, destroyBus } = await import("./stream/agent-bus");
+    const { propose_oa_strategies } = await import("./tools/propose_oa_strategies");
+
+    const threadId = `test-oa-options-${Date.now()}`;
+    const bus = createBus(threadId);
+    const events: any[] = [];
+    bus.on("event", (evt: any) => events.push(evt));
+
+    try {
+        const result = await propose_oa_strategies.execute({
+            __threadId: threadId,
+            question: "请选择本次 OA 答复策略。",
+            options: [
+                {
+                    id: "pure_argument",
+                    label: "纯争辩",
+                    description: "围绕区别特征和对比文件公开内容作正式争辩。",
+                    risk: "如果审查员坚持组合动机，授权节奏可能较慢。",
+                    prompt: "采用纯争辩策略，不修改权利要求。"
+                },
+                {
+                    id: "amend_and_argue",
+                    label: "缩限修改+争辩",
+                    description: "加入说明书有依据的限定，同时保留创造性争辩。",
+                    risk: "保护范围会有一定收窄。",
+                    prompt: "采用缩限修改并配合创造性争辩。"
+                }
+            ]
+        });
+
+        assert.strictEqual(result.status, "options_proposed");
+        const optionsEvent = events.find((evt) => evt.type === "oa_options");
+        assert.ok(optionsEvent, "structured oa_options event should be emitted");
+        assert.strictEqual(optionsEvent.data.options.length, 2);
+        const replayEvent = events.find((evt) => evt.type === "reply_chunk");
+        assert.ok(replayEvent, "hidden replay reply_chunk should be emitted");
+        assert.ok(replayEvent.data.text.includes("```json:oa_options"));
+    } finally {
+        destroyBus(threadId);
+    }
 });
 
 // ─── 5. prompts.ts: injectContext / buildUnifiedAgentPrompt ──────────────────

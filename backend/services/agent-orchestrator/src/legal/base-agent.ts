@@ -221,6 +221,27 @@ export class DeepAgent {
                     description: "Optional concise case notes or constraints that are not already obvious from the attached documents.",
                 };
                 required.push("strategyInstruction");
+            } else if (t.name === "propose_oa_strategies") {
+                properties.question = {
+                    type: "string",
+                    description: "A short user-facing question asking the user to choose an OA reply strategy.",
+                };
+                properties.options = {
+                    type: "array",
+                    description: "Two to three practical OA reply strategy cards for the user to choose from.",
+                    items: {
+                        type: "object",
+                        properties: {
+                            id: { type: "string", description: "Stable short id, for example pure_argument or amend_and_argue." },
+                            label: { type: "string", description: "Short card title." },
+                            description: { type: "string", description: "One or two sentences explaining the route." },
+                            risk: { type: "string", description: "Concise risk or tradeoff for this route." },
+                            prompt: { type: "string", description: "The full instruction to use if the user selects this strategy." },
+                        },
+                        required: ["id", "label", "description", "risk", "prompt"],
+                    },
+                };
+                required.push("question", "options");
             } else if (t.name === "write_todos") {
                 properties.todos = { type: "array", items: { type: "string" }, description: "TODO list items." };
                 required.push("todos");

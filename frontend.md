@@ -370,6 +370,28 @@ type ReplyChunkEvent = {
 };
 ```
 
+For OA strategy selection, the backend also keeps a hidden `json:oa_options` block in `reply_chunk` for persistence and historical replay. Live rendering should prefer the structured `oa_options` event below.
+
+### E.1. `oa_options`
+Structured OA strategy cards emitted by `propose_oa_strategies`. Render these directly as clickable strategy buttons; do not wait for the hidden Markdown block in `reply_chunk`.
+
+```typescript
+type OaOptionsEvent = {
+  type: "oa_options";
+  data: {
+    question: string;
+    options: Array<{
+      id: string;
+      label: string;
+      description: string;
+      risk: string;
+      prompt: string;
+    }>;
+    ts: number;
+  };
+};
+```
+
 ### F. `content_chunk`
 Chunks of formal document content for typewriter effect in ArtifactsPanel.
 
@@ -1505,7 +1527,7 @@ The visible OA canvas renders the dynamic formal-deliverable artifacts first. Th
 For OA canvas rendering, `strategy_memo` / compliance artifacts remain in `canvas_artifacts.json` for history replay and diagnostics, but they are not rendered as full document tabs. The frontend surfaces the same content as a compact compliance/self-check entry in the run log and in the live processing status area, while the visible OA tabs stay focused on formal deliverables. The run log is user-facing: it must aggregate raw SSE `agent_status`, `processing_stage`, and `tool_execution` events into friendly stages, and must not show internal names such as `system`, `draft_oa_reply`, `orchestrator`, `geminiFileRefs`, or raw Stage numbers.
 Only true OA / Office Action reply workflows should use the OA two-tab canvas. General patent Q&A, claim explanation, prior-art search, summaries, and ordinary drafting remain normal document canvases unless the backend emits `oa_drafting`.
 
-Before formal OA canvas drafting, the backend runs a Stage 0 legal reasoning extraction step. Strategy-card clicks submit the full selected option as a `json:oa_selected_option` block; `draft_oa_reply` then uses Gemini File API references when available to produce a structured reasoning report. Stage 1-3 drafting receives the Stage 0 report, RAG snippets, and a bounded `originalEvidenceContext` original-text evidence slice, so the writing stages can verify facts against source text without blowing the Claude/Sonnet context budget.
+Before formal OA canvas drafting, the backend runs a Stage 0 legal reasoning extraction step. Strategy cards are emitted live as `oa_options` SSE events and mirrored into a hidden `json:oa_options` reply block for history replay. Strategy-card clicks submit the full selected option as a `json:oa_selected_option` block; `draft_oa_reply` then uses Gemini File API references when available to produce a structured reasoning report. Stage 1-3 drafting receives the Stage 0 report, RAG snippets, and a bounded `originalEvidenceContext` original-text evidence slice, so the writing stages can verify facts against source text without blowing the Claude/Sonnet context budget.
 After Stage 0, the OA writing stages ask the drafting model for Markdown legal prose rather than forcing long opinion text into JSON strings. The backend assembles `canvas_artifacts.json`, `opinion_response.txt`, and `claims_amendment.txt` from those prose stages, so the user-facing OA tabs contain document text rather than raw JSON. Progressive OA drafting must not wait for the final package before opening the canvas:
 - after Stage 0, emit `canvas_intent: "oa_drafting"` plus a `canvas_artifacts.json` snapshot containing a streaming `意见陈述书` tab, even if `content` is still empty;
 - after the argument stage, update the `意见陈述书` tab with the first prose draft and add a streaming `权利要求书替换页` tab;

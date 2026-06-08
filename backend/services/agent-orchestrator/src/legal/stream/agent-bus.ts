@@ -56,6 +56,13 @@ export class AgentBus extends EventEmitter {
         });
     }
 
+    emit_oa_options(payload: { question: string; options: any[] }) {
+        this.emit("event", {
+            type: "oa_options",
+            data: { ...payload, ts: Date.now() },
+        });
+    }
+
     emit_done() {
         this.emit("event", { type: "done", data: { ts: Date.now() } });
         this.removeAllListeners();

@@ -493,7 +493,7 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
             };
         }
         case "oa_options": {
-            return { ...prev, oaOptions: event.data };
+            return { ...prev, oaOptions: event.data, oaOptionsLoading: false };
         }
         case "done": {
             const fallbackDoneStage =
