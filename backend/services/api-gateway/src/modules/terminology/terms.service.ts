@@ -78,7 +78,7 @@ export class TermsService {
     async importDictionary(orgId: string, userId: string, base64Content: string) {
         try {
             const buffer = Buffer.from(base64Content, 'base64');
-            const workbook = xlsx.read(buffer, { type: 'buffer' });
+            const workbook = this.readDictionaryWorkbook(buffer);
             
             if (workbook.SheetNames.length === 0) {
                 throw new BadRequestException("File is empty or unrecognized format");
@@ -138,6 +138,14 @@ export class TermsService {
         } catch (err: any) {
             throw new BadRequestException(`Failed to parse file: ${err.message}`);
         }
+    }
+
+    private readDictionaryWorkbook(buffer: Buffer) {
+        const isZipWorkbook = buffer.length >= 2 && buffer[0] === 0x50 && buffer[1] === 0x4b;
+        if (isZipWorkbook) return xlsx.read(buffer, { type: "buffer" });
+
+        const csvText = buffer.toString("utf8").replace(/^\uFEFF/, "");
+        return xlsx.read(csvText, { type: "string" });
     }
 
     async deleteTerm(orgId: string, userId: string, termId: string) {

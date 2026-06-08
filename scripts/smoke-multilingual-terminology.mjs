@@ -88,9 +88,17 @@ async function main() {
   const imported = await service.importDictionary(orgId, userId, base64Content);
   assert.equal(imported.imported, 1);
 
+  const csvContent = [
+    "zh,en,ja,ko,domain",
+    "技术领域,technical field,技術分野,기술분야,patent",
+  ].join("\n");
+  const csvImported = await service.importDictionary(orgId, userId, Buffer.from(csvContent, "utf8").toString("base64"));
+  assert.equal(csvImported.imported, 1);
+
   const listed = await service.listTerms(orgId, userId);
-  assert.equal(listed.length, 3);
+  assert.equal(listed.length, 4);
   assert.ok(listed.some((term) => term.terms.ja === "実施例" && term.terms.ko === "실시예"));
+  assert.ok(listed.some((term) => term.terms.zh === "技术领域" && term.terms.ja === "技術分野" && term.terms.ko === "기술분야"));
 
   const jaToKoFallback = fallbackTermsFromDiff(
     "請求項",
