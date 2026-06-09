@@ -224,6 +224,10 @@ function parseDraftSegments(raw: string | null | undefined): CanvasContent["draf
   }
 }
 
+function hasDraftSegments(value: CanvasContent["draftSegments"] | undefined): value is NonNullable<CanvasContent["draftSegments"]> {
+  return Boolean(value && Object.keys(value).length > 0);
+}
+
 function parseSegments(raw: string | null | undefined): CanvasContent["segments"] {
   if (!raw) return undefined;
   try {
@@ -233,6 +237,10 @@ function parseSegments(raw: string | null | undefined): CanvasContent["segments"
   } catch {
     return undefined;
   }
+}
+
+function hasSegments(value: CanvasContent["segments"] | undefined): value is NonNullable<CanvasContent["segments"]> {
+  return Boolean(value && value.length > 0);
 }
 
 function buildTranslationCanvasContents(
@@ -929,15 +937,22 @@ export default function WorkbenchPage() {
   const sourcesContent = state.vfsFiles["facts.txt"] ?? "";
   // Source document text for translation left pane (emitted by backend when doing translation)
   const sourceDocText = normalizeCanvasText(state.vfsFiles["source.txt"] ?? "");
+  const liveSegments = hasSegments(state.segments)
+    ? state.segments
+    : parseSegments(state.vfsFiles["segments.json"]);
+  const liveDraftSegments = hasDraftSegments(state.draftSegments)
+    ? state.draftSegments
+    : parseDraftSegments(state.vfsFiles["draft_segments.json"]);
   const liveCanvasContent: CanvasContent = {
     intent: normalizeCanvasIntent(state.canvasIntent ?? ""),
     draft: effectiveDraft,
     sourceDocText,
     vfsFiles: state.vfsFiles,
-    segments: state.segments,
-    draftSegments: state.draftSegments,
+    segments: liveSegments,
+    draftSegments: liveDraftSegments,
   };
-  const baseCanvasContent = activeCanvasContent ?? (hasLiveCanvasSignal ? liveCanvasContent : latestHistoryCanvasContent);
+  const shouldUseLiveCanvas = state.isStreaming || pendingDraftMarkerId !== null || (!latestHistoryCanvasContent && hasLiveCanvasSignal);
+  const baseCanvasContent = activeCanvasContent ?? (shouldUseLiveCanvas ? liveCanvasContent : latestHistoryCanvasContent);
   const currentCanvasKey =
     activeCanvasMsgId ??
     pendingDraftMarkerId ??
@@ -1030,8 +1045,12 @@ export default function WorkbenchPage() {
     if (state.agentStatus === "done" && !state.isStreaming && pendingDraftMarkerId && fullDraft) {
       const intent = normalizeCanvasIntent(state.canvasIntent ?? "");
       const srcDocText = state.vfsFiles["source.txt"] ?? "";
-      const segments = state.segments ?? [];
-      const draftSegments = state.draftSegments ?? {};
+      const segments = hasSegments(state.segments)
+        ? state.segments
+        : parseSegments(state.vfsFiles["segments.json"]) ?? [];
+      const draftSegments = hasDraftSegments(state.draftSegments)
+        ? state.draftSegments
+        : parseDraftSegments(state.vfsFiles["draft_segments.json"]) ?? {};
       const vfsFiles = state.vfsFiles ?? {};
       const translationCanvases = intent === "translation"
         ? buildTranslationCanvasContents(vfsFiles, intent)

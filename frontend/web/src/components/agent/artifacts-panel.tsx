@@ -529,8 +529,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         return cleanTranslationText(draft || displayParagraphs.join("\n\n"));
     }, [draft, displayParagraphs]);
 
-    const renderSourceAsFullMarkdown = isTranslation && !segmentedMode && hasStructuralMarkdown(sourceFullMarkdown);
-    const renderTargetAsFullMarkdown = isTranslation && !segmentedMode && editingParagraph === null && hasStructuralMarkdown(translationFullMarkdown);
+    const renderSourceAsFullMarkdown = isTranslation && !segmentedMode && sourceParagraphs.length === 0 && hasStructuralMarkdown(sourceFullMarkdown);
+    const renderTargetAsFullMarkdown = isTranslation && !segmentedMode && displayParagraphs.length === 0 && editingParagraph === null && hasStructuralMarkdown(translationFullMarkdown);
 
     useEffect(() => {
         const activeDoc = readActiveTranslationDoc();
@@ -1220,6 +1220,10 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         setActiveTransIndex(idx);
         const mappedSourceIdx = transToSrcMap[idx] ?? -1;
         setActiveSourceIndex(mappedSourceIdx >= 0 ? mappedSourceIdx : null);
+    }
+
+    function isInteractiveParagraphTarget(target: EventTarget | null): boolean {
+        return target instanceof HTMLElement && Boolean(target.closest("button, textarea, input, select, a, .term-suggestion-wrap"));
     }
 
     function startParagraphEdit(idx: number, para: string) {
@@ -2353,7 +2357,13 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         hasSavedTerm ? "saved-term" : ""
                                     ].filter(Boolean).join(" ")}
                                     data-trans-idx={idx}
-                                    onClick={() => focusTranslationParagraph(idx)}
+                                    onClick={(event) => {
+                                        if (isInteractiveParagraphTarget(event.target)) {
+                                            focusTranslationParagraph(idx);
+                                            return;
+                                        }
+                                        startParagraphEdit(idx, displayParagraphs[idx] ?? para);
+                                    }}
                                 >
                                     {editingParagraph === idx ? (
                                         <textarea
@@ -2397,10 +2407,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             }}
                                         />
                                      ) : (
-                                        <div 
-                                            onClick={() => startParagraphEdit(idx, para)}
-                                            style={{ cursor: "text" }}
-                                        >
+                                        <div style={{ cursor: "text" }}>
                                             {editedParaIndices.has(idx) && termSuggestions[idx]?.diffs && !savedTermParaIndices.has(idx)
                                                 ? renderParagraphWithDiffs(stripPageBreakMarkers(para), termSuggestions[idx]!.diffs)
                                                 : renderTextWithPropagatedEdits(stripPageBreakMarkers(para), idx, sourceContext)}
