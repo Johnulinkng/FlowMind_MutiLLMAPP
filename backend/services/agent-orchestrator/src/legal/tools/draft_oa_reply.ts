@@ -1167,6 +1167,20 @@ function buildOaProgressArtifact(
     };
 }
 
+function writeOaDraftFailureArtifact(reason: string) {
+    const detail = reason.trim() || "OA drafting failed before a usable draft was produced.";
+    writeOaCanvasArtifacts([
+        buildOaProgressArtifact(
+            "oa_draft_failure",
+            "OA 起草未完成",
+            "document",
+            `OA 正式答复文件没有完整生成。\n\n原因：${detail}`,
+            "complete",
+            "OA 起草未完成，请重试或补充更完整的审查意见文件。"
+        ),
+    ]);
+}
+
 function buildOaStageArtifacts(
     stageArtifacts: CanvasArtifact[],
     statusById: Record<string, CanvasArtifact["status"]>,
@@ -1294,7 +1308,9 @@ export const draft_oa_reply = {
             );
             const argumentDraft = buildArgumentDraftFromText(argumentText);
             if (!argumentDraft) {
-                return { error: "OA argument drafting stage produced no usable text." };
+                const reason = "OA argument drafting stage produced no usable text.";
+                writeOaDraftFailureArtifact(reason);
+                return { error: reason };
             }
             globalVFS.write("oa_argument_draft.md", argumentText);
             globalVFS.write("oa_argument_draft.json", JSON.stringify(argumentDraft, null, 2));
@@ -1458,7 +1474,9 @@ export const draft_oa_reply = {
                 buildQualityMemo(stage0, argumentDraft, amendmentPlan, integrationComplete)
             );
             if (artifacts.length === 0) {
-                return { error: "OA drafting pipeline produced no canvas artifacts." };
+                const reason = "OA drafting pipeline produced no canvas artifacts.";
+                writeOaDraftFailureArtifact(reason);
+                return { error: reason };
             }
 
             const mapped = writeOaCanvasArtifacts(artifacts);
@@ -1482,7 +1500,9 @@ export const draft_oa_reply = {
                     : undefined,
             };
         } catch (err: any) {
-            return { error: `OA drafting pipeline failed: ${err?.message || err}` };
+            const reason = `OA drafting pipeline failed: ${err?.message || err}`;
+            writeOaDraftFailureArtifact(reason);
+            return { error: reason };
         }
     },
 };

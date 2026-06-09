@@ -448,8 +448,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         return cleanTranslationText(draft || displayParagraphs.join("\n\n"));
     }, [draft, displayParagraphs]);
 
-    const renderSourceAsFullMarkdown = isTranslation && hasStructuralMarkdown(sourceFullMarkdown);
-    const renderTargetAsFullMarkdown = isTranslation && editingParagraph === null && hasStructuralMarkdown(translationFullMarkdown);
+    const renderSourceAsFullMarkdown = isTranslation && !segmentedMode && hasStructuralMarkdown(sourceFullMarkdown);
+    const renderTargetAsFullMarkdown = isTranslation && !segmentedMode && editingParagraph === null && hasStructuralMarkdown(translationFullMarkdown);
 
     useEffect(() => {
         const activeDoc = readActiveTranslationDoc();

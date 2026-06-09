@@ -51,6 +51,32 @@ function encodeCanvasFiles(files: Record<string, string>) {
     return Buffer.from(JSON.stringify(files), "utf8").toString("base64");
 }
 
+function isOaDraftingCanvasIntent(intent: string | null | undefined): boolean {
+    const normalized = String(intent || "").trim().toLowerCase();
+    return normalized === "oa_drafting" || normalized === "oa" || normalized.includes("office action");
+}
+
+function hasUsableOaDraft(vfsFiles: Record<string, string>): boolean {
+    if ((vfsFiles["opinion_response.txt"] || "").trim()) return true;
+    if ((vfsFiles["claims_amendment.txt"] || "").trim()) return true;
+
+    const rawArtifacts = vfsFiles["canvas_artifacts.json"];
+    if (!rawArtifacts) return false;
+    try {
+        const parsed = JSON.parse(rawArtifacts);
+        const artifacts = Array.isArray(parsed?.artifacts) ? parsed.artifacts : [];
+        return artifacts.some((artifact: any) => {
+            const content = String(artifact?.content || "").trim();
+            const status = String(artifact?.status || "").trim().toLowerCase();
+            const kind = String(artifact?.kind || "").trim().toLowerCase();
+            if (!content || status === "streaming" || status === "pending") return false;
+            return kind.includes("oa_opinion") || kind.includes("opinion") || kind.includes("claim");
+        });
+    } catch {
+        return false;
+    }
+}
+
 function buildFallbackSessionTitle(query: string): string {
     const cleaned = query
         .trim()
@@ -829,23 +855,30 @@ export class LegalStreamController {
                         typeof content === "string"
                     )
                 );
-                const filesMeta = Object.keys(persistedCanvasFiles).length > 0
-                    ? `__VFS_FILES__:${encodeCanvasFiles(persistedCanvasFiles)}\n`
-                    : "";
-                const metaLines = resolvedDocId
-                    ? `__DOC_ID__:${resolvedDocId}\n__INTENT__:${canvasIntent}\n${filesMeta}`
-                    : `__INTENT__:${canvasIntent}\n${filesMeta}`;
-                const primaryDraft =
-                    finalVfsFiles["draft.txt"] ||
-                    finalVfsFiles["opinion_response.txt"] ||
-                    finalVfsFiles["claims_amendment.txt"] ||
-                    finalVfsFiles["canvas_artifacts.json"] ||
-                    finalDraftBuffer;
-                const draftPart = primaryDraft.trim()
-                    ? `\n\n__DRAFT_READY__\n${metaLines}\n${primaryDraft.trim()}`
-                    : `\n\n__DRAFT_READY__\n${metaLines}`;
-                
-                finalMsgToSave += draftPart;
+                const shouldPersistDraft =
+                    !isOaDraftingCanvasIntent(canvasIntent) ||
+                    hasUsableOaDraft(persistedCanvasFiles);
+                if (shouldPersistDraft) {
+                    const filesMeta = Object.keys(persistedCanvasFiles).length > 0
+                        ? `__VFS_FILES__:${encodeCanvasFiles(persistedCanvasFiles)}\n`
+                        : "";
+                    const metaLines = resolvedDocId
+                        ? `__DOC_ID__:${resolvedDocId}\n__INTENT__:${canvasIntent}\n${filesMeta}`
+                        : `__INTENT__:${canvasIntent}\n${filesMeta}`;
+                    const primaryDraft =
+                        finalVfsFiles["draft.txt"] ||
+                        finalVfsFiles["opinion_response.txt"] ||
+                        finalVfsFiles["claims_amendment.txt"] ||
+                        finalVfsFiles["canvas_artifacts.json"] ||
+                        finalDraftBuffer;
+                    const draftPart = primaryDraft.trim()
+                        ? `\n\n__DRAFT_READY__\n${metaLines}\n${primaryDraft.trim()}`
+                        : `\n\n__DRAFT_READY__\n${metaLines}`;
+
+                    finalMsgToSave += draftPart;
+                } else {
+                    console.warn("[LegalStream] Skipped OA draft marker because no usable OA draft content was produced.");
+                }
             }
 
             if (finalMsgToSave) {
