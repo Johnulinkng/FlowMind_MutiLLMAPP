@@ -7,6 +7,7 @@ const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(THIS_DIR, "..");
 const FIXTURE_PATH = path.join(ROOT_DIR, "benchmarks", "fixtures", "translation-sample.txt");
 const REPORT_OUTPUT_PATH = path.join(ROOT_DIR, "artifacts", "model_survey_report.md");
+const TEMPLATE_PATH = path.join(ROOT_DIR, "benchmarks", "fixtures", "report-template.md");
 
 const API_KEY = "sk-tdUVynWYokB9cupA1OcZ9KDarWVmqGLW418eJUeHqq9r3oWv";
 const API_BASE = "https://us.novaiapi.com/v1";
@@ -175,107 +176,72 @@ ${validTranslations.map(m => `--- 模型: ${m.name} --- \n${m.translation}`).joi
 
   // Generate Report
   console.log(`Generating Markdown report at: ${REPORT_OUTPUT_PATH}`);
-  const reportMd = generateReportMarkdown(sourceText, results);
+  const templateContent = await fsp.readFile(TEMPLATE_PATH, "utf8");
+  const reportMd = generateReportMarkdown(sourceText, results, templateContent);
   await fsp.mkdir(path.dirname(REPORT_OUTPUT_PATH), { recursive: true });
   await fsp.writeFile(REPORT_OUTPUT_PATH, reportMd, "utf8");
+  await fsp.writeFile(path.join(ROOT_DIR, "model_survey_report.md"), reportMd, "utf8");
   console.log("Evaluation complete. Report generated successfully.");
 }
 
-function generateReportMarkdown(sourceText, results) {
+function generateReportMarkdown(sourceText, results, templateContent) {
   const validResults = results.filter(r => !r.error);
   // Sort by weighted score descending
   const sortedResults = [...validResults].sort((a, b) => b.weightedScore - a.weightedScore);
 
-  let md = `# 大模型专利翻译调研与评估报告 (LLM Model Survey for Patent Translation)
+  // 1. Generate METRIC_TABLE
+  const metricTable = [
+    `| 模型名称 | 中转 API ID | 输入单价 ($/M) | 输出单价 ($/M) | 耗时 (ms) | 输入 Token | 输出 Token | 总 Token | 运行费用 (USD) |`,
+    `| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |`,
+    ...results.map(r => {
+      if (r.error) {
+        return `| **${r.name}** | \`${r.id}\` | $${r.inputPrice.toFixed(3)} | $${r.outputPrice.toFixed(3)} | *失败* | - | - | - | *Error: ${r.error}* |`;
+      }
+      return `| **${r.name}** | \`${r.id}\` | $${r.inputPrice.toFixed(3)} | $${r.outputPrice.toFixed(3)} | ${r.durationMs} | ${r.promptTokens} | ${r.completionTokens} | ${r.totalTokens} | $${r.costUSD.toFixed(6)} |`;
+    })
+  ].join("\n");
 
-## 1. 调研目的 (Survey Goal)
-本调研旨在评估不同主流大模型在**专利审查意见通知书及权利要求书翻译**场景下的表现。专利与法律文献具有极高的严谨性，对**专业术语的准确性**、**表达的专业性**及**语义的完整度**有着严苛的要求。
-通过本调研，我们将：
-1. 分析当前主流模型的市场单价及运行成本。
-2. 通过 LLM 裁判（Claude-Sonnet-4.6）进行多维度（术语、完整性、专业度、可读性）的客观打分与权重计算。
-3. 对比各模型的译文质量，为平台后续的翻译选型提供科学论据。
+  // 2. Generate RANKING_TABLE
+  const rankingTable = [
+    `| 排名 | 模型名称 | 术语准确性 (40%) | 语义完整性 (30%) | 专业表达 (20%) | 可读性 (10%) | 综合加权总分 |`,
+    `| :---: | :--- | :---: | :---: | :---: | :---: | :---: |`,
+    ...sortedResults.map((r, idx) => {
+      const ev = r.eval || { terminology: 0, completeness: 0, professionalism: 0, readability: 0 };
+      return `| ${idx + 1} | **${r.name}** | ${ev.terminology.toFixed(1)} | ${ev.completeness.toFixed(1)} | ${ev.professionalism.toFixed(1)} | ${ev.readability.toFixed(1)} | **${r.weightedScore.toFixed(2)}** |`;
+    })
+  ].join("\n");
 
----
-
-## 2. 方法与流程 (Methodology)
-- **评测样本**：国家知识产权局（CNIPA）真实的专利审查意见通知书及权利要求评述部分片段 (\`benchmarks/fixtures/translation-sample.txt\`)。
-- **评测流程**：
-  1. 通过 API 中转网关接入各测试模型。
-  2. 使用相同的系统提示词与用户指令，要求对测试样本进行完整英文翻译（Chinese-to-English）。
-  3. 记录各模型的首字耗时、Token 数量与实际费用。
-  4. 引入 **Claude-Sonnet-4.6** 作为裁判模型（LLM-as-a-judge），按照以下加权标准进行评分与点评，且引入了**严格的中英文混杂/语言切换惩罚机制**：
-     - **术语准确性 (40%)**: 专业术语是否规范、精准（如 claims, prior art, person skilled in the art）。
-     - **语义完整性 (30%)**: 是否有漏译、多译或错译。
-     - **专业表达 (20%)**: 译文风格是否契合英文专利的严谨性（如 wherein, said, comprising）。
-     - **可读性 (10%)**: 句子是否通顺、自然。
-
----
-
-## 3. 数据与评测结果 (Data & Results)
-
-### 3.1 模型价格与运行消耗对比
-下表列出了各模型每百万 Token 的单价，以及本次运行单次翻译所消耗的 Token 数与产生的实际费用：
-
-| 模型名称 | 中转 API ID | 输入单价 ($/M) | 输出单价 ($/M) | 耗时 (ms) | 输入 Token | 输出 Token | 总 Token | 运行费用 (USD) |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-${results.map(r => {
-  if (r.error) {
-    return `| **${r.name}** | \`${r.id}\` | $${r.inputPrice.toFixed(3)} | $${r.outputPrice.toFixed(3)} | *失败* | - | - | - | *Error: ${r.error}* |`;
-  }
-  return `| **${r.name}** | \`${r.id}\` | $${r.inputPrice.toFixed(3)} | $${r.outputPrice.toFixed(3)} | ${r.durationMs} | ${r.promptTokens} | ${r.completionTokens} | ${r.totalTokens} | $${r.costUSD.toFixed(6)} |`;
-}).join("\n")}
-
-### 3.2 翻译质量加权评分
-以下是通过 LLM-as-a-judge (Claude-Sonnet-4.6) 对各模型译文的打分与详细点评（按综合加权总分从高到低排序）：
-
-| 排名 | 模型名称 | 术语准确性 (40%) | 语义完整性 (30%) | 专业表达 (20%) | 可读性 (10%) | 综合加权总分 |
-| :---: | :--- | :---: | :---: | :---: | :---: | :---: |
-${sortedResults.map((r, idx) => {
-  const ev = r.eval || { terminology: 0, completeness: 0, professionalism: 0, readability: 0 };
-  return `| ${idx + 1} | **${r.name}** | ${ev.terminology.toFixed(1)} | ${ev.completeness.toFixed(1)} | ${ev.professionalism.toFixed(1)} | ${ev.readability.toFixed(1)} | **${r.weightedScore.toFixed(2)}** |`;
-}).join("\n")}
-
-#### 详细专家点评 (Expert Critiques)
-${sortedResults.map(r => {
-  const ev = r.eval || { critique: "无点评数据" };
-  return `##### 🌟 **${r.name}** (${r.id})
+  // 3. Generate CRITIQUES
+  const critiques = sortedResults.map(r => {
+    const ev = r.eval || { critique: "无点评数据" };
+    return `##### 🌟 **${r.name}** (${r.id})
 - **加权总分**: ${r.weightedScore.toFixed(2)}
-- **点评**: ${ev.critique}
-`;
-}).join("\n")}
+- **点评**: ${ev.critique}`;
+  }).join("\n\n");
 
----
-
-## 4. 译文并排直观对比 (Side-by-Side Comparison)
-
-为了方便直观对比，以下展示了中文原文与各个模型的完整英文翻译：
-
-### 🇨🇳 中文原文 (Original Chinese Text)
-\`\`\`text
-${sourceText}
-\`\`\`
-
-${validResults.map(r => `
-### 🇺🇸 ${r.name} 翻译 (\`${r.id}\`)
+  // 4. Generate SIDE_BY_SIDE_COMPARISON
+  const sideBySide = validResults.map(r => `### 🇺🇸 ${r.name} 翻译 (\`${r.id}\`)
 \`\`\`text
 ${r.translation}
-\`\`\`
-`).join("\n")}
+\`\`\``).join("\n\n");
 
----
+  // 5. Extract variables
+  const cheapestModel = sortedResults.find(r => r.id.includes("deepseek"))?.name || "DeepSeek 系列";
+  const bestModel = sortedResults[0]?.name || "Claude Sonnet";
+  const flashCost = (sortedResults.find(r => r.id === "deepseek-v4-flash")?.costUSD || 0.00001).toFixed(6);
 
-## 5. 结论与推荐选型 (Conclusion & Recommendations)
+  // Replace placeholders in templateContent
+  let output = templateContent;
+  output = output.replace("{{METRIC_TABLE}}", metricTable);
+  output = output.replace("{{RANKING_TABLE}}", rankingTable);
+  output = output.replace("{{CRITIQUES}}", critiques);
+  output = output.replace("{{SOURCE_TEXT}}", sourceText);
+  output = output.replace("{{SIDE_BY_SIDE_COMPARISON}}", sideBySide);
+  output = output.replace("{{CHEAPEST_MODEL_NAME}}", cheapestModel);
+  output = output.replace("{{BEST_MODEL_NAME}}", bestModel);
+  output = output.replace("{{FLASH_COST}}", flashCost);
 
-### 5.1 核心结论
-- **性价比之王**：**${sortedResults.find(r => r.id.includes("deepseek"))?.name || "DeepSeek 系列"}**。DeepSeek-V4 系列在极低成本（单价仅为 Claude/GPT 的几十分之一）下，提供了极其优秀的翻译质量，对于大规模、高吞吐的专利文档处理具有绝对的性价比优势。
-- **质量巅峰**：**${sortedResults.find(r => r.id.includes("sonnet"))?.name || "Claude Sonnet"}**。Claude Sonnet 4.6 在法律文本翻译的句式排布、专业术语把握上展现出最强的严谨性，适合对质量要求极高、预算相对宽裕的高级答复或核心专利起草场景。
-
-### 5.2 最终推荐选型理由 (Recommended Selection)
-综合评估质量、成本与响应速度，我们推荐如下选型方案：
-1. **默认翻译引擎 (首选)**：**deepseek-v4-flash (dsv4flash)**。其单次运行成本约为 **$${(sortedResults.find(r => r.id === "deepseek-v4-flash")?.costUSD || 0.00001).toFixed(6)}**，质量非常接近 Pro 版，极高地节省了算力成本。
-2. **高质量兜底/人工精译引擎 (次选)**：**clade sonnet4.6 (claude-sonnet-4-6)**。在法律术语冲突度极高的文档中，结合其 40% 权重的“术语准确性”优势，提供最为专业精准的输出。
-`;
-  return md;
+  return output;
 }
 
 runEvaluation().catch(err => {
