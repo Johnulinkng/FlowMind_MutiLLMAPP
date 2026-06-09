@@ -245,13 +245,22 @@ function cleanShortText(value: unknown): string {
 function normalizeOaStrategyPayload(raw: any): OaStrategyPayload | null {
     const question = cleanShortText(raw?.question) || "请选择本次 OA 答复策略。";
     const options = (Array.isArray(raw?.options) ? raw.options : [])
-        .map((option: any, index: number) => ({
-            id: cleanShortText(option?.id) || `option_${index + 1}`,
-            label: cleanShortText(option?.label),
-            description: cleanShortText(option?.description),
-            risk: cleanShortText(option?.risk),
-            prompt: cleanShortText(option?.prompt),
-        }))
+        .map((option: any, index: number) => {
+            const label = cleanShortText(option?.label);
+            const description = cleanShortText(option?.description);
+            const risk = cleanShortText(option?.risk) || "Needs final calibration against the OA and claim text.";
+            const prompt = cleanShortText(option?.prompt) ||
+                cleanShortText(option?.nextPrompt) ||
+                cleanShortText(option?.draftPrompt) ||
+                (label && description ? `Draft an OA response using the "${label}" strategy: ${description}` : "");
+            return {
+                id: cleanShortText(option?.id) || `option_${index + 1}`,
+                label,
+                description,
+                risk,
+                prompt,
+            };
+        })
         .filter((option: OaStrategyPayload["options"][number]) => option.label && option.description && option.prompt)
         .slice(0, 3);
 
@@ -396,7 +405,8 @@ async function generateOaStrategyPayload(
                 "Read the latest request and every attached document section. Return JSON only.",
                 "Do not draft a formal response. Produce 2-3 practical strategy cards the user can choose from.",
                 "Each option must have a stable id, short label, one or two sentence description, concise risk/tradeoff, and a prompt that can drive formal OA drafting if selected.",
-                "Your intro should mention the resolved file count and the key documents considered, not just one OA or one prior-art file."
+                "Your intro should mention the resolved file count and the key documents considered, not just one OA or one prior-art file.",
+                "Use the same language as the latest user request."
             ].join("\n")
         },
         {
@@ -420,11 +430,88 @@ async function generateOaStrategyPayload(
         undefined,
         4096,
         0,
-        { responseFormat: { type: "json_object" } }
+        {
+            responseFormat: {
+                type: "json_schema",
+                json_schema: {
+                    name: "oa_strategy_payload",
+                    strict: true,
+                    schema: {
+                        type: "object",
+                        additionalProperties: false,
+                        properties: {
+                            intro: { type: "string" },
+                            question: { type: "string" },
+                            options: {
+                                type: "array",
+                                minItems: 2,
+                                maxItems: 3,
+                                items: {
+                                    type: "object",
+                                    additionalProperties: false,
+                                    properties: {
+                                        id: { type: "string" },
+                                        label: { type: "string" },
+                                        description: { type: "string" },
+                                        risk: { type: "string" },
+                                        prompt: { type: "string" },
+                                    },
+                                    required: ["id", "label", "description", "risk", "prompt"],
+                                },
+                            },
+                        },
+                        required: ["intro", "question", "options"],
+                    },
+                },
+            },
+        }
     );
 
-    const parsed = parseJsonObject(response.choices?.[0]?.message?.content);
-    return normalizeOaStrategyPayload(parsed);
+    const rawContent = response.choices?.[0]?.message?.content || "";
+    const parsed = parseJsonObject(rawContent);
+    const payload = normalizeOaStrategyPayload(parsed);
+    if (!payload) {
+        console.warn(`[OAContext] strategy JSON normalization failed raw=${String(rawContent).slice(0, 800)}`);
+    }
+    return payload;
+}
+
+async function generateOaStrategyFallbackText(userQuery: string, documentContext: OaDocumentContext): Promise<string> {
+    const response = await chatCompletion(
+        resolveModelByRole("review"),
+        [
+            {
+                role: "system" as const,
+                content: [
+                    "You are FlowMind's patent OA strategy planner.",
+                    "The structured strategy-card JSON failed, so provide a concise plain-language fallback.",
+                    "Analyze the attached OA materials, extract the core rejection grounds, and draft a practical response strategy.",
+                    "Use the same language as the latest user request.",
+                    "Do not say files are missing; the attached context is provided below."
+                ].join("\n")
+            },
+            {
+                role: "user" as const,
+                content: [
+                    "Latest user request:",
+                    userQuery,
+                    "",
+                    `Resolved attached files: ${documentContext.sourceCount}`,
+                    documentContext.titles.length > 0 ? `File titles: ${documentContext.titles.join("、")}` : "",
+                    "",
+                    "OA document context:",
+                    documentContext.text,
+                    "",
+                    "Return a short response with: core rejection grounds, response strategy, and next drafting step."
+                ].filter(Boolean).join("\n")
+            }
+        ],
+        undefined,
+        4096,
+        0.2
+    );
+    return cleanShortText(response.choices?.[0]?.message?.content) ||
+        `I read ${documentContext.sourceCount} attached file(s), but the structured strategy cards failed to generate. Please ask me to continue drafting the OA response strategy.`;
 }
 
 async function runOaStrategyFastPath(threadId: string, userQuery: string, promptContext?: PromptContext): Promise<void> {
@@ -436,6 +523,11 @@ async function runOaStrategyFastPath(threadId: string, userQuery: string, prompt
     );
     const context = await resolveOaDocumentContext(promptContext);
     const payload = context.text ? await generateOaStrategyPayload(userQuery, promptContext, context) : null;
+    if (context.text && !payload) {
+        const fallback = await generateOaStrategyFallbackText(userQuery, context);
+        bus?.emit_reply_chunk(fallback);
+        return;
+    }
     if (!payload) {
         bus?.emit_reply_chunk("请先上传审查意见通知书或相关 OA 文件，我再帮你整理可选答复策略。");
         return;
