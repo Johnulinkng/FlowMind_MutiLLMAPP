@@ -62,6 +62,77 @@ type SourceSegment = { id: string; order: number; type: "heading" | "paragraph" 
 type DraftSegment = { id: string; order: number; target: string; batchId: string };
 type DraftSegments = Record<string, DraftSegment>;
 
+function normalizeSourceSegmentType(value: unknown): SourceSegment["type"] {
+    return value === "heading" || value === "paragraph" || value === "list_item" || value === "table_row"
+        ? value
+        : "paragraph";
+}
+
+function parseSourceSegmentsFromVfs(raw: string | null | undefined): SourceSegment[] {
+    if (!raw) return [];
+    try {
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        return parsed
+            .map((item, index): SourceSegment | null => {
+                if (!item || typeof item !== "object") return null;
+                const record = item as Record<string, unknown>;
+                const id = typeof record.id === "string" && record.id.trim() ? record.id : `seg_${String(index + 1).padStart(4, "0")}`;
+                const order = typeof record.order === "number" && Number.isFinite(record.order) ? record.order : index;
+                const source = typeof record.source === "string" ? record.source : "";
+                const pageNumber = typeof record.pageNumber === "number" && Number.isFinite(record.pageNumber) ? record.pageNumber : null;
+                return {
+                    id,
+                    order,
+                    type: normalizeSourceSegmentType(record.type),
+                    source,
+                    pageNumber,
+                };
+            })
+            .filter((segment): segment is SourceSegment => Boolean(segment));
+    } catch {
+        return [];
+    }
+}
+
+function parseDraftSegmentsFromVfs(raw: string | null | undefined, sourceSegments: SourceSegment[]): DraftSegments | undefined {
+    if (!raw) return undefined;
+    try {
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+        const sourceOrder = new Map(sourceSegments.map((segment) => [segment.id, segment.order]));
+        const result: DraftSegments = {};
+        Object.entries(parsed as Record<string, unknown>).forEach(([id, value], index) => {
+            if (typeof value === "string") {
+                result[id] = {
+                    id,
+                    order: sourceOrder.get(id) ?? index,
+                    target: value,
+                    batchId: "vfs",
+                };
+                return;
+            }
+            if (!value || typeof value !== "object") return;
+            const record = value as Record<string, unknown>;
+            const target = typeof record.target === "string" ? record.target : "";
+            if (!target && !("target" in record)) return;
+            result[id] = {
+                id: typeof record.id === "string" && record.id ? record.id : id,
+                order: typeof record.order === "number" && Number.isFinite(record.order) ? record.order : (sourceOrder.get(id) ?? index),
+                target,
+                batchId: typeof record.batchId === "string" && record.batchId ? record.batchId : "vfs",
+            };
+        });
+        return Object.keys(result).length > 0 ? result : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+function hasDraftSegmentsValue(value: DraftSegments | undefined): value is DraftSegments {
+    return Boolean(value && Object.keys(value).length > 0);
+}
+
 function htmlToMarkdown(html: string, originalPara: string): string {
     let temp = html
         .replace(/<strong\b[^>]*>([\s\S]*?)<\/strong>/gi, "**$1**")
@@ -319,10 +390,20 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             setActiveArtifactId(canvasArtifacts[0]!.id);
         }
     }, [canvasArtifacts, activeArtifactId]);
+    const vfsSourceSegments = useMemo(() => parseSourceSegmentsFromVfs(vfsFiles?.["segments.json"]), [vfsFiles]);
+    const effectiveSegments = useMemo(() => {
+        if (segments && segments.length > 0) return segments;
+        return vfsSourceSegments;
+    }, [segments, vfsSourceSegments]);
     const orderedSegments = useMemo(() => {
-        if (!segments || segments.length === 0) return [];
-        return [...segments].sort((a, b) => a.order - b.order);
-    }, [segments]);
+        if (!effectiveSegments || effectiveSegments.length === 0) return [];
+        return [...effectiveSegments].sort((a, b) => a.order - b.order);
+    }, [effectiveSegments]);
+    const vfsDraftSegments = useMemo(() => parseDraftSegmentsFromVfs(vfsFiles?.["draft_segments.json"], orderedSegments), [vfsFiles, orderedSegments]);
+    const effectiveDraftSegments = useMemo(() => {
+        if (hasDraftSegmentsValue(draftSegments)) return draftSegments;
+        return vfsDraftSegments;
+    }, [draftSegments, vfsDraftSegments]);
     const segmentedMode = isTranslation && orderedSegments.length > 0;
 
     // Translation pane data:
@@ -403,12 +484,12 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             return;
         }
 
-        const baseParagraphs = orderedSegments.map((seg) => stripPageBreakMarkers(cleanTranslationText(draftSegments?.[seg.id]?.target ?? "")));
+        const baseParagraphs = orderedSegments.map((seg) => stripPageBreakMarkers(cleanTranslationText(effectiveDraftSegments?.[seg.id]?.target ?? "")));
         const translated = baseParagraphs.map((para, idx) => translationOverrides[idx] ?? para);
 
         setTranslatedParas((prev) => sameStringArray(prev, translated) ? prev : translated);
         setTranslatedBreaks([]);
-    }, [draftSegments, isTranslation, editingParagraph, segmentedMode, orderedSegments, parsedDraft, translationOverrides]);
+    }, [effectiveDraftSegments, isTranslation, editingParagraph, segmentedMode, orderedSegments, parsedDraft, translationOverrides]);
 
     // Split source doc into paragraphs (by blank line or heading boundary)
     const sourceParagraphs = useMemo((): string[] => {
@@ -506,7 +587,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         lastLoadedEditsRef.current = rawEdits || "{}";
         
         isInitialLoadCompletedRef.current = true;
-    }, [caseId, sourceDocText, canvasIntent, vfsFiles, segmentedMode, orderedSegments, draftSegments, parsedDraft]);
+    }, [caseId, sourceDocText, canvasIntent, vfsFiles, segmentedMode, orderedSegments, effectiveDraftSegments, parsedDraft]);
 
     function saveCurrentStateToVfs(
         customOverrides?: Record<number, string>,
@@ -524,9 +605,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         const paras = customParas ?? translatedParasRef.current;
 
         const nextDraft = paras.join("\n\n");
-        let nextDraftSegments = draftSegments;
+        let nextDraftSegments = effectiveDraftSegments;
         if (segmentedMode) {
-            const nextSegs = { ...draftSegments };
+            const nextSegs = { ...(effectiveDraftSegments ?? {}) };
             orderedSegments.forEach((seg, i) => {
                 if (seg.id && paras[i] !== undefined) {
                     nextSegs[seg.id] = {
@@ -1129,13 +1210,23 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         }
     }
 
+    function focusSourceParagraph(idx: number) {
+        setActiveSourceIndex(idx);
+        const mappedTransIdx = srcToTransMap[idx] ?? -1;
+        setActiveTransIndex(mappedTransIdx >= 0 ? mappedTransIdx : null);
+    }
+
+    function focusTranslationParagraph(idx: number) {
+        setActiveTransIndex(idx);
+        const mappedSourceIdx = transToSrcMap[idx] ?? -1;
+        setActiveSourceIndex(mappedSourceIdx >= 0 ? mappedSourceIdx : null);
+    }
+
     function startParagraphEdit(idx: number, para: string) {
         setEditingParagraphText(para);
         setEditStartSnapshots(prev => ({ ...prev, [idx]: para }));
-        setActiveTransIndex(idx);
+        focusTranslationParagraph(idx);
         setEditingParagraph(idx);
-        const mappedSourceIdx = transToSrcMap[idx] ?? -1;
-        setActiveSourceIndex(mappedSourceIdx >= 0 ? mappedSourceIdx : null);
     }
 
     function readActiveTranslationDoc(): { draftPath?: string; draftSegmentsPath?: string; translationEditsPath?: string } | null {
@@ -2204,11 +2295,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         <div
                                             key={`source-para-${idx}`}
                                             data-para-idx={idx}
-                                            onClick={() => {
-                                                setActiveSourceIndex(idx);
-                                                const mappedTransIdx = srcToTransMap[idx] ?? -1;
-                                                setActiveTransIndex(mappedTransIdx >= 0 ? mappedTransIdx : null);
-                                            }}
+                                            onClick={() => focusSourceParagraph(idx)}
                                             className={`translation-source-block${activeSourceIndex === idx ? " active" : ""}`}
                                         >
                                             {renderTerminologyMarkdown(stripPageBreakMarkers(para), "source")}
@@ -2266,6 +2353,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         hasSavedTerm ? "saved-term" : ""
                                     ].filter(Boolean).join(" ")}
                                     data-trans-idx={idx}
+                                    onClick={() => focusTranslationParagraph(idx)}
                                 >
                                     {editingParagraph === idx ? (
                                         <textarea
