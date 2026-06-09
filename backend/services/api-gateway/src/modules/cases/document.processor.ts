@@ -12,6 +12,7 @@ export interface ProcessDocumentJob {
     filename: string;
     docType: string;
     parseMode: ParseMode;
+    indexForRag?: boolean;
 }
 
 @Injectable()
@@ -114,7 +115,7 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
     }
 
     async handleProcessJob(data: ProcessDocumentJob, jobId = "manual") {
-        const { docId, caseId, storagePath, filename, docType, parseMode } = data;
+        const { docId, caseId, storagePath, filename, docType, parseMode, indexForRag } = data;
         if (await this.isCancellationRequested(docId, parseMode)) {
             console.log(`[DocumentProcessor] Skip job ${jobId} for ${filename}: cancel requested for ${docId}`);
             return;
@@ -157,7 +158,9 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
             }
             console.log(`[DocumentProcessor] Starting job ${jobId} for ${filename}`);
             // @ts-ignore
-            await this.documentsService.processDocumentInternal(docId, caseId, storagePath, filename, docType, parseMode);
+            await this.documentsService.processDocumentInternal(docId, caseId, storagePath, filename, docType, parseMode, {
+                indexForRag: indexForRag === true
+            });
         } finally {
             clearInterval(watchdog);
             const releaseScript = `

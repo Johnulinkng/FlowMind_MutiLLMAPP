@@ -5,13 +5,14 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { StoreService, type StoredDocument } from "../storage/store.service";
+import { StoreService, type StoredDocument, type StoredFileRegistry } from "../storage/store.service";
 import { AgentClientService } from "../agent/agent.service";
 import { DocumentProcessingCancelledError } from "./ark-file";
 import * as mammoth from "mammoth";
 import { forwardRef, Inject } from "@nestjs/common";
 import { XMLParser } from "fast-xml-parser";
 import { DocumentProcessor } from "./document.processor";
+import { shouldQueueEmbeddingForUpload, type UploadIntent } from "./document-indexing-decision";
 import { extractTextWithDocumentOcr, getDocumentOcrProvider } from "./ocr-provider";
 import { ParserRouter, type ParseStrategy } from "./parser-router";
 import type { ParseErrorByMode, ParseMode, ParseStatus, ParseStatusByMode } from "./parse-mode";
@@ -167,7 +168,7 @@ export class DocumentsService {
         lawyerId: string,
         filename: string,
         base64Content: string,
-        intent: "vectorize" | "agent_read" = "agent_read"
+        intent: UploadIntent = "agent_read"
     ): Promise<StoredDocument> {
 
         // Ensure case exists for persistent cases
@@ -253,29 +254,42 @@ export class DocumentsService {
 
         if (!isDuplicate) {
              await this.store.fileRegistry.insertOne({
-                 raw_hash: rawHash,
-                 doc_id: id,
-                 rag_status: "not_indexed",
-                 rag_namespace: caseId
-             });
+                raw_hash: rawHash,
+                doc_id: id,
+                rag_status: "not_indexed",
+                rag_namespace: caseId,
+                storage_path: storagePath,
+                original_filename: filename
+              });
 
         }
 
         const latestDoc = await this.store.documents.findOne({ id, caseId });
         const latestStatus = latestDoc ? this.getModeStatus(latestDoc, "default") : "pending";
-        const shouldQueue =
-            intent === "vectorize" &&
-            !hasCachedDefaultText &&
-            latestStatus !== "processing";
+        const ragStatus = existingRegistry?.rag_status ?? "not_indexed";
+        const shouldQueue = shouldQueueEmbeddingForUpload({
+            intent,
+            hasCachedDefaultText,
+            latestStatus,
+            ragStatus
+        });
 
         if (shouldQueue) {
+            await this.setRagStatus(id, "pending");
             await this.setModeStatus(id, "default", "pending");
             await this.clearModeError(id, "default");
 
+            if (typeof this.documentProcessor?.removeQueuedJob === "function") {
+                await this.documentProcessor.removeQueuedJob(id, "default").catch((err: any) => {
+                    console.warn(`[DocumentService] Failed removing stale queued job for ${id} before vectorize: ${err?.message || err}`);
+                });
+            }
+
             this.documentProcessor.addEmbeddingJob({
-                docId: id, caseId, storagePath, filename, docType, parseMode: "default"
+                docId: id, caseId, storagePath, filename, docType, parseMode: "default", indexForRag: true
             }).catch((err: any) => {
                 console.error(`Failed to process document ${id}`, err);
+                this.setRagStatus(id, "not_indexed").catch(() => { });
                 this.setModeFailed(id, "default", err?.message || "Failed to enqueue document processing job").catch(() => { });
             });
         }
@@ -407,6 +421,13 @@ export class DocumentsService {
         await this.store.documents.updateOne({ id: docId }, { $set: setPayload });
     }
 
+    private async setRagStatus(docId: string, status: StoredFileRegistry["rag_status"]): Promise<void> {
+        await this.store.fileRegistry.updateMany(
+            { doc_id: docId },
+            { $set: { rag_status: status } }
+        );
+    }
+
     private async clearModeError(docId: string, parseMode: ParseMode): Promise<void> {
         const unsetPayload: Record<string, "" | 1 | true> = {
             [`parseErrorByMode.${parseMode}`]: "",
@@ -510,7 +531,7 @@ export class DocumentsService {
         });
     }
 
-    async queueDocumentProcessing(docId: string, parseMode: ParseMode = "default"): Promise<void> {
+    async queueDocumentProcessing(docId: string, parseMode: ParseMode = "default", options?: { indexForRag?: boolean }): Promise<void> {
         const doc = await this.store.documents.findOne({ id: docId });
         if (!doc) throw new NotFoundException("Document not found");
 
@@ -530,7 +551,8 @@ export class DocumentsService {
                 storagePath: doc.storagePath,
                 filename: doc.filename,
                 docType: doc.type ?? this.inferTypeFromFilename(doc.filename),
-                parseMode
+                parseMode,
+                indexForRag: options?.indexForRag === true
             });
         } catch (err: any) {
             const message = String(err?.message || "");
@@ -852,7 +874,8 @@ export class DocumentsService {
         filePath: string,
         filename: string,
         docType: string,
-        parseMode: ParseMode = "default"
+        parseMode: ParseMode = "default",
+        options?: { indexForRag?: boolean }
     ) {
         await this.setModeStatus(docId, parseMode, "processing");
         await this.clearModeError(docId, parseMode);
@@ -902,6 +925,14 @@ export class DocumentsService {
         if (parseMode === "exact") {
             await this.setModeStatus(docId, "exact", "completed");
             await this.clearModeError(docId, "exact");
+            return;
+        }
+
+        const indexForRag = options?.indexForRag === true;
+
+        if (!indexForRag) {
+            await this.setModeStatus(docId, "default", "completed");
+            await this.clearModeError(docId, "default");
             return;
         }
 
@@ -981,15 +1012,19 @@ export class DocumentsService {
                     });
 
                     if (!qdrantRes.ok) {
-                        console.warn(`[DocumentService] Failed to index vectors batch: ${await qdrantRes.text()}`);
-                    } else {
-                        totalVecCount += vecCount;
+                        throw new Error(`Failed to index vectors batch: ${await qdrantRes.text()}`);
                     }
+                    totalVecCount += vecCount;
                 }
             }
+            if (totalVecCount !== chunks.length) {
+                throw new Error(`Indexed vector count mismatch: expected ${chunks.length}, got ${totalVecCount}`);
+            }
+            await this.setRagStatus(docId, "indexed");
             console.log(`[DocumentService] Successfully indexed ${totalVecCount} points to RAG ${CASES_COLLECTION} in ${Date.now() - embeddingStart}ms!`);
         } catch (e) {
             console.error(`[DocumentService] Embedding failed for ${filename}`, e);
+            await this.setRagStatus(docId, "not_indexed");
         }
 
         try {
