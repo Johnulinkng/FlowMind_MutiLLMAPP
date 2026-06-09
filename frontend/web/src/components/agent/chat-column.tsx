@@ -495,6 +495,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
 
   async function handleSend() {
     if (!input.trim() && files.length === 0 && uploadedFiles.length === 0) return;
+    if (uploadedFiles.some((f) => !f.uri && !f.error)) return;
 
     const userMsg: ChatMsg = {
       id: `user_${Date.now()}`,
@@ -527,6 +528,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
+      if (uploadedFiles.some((f) => !f.uri && !f.error)) return;
       void handleSend();
     }
   }

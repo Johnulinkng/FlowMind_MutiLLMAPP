@@ -471,8 +471,11 @@ export class LegalStreamController {
             if (
                 attachmentDocIds.length === 0 &&
                 classifierAttachmentDocIds.length > 0 &&
-                isTranslationIntent &&
-                translationSourceScope === "attached_files"
+                (
+                    (isTranslationIntent && translationSourceScope === "attached_files") ||
+                    classifiedIntent === "patent_oa_strategy" ||
+                    classifiedIntent === "patent_oa_draft"
+                )
             ) {
                 for (const docId of classifierAttachmentDocIds) {
                     if (!attachmentDocIds.includes(docId)) {
