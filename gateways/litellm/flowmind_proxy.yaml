@@ -123,6 +123,7 @@ litellm_settings:
   num_retries: 2
   request_timeout: 360
   modify_params: true
+  success_callback: ["langsmith"]
 
 router_settings:
   # Gemini 503 / 429 / timeout → auto fallback to OpenAI GPT 5.4
