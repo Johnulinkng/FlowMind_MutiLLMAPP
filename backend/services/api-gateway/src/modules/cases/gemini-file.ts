@@ -49,8 +49,8 @@ function getGeminiHttpOptions() {
 }
 
 function getInlineTimeoutMs(): number {
-    const parsed = Number(process.env.GEMINI_INLINE_TIMEOUT_MS || 45_000);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : 45_000;
+    const parsed = Number(process.env.GEMINI_INLINE_TIMEOUT_MS || 120_000);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 120_000;
 }
 
 function getInlinePdfDpi(): number {
@@ -140,31 +140,40 @@ async function extractTextWithGeminiInline(
     try {
         await throwIfCancelled(options?.cancellationCheck);
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), getInlineTimeoutMs());
+        const timeoutMs = getInlineTimeoutMs();
+        const timeout = setTimeout(() => controller.abort(), timeoutMs);
         const model = getGeminiFileModel();
         const url = `${getGeminiBaseUrl()}/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
         const inferStartMs = Date.now();
         try {
-            const response = await fetch(url, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    contents: [
-                        {
-                            role: "user",
-                            parts: [
-                                { inlineData: { mimeType: inline.mimeType, data: inline.data } },
-                                { text: prompt },
-                            ],
-                        },
-                    ],
-                    generationConfig: {
-                        temperature: 0,
-                        maxOutputTokens: getInlineMaxOutputTokens()
-                    }
-                }),
-                signal: controller.signal
-            });
+            let response: Response;
+            try {
+                response = await fetch(url, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        contents: [
+                            {
+                                role: "user",
+                                parts: [
+                                    { inlineData: { mimeType: inline.mimeType, data: inline.data } },
+                                    { text: prompt },
+                                ],
+                            },
+                        ],
+                        generationConfig: {
+                            temperature: 0,
+                            maxOutputTokens: getInlineMaxOutputTokens()
+                        }
+                    }),
+                    signal: controller.signal
+                });
+            } catch (err: any) {
+                if (err?.name === "AbortError") {
+                    throw new Error(`[GeminiFile] Inline generateContent timed out after ${timeoutMs}ms for ${filename}`);
+                }
+                throw err;
+            }
 
             const raw = await response.text();
             if (!response.ok) {
