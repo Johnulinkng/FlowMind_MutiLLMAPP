@@ -516,16 +516,23 @@ export class LegalStreamController {
                             parseMode: sourceParseMode,
                             maxWaitMs: 300_000,
                             pollMs: 1_000,
-                            cancelOnTimeout: true
+                            cancelOnTimeout: isTranslationIntent
                         });
                         filename = result.filename;
                         text = result.text;
                     } catch (err: any) {
-                        if (!isTranslationIntent || sourceParseMode !== "exact") throw err;
-                        console.warn(
-                            `[LegalStream] Exact Word translation extraction failed for ${docRecord.filename}; blocking translation: ${err?.message || err}`
-                        );
-                        throwExactTranslationExtractionError(docRecord.filename, err);
+                        if (!isTranslationIntent) {
+                            console.warn(
+                                `[LegalStream] Non-translation Word attachment text extraction failed for ${docRecord.filename}; continuing with other attachments: ${err?.message || err}`
+                            );
+                            textDocBlocks.push(`[附件文档: ${filename}]\n(该附件文本解析失败，已继续基于其它可解析附件处理：${err?.message || err})`);
+                        } else {
+                            if (sourceParseMode !== "exact") throw err;
+                            console.warn(
+                                `[LegalStream] Exact Word translation extraction failed for ${docRecord.filename}; blocking translation: ${err?.message || err}`
+                            );
+                            throwExactTranslationExtractionError(docRecord.filename, err);
+                        }
                     }
 
                     if (shouldInlineExtractedDocument(isTranslationIntent, text)) {
@@ -575,16 +582,23 @@ export class LegalStreamController {
                                 parseMode: sourceParseMode,
                                 maxWaitMs: 300_000,
                                 pollMs: 1_000,
-                                cancelOnTimeout: true
+                                cancelOnTimeout: isTranslationIntent
                             });
                             filename = result.filename;
                             text = result.text;
                         } catch (err: any) {
-                            if (!isTranslationIntent || sourceParseMode !== "exact") throw err;
-                            console.warn(
-                                `[LegalStream] Exact translation extraction failed for ${docRecord.filename}; blocking translation: ${err?.message || err}`
-                            );
-                            throwExactTranslationExtractionError(docRecord.filename, err);
+                            if (!isTranslationIntent) {
+                                console.warn(
+                                    `[LegalStream] Non-translation attachment text extraction failed for ${docRecord.filename}; continuing with other attachments: ${err?.message || err}`
+                                );
+                                textDocBlocks.push(`[附件文档: ${filename}]\n(该附件文本解析失败，已继续基于其它可解析附件处理：${err?.message || err})`);
+                            } else {
+                                if (sourceParseMode !== "exact") throw err;
+                                console.warn(
+                                    `[LegalStream] Exact translation extraction failed for ${docRecord.filename}; blocking translation: ${err?.message || err}`
+                                );
+                                throwExactTranslationExtractionError(docRecord.filename, err);
+                            }
                         }
                         if (shouldInlineExtractedDocument(isTranslationIntent, text)) {
                             textDocBlocks.push(`[附件文档: ${filename}]\n${text.trim().substring(0, MAX_INLINE_DOCUMENT_CHARS)}`);
