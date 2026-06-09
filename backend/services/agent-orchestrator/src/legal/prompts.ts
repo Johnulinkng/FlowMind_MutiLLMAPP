@@ -23,6 +23,9 @@ export interface PromptContext {
    translationSourceParseModeByDocId?: Record<string, "default" | "exact">;
    classifiedIntent?: LegalClassifiedIntent;
    translationTargetLanguage?: string | null;
+   oaDocumentContextText?: string;
+   oaDocumentContextTitles?: string[];
+   oaDocumentContextSourceCount?: number;
    orgId?: string;
    userId?: string;
    previousVfsFiles?: Record<string, string>;

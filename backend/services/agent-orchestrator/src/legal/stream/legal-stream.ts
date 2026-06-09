@@ -329,6 +329,42 @@ function buildOaDocumentContext(sources: TranslationSource[], maxChars = 160_000
     };
 }
 
+function buildPrebuiltOaDocumentContext(promptContext?: PromptContext): OaDocumentContext | null {
+    const text = typeof promptContext?.oaDocumentContextText === "string"
+        ? promptContext.oaDocumentContextText.trim()
+        : "";
+    if (!text) return null;
+
+    const titles = Array.isArray(promptContext?.oaDocumentContextTitles)
+        ? promptContext.oaDocumentContextTitles
+            .map((title) => String(title || "").trim())
+            .filter(Boolean)
+        : [];
+    const sourceCount = Math.max(
+        1,
+        typeof promptContext?.oaDocumentContextSourceCount === "number"
+            ? promptContext.oaDocumentContextSourceCount
+            : titles.length
+    );
+    const summary = [
+        "[ATTACHED DOCUMENTS SUMMARY]",
+        `Resolved files: ${sourceCount}`,
+        ...titles.map((title, index) => `${index + 1}. ${title}`),
+        "",
+        "Read every attached document section below before deciding strategy.",
+        "",
+        text,
+    ].join("\n").trim();
+
+    return {
+        text: summary,
+        sourceCount,
+        titles,
+        totalChars: text.length,
+        truncated: false,
+    };
+}
+
 async function resolveOaDocumentContext(promptContext?: PromptContext): Promise<OaDocumentContext> {
     const inline = sourcesFromInlineBlocks(promptContext);
     const inlineDocIds = new Set(inline.map((source) => source.docId).filter((docId): docId is string => Boolean(docId)));
@@ -338,7 +374,10 @@ async function resolveOaDocumentContext(promptContext?: PromptContext): Promise<
         ? await fetchSourcesFromDocuments({ ...promptContext, attachmentDocIds: missingDocIds })
         : [];
 
-    return buildOaDocumentContext(mergeSources(inline, documents));
+    const context = buildOaDocumentContext(mergeSources(inline, documents));
+    if (context.text) return context;
+
+    return buildPrebuiltOaDocumentContext(promptContext) ?? context;
 }
 
 async function generateOaStrategyPayload(
@@ -392,6 +431,9 @@ async function runOaStrategyFastPath(threadId: string, userQuery: string, prompt
     const bus = getBus(threadId);
     bus?.emit_status("assistant", "working", "正在整理 OA 答复策略...");
 
+    console.log(
+        `[OAContext] strategy attachmentDocIds=${promptContext?.attachmentDocIds?.length ?? 0} inlineBlocks=${promptContext?.inlineDocumentBlocks?.length ?? 0} inlineChars=${(promptContext?.inlineDocumentBlocks ?? []).reduce((sum, block) => sum + String(block || "").length, 0)} prebuiltChars=${String(promptContext?.oaDocumentContextText || "").length}`
+    );
     const context = await resolveOaDocumentContext(promptContext);
     const payload = context.text ? await generateOaStrategyPayload(userQuery, promptContext, context) : null;
     if (!payload) {

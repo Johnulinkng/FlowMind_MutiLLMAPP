@@ -778,6 +778,22 @@ export class LegalStreamController {
                 vfsFilesList: Object.keys(previousVfsFiles),
             };
 
+            if (
+                !isTranslationIntent &&
+                (classifiedIntent === "patent_oa_strategy" || classifiedIntent === "patent_oa_draft") &&
+                textDocBlocks.length > 0
+            ) {
+                promptContext.oaDocumentContextText = textDocBlocks.join("\n\n");
+                promptContext.oaDocumentContextSourceCount = textDocBlocks.length;
+                promptContext.oaDocumentContextTitles = textDocBlocks
+                    .map((block) => String(block || "").match(/^\[([^\]\r\n]{1,200})\]/)?.[1]?.trim())
+                    .filter((title): title is string => Boolean(title));
+            }
+
+            console.log(
+                `[LegalStream] promptContext intent=${classifiedIntent} attachments=${promptContext.attachmentDocIds?.length ?? 0} inlineBlocks=${textDocBlocks.length} inlineChars=${textDocBlocks.reduce((sum, block) => sum + String(block || "").length, 0)}`
+            );
+
             // Pass Gemini File API references for real-time inference
             if (geminiFileRefs.length > 0) {
                 promptContext.geminiFileRefs = geminiFileRefs;
