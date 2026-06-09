@@ -38,7 +38,8 @@ export class GatewayService {
       const response = await fetch(`${trimTrailingSlash(env.LITELLM_PROXY_BASE_URL)}/health`, {
         headers: {
           Authorization: `Bearer ${env.LITELLM_MASTER_KEY}`
-        }
+        },
+        signal: AbortSignal.timeout(5000)
       });
 
       const raw = await response.text();
