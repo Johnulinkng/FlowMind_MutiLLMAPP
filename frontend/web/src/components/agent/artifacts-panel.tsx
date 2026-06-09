@@ -440,6 +440,17 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         return parsedDraft.breaks;
     }, [isTranslation, segmentedMode, translatedBreaks, parsedDraft, orderedSegments]);
 
+    const sourceFullMarkdown = useMemo(() => {
+        return normalizeSpacing(sourceDocText || sourceParagraphs.join("\n\n"));
+    }, [sourceDocText, sourceParagraphs]);
+
+    const translationFullMarkdown = useMemo(() => {
+        return cleanTranslationText(draft || displayParagraphs.join("\n\n"));
+    }, [draft, displayParagraphs]);
+
+    const renderSourceAsFullMarkdown = isTranslation && hasStructuralMarkdown(sourceFullMarkdown);
+    const renderTargetAsFullMarkdown = isTranslation && editingParagraph === null && hasStructuralMarkdown(translationFullMarkdown);
+
     useEffect(() => {
         const activeDoc = readActiveTranslationDoc();
         const editsPath = activeDoc?.translationEditsPath || "translation_edits.json";
@@ -2177,9 +2188,13 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                             <span />
                             原文 Source
                         </div>
-                        {sourceParagraphs.length > 0 ? (
+                        {(sourceParagraphs.length > 0 || sourceFullMarkdown.trim()) ? (
                             <div style={{ flex: 1, overflowX: "hidden" }}>
-                                {sourceRenderBlocks.map((block, blockIndex) => {
+                                {renderSourceAsFullMarkdown ? (
+                                    <div className="translation-source-block structural-markdown-block">
+                                        {renderTerminologyMarkdown(stripPageBreakMarkers(sourceFullMarkdown), "source")}
+                                    </div>
+                                ) : sourceRenderBlocks.map((block, blockIndex) => {
                                     if (block.kind === "page_break") {
                                         return <PageBreakCard key={`source-break-${blockIndex}-${block.position}`} pageNumber={block.pageNumber} />;
                                     }
@@ -2226,7 +2241,11 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     )}
                     {(draft || displayParagraphs.length > 0 || displayBreaks.length > 0) ? (
                         <div className="doc-markdown translation-doc-markdown" style={{ fontSize: "0.88rem", lineHeight: 1.85, color: "var(--ink)" }}>
-                            {translatedRenderBlocks.map((block, blockIndex) => {
+                            {renderTargetAsFullMarkdown ? (
+                                <div className="translation-paragraph-block structural-markdown-block">
+                                    {renderTerminologyMarkdown(stripPageBreakMarkers(translationFullMarkdown), "target", sourceFullMarkdown)}
+                                </div>
+                            ) : translatedRenderBlocks.map((block, blockIndex) => {
                                 if (block.kind === "page_break") {
                                     return <PageBreakCard key={`trans-break-${blockIndex}-${block.position}`} pageNumber={block.pageNumber} />;
                                 }
