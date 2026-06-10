@@ -4899,3 +4899,223 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   scrollbar-gutter: stable;
 }
 
+
+/* ============================================================
+   History session loading skeleton
+   ============================================================ */
+.chat-history-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 28px 8px;
+  animation: fade-in 0.18s ease both;
+}
+
+.chat-skeleton-row {
+  display: flex;
+}
+
+.chat-skeleton-row.user { justify-content: flex-end; }
+.chat-skeleton-row.assistant { justify-content: flex-start; }
+
+.chat-skeleton-bubble {
+  height: 38px;
+  border-radius: 14px;
+  background: linear-gradient(
+    100deg,
+    var(--bg-elevated) 38%,
+    rgba(255, 255, 255, 0.85) 50%,
+    var(--bg-elevated) 62%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
+.chat-skeleton-row.user .chat-skeleton-bubble {
+  border-top-right-radius: 4px;
+}
+
+.chat-skeleton-row.assistant .chat-skeleton-bubble {
+  border-top-left-radius: 4px;
+}
+
+@keyframes skeleton-shimmer {
+  0% { background-position: 180% 0; }
+  100% { background-position: -20% 0; }
+}
+
+/* ============================================================
+   Draft-ready canvas entry card
+   ============================================================ */
+.draft-ready-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 380px;
+  padding: 13px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.92) 0%, var(--bg-base) 100%);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+  overflow: hidden;
+  animation: fade-in 0.25s ease both;
+  transition: border-color var(--t-fast), box-shadow var(--t-fast);
+}
+
+.draft-ready-card::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: linear-gradient(180deg, var(--brand-light), var(--brand));
+  opacity: 0.85;
+}
+
+.draft-ready-card.clickable { cursor: pointer; }
+
+.draft-ready-card.clickable:hover,
+.draft-ready-card.clickable:focus-visible {
+  border-color: var(--brand-glow);
+  box-shadow: 0 4px 14px rgba(30, 58, 138, 0.10);
+  outline: none;
+}
+
+.draft-ready-icon {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.draft-ready-check {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #21a67a;
+  color: #fff;
+  border: 2px solid var(--bg-base);
+  animation: draft-check-pop 0.3s 0.15s cubic-bezier(0.3, 1.6, 0.5, 1) both;
+}
+
+@keyframes draft-check-pop {
+  from { transform: scale(0); }
+  to   { transform: scale(1); }
+}
+
+.draft-ready-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.draft-ready-copy strong {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.25;
+}
+
+.draft-ready-copy span {
+  font-size: 0.74rem;
+  color: var(--ink-faint);
+}
+
+.draft-ready-cta {
+  display: flex;
+  align-items: center;
+  color: var(--ink-faint);
+  transition: transform var(--t-fast), color var(--t-fast);
+}
+
+.draft-ready-card.clickable:hover .draft-ready-cta {
+  transform: translateX(3px);
+  color: var(--brand);
+}
+
+/* ============================================================
+   "Open canvas" inline button under assistant messages
+   ============================================================ */
+.canvas-open-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-base);
+  color: var(--ink-muted);
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: border-color var(--t-fast), color var(--t-fast), background var(--t-fast), box-shadow var(--t-fast);
+}
+
+.canvas-open-btn:hover {
+  border-color: var(--brand-glow);
+  background: var(--brand-soft);
+  color: var(--brand);
+  box-shadow: 0 2px 8px rgba(30, 58, 138, 0.08);
+}
+
+/* ============================================================
+   Translation paragraph editing state
+   ============================================================ */
+.translation-paragraph-block.editing {
+  background: rgba(255, 253, 248, 0.95);
+  border-color: var(--brand-glow);
+  border-left-color: var(--brand);
+  box-shadow: 0 0 0 3px rgba(30, 58, 138, 0.06), 0 4px 14px rgba(15, 23, 42, 0.05);
+}
+
+.translation-paragraph-block.editing .translation-paragraph-textarea {
+  caret-color: var(--brand);
+}
+
+.translation-edit-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 0.68rem;
+  color: var(--ink-faint);
+  user-select: none;
+  animation: fade-in 0.15s ease both;
+}
+
+.translation-edit-hint span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--brand);
+  font-weight: 600;
+}
+
+.translation-edit-hint span::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--brand);
+  animation: badge-pulse 1.6s infinite;
+}
+
+.translation-edit-hint em {
+  font-style: normal;
+  letter-spacing: 0.02em;
+}

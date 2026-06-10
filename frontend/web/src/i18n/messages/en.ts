@@ -111,7 +111,7 @@ const en = {
     stepError: "Error",
     filesAttached: "(files attached)",
     attachedDocuments: "[Attached documents]:",
-    draftReady: "Draft ready - see the Document Canvas on the right",
+    draftReady: "Document draft ready",
     errorLabel: "Error:",
     drafting: "Drafting...",
     uploading: "Uploading...",

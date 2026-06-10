@@ -1,3 +1,5 @@
+import { splitByFences } from "./translation-text";
+
 export interface ParsedPageBreak {
   index: number;
   pageNumber: number | null;
@@ -14,10 +16,23 @@ const NEW_PAGE_BREAK_STRIP_RE = /<§§FM_PAGE:\d+§§>/gi;
 const LEGACY_PAGE_BREAK_STRIP_RE = /-{2,}\s*FLOWMIND_PAGE_BREAK\s*-{2,}(?:\s*\[Page\s*\d+\])?/gi;
 
 function splitParagraphs(text: string): string[] {
-  return text
-    .split(/\n{2,}/)
-    .map((p) => p.trim())
-    .filter(Boolean);
+  // Fenced code blocks (```mermaid etc.) may contain blank lines — keep each
+  // fence as one atomic paragraph instead of splitting it apart.
+  const paragraphs: string[] = [];
+  for (const region of splitByFences(text)) {
+    if (region.fenced) {
+      const fenced = region.text.trim();
+      if (fenced) paragraphs.push(fenced);
+      continue;
+    }
+    paragraphs.push(
+      ...region.text
+        .split(/\n{2,}/)
+        .map((p) => p.trim())
+        .filter(Boolean),
+    );
+  }
+  return paragraphs;
 }
 
 function dedupeConsecutivePageBreaks(breaks: ParsedPageBreak[]): ParsedPageBreak[] {

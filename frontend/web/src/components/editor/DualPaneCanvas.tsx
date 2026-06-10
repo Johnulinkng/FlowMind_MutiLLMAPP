@@ -48,58 +48,6 @@ interface TermEntry {
   domain?: string;
 }
 
-function htmlToMarkdown(html: string, originalPara: string): string {
-  let temp = html
-    .replace(/<strong\b[^>]*>([\s\S]*?)<\/strong>/gi, "**$1**")
-    .replace(/<b\b[^>]*>([\s\S]*?)<\/b>/gi, "**$1**")
-    .replace(/<em\b[^>]*>([\s\S]*?)<\/em>/gi, "*$1*")
-    .replace(/<i\b[^>]*>([\s\S]*?)<\/i>/gi, "*$1*")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/p>/gi, "\n")
-    .replace(/<\/h[1-6]>/gi, "\n")
-    .replace(/<[^>]+>/g, "");
-
-  temp = temp
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'");
-
-  let text = temp.trim();
-
-  // Check headings
-  const headingMatch = originalPara.match(/^(#{1,6}\s+)/);
-  if (headingMatch && headingMatch[1] && !text.startsWith(headingMatch[1])) {
-    text = text.replace(/^#{1,6}\s+/, "");
-    text = headingMatch[1] + text;
-  }
-
-  // Check lists
-  const listMatch = originalPara.match(/^([\s]*[-*+]\s+)/);
-  if (listMatch && listMatch[1] && !text.startsWith(listMatch[1])) {
-    text = text.replace(/^[\s]*[-*+]\s+/, "");
-    text = listMatch[1] + text;
-  }
-
-  const numListMatch = originalPara.match(/^([\s]*\d+\.\s+)/);
-  if (numListMatch && numListMatch[1] && !text.startsWith(numListMatch[1])) {
-    text = text.replace(/^[\s]*\d+\.\s+/, "");
-    text = numListMatch[1] + text;
-  }
-
-  // Check code blocks (e.g. ```mermaid)
-  const codeBlockMatch = originalPara.match(/^(```\w*\n?)/);
-  if (codeBlockMatch && codeBlockMatch[1] && !text.startsWith("```")) {
-    text = text.replace(/^```\w*\n?/, "").replace(/```$/, "");
-    const opening = codeBlockMatch[1].endsWith("\n") ? codeBlockMatch[1] : (codeBlockMatch[1] + "\n");
-    text = opening + text + "\n```";
-  }
-
-  return text;
-}
-
 export default function DualPaneCanvas({ caseId }: { caseId: string }) {
   const [segments, setSegments] = useState<Segment[]>([]);
   const [terms, setTerms] = useState<TermEntry[]>([]);

@@ -1,0 +1,149 @@
+/**
+ * Translation canvas text cleanup helpers.
+ *
+ * The LLM sometimes wraps its whole output in a ```markdown fence, prefixes
+ * stray "markdown" keywords, or echoes line numbers. Historically we stripped
+ * those with greedy regexes, which also destroyed REAL fenced code blocks in
+ * the content (e.g. ```mermaid diagrams lost their fences and rendered as
+ * plain text). Everything here is fence-aware: wrapper shells are removed only
+ * when they demonstrably wrap the entire text, and per-line cleanups never
+ * touch the inside of fenced blocks.
+ */
+
+export type FenceRegion = { text: string; fenced: boolean };
+
+/** Fence languages that indicate an LLM output wrapper rather than real content. */
+const WRAPPER_FENCE_LANGS = new Set(["", "markdown", "md", "text", "txt", "json"]);
+
+/**
+ * Split text into alternating plain / fenced regions at line granularity.
+ * An unterminated fence swallows the rest of the text (streaming-safe: a
+ * half-arrived code block is treated as fenced rather than mangled).
+ */
+export function splitByFences(text: string): FenceRegion[] {
+  const regions: FenceRegion[] = [];
+  const lines = text.split("\n");
+  let plainBuf: string[] = [];
+  let fenceBuf: string[] = [];
+  let fenceChar: "`" | "~" | null = null;
+
+  const flushPlain = () => {
+    if (plainBuf.length > 0) {
+      regions.push({ text: plainBuf.join("\n"), fenced: false });
+      plainBuf = [];
+    }
+  };
+
+  for (const line of lines) {
+    if (fenceChar === null) {
+      const open = line.match(/^\s*(```+|~~~+)/);
+      if (open) {
+        flushPlain();
+        fenceChar = open[1]!.startsWith("`") ? "`" : "~";
+        fenceBuf = [line];
+      } else {
+        plainBuf.push(line);
+      }
+      continue;
+    }
+
+    fenceBuf.push(line);
+    const close = line.match(/^\s*(```+|~~~+)\s*$/);
+    if (close && (close[1]!.startsWith("`") ? "`" : "~") === fenceChar) {
+      regions.push({ text: fenceBuf.join("\n"), fenced: true });
+      fenceBuf = [];
+      fenceChar = null;
+    }
+  }
+
+  if (fenceChar !== null && fenceBuf.length > 0) {
+    regions.push({ text: fenceBuf.join("\n"), fenced: true });
+  }
+  flushPlain();
+  return regions;
+}
+
+/** Apply a transform to non-fenced regions only, leaving code blocks intact. */
+export function mapOutsideFences(text: string, fn: (plain: string) => string): string {
+  return splitByFences(text)
+    .map((region) => (region.fenced ? region.text : fn(region.text)))
+    .join("\n");
+}
+
+/**
+ * Remove a code fence ONLY when it is an output wrapper around the entire
+ * text: opening fence with a wrapper language tag (```/```markdown/...),
+ * closing fence as the very last line, and balanced fences in between.
+ * Real content blocks like ```mermaid are never stripped.
+ */
+export function stripWrapperCodeFence(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("```") && !trimmed.startsWith("~~~")) return trimmed;
+
+  const lines = trimmed.split("\n");
+  if (lines.length < 2) return trimmed;
+
+  const open = lines[0]!.trim().match(/^(```+|~~~+)\s*([A-Za-z0-9_-]*)\s*$/);
+  if (!open) return trimmed;
+  if (!WRAPPER_FENCE_LANGS.has((open[2] || "").toLowerCase())) return trimmed;
+
+  const closeMarker = open[1]!.startsWith("`") ? /^```+$/ : /^~~~+$/;
+  if (!closeMarker.test(lines[lines.length - 1]!.trim())) return trimmed;
+
+  const interior = lines.slice(1, -1);
+  const interiorFenceCount = interior.filter((line) => /^\s*(```|~~~)/.test(line)).length;
+  // Odd interior fence count means the outer fence pairs with an inner one —
+  // the "wrapper" is actually part of the content.
+  if (interiorFenceCount % 2 !== 0) return trimmed;
+
+  return interior.join("\n").trim();
+}
+
+/**
+ * Collapse blank lines inside list runs so paragraph chunking stays aligned
+ * between source and translation. Never touches fenced code blocks.
+ */
+export function normalizeSpacing(text: string): string {
+  if (!text) return "";
+  const normalized = text.replace(/\r\n/g, "\n");
+  return mapOutsideFences(normalized, (plain) =>
+    plain
+      // Markdown bullet lists (*, -, +)
+      .replace(/^([ \t]*[-*+]\s+[^\n]+)\n+(?=[ \t]*[-*+]\s+)/gm, "$1\n")
+      // Numbered lists (1. )
+      .replace(/^([ \t]*\d+\.\s+[^\n]+)\n+(?=[ \t]*\d+\.\s+)/gm, "$1\n")
+      // Chinese numbered lists (一、 / （一）)
+      .replace(/^([ \t]*[一二三四五六七八九十]+\s*[、）\.]\s+[^\n]+)\n+(?=[ \t]*[一二三四五六七八九十]+\s*[、）\.]\s+)/gm, "$1\n"),
+  );
+}
+
+/**
+ * Strip echoed line numbers like "12: text" / "12 | text". Requires an
+ * explicit separator (colon or pipe) so legitimate text that starts with a
+ * number ("2024 Annual Report") survives. Plain-text regions only.
+ */
+function stripEchoedLineNumbers(text: string): string {
+  return mapOutsideFences(text, (plain) => plain.replace(/^[ \t]*\d+[ \t]*[:|][ \t]+(.*)$/gm, "$1"));
+}
+
+/** Clean a translation draft / segment for rendering and export. */
+export function cleanTranslationText(text: string): string {
+  if (!text) return "";
+  let cleaned = stripWrapperCodeFence(text.trim());
+
+  // Leading "markdown"/"md" keyword left behind by the model
+  cleaned = cleaned.replace(/^(?:markdown|md)\s+/i, "");
+
+  // Single-backtick wrap around the entire string
+  if (
+    cleaned.length >= 2 &&
+    cleaned.startsWith("`") &&
+    cleaned.endsWith("`") &&
+    !cleaned.startsWith("```") &&
+    !cleaned.slice(1, -1).includes("`")
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+
+  return normalizeSpacing(stripEchoedLineNumbers(cleaned));
+}

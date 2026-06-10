@@ -9,6 +9,7 @@ import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import { MarkdownCodeBlock } from "./markdown-code";
 import { getVisibleCanvasArtifacts, isOaDraftingIntent, parseCanvasArtifacts, resolveOaDualDocsFromVfs } from "@/lib/canvas-artifacts";
+import { cleanTranslationText, normalizeSpacing } from "@/lib/translation-text";
 import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
 import { derivePageBreaksFromSegments, parsePageBreakAnnotatedText, stripPageBreakMarkers, type ParsedPageBreak } from "@/lib/page-breaks";
 import { BookOpen, Check, ChevronDown, ChevronUp, Download, EyeOff, FileText, MessageSquare, Pencil, Star, X } from "lucide-react";
@@ -133,57 +134,6 @@ function hasDraftSegmentsValue(value: DraftSegments | undefined): value is Draft
     return Boolean(value && Object.keys(value).length > 0);
 }
 
-function htmlToMarkdown(html: string, originalPara: string): string {
-    let temp = html
-        .replace(/<strong\b[^>]*>([\s\S]*?)<\/strong>/gi, "**$1**")
-        .replace(/<b\b[^>]*>([\s\S]*?)<\/b>/gi, "**$1**")
-        .replace(/<em\b[^>]*>([\s\S]*?)<\/em>/gi, "*$1*")
-        .replace(/<i\b[^>]*>([\s\S]*?)<\/i>/gi, "*$1*")
-        .replace(/<br\s*\/?>/gi, "\n")
-        .replace(/<\/p>/gi, "\n")
-        .replace(/<\/h[1-6]>/gi, "\n")
-        .replace(/<[^>]+>/g, "");
-
-    temp = temp
-        .replace(/&nbsp;/gi, " ")
-        .replace(/&amp;/gi, "&")
-        .replace(/&lt;/gi, "<")
-        .replace(/&gt;/gi, ">")
-        .replace(/&quot;/gi, '"')
-        .replace(/&#39;/gi, "'");
-
-    let text = temp.trim();
-
-    // Check headings
-    const headingMatch = originalPara.match(/^(#{1,6}\s+)/);
-    if (headingMatch && headingMatch[1] && !text.startsWith(headingMatch[1])) {
-        text = text.replace(/^#{1,6}\s+/, "");
-        text = headingMatch[1] + text;
-    }
-
-    // Check lists
-    const listMatch = originalPara.match(/^([\s]*[-*+]\s+)/);
-    if (listMatch && listMatch[1] && !text.startsWith(listMatch[1])) {
-        text = text.replace(/^[\s]*[-*+]\s+/, "");
-        text = listMatch[1] + text;
-    }
-
-    const numListMatch = originalPara.match(/^([\s]*\d+\.\s+)/);
-    if (numListMatch && numListMatch[1] && !text.startsWith(numListMatch[1])) {
-        text = text.replace(/^[\s]*\d+\.\s+/, "");
-        text = numListMatch[1] + text;
-    }
-
-    // Check code blocks (e.g. ```mermaid)
-    const codeBlockMatch = originalPara.match(/^(```\w*\n?)/);
-    if (codeBlockMatch && codeBlockMatch[1] && !text.startsWith("```")) {
-        text = text.replace(/^```\w*\n?/, "").replace(/```$/, "");
-        const opening = codeBlockMatch[1].endsWith("\n") ? codeBlockMatch[1] : (codeBlockMatch[1] + "\n");
-        text = opening + text + "\n```";
-    }
-
-    return text;
-}
 type TranslationDraftPatch = {
     draft: string;
     draftSegments?: DraftSegments;
@@ -410,45 +360,6 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     //   LEFT  pane = sourceDocText  (original document text, fetched from API gateway → VFS source.txt)
     //   RIGHT pane = draft          (translation output written by LLM to draft.txt — should be pure target language)
     // No fallback parsing — each column has a single source of truth.
-
-    // Helper to normalize lists so they don't break paragraph chunking parity
-    const normalizeSpacing = (text: string) => {
-        if (!text) return "";
-        let t = text.replace(/\r\n/g, "\n");
-        // Remove empty lines between Markdown bullet lists (*, -, +)
-        t = t.replace(/^([ \t]*[-*+]\s+[^\n]+)\n+(?=[ \t]*[-*+]\s+)/gm, "$1\n");
-        // Remove empty lines between numbered lists (1. )
-        t = t.replace(/^([ \t]*\d+\.\s+[^\n]+)\n+(?=[ \t]*\d+\.\s+)/gm, "$1\n");
-        // Remove empty lines between Chinese numbered lists (一、, （一）)
-        t = t.replace(/^([ \t]*[一二三四五六七八九十]+\s*[、）\.]\s+[^\n]+)\n+(?=[ \t]*[一二三四五六七八九十]+\s*[、）\.]\s+)/gm, "$1\n");
-        return t;
-    };
-
-    function cleanTranslationText(text: string): string {
-        if (!text) return "";
-        let cleaned = text.trim();
-        // Remove leading markdown code block start (e.g. ```markdown, ```md, ```)
-        cleaned = cleaned.replace(/^```(?:markdown|md|text|json)?\s*\n?/i, "");
-        // Remove trailing markdown code block end (e.g. ```)
-        cleaned = cleaned.replace(/\n?```$/i, "");
-        // Remove leading "markdown" or "md" keyword if followed by newline/whitespace
-        cleaned = cleaned.replace(/^(?:markdown|md)\s+/i, "");
-        // Strip any residual surrounding backticks if they wrap the entire string
-        if (cleaned.startsWith("```") && cleaned.endsWith("```") && cleaned.length >= 6) {
-            cleaned = cleaned.slice(3, -3).trim();
-        } else if (cleaned.startsWith("`") && cleaned.endsWith("`") && cleaned.length >= 2) {
-            cleaned = cleaned.slice(1, -1).trim();
-        }
-        if (cleaned.startsWith("```")) {
-            cleaned = cleaned.replace(/^```(?:markdown|md|text)?\s*/i, "");
-        }
-        if (cleaned.endsWith("```")) {
-            cleaned = cleaned.replace(/\s*```$/g, "");
-        }
-
-        const withoutLineNumbers = cleaned.replace(/^(?:\s*\d+[\s:\|]+)(.*)/gm, "$1").replace(/^(?:\s*\d+\s+)(.*)/gm, "$1");
-        return normalizeSpacing(withoutLineNumbers);
-    }
 
     function sameStringArray(a: string[], b: string[]): boolean {
         if (a === b) return true;
@@ -1625,6 +1536,15 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         if (fromParas.length === 0) return [];
         if (toParas.length === 0) return fromParas.map(() => -1);
 
+        // Similarity matching is O(n×m); for very large documents fall back to
+        // plain proportional mapping to keep the canvas responsive.
+        if (fromParas.length * toParas.length > 250_000) {
+            const ratio = toParas.length / Math.max(1, fromParas.length);
+            return fromParas.map((_, i) =>
+                Math.min(toParas.length - 1, Math.max(0, Math.round(i * ratio)))
+            );
+        }
+
         const map = fromParas.map(() => -1);
         let lowerBound = 0;
         const fromDen = Math.max(1, fromParas.length - 1);
@@ -1834,7 +1754,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 ? (activeArtifact?.content || "")
                 : (editedDraft || draft);
     const statusBarContent = activeTab === "sources" ? referenceContent : exportContent;
-    const statusBarCharCount = countReadableChars(statusBarContent);
+    const statusBarCharCount = useMemo(() => countReadableChars(statusBarContent), [statusBarContent]);
     const translationCompareReady = isTranslation && !isGenerating && displayParagraphs.some((paragraph) => paragraph.trim().length > 0);
 
     function getParagraphKey(idx: number, para: string) {
@@ -2353,6 +2273,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         "translation-paragraph-block",
                                         isGenerating ? "stream-para-fade" : "",
                                         isActiveTranslation ? "active" : "",
+                                        editingParagraph === idx ? "editing" : "",
                                         isEditedTranslation ? "edited" : "",
                                         hasSavedTerm ? "saved-term" : ""
                                     ].filter(Boolean).join(" ")}
@@ -2366,46 +2287,36 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                     }}
                                 >
                                     {editingParagraph === idx ? (
-                                        <textarea
-                                            className="translation-paragraph-textarea markdown-editable-container"
-                                            value={editingParagraphText}
-                                            onChange={(e) => {
-                                                setEditingParagraphText(e.target.value);
-                                                autoSizeTranslationTextarea(e.target);
-                                            }}
-                                            ref={(el) => {
-                                                if (!el) return;
-                                                el.focus();
-                                                autoSizeTranslationTextarea(el);
-                                            }}
-                                            onFocus={(e) => {
-                                                autoSizeTranslationTextarea(e.target);
-                                            }}
-                                            onBlur={(e) => {
-                                                finishParagraphEdit(idx, e.target.value);
-                                            }}
-                                            onKeyDown={(e) => {
-                                                if (e.key === "Escape") {
-                                                    e.currentTarget.blur();
-                                                }
-                                            }}
-                                            style={{
-                                                outline: "none",
-                                                cursor: "text",
-                                                width: "100%",
-                                                padding: "6px 10px",
-                                                border: "1px solid var(--border)",
-                                                borderRadius: "6px",
-                                                background: "var(--bg-elevated)",
-                                                fontFamily: "inherit",
-                                                fontSize: "inherit",
-                                                lineHeight: "inherit",
-                                                resize: "none",
-                                                overflowY: "hidden",
-                                                boxSizing: "border-box",
-                                                display: "block"
-                                            }}
-                                        />
+                                        <>
+                                            <textarea
+                                                className="translation-paragraph-textarea markdown-editable-container"
+                                                value={editingParagraphText}
+                                                onChange={(e) => {
+                                                    setEditingParagraphText(e.target.value);
+                                                    autoSizeTranslationTextarea(e.target);
+                                                }}
+                                                ref={(el) => {
+                                                    if (!el) return;
+                                                    el.focus();
+                                                    autoSizeTranslationTextarea(el);
+                                                }}
+                                                onFocus={(e) => {
+                                                    autoSizeTranslationTextarea(e.target);
+                                                }}
+                                                onBlur={(e) => {
+                                                    finishParagraphEdit(idx, e.target.value);
+                                                }}
+                                                onKeyDown={(e) => {
+                                                    if (e.key === "Escape") {
+                                                        e.currentTarget.blur();
+                                                    }
+                                                }}
+                                            />
+                                            <div className="translation-edit-hint" aria-hidden="true">
+                                                <span>正在编辑</span>
+                                                <em>失焦保存 · Esc 退出</em>
+                                            </div>
+                                        </>
                                      ) : (
                                         <div style={{ cursor: "text" }}>
                                             {editedParaIndices.has(idx) && termSuggestions[idx]?.diffs && !savedTermParaIndices.has(idx)
@@ -2439,6 +2350,12 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         }
         if (canvasIntent === "translation" || isTranslation) {
             return renderTranslationView();
+        }
+        if (hasCanvasArtifacts) {
+            // Generic canvas artifacts (write_canvas_artifacts with a non-OA
+            // intent, e.g. contract drafts / legal opinions) reuse the tabbed
+            // artifacts view — without it they would render an empty draft.
+            return renderOaView();
         }
         return (
             <div className="doc-content" style={{ display: "flex", flexDirection: "column", height: "100%", position: "relative" }}>
@@ -2510,7 +2427,13 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 {/* Expand / Collapse button */}
                 <button
                     className={`art-expand-btn${translationCompareReady ? " translation-compare-ready" : ""}${isExpanded ? " active" : ""}`}
-                    onClick={() => setIsExpanded(v => !v)}
+                    onClick={() => {
+                        // Compare mode lives in the document (译文) tab — switch
+                        // back automatically so expanding from the source tab
+                        // opens the dual-pane view instead of zooming the source.
+                        if (isTranslation && !isExpanded) setActiveTab("document");
+                        setIsExpanded(v => !v);
+                    }}
                     title={isExpanded ? "Restore panel" : "Expand to full screen"}
                     aria-label={isExpanded ? "Restore panel" : "Expand to full screen"}
                 >
@@ -2654,7 +2577,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             {/* Body */}
             <div className="artifacts-body" ref={previewRef}>
                 {activeTab === "document" ? (
-                    (isTranslation || isOaDrafting) ? (
+                    (isTranslation || isOaDrafting || hasCanvasArtifacts) ? (
                         renderContent()
                     ) : (
                     <div className="doc-preview" style={editorMode !== "preview" ? { padding: 0, height: "100%", display: "flex", flexDirection: "column" } : undefined}>

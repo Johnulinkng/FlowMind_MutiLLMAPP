@@ -531,6 +531,7 @@ export default function WorkbenchPage() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [cases, setCases] = useState<Case[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [isSessionLoading, setIsSessionLoading] = useState(false);
   const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
   const [activeCaseDetail, setActiveCaseDetail] = useState<Case | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMsg[]>([]);
@@ -704,6 +705,7 @@ export default function WorkbenchPage() {
     reset();
     setActiveSessionId(sessionId);
     setChatMessages([]);
+    setIsSessionLoading(true);
 
     const selectedSession = sessions.find((session) => session.id === sessionId);
     if (selectedSession?.caseId) {
@@ -731,6 +733,22 @@ export default function WorkbenchPage() {
           }
           return documentTextCache.get(cacheKey)!;
         };
+
+        // Warm the document-text cache up front: the hydration loop below
+        // awaits sequentially, so without this each canvas message would
+        // fetch its source document one after another.
+        {
+          let lastUser: SessionMessagePayload | undefined;
+          for (const m of data) {
+            if (m.role === "user") { lastUser = m; continue; }
+            if (m.role !== "assistant" || !m.content?.includes("__DRAFT_READY__")) continue;
+            if (m.content.includes("__VFS_FILES__:")) continue; // source embedded — no fetch needed
+            const embeddedDocId = m.content.match(/__DOC_ID__:([^\n]+)/)?.[1]?.trim();
+            const attachmentDocId = normalizeStoredAttachments(lastUser?.attachments)[0]?.docId ?? null;
+            const docId = embeddedDocId || attachmentDocId || extractStorageDocId(lastUser?.content ?? "");
+            if (docId) void getDocumentText(docId);
+          }
+        }
 
         const hydratedMessages: ChatMsg[] = [];
         for (let i = 0; i < data.length; i++) {
@@ -856,6 +874,8 @@ export default function WorkbenchPage() {
       }
     } catch {
       // non-blocking
+    } finally {
+      setIsSessionLoading(false);
     }
   }, [collapseCanvas, abort, reset, sessions, attachmentOnlyPlaceholder]);
 
@@ -1399,6 +1419,7 @@ export default function WorkbenchPage() {
                       oaOptions={state.oaOptions}
                       oaOptionsLoading={state.oaOptionsLoading}
                       currentStage={state.currentStage}
+                      sessionLoading={isSessionLoading}
                       text={messages.chatColumn}
                     />
                   </div>

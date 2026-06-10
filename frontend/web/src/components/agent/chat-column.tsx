@@ -89,6 +89,8 @@ interface ChatColumnProps {
   /** True while the oa_options JSON block is still being streamed */
   oaOptionsLoading?: boolean;
   currentStage?: ProcessingStageEvent | null;
+  /** True while a history session's messages are being fetched/hydrated */
+  sessionLoading?: boolean;
   text: ChatColumnText;
 }
 
@@ -240,7 +242,7 @@ function findSelectedOaOptionIdInMessages(messages: ChatMsg[], question: string,
   return null;
 }
 
-export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, visibleReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, oaOptionsLoading, currentStage, text }: ChatColumnProps) {
+export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, visibleReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, oaOptionsLoading, currentStage, sessionLoading, text }: ChatColumnProps) {
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
@@ -663,12 +665,26 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     onSubmit(queryWithContext, usedCaseId);
   }
 
-  const isEmpty = messages.length === 0 && !isStreaming && !hasDraft;
+  const isEmpty = messages.length === 0 && !isStreaming && !hasDraft && !sessionLoading;
 
   return (
     <div className="chat-col" style={{ position: "relative" }} onDragEnter={handleDragEnter} onDragLeave={handleDragLeave} onDragOver={handleDragOver} onDrop={handleDrop}>
       <div className="chat-messages">
-        {isEmpty ? (
+        {sessionLoading && messages.length === 0 ? (
+          <div className="chat-history-skeleton" aria-label="正在加载历史会话">
+            {[
+              { side: "user", width: "42%" },
+              { side: "assistant", width: "68%" },
+              { side: "assistant", width: "55%" },
+              { side: "user", width: "34%" },
+              { side: "assistant", width: "72%" },
+            ].map((row, i) => (
+              <div key={i} className={`chat-skeleton-row ${row.side}`}>
+                <div className="chat-skeleton-bubble" style={{ width: row.width, animationDelay: `${i * 0.12}s` }} />
+              </div>
+            ))}
+          </div>
+        ) : isEmpty ? (
           <EmptyState suggestions={suggestions} onSuggest={(q) => { setInput(q); textareaRef.current?.focus(); }} text={text} onFileDrop={(droppedFiles) => { handleFilesAdded(droppedFiles); }} onTranslationDrop={handleTranslationDrop} />
         ) : (
           <>
@@ -692,33 +708,33 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                     </div>
                   )}
                   {msg.text === "__DRAFT_READY__" || (msg.role === "assistant" && msg.text.includes("__DRAFT_READY__") && !stripInternalDraftBlock(msg.text)) ? (
-                    <div 
-                      className="msg-bubble draft-ready-bubble" 
+                    <div
+                      className={`draft-ready-card${onViewCanvas ? " clickable" : ""}`}
                       onClick={() => onViewCanvas && onViewCanvas(msg.id)}
-                      style={{ 
-                        background: "var(--brand-soft)", border: "1px solid rgba(200,147,108,0.35)", 
-                        display: "flex", alignItems: "center", gap: "12px", fontSize: "0.85rem", 
-                        color: "var(--ink)", padding: "12px 14px", cursor: onViewCanvas ? "pointer" : "default",
-                        boxShadow: "0 2px 8px rgba(0,0,0,0.03)", transition: "all 0.2s ease"
-                      }}
-                       onMouseEnter={(e) => {
-                          e.currentTarget.style.transform = "translateY(-2px)";
-                          e.currentTarget.style.boxShadow = "0 4px 12px rgba(0,0,0,0.08)";
-                          e.currentTarget.style.borderColor = "var(--brand)";
-                      }}
-                      onMouseLeave={(e) => {
-                          e.currentTarget.style.transform = "none";
-                          e.currentTarget.style.boxShadow = "0 2px 8px rgba(0,0,0,0.03)";
-                          e.currentTarget.style.borderColor = "rgba(200,147,108,0.35)";
+                      role={onViewCanvas ? "button" : undefined}
+                      tabIndex={onViewCanvas ? 0 : undefined}
+                      onKeyDown={(e) => {
+                        if (onViewCanvas && (e.key === "Enter" || e.key === " ")) {
+                          e.preventDefault();
+                          onViewCanvas(msg.id);
+                        }
                       }}
                     >
-                      <div style={{ background: "var(--brand-faint)", padding: 6, borderRadius: 6, color: "var(--brand)", display: "flex" }}>
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ flexShrink: 0 }}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
+                      <div className="draft-ready-icon">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
+                        <span className="draft-ready-check">
+                          <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.4"><polyline points="20 6 9 17 4 12" /></svg>
+                        </span>
                       </div>
-                      <div style={{ flex: 1, color: "var(--ink)" }}>
-                        <div style={{ fontWeight: 600, lineHeight: 1.2 }}>{text.draftReady || "文档已生成"}</div>
-                        <div style={{ fontSize: "0.75rem", color: "var(--ink-faint)", marginTop: 2 }}>{onViewCanvas ? "点击打开画板查看对比侧边栏" : "由于没有侧边栏视图，无法查看。"}</div>
+                      <div className="draft-ready-copy">
+                        <strong>{text.draftReady || "文档已生成"}</strong>
+                        <span>{onViewCanvas ? "打开画布查看与编辑" : "当前视图不支持画布预览。"}</span>
                       </div>
+                      {onViewCanvas && (
+                        <span className="draft-ready-cta" aria-hidden="true">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="9 18 15 12 9 6" /></svg>
+                        </span>
+                      )}
                     </div>
                   ) : (
                     <div style={{ position: "relative", width: "fit-content", maxWidth: msg.role === "assistant" ? "100%" : "75%", display: "flex", flexDirection: "column", alignItems: msg.role === "assistant" ? "flex-start" : "flex-end" }}>
@@ -872,18 +888,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                       })()}
                       {msg.canvasContent && onViewCanvas && (
                         <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 6, width: "100%" }}>
-                          <button
-                            onClick={() => onViewCanvas(msg.id)}
-                            style={{ padding: "6px 12px", borderRadius: "var(--r-sm)", border: "1px solid rgba(200,147,108,0.4)", background: "var(--brand-soft)", color: "var(--brand)", fontSize: "0.78rem", cursor: "pointer", transition: "all 0.15s", display: "flex", alignItems: "center", gap: 6 }}
-                             onMouseEnter={(e) => {
-                                e.currentTarget.style.background = "var(--brand)";
-                                e.currentTarget.style.color = "white";
-                            }}
-                            onMouseLeave={(e) => {
-                                e.currentTarget.style.background = "var(--brand-soft)";
-                                e.currentTarget.style.color = "var(--brand)";
-                            }}
-                          >
+                          <button className="canvas-open-btn" onClick={() => onViewCanvas(msg.id)}>
                             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
                             {msg.canvasContent.title ? `查看 ${msg.canvasContent.title}` : "查看完整文档"}
                           </button>

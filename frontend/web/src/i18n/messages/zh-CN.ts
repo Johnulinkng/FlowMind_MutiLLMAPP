@@ -111,7 +111,7 @@ const zhCN = {
     stepError: "错误",
     filesAttached: "(已附加文件)",
     attachedDocuments: "[附加文档]:",
-    draftReady: "草稿已就绪 - 请查看右侧的文档画布",
+    draftReady: "文档草稿已就绪",
     errorLabel: "错误:",
     drafting: "起草中...",
     uploading: "上传中...",
