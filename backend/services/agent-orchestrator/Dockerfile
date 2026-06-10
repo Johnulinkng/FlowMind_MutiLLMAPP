@@ -12,6 +12,7 @@ COPY backend/services/agent-orchestrator/package.json backend/services/agent-orc
 RUN npm ci
 
 COPY packages/contracts packages/contracts
+COPY data/translation-standards data/translation-standards
 COPY backend/services/agent-orchestrator backend/services/agent-orchestrator
 
 RUN npm run build --workspace @flowmind/contracts \
@@ -25,6 +26,7 @@ ENV NODE_ENV=production
 COPY --from=build /app/package.json /app/package-lock.json /app/tsconfig.base.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/packages/contracts ./packages/contracts
+COPY --from=build /app/data/translation-standards ./data/translation-standards
 COPY --from=build /app/backend/services/agent-orchestrator ./backend/services/agent-orchestrator
 
 EXPOSE 4501
