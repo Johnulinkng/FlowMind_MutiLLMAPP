@@ -1,25 +1,27 @@
 # 大模型专利翻译调研与评估报告 (LLM Model Survey for Patent Translation)
 
 ## 1. 调研目的 (Survey Goal)
-本调研旨在评估不同主流大模型在**专利审查意见通知书及权利要求书翻译**场景下的表现。专利与法律文献具有极高的严谨性，对**专业术语的准确性**、**表达的专业性**及**语义的完整度**有着严苛的要求。
+本调研旨在评估不同主流大模型在**专利说明书及权利要求书翻译**场景下的表现。专利与法律文献具有极高的严谨性，对**专业术语的准确性**、**表达的专业性**及**语义的完整度**有着严苛的要求。
 通过本调研，我们将：
 1. 分析当前主流模型的市场单价及运行成本。
-2. 通过 LLM 裁判（Claude-Sonnet-4.6）进行多维度（术语、完整性、专业度、可读性）的客观打分与权重计算。
-3. 对比各模型的译文质量，为平台后续的翻译选型提供科学论据。
+2. 通过对照**人工撰写的标准译文 (Ground Truth)**，引入 LLM 裁判（Claude-Sonnet-4.6）对译文进行双盲多维度（术语准确性、语义完整性、专业表达、可读性）对比与打分。
+3. 对比各模型的译文质量，为平台后续的翻译选型提供科学与量化的参考依据。
 
 ---
 
 ## 2. 方法与流程 (Methodology)
-- **评测样本**：国家知识产权局（CNIPA）真实的专利审查意见通知书及权利要求评述部分片段 (`benchmarks/fixtures/translation-sample.txt`)。
+- **评测样本**：本申请涉及的通信领域芯片与认证设备专利文献 (`benchmarks/fixtures/translation-sample.txt`)。
+- **对照答案**：人工撰写的专业对照译文 (`benchmarks/fixtures/standardanswer.txt`)。
 - **评测流程**：
   1. 通过 API 中转网关接入各测试模型。
-  2. 使用相同的系统提示词与用户指令，要求对测试样本进行完整英文翻译（Chinese-to-English）。
+  2. 使用优化后的专家提示词，在模型不知道标准答案的前提下，让其先分析文本特征（如主要技术领域、交叉学科、专利类型），然后再输出完整的英文翻译（Chinese-to-English）。
   3. 记录各模型的首字耗时、Token 数量与实际费用。
-  4. 引入 **Claude-Sonnet-4.6** 作为裁判模型（LLM-as-a-judge），按照以下加权标准进行评分与点评，且引入了**严格的中英文混杂/语言切换惩罚机制**：
-     - **术语准确性 (40%)**: 专业术语是否规范、精准（如 claims, prior art, person skilled in the art）。
-     - **语义完整性 (30%)**: 是否有漏译、多译或错译。
-     - **专业表达 (20%)**: 译文风格是否契合英文专利的严谨性（如 wherein, said, comprising）。
+  4. 引入 **Claude-Sonnet-4.6** 作为裁判模型（LLM-as-a-judge），采取**盲评（Anonymized Double-Blind Evaluation）**机制。裁判在只知道 `Model 1`, `Model 2` 的情况下，对照【英文标准译文】并按照以下加权标准进行评分与点评：
+     - **术语准确性 (40%)**: 与标准译文对比，专业术语是否准确、规范。
+     - **语义完整性 (30%)**: 与标准译文对比，是否有漏译、错译。
+     - **专业表达 (20%)**: 句式和表达是否符合英文专利严谨性习惯，是否契合标准译文风格（如 wherein, said, comprising）。
      - **可读性 (10%)**: 句子是否通顺、自然。
+     - **惩罚规则**: 严格的中英文混杂/未翻译汉字扣分机制。
 
 ---
 
@@ -30,233 +32,929 @@
 
 | 模型名称 | 中转 API ID | 输入单价 ($/M) | 输出单价 ($/M) | 耗时 (ms) | 输入 Token | 输出 Token | 总 Token | 运行费用 (USD) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **dsv4** | `deepseek-v4-pro` | $0.435 | $0.870 | 39578 | 1319 | 4016 | 5335 | $0.004068 |
-| **dsv4flash** | `deepseek-v4-flash` | $0.140 | $0.280 | 12329 | 1319 | 1613 | 2932 | $0.000636 |
-| **gpt5.4mini(中转站)** | `gpt-5.4` | $0.750 | $4.500 | 31086 | 1790 | 1580 | 3370 | $0.008452 |
-| **gemini3.5flash(中转站)** | `gemini-3.5-flash` | $1.500 | $9.000 | *失败* | - | - | - | *Error: fetch failed* |
-| **clade sonnet4.6（中转站）** | `claude-sonnet-4-6` | $3.000 | $15.000 | 32340 | 2370 | 1700 | 4070 | $0.032610 |
+| **dsv4** | `deepseek-v4-pro` | $0.435 | $0.870 | 44099 | 2357 | 3443 | 5800 | $0.004021 |
+| **dsv4flash** | `deepseek-v4-flash` | $0.140 | $0.280 | 22620 | 2357 | 2986 | 5343 | $0.001166 |
+| **gpt5.4mini(中转站)** | `gpt-5.4` | $0.750 | $4.500 | 56134 | 3076 | 2999 | 6075 | $0.015803 |
+| **gemini3.5flash(中转站)** | `gemini-3.5-flash` | $1.500 | $9.000 | 56832 | 2652 | 8065 | 10717 | $0.076563 |
+| **clade sonnet4.6（中转站）** | `claude-sonnet-4-6` | $3.000 | $15.000 | 60372 | 7280 | 3435 | 10715 | $0.073365 |
 
 ### 3.2 翻译质量加权评分
 以下是通过 LLM-as-a-judge (Claude-Sonnet-4.6) 对各模型译文的打分与详细点评（按综合加权总分从高到低排序）：
 
 | 排名 | 模型名称 | 术语准确性 (40%) | 语义完整性 (30%) | 专业表达 (20%) | 可读性 (10%) | 综合加权总分 |
 | :---: | :--- | :---: | :---: | :---: | :---: | :---: |
-| 1 | **clade sonnet4.6（中转站）** | 9.2 | 9.3 | 9.3 | 9.2 | **9.25** |
-| 2 | **gpt5.4mini(中转站)** | 9.0 | 9.2 | 9.0 | 9.0 | **9.06** |
-| 3 | **dsv4** | 8.8 | 9.0 | 8.5 | 8.5 | **8.77** |
-| 4 | **dsv4flash** | 8.7 | 8.8 | 8.5 | 8.6 | **8.68** |
+| 1 | **gemini3.5flash(中转站)** | 8.9 | 9.3 | 9.2 | 9.1 | **9.10** |
+| 2 | **clade sonnet4.6（中转站）** | 8.8 | 9.2 | 9.0 | 9.0 | **8.98** |
+| 3 | **gpt5.4mini(中转站)** | 8.2 | 8.8 | 8.5 | 8.8 | **8.50** |
+| 4 | **dsv4** | 8.1 | 8.8 | 8.4 | 8.7 | **8.43** |
+| 5 | **dsv4flash** | 8.0 | 8.7 | 8.3 | 8.6 | **8.33** |
 
 #### 详细专家点评 (Expert Critiques)
+##### 🌟 **gemini3.5flash(中转站)** (gemini-3.5-flash)
+- **加权总分**: 9.10
+- **点评**: Model_3 is among the strongest translations. It correctly uses 'sequence number' (not 'serial number'), 'network element', 'shared key', 'zero-power device', and other domain-specific terms consistently and accurately. The use of passive/inverted gerund constructions ('receiving, by a first device, a first message') is a hallmark of formal patent claim drafting and matches the standard's style closely. The 'associated with' vs. 'related to' variation for '相关' is used appropriately and consistently. Apparatus claims use 'comprising' and 'configured to' correctly. The chip, computer-readable storage medium, and computer program claims are accurately rendered. The figure descriptions are complete and well-formatted. One minor note: the first processing unit description in the first device apparatus claim retains a slightly awkward construction ('wherein in a case where the first authentication information and the second authentication information are identical, the first device calculates...') — this is a faithful rendering of the source's structural ambiguity. No Chinese characters or mixed-language issues. This is a very high-quality translation.
+
 ##### 🌟 **clade sonnet4.6（中转站）** (claude-sonnet-4-6)
-- **加权总分**: 9.25
-- **点评**: The highest quality translation overall. Terminology is precise and consistently formal: 'inventive step', 'Prior Art Document' (the most formal and appropriate rendering of 对比文件), 'person skilled in the art', 'prominent substantive features and marked progress' (a well-chosen variant of the standard CNIPA formula). The use of 'Statement of Arguments' for 意见陈述书 is a reasonable choice, though 'Written Submission' or 'Response' is more common in CNIPA prosecution. The formatting with bold headers and structured layout enhances readability and mirrors the structure of formal patent office actions. The awkward original passage with embedded English is handled well. Legal and technical phrasing such as 'directed to', 'recited in', 'wherein', 'said', and 'thereby' are used appropriately and naturally. The final conclusion correctly states 'does not possess prominent substantive features and represents no marked progress'. No Chinese characters or mixed-language issues detected. This translation demonstrates the highest level of patent drafting professionalism among all four submissions.
+- **加权总分**: 8.98
+- **点评**: Model_1 produces a high-quality translation that closely aligns with the standard. Key terminology is handled well: 'encrypted sequence number', 'shared key', 'zero-power device', 'first random number', 'authentication information', 'network element' are all accurate and consistent. The use of 'compute' instead of 'calculate' is a minor stylistic divergence from the standard (which uses 'calculate' throughout), but both are acceptable in patent contexts. The gerund-based claim structure ('a first device receiving...') mirrors the Chinese source and the standard translation. The apparatus claims are well-structured with 'configured to' language. One minor issue: in the first processing unit description for the first device apparatus claim, the standard says 'calculate second authentication information based on a shared key, the encrypted sequence number, and the first authentication information' — Model_1 correctly renders this as 'the first random number' (matching the source), which is actually more accurate than the standard. The 'Summary of the Invention' heading is used instead of the standard's 'SUMMARY', and 'Brief Description of the Drawings' vs. 'BRIEF DESCRIPTION OF THE DRAWINGS' — these are minor formatting differences. No Chinese characters or mixed-language issues detected. Overall, this is a very strong translation with excellent completeness and professional patent language.
 
 ##### 🌟 **gpt5.4mini(中转站)** (gpt-5.4)
-- **加权总分**: 9.06
-- **点评**: This is the strongest translation among the four. Terminology is consistently accurate and formal: 'inventive step', 'claim', 'person skilled in the art', 'prior art', 'Reference Document' (a good choice for 对比文件 in prosecution context), 'prominent substantive features and notable progress' (correct rendering of the CNIPA formula). The use of 'observations' for 意见陈述书 is slightly imprecise — 'Written Submission' or 'Response' would be more standard — but 'submitted observations and amended application documents' is understandable. The awkward original Chinese passage with embedded English ('of the trigger instruction') is handled cleanly. Passive and formal constructions are used appropriately throughout. The final conclusion is correctly rendered: 'does not possess prominent substantive features and represent notable progress'. No Chinese characters or mixed-language issues detected. Minor issue: 'transmitting/receiving unit' uses a slash which is slightly informal for patent text, but this is a minor stylistic point.
+- **加权总分**: 8.50
+- **点评**: Model_2 is a competent translation with good overall quality. A notable terminology divergence is the consistent use of 'serial number' instead of 'sequence number' for '序列号'. In telecommunications and authentication protocol contexts (e.g., 3GPP standards), 'sequence number' is the standard term, and the reference translation uses 'sequence number'. This is a meaningful terminology error that affects accuracy. The term 'apparatus' is used in the title and some headings but 'device' is used in the body — this inconsistency is minor. The claim language is generally well-formed with appropriate 'wherein', 'configured to', and 'including' usage. The 'key hierarchy' translation for '密钥分层结构' is acceptable and matches the standard. The summary paragraph is well-rendered. No Chinese characters or mixed-language issues detected. The translation is complete with no significant omissions. The use of 'including' rather than 'comprising' is a minor stylistic difference from the standard but acceptable.
 
 ##### 🌟 **dsv4** (deepseek-v4-pro)
-- **加权总分**: 8.77
-- **点评**: Overall a high-quality translation. Key patent terms are handled correctly: 'inventive step' for 创造性, 'claim' for 权利要求, 'person skilled in the art' for 本领域技术人员, 'prior art' for 现有技术. 'Document 1/2/3' is used for 对比文件, which is acceptable though 'Prior Art Document' or 'Reference Document' would be more formal. The original Chinese text contains a code-switching error ('of the trigger instruction' embedded in Chinese text in distinguishing feature (1)); the translation handles this awkward passage reasonably well by rendering it as 'based on detection of a trigger instruction for planning a route via a picture', which is a sensible interpretation. 'Statement of opinion' for 意见陈述书 is acceptable but 'Response' or 'Written Submission' is more common in patent prosecution contexts. The phrase 'does not have prominent substantive features and notable progress' is the standard CNIPA formula and is correctly rendered. No Chinese characters or mixed-language issues detected. Sentence structure is clear and professional throughout.
+- **加权总分**: 8.43
+- **点评**: Model_5 is a competent translation with the same recurring terminology issue as Models 2 and 4: 'serial number' is used throughout instead of 'sequence number' for '序列号'. This is a notable error in the telecommunications authentication domain. The inverted gerund construction ('receiving, by a first device...') is used consistently and matches formal patent claim style. The use of 'including' rather than 'comprising' is a minor stylistic divergence from the standard. The 'associated with' / 'related to' usage for '相关' is handled reasonably. The chip, storage medium, and computer program claims are well-rendered. The figure list is complete and accurate. The summary paragraph correctly captures the key technical contribution. The phrase 'when the verification of the first authentication information is passed' is slightly awkward compared to the standard's 'If verification of the first authentication information succeeds' — a minor readability issue. No Chinese characters or mixed-language issues detected. Overall a good translation, with the 'serial number' terminology error being the main weakness.
 
 ##### 🌟 **dsv4flash** (deepseek-v4-flash)
-- **加权总分**: 8.68
-- **点评**: A solid translation with accurate patent terminology. 'Inventive step', 'claim', 'person skilled in the art', 'prior art' are all correctly used. 'Document 1/2/3' is used consistently for 对比文件. The translation of the final conclusion contains a notable error: 'claim 1 does not have prominent substantive features and represents a significant progress' — this is a mistranslation of the Chinese '不具有突出的实质性特点和显著的进步', which means it does NOT have prominent substantive features and notable progress (i.e., it lacks these qualities). The word 'significant' here inverts the intended meaning; it should read 'does not have prominent substantive features and does not represent notable progress' or the standard formula 'does not possess prominent substantive features and marked advancement'. This is a meaningful semantic error in a legally critical sentence. No Chinese characters or mixed-language issues detected. Otherwise the translation is fluent and professional.
+- **加权总分**: 8.33
+- **点评**: Model_4 is a solid translation but shares the same terminology issue as Model_2: consistent use of 'serial number' instead of 'sequence number' for '序列号'. This is a significant terminology error in the telecommunications/authentication context where 'sequence number' (SQN) is the standard 3GPP term. The claim structure uses 'comprising' and 'configured to' appropriately. The gerund-based claim format ('a first device receiving...') is used consistently. The figure descriptions are complete and accurate. The summary paragraph is well-translated. The use of 'call and execute' for '调用并运行' is slightly less standard than 'invoke and execute' used in the reference, but acceptable. No Chinese characters or mixed-language issues detected. The translation is generally complete with no significant omissions. The heading 'Summary' without 'of the Invention' matches the standard. Overall a good translation, penalized primarily for the 'serial number' terminology error.
 
 ---
 
 ## 4. 译文并排直观对比 (Side-by-Side Comparison)
 
-为了方便直观对比，以下展示了中文原文与各个模型的完整英文翻译：
+为了方便直观对比，以下展示了中文原文、人工标准译文与各个模型的完整翻译输出：
 
 ### 🇨🇳 中文原文 (Original Chinese Text)
 ```text
-申请号：201611149580.6
+认证方法和设备
+技术领域
+本申请涉及通信领域，更具体地，涉及一种认证方法、设备、计算机可读存储介质、计算机程序产品以及计算机程序。
+背景技术
+在相关技术中的认证过程，所使用的计算函数复杂度较高，且密钥架构较复杂。然而，一些设备，例如零功耗设备的计算处理能力有限，其执行认证协议的运行时间较长，功耗较大，若使用与相关技术中相同的认证过程，会使得零功耗设备的可用性较差，比如可能出现在零功耗设备的能量耗尽前仍未完成通信任务等情况。因此，如何能够使得零功耗设备实现认证的同时，满足低能耗和低延迟需求，是需要解决的技术问题。
+发明内容
+本申请实施例提供认证方法和设备，能够实现零功耗设备的认证。
+本申请实施例提供一种认证方法，包括：
+第一设备接收第一消息，其中，所述第一消息中包含加密的序列号、第一随机数和第一认证信息； 
+所述第一设备基于共享密钥、所述加密的序列号和所述第一随机数，计算第二认证信息；
+在所述第一认证信息和所述第二认证信息相同的情况下，所述第一设备基于第一密钥计算第三认证信息，其中，所述第一密钥与所述共享密钥相关； 
+所述第一设备发送第二消息，所述第二消息携带所述第三认证信息。
+本申请实施例还提供一种认证方法，包括：
+第一网元发送第一消息，所述第一消息携带加密的序列号、第一随机数和第一认证信息，其中，所述第一随机数和所述加密的序列号用于第一设备基于共享密钥计算第二认证信息；
+所述第一网元接收第二消息，所述第二消息携带第三认证信息，所述第三认证信息为所述第一设备在所述第二认证信息与所述第一认证信息相同的情况下基于第一密钥计算的，所述第一密钥与所述共享密钥相关。
+本申请实施例还提供一种认证方法，包括：
+第二设备向第一设备发送第一消息，所述第一消息携带加密的序列号、第一随机数和第一认证信息，其中，所述第一随机数和所述加密的序列号用于第一设备基于共享密钥计算第二认证信息；
+所述第二设备将来自所述第一设备的第二消息发送至第一网元，所述第二消息携带第三认证信息，所述第三认证信息为所述第一设备在所述第二认证信息与所述第一认证信息相同的情况下基于第一密钥计算的，所述第一密钥与所述共享密钥相关。
+本申请实施例还提供一种认证方法，包括：
+第二网元发送第八消息，其中，所述第八消息携带所述加密的序列号、所述第一随机数和第四密钥。
+本申请实施例提供一种认证方法，包括：
+第一设备基于第一密钥计算第三认证信息，其中，所述第一密钥与共享密钥相关； 
+所述第一设备发送第二消息，所述第二消息携带所述第三认证信息。
+本申请实施例还提供一种认证方法，包括：
+第一网元接收第二消息，所述第二消息携带第三认证信息，所述第三认证信息为所述第一设备基于第一密钥计算的，所述第一密钥与所述共享密钥相关。
+本申请实施例还提供一种认证方法，包括：
+第二设备将来自第一设备的第二消息发送至第一网元，所述第二消息携带第三认证信息，所述第三认证信息为所述第一设备基于第一密钥计算的，所述第一密钥与所述共享密钥相关。
+本申请实施例还提供一种认证方法，包括：
+第二网元接收来自第一网元的第六消息，所述第六消息携带第三认证信息，所述第三认证信息为所述第一设备基于第一密钥计算的，所述第一密钥与所述共享密钥相关；
+所述第二网元基于第三密钥，计算第五认证信息，其中，所述第三密钥与所述共享密钥相关；
+所述第二网元基于所述第五认证信息对所述第三认证信息进行验证，得到第一认证结果；
+所述第二网元向所述第一网元发送第七消息，所述第七消息携带所述第一认证结果。
+本申请实施例还提供一种第一设备，包括：
+第一通信单元，用于接收第一消息，其中，所述第一消息中包含加密的序列号、第一随机数和第一认证信息；发送第二消息，所述第二消息携带所述第三认证信息； 
+第一处理单元，用于基于共享密钥、所述加密的序列号和所述第一随机数，计算第二认证信息；在所述第一认证信息和所述第二认证信息相同的情况下，所述第一设备基于第一密钥计算第三认证信息，其中，所述第一密钥与所述共享密钥相关。
+本申请实施例还提供一种第一网元，包括：
+第二处理单元，用于基于第三密钥和第一参数，计算第五认证信息，其中，所述第三密钥与所述共享密钥相关；基于所述第五认证信息对所述第三认证信息进行验证。
+本申请实施例还提供一种第二设备，包括：
+第三通信单元，用于向第一设备发送第一消息，所述第一消息携带加密的序列号、第一随机数和第一认证信息，其中，所述第一随机数和所述加密的序列号用于第一设备基于共享密钥计算第二认证信息；将来自所述第一设备的第二消息发送至第一网元，所述第二消息携带第三认证信息，所述第三认证信息为所述第一设备在所述第二认证信息与所述第一认证信息相同的情况下基于第一密钥计算的，所述第一密钥与所述共享密钥相关。
+本申请实施例还提供一种第二网元，包括：
+第四通信单元，用于发送第八消息，其中，所述第八消息携带所述加密的序列号、所述第一随机数和第四密钥。
+本申请实施例还提供一种第一设备，包括：处理器、与处理器通信的存储器，存储器用于存储指令，当指令被所述处理器执行时，所述指令使所述第一设备执行上述方法。
+本申请实施例还提供一种第一设备，包括：
+第一处理单元，用于基于第一密钥计算第三认证信息，其中，所述第一密钥与共享密钥相关； 
+第一通信单元，用于发送第二消息，所述第二消息携带所述第三认证信息。
+本申请实施例还提供一种第一网元，包括：
+第二通信单元，用于接收第二消息，所述第二消息携带第三认证信息，所述第三认证信息为所述第一设备基于第一密钥计算的，所述第一密钥与所述共享密钥相关。
+本申请实施例还提供一种第二设备，包括：
+第三通信单元，用于将来自第一设备的第二消息发送至第一网元，所述第二消息携带第三认证信息，所述第三认证信息为所述第一设备基于第一密钥计算的，所述第一密钥与所述共享密钥相关。
+本申请实施例还提供一种第二网元，包括：
+第四通信单元，用于接收来自第一网元的第六消息，所述第六消息携带第三认证信息，所述第三认证信息为所述第一设备基于第一密钥计算的，所述第一密钥与所述共享密钥相关；向所述第一网元发送第七消息，所述第七消息携带所述第一认证结果
+第四处理单元，用于基于第三密钥，计算第五认证信息，其中，所述第三密钥与所述共享密钥相关；基于所述第五认证信息对所述第三认证信息进行验证，得到第一认证结果。
+本申请实施例还提供一种第一设备，包括：处理器、与处理器通信的存储器，存储器用于存储指令，当指令被所述处理器执行时，所述指令使所述第一设备执行上述方法。
+本申请实施例还提供一种第一网元，包括：处理器、与处理器通信的存储器，存储器用于存储指令，当指令被所述处理器执行时，所述指令使所述第一网元执行上述方法。
+本申请实施例还提供一种第二设备，包括：处理器、与处理器通信的存储器，存储器用于存储指令，当指令被所述处理器执行时，所述指令使所述第二设备执行上述方法。
+本申请实施例还提供一种第二网元，包括：处理器、与处理器通信的存储器，存储器用于存储指令，当指令被处理器执行时，所述指令使所述第二网元执行上述方法。。
+本申请实施例还提供一种芯片，包括：处理器，用于从存储器中调用并运行计算机程序，使得安装有所述芯片的设备执行如本申请实施例任一所述的方法。
+本申请实施例还提供一种计算机可读存储介质，用于存储计算机程序，计算机程序使得计算机执行如本申请实施例任一所述的方法。
+本申请实施例还提供一种计算机程序产品，包括计算机程序指令，该计算机程序指令使得计算机执行如本申请实施例任一所述的方法。
+本申请实施例还提供一种计算机程序，计算机程序使得计算机执行如本申请实施例任一所述的方法。
+本申请实施例提出的认证方法，第一设备通过接收携带加密的序列号、第一随机数、第一认证信息的第一消息后，结合共享密钥实现对其中的第一认证信息进行验证，并在对第一认证信息验证通过的情况下，向网络侧发送第三认证信息。这样，第一设备能够采用较少的信令交互以及较少的计算就能够实现认证，在满足安全性要求的同时，降低了能耗并减少延迟，尤其适用于资源受限的设备。
+附图说明
+图1是本申请实施例的应用场景的示意图。
+图2是根据本申请一实施例的一种认证方法的示意性流程图。
+图3是根据本申请另一实施例的一种认证方法的示意性流程图。
+图4是根据本申请另一实施例的一种认证方法的示意性流程图。
+图5是根据本申请另一实施例的一种认证方法的示意性流程图。
+图6是根据本申请一实施例的一种加密/解密的示意性流程图。
+图7是根据本申请一实施例的一种认证方法的实现流程图。
+图8是根据本申请一实施例的的一种密钥分层结构示意图。
+图9是根据本申请的另一实施例的一种密钥分层结构示意图。
+图10是根据本申请的另一实施例的一种认证方法的实现流程图。
+图11是根据本申请的另一实施例的一种认证方法的实现流程图。
+图12是根据本申请的另一实施例的一种认证方法的实现流程图。
+图13是根据本申请的另一实施例的一种认证方法的实现流程图。
+图14是根据本申请另一种密钥分层结构示意图。
+图15是根据本申请一实施例的一种认证方法的示意性流程图。
+图16是根据本申请另一实施例的一种认证方法的示意性流程图。
+图17是根据本申请另一实施例的一种认证方法的示意性流程图。
+图18是根据本申请另一实施例的一种认证方法的示意性流程图。
+图19是根据本申请实施例的第一设备的结构示意图。
+图20是根据本申请实施例的第一网元的结构示意图。
+图21是根据本申请实施例的第二设备的结构示意图。
+图22是根据本申请实施例的第二网元的结构示意图。
+图23是根据本申请实施例的通信设备1900示意性结构图。
+图24是根据本申请实施例的芯片2000的示意性结构图。
 
-本申请人于 2020 年 2 月 5 日提交了意见陈述书和经过修改的申请文件，审查员在阅读了上述文件后，对本案继续进行审查，意见如下：
+```
 
-权利要求 1-13 不具备创造性，不符合专利法第二十二条第三款规定的创造性。
+### 🇺🇸 英文标准译文 (Ground Truth / Standard Answer)
+```text
+AUTHENTICATION METHOD AND DEVICE
+TECHNICAL FIELD
+[0001]	This disclosure relates to the field of communication, and more particularly, to an authentication method, a device, a computer-readable storage medium, a computer program product, and a computer program.
+BACKGROUND
+[0002]	In an authentication procedure in the related art, a computational function applied has high complexity, and a key architecture is relatively complex. However, some devices, such as a zero-power device, have limited computing and processing capabilities, long running time for implementing an authentication protocol, and high power consumption. If the same authentication procedure as that in related art is applied, the usability of the zero-power device will be poor. For example, a communication task may not yet be completed before energy of the zero-power device is exhausted. Therefore, how to enable a zero-power device to satisfy requirements of low energy consumption and low delay while implementing authentication is a technical problem to be solved.
+SUMMARY
+[0003]	Embodiments of the disclosure provide an authentication method and a device, which can achieve authentication of a zero-power device.
+[0004]	Embodiments of the disclosure provide an authentication method. The method includes the following. A first device receives a first message, where the first message contains an encrypted sequence number, a first random number, and first authentication information. The first device calculates second authentication information based on a shared key, the encrypted sequence number, and the first random number. If the first authentication information is identical to the second authentication information, the first device calculates third authentication information based on a first key, where the first key is related to the shared key. The first device sends a second message, where the second message carries the third authentication information.
+[0005]	Embodiments of the disclosure further provide an authentication method. The method includes the following. A first network element sends a first message, where the first message carries an encrypted sequence number, a first random number, and first authentication information, and the first random number and the encrypted sequence number are used for a first device to calculate second authentication information based on a shared key. The first network element receives a second message, where the second message carries third authentication information, the third authentication information is calculated by the first device based on a first key if the second authentication information is identical to the first authentication information, and the first key is associated with the shared key.
+[0006]	Embodiments of the disclosure further provide an authentication method. The method includes the following. A second device sends a first message to a first device, where the first message carries an encrypted sequence number, a first random number, and first authentication information, and the first random number and the encrypted sequence number are used for the first device to calculate second authentication information based on a shared key. The second device sends to a first network element a second message from the first device, where the second message carries third authentication information, the third authentication information is calculated by the first device based on a first key if the second authentication information is identical to the first authentication information, and the first key is associated with the shared key.
+[0007]	Embodiments of the disclosure further provide an authentication method. The method includes the following. A second network element sends an eighth message, where the eighth message carries an encrypted sequence number, a first random number, and a fourth key.
+[0008]	Embodiments of the disclosure provide an authentication method. The method includes the following. A first device calculates third authentication information based on a first key, where the first key is related to a shared key. The first device sends a second message, where the second message carries the third authentication information.
+[0009]	Embodiments of the disclosure further provide an authentication method. The method includes the following. A first network element receives a second message, where the second message carries third authentication information, the third authentication information is calculated by a first device based on a first key, the first key is related to a shared key.
+[0010]	Embodiments of the disclosure further provide an authentication method. The method includes the following. A second device sends to a first network element a second message from a first device, where the second message carries third authentication information, the third authentication information is calculated by the first device based on a first key, and the first key is related to a shared key.
+[0011]	Embodiments of the disclosure further provide an authentication method. The method includes the following. A second network element receives a sixth message from a first network element, where the sixth message carries third authentication information, the third authentication information is calculated by a first device based on a first key, and the first key is related to a shared key. The second network element calculates fifth authentication information based on a third key, where the third key is related to the shared key. The second network element verifies the third authentication information based on the fifth authentication information to obtain a first authentication result. The second network element sends a seventh message to the first network element, where the seventh message carries the first authentication result.
+[0012]	Embodiments of the disclosure further provide a first device. The first device includes a first communication unit and a first processing unit. The first communication unit is configured to: receive a first message, where the first message contains an encrypted sequence number, a first random number, and first authentication information; and send a second message, where the second message carries third authentication information. The first processing unit is configured to: calculate second authentication information based on a shared key, the encrypted sequence number, and the first authentication information; and is configured for the first device to calculate the third authentication information based on a first key if the first authentication information is identical to the second authentication information, where the first key is related to the shared key.
+[0013]	Embodiments of the disclosure further provide a first network element. The first network element includes a second processing unit. The second processing unit is configured to: calculate fifth authentication information based on a third key and a first parameter, where the third key is related to a shared key; and verify the third authentication information based on the fifth authentication information.
+[0014]	Embodiments of the disclosure further provide a second device. The second device includes a third communication unit. The third communication unit is configured to: send a first message to a first device, where the first message carries an encrypted sequence number, a first random number, and first authentication information, and the first random number and the encrypted sequence number are used for the first device to calculate second authentication information based on a shared key; and send to a first network element a second message from the first device, where the second message carries third authentication information, the third authentication information is calculated by the first device based on a first key when the second authentication information is identical to the first authentication information, and the first key is associated with the shared key.
+[0015]	Embodiments of the disclosure further provide a second network element. The second network element includes a fourth communication unit. The fourth communication unit is configured to: send an eighth message, where the eighth message carries an encrypted sequence number, a first random number, and a fourth key.
+[0016]	Embodiments of the disclosure further provide a first device. The first device includes a processor and a memory in communication with the processor. The memory is configured to store instructions. The instructions, when executed by the processor, are operable with the first device to perform the method described above.
+[0017]	Embodiments of the disclosure further provide a first device. The first device includes a first processing unit and a first communication unit. The first processing unit is configured to calculate third authentication information based on a first key, where the first key is related to a shared key. The first communication unit is configured to: send a second message, where the second message carries the third authentication information.
+[0018]	Embodiments of the disclosure further provide a first network element. The first network element includes a second communication unit. The second communication unit is configured to receive a second message, where the second message carries third authentication information, the third authentication information is calculated by a first device based on a first key, the first key is related to a shared key.
+[0019]	Embodiments of the disclosure further provide a second device. The second device includes a third communication unit. The third communication unit is configured to: send to a first network element a second message from a first device, where the second message carries third authentication information, the third authentication information is calculated by the first device based on a first key, and the first key is related to a shared key.
+[0020]	Embodiments of the disclosure further provide a second network element. The second network element includes a fourth communication unit and a fourth processing unit. The fourth communication unit is configured to: receive a sixth message from a first network element, where the sixth message carries third authentication information, the third authentication information is calculated by a first device based on a first key, and the first key is related to a shared key; send a seventh message to the first network element, where the seventh message carries a first authentication result. The fourth processing unit is configured to: calculate fifth authentication information based on a third key, where the third key is related to the shared key; and verify the third authentication information based on the fifth authentication information to obtain a first authentication result.
+[0021]	Embodiments of the disclosure further provide a first device. The first device includes a processor and a memory in communication with the processor. The memory is configured to store instructions. The instructions, when executed by the processor, cause the first device to perform the method described above.
+[0022]	Embodiments of the disclosure further provide a first network element. The first network element includes a processor and a memory in communication with the processor. The memory is configured to store instructions. The instructions, when executed by the processor, cause the first network element to perform the method described above.
+[0023]	Embodiments of the disclosure further provide a second device. The second device includes a processor and a memory in communication with the processor. The memory is configured to store instructions. The instructions, when executed by the processor, cause the second device to perform the method described above.
+[0024]	Embodiments of the disclosure further provide a second network element. The second network element includes a processor and a memory in communication with the processor. The memory is configured to store instructions. The instructions, when executed by the processor, cause the second network element to perform the method described above.
+[0025]	Embodiments of the disclosure further provide a chip. The chip includes a processor. The processor is configured to invoke and execute computer programs from a memory, to cause a device equipped with the chip to perform any of the methods described in embodiments of the disclosure.
+[0026]	Embodiments of the disclosure further provide a computer-readable storage medium. The computer-readable storage medium is configured to store computer programs. The computer programs are operable with a computer to perform any of the methods described in embodiments of the disclosure.
+[0027]	Embodiments of the disclosure further provide a computer program product. The computer program product includes computer program instructions. The computer program instructions are operable with a computer to perform any of the methods described in embodiments of the disclosure.
+[0028]	Embodiments of the disclosure further provide a computer program. The computer program is operable with a computer to perform any of the methods described in embodiments of the disclosure.
+[0029]	According to the authentication method provided in embodiments of the disclosure, the first device receives the first message carrying the encrypted sequence number, the first random number, and the first authentication information, and then verify the first authentication information based on a shared key. If verification of the first authentication information succeeds, the first device sends the third authentication information to a network side. In this way, the first device can realize authentication with less signaling exchange and less computation, which is possible to reduce power consumption and reduce delay while satisfying security requirements. The method is applicable especially for a device which is resource-constrained.
+BRIEF DESCRIPTION OF THE DRAWINGS
+[0030]	FIG. 1 is a schematic diagram illustrating an application scenario according to embodiments of the disclosure.
+[0031]	FIG. 2 is a schematic flowchart of an authentication method according to an embodiment of the disclosure.
+[0032]	FIG. 3 is a schematic flowchart of an authentication method according to another embodiment of the disclosure.
+[0033]	FIG. 4 is a schematic flowchart of an authentication method according to another embodiment of the disclosure.
+[0034]	FIG. 5 is a schematic flowchart of an authentication method according to another embodiment of the disclosure.
+[0035]	FIG. 6 is a schematic flowchart illustrating encryption/decryption according to an embodiment of the disclosure.
+[0036]	FIG. 7 is a flowchart illustrating implementation of an authentication method according to an embodiment of the disclosure.
+[0037]	FIG. 8 is a schematic structural diagram illustrating a key hierarchy according to an embodiment of the disclosure.
+[0038]	FIG. 9 is a schematic structural diagram illustrating a key hierarchy according to another embodiment of the disclosure.
+[0039]	FIG. 10 is a flowchart illustrating implementation of an authentication method according to another embodiment of the disclosure.
+[0040]	FIG. 11 is a flowchart illustrating implementation of an authentication method according to another embodiment of the disclosure.
+[0041]	FIG. 12 is a flowchart illustrating implementation of an authentication method according to another embodiment of the disclosure.
+[0042]	FIG. 13 is a flowchart illustrating implementation of an authentication method according to another embodiment of the disclosure.
+[0043]	FIG. 14 is a schematic structural diagram illustrating another key hierarchy according to the disclosure.
+[0044]	FIG. 15 is a schematic flowchart of an authentication method according to an embodiment of the disclosure.
+[0045]	FIG. 16 is a schematic flowchart of an authentication method according to another embodiment of the disclosure.
+[0046]	FIG. 17 is a schematic flowchart of an authentication method according to another embodiment of the disclosure.
+[0047]	FIG. 18 is a schematic flowchart of an authentication method according to another embodiment of the disclosure.
+[0048]	FIG. 19 is a structural diagram of a first device according to embodiments of the disclosure.
+[0049]	FIG. 20 is a structural diagram of a first network element according to embodiments of the disclosure.
+[0050]	FIG. 21 is a structural diagram of a second device according to embodiments of the disclosure.
+[0051]	FIG. 22 is a structural diagram of a second network element according to embodiments of the disclosure.
+[0052]	FIG. 23 is a schematic structural diagram of a communication device 1900 according to embodiments of the disclosure.
+[0053]	FIG. 24 is a schematic structural diagram of a chip 2000 according to embodiments of the disclosure.
 
-1. 权利要求 1 请求保护一种路线规划方法，对比文件 1 (CN 101655369 A) 是最接近的现有技术，其公开了一种利用图像识别技术实现定位导航的方法，具体公开了如下技术特征（参见说明书第 5 页第 2-30 行）：
-- 步骤 301，通过移动通信终端设备的图像采集单元采集包含有当前地址信息的第一图像信息及包含有目的地址信息的第二图像信息（相当于本申请权利要求 1 的“获取待处理的图片，所述图片用于指示需要到达的目标地理位置”）；
-- 步骤 302，通过移动通信终端的信息接收发送单元将该第一图像信息及第二图像信息发送至远程服务器；
-- 步骤 303，远程服务器端接收到该第一图像信息和第二图像信息后，通过其图像识别单元对其进行识别后分别产生一当前地址信息和一目的地址信息（相当于本申请权利要求 1 的“对所述图片进行识别，获取所述图片中用于确定所述目标地理位置的关键信息”）；
-- 步骤 304，远程服务器端的处理单元根据当前地址信息及目的地址信息进行路径规划后产生一导航信息（相当于本申请权利要求 1 的“根据所述关键信息，生成至少一条从终端的当前地理位置到达所述目标地理位置的路线”）；
-- 步骤 305，通过远程服务器端的信息接收发送单元将该当前地址信息、目的地址信息及导航信息发送给该移动通信终端设备。
-
-其中，步骤 303 还包括：步骤 401：通过该图像识别单元对图像信息进行判断分类；步骤 404：若图像信息内容为一地标图片，则由地标识别单元来完成地址信息的提取（地标图片相当于包括需要到达的目标地理位置的地理情形，地标相当于参照物）。
-
-由此可见，权利要求 1 与对比文件 1 相比，区别在于：
-（1）本申请权利要求 1 对图片进行识别是基于检测到通过图片规划路线 of the trigger instruction 而进行的；
-（2）根据图片中目标地理位置的地理情形，确定其有典型特征的参照物，计算所述参照物的关键特征，所述关键特征包括所述参照物距拍摄者的估算距离和所述参照物相对于拍摄者的相对估算角度；调用地图应用，根据所述参照物距拍摄者的估算距离和参照物相对于拍摄者的相对估算角度确定目标地理位置在地图中的位置。
-
-基于上述区别技术特征可以确定本申请实际解决的技术问题是如何增强用户与终端的交互、如何计算目标地理位置。
-
-对于区别（1），在路线规划技术领域，通过触发指令启动路线规划程序是本领域技术人员为了增强用户与终端之间的交互的常用技术手段，例如按键触发、语音触发等多种触发方式。
-
-对于区别（2），对比文件 1 中已经公开了指示需要到达目标地理位置的图片是地标图片，该图片必然包括需要到达的目标地理位置的地理情形，且由地标识别单元来完成地址信息的提取，本领域技术人员为了进一步实现由地标识别单元提取目标地址信息，有动机在现有技术中寻找相应的技术手段。
-
-对比文件 2 (CN 104655125 A) 公开了一种路线指引方法，具体公开了：对参照物进行拍照以自动识别该特定参照物在地图图像中的位置：定位单元 302 对至少一个特定参照物进行定位，获取特定参照物地理位置信息，如用户正好站在某特定参照物旁边，拍照后自动识别该特定参照物在地图图像中的位置（参见说明书第 [0025]-[0027] 段）。
-
-对比文件 3 (CN 105841687 A) 公开了一种室内定位方法，具体公开了：安装于移动机器人的摄像头对外部环境进行拍照；对拍摄的图像进行预处理并提取特征；将提取特征后的特征图像和预先建立的基于路标特征库的三维地图中的路标进行匹配，得到图像中可用于定位的路径（相当于根据图片中目标地理位置的地理情形，确定具有典型特征的参照物）；步骤 104，采用视觉测距方法测量当前位置与可用于定位的路径之间的距离；步骤 105，通过视觉测距方法获取当前位置与可用于定位的路径之间的水平角度和垂直角度（相当于关键特征包括所述参照物距拍摄者的估算距离和所述参照物相对于拍摄者的相对估算角度）；根据测量得到的距离、水平角度和垂直角度，计算出当前位置相对于识别出的路标的坐标（参见说明书第 [0035]-[0077] 段）。
-
-由此可见，对比文件 2 给出了获取图片中参照物特征确定该参照物在地图图像中位置的启示，对比文件 3 进一步考虑到拍摄图像的地点与拍摄的图像中的参照物之间存在相对位置关系，给出了“当确定图像中的参照物地理位置时，通过拍摄图像的地点与参照物之间的相对距离和相对角度确定拍摄图像地点的地理位置”的技术启示。本领域技术人员易于想到将对比文件 2-3 的上述技术启示应用于对比文件 1 中，将对比文件 1 的技术方案进一步改进为获取地标图片中参照物特征并根据拍摄地与参照物之间的相对位置关系确定目标地理位置在地图中的位置，生成至少一条从当前位置到达目标地理位置的路线。
-
-因此，在对比文件 1 的基础上结合对比文件 2-3 及本领域的常规技术手段以获得权利要求 1 请求保护的技术方案，对本领域技术人员而言是显而易见的，即权利要求 1 不具有突出的实质性特点和显著的进步，不符合专利法第二十二条第三款的规定。
 
 ```
 
 ### 🇺🇸 dsv4 翻译 (`deepseek-v4-pro`)
 ```text
-[Attachment Content]:
-Application No.: 201611149580.6
+### Text Feature Analysis
+- **Primary Technical Field**: Communications, specifically authentication protocols for resource-constrained devices such as zero-power devices. The core subject matter relates to lightweight authentication mechanisms in wireless communication systems (e.g., 5G or beyond, IoT).
+- **Secondary Technical Fields**: Cryptography (key management, authentication token computation), low-power device design, and network security. Cross-disciplinary aspects include computer science (security protocols) and electronic engineering (zero-power device constraints).
+- **Patent Type**: Invention Patent (utility patent), as it claims methods, devices, computer-readable storage media, computer program products, and computer programs.
 
-The applicant submitted a statement of opinion and amended application documents on February 5, 2020. After reading the above documents, the examiner continues the examination of the present case, and the opinions are as follows:
+---
 
-Claims 1-13 do not involve an inventive step, and thus do not comply with Article 22, paragraph 3 of the Patent Law.
+### English Translation
 
-1. Claim 1 claims a route planning method. Document 1 (CN 101655369 A) is the closest prior art, which discloses a method for realizing positioning and navigation using image recognition technology, specifically disclosing the following technical features (see page 5, lines 2-30 of the specification):
-- Step 301, collecting, via an image acquisition unit of a mobile communication terminal device, first image information containing current address information and second image information containing destination address information (corresponding to "obtaining a picture to be processed, the picture being used to indicate a target geographic location to be reached" in claim 1 of the present application);
-- Step 302, sending the first image information and the second image information to a remote server via an information receiving and sending unit of the mobile communication terminal;
-- Step 303, after receiving the first image information and the second image information, the remote server recognizes them via its image recognition unit and respectively generates current address information and destination address information (corresponding to "recognizing the picture to obtain key information in the picture for determining the target geographic location" in claim 1 of the present application);
-- Step 304, a processing unit of the remote server performs route planning according to the current address information and the destination address information to generate navigation information (corresponding to "generating at least one route from the current geographic location of the terminal to the target geographic location according to the key information" in claim 1 of the present application);
-- Step 305, sending the current address information, the destination address information and the navigation information to the mobile communication terminal device via the information receiving and sending unit of the remote server.
+**AUTHENTICATION METHOD AND DEVICE**
 
-Wherein, Step 303 further includes: Step 401: judging and classifying the image information via the image recognition unit; Step 404: if the content of the image information is a landmark picture, the extraction of address information is completed by a landmark recognition unit (the landmark picture corresponds to including the geographical situation of the target geographic location to be reached, and the landmark corresponds to a reference object).
+**TECHNICAL FIELD**
+The present application relates to the field of communications, and more particularly, to an authentication method, a device, a computer-readable storage medium, a computer program product, and a computer program.
 
-Thus, it can be seen that compared with Document 1, claim 1 differs in that:
-(1) In claim 1 of the present application, the recognition of the picture is performed based on detection of a trigger instruction for planning a route via a picture;
-(2) Determining a reference object with typical features according to the geographical situation of the target geographic location in the picture, calculating key features of the reference object, the key features including an estimated distance from the reference object to the photographer and an estimated relative angle of the reference object with respect to the photographer; invoking a map application, and determining the position of the target geographic location on the map according to the estimated distance from the reference object to the photographer and the estimated relative angle of the reference object with respect to the photographer.
+**BACKGROUND**
+In authentication processes in the related art, the computational functions used have relatively high complexity, and the key architecture is relatively complicated. However, some devices, for example, zero-power devices, have limited computational processing capabilities, and their execution of authentication protocols takes a long time and consumes relatively large power. If the same authentication process as in the related art is used, the usability of the zero-power device will be poor, for example, a situation may occur where a communication task is not completed before the energy of the zero-power device is exhausted. Therefore, how to enable a zero-power device to achieve authentication while meeting low energy consumption and low latency requirements is a technical problem that needs to be solved.
 
-Based on the above distinguishing features, it can be determined that the technical problem actually solved by the present application is how to enhance the interaction between the user and the terminal, and how to calculate the target geographic location.
+**SUMMARY**
+Embodiments of the present application provide an authentication method and device, which can achieve authentication of a zero-power device.
 
-For distinguishing feature (1), in the technical field of route planning, starting a route planning program via a trigger instruction is a common technical means used by a person skilled in the art to enhance the interaction between the user and the terminal, such as various trigger modes like key trigger and voice trigger.
+An embodiment of the present application provides an authentication method, including:
+receiving, by a first device, a first message, wherein the first message includes an encrypted serial number, a first random number, and first authentication information;
+calculating, by the first device, second authentication information based on a shared key, the encrypted serial number, and the first random number;
+in a case where the first authentication information and the second authentication information are the same, calculating, by the first device, third authentication information based on a first key, wherein the first key is related to the shared key; and
+sending, by the first device, a second message, the second message carrying the third authentication information.
 
-For distinguishing feature (2), Document 1 has already disclosed that the picture indicating the target geographic location to be reached is a landmark picture, which inevitably includes the geographical situation of the target geographic location to be reached, and the extraction of address information is completed by a landmark recognition unit. In order to further realize the extraction of target address information by the landmark recognition unit, a person skilled in the art would have the motivation to search for corresponding technical means in the prior art.
+An embodiment of the present application further provides an authentication method, including:
+sending, by a first network element, a first message, the first message carrying an encrypted serial number, a first random number, and first authentication information, wherein the first random number and the encrypted serial number are used for a first device to calculate second authentication information based on a shared key; and
+receiving, by the first network element, a second message, the second message carrying third authentication information, the third authentication information being calculated by the first device based on a first key in a case where the second authentication information is the same as the first authentication information, and the first key being related to the shared key.
 
-Document 2 (CN 104655125 A) discloses a route guidance method, specifically disclosing: photographing a reference object to automatically identify the position of the specific reference object in a map image: a positioning unit 302 positions at least one specific reference object to obtain geographic location information of the specific reference object, for example, if a user happens to stand beside a specific reference object, after photographing, the position of the specific reference object in the map image is automatically identified (see paragraphs [0025]-[0027] of the specification).
+An embodiment of the present application further provides an authentication method, including:
+sending, by a second device, a first message to a first device, the first message carrying an encrypted serial number, a first random number, and first authentication information, wherein the first random number and the encrypted serial number are used for the first device to calculate second authentication information based on a shared key; and
+sending, by the second device, a second message from the first device to a first network element, the second message carrying third authentication information, the third authentication information being calculated by the first device based on a first key in a case where the second authentication information is the same as the first authentication information, and the first key being related to the shared key.
 
-Document 3 (CN 105841687 A) discloses an indoor positioning method, specifically disclosing: a camera installed on a mobile robot photographs an external environment; the photographed image is preprocessed and features are extracted; the feature image after feature extraction is matched with landmarks in a pre-established three-dimensional map based on a landmark feature library to obtain a path in the image that can be used for positioning (corresponding to determining a reference object with typical features according to the geographical situation of the target geographic location in the picture); step 104, measuring the distance between the current position and the path that can be used for positioning by using a visual ranging method; step 105, obtaining the horizontal angle and vertical angle between the current position and the path that can be used for positioning by using the visual ranging method (corresponding to the key features including the estimated distance from the reference object to the photographer and the estimated relative angle of the reference object with respect to the photographer); according to the measured distance, horizontal angle and vertical angle, the coordinates of the current position relative to the identified landmark are calculated (see paragraphs [0035]-[0077] of the specification).
+An embodiment of the present application further provides an authentication method, including:
+sending, by a second network element, an eighth message, wherein the eighth message carries the encrypted serial number, the first random number, and a fourth key.
 
-Thus, Document 2 provides the teaching of obtaining features of a reference object in a picture to determine the position of the reference object in a map image, and Document 3 further considers that there is a relative positional relationship between the location where the image is photographed and the reference object in the photographed image, and provides the technical teaching that "when determining the geographic location of the reference object in the image, the geographic location of the location where the image is photographed is determined by the relative distance and relative angle between the location where the image is photographed and the reference object". A person skilled in the art would readily conceive of applying the above technical teachings of Documents 2-3 to Document 1, further improving the technical solution of Document 1 to obtain features of a reference object in a landmark picture and determine the position of the target geographic location on the map according to the relative positional relationship between the photographing location and the reference object, and generate at least one route from the current position to the target geographic location.
+An embodiment of the present application provides an authentication method, including:
+calculating, by a first device, third authentication information based on a first key, wherein the first key is related to a shared key; and
+sending, by the first device, a second message, the second message carrying the third authentication information.
 
-Therefore, it would be obvious to a person skilled in the art to obtain the technical solution claimed in claim 1 by combining Documents 2-3 and common technical means in the art on the basis of Document 1, that is, claim 1 does not have prominent substantive features and notable progress, and does not comply with Article 22, paragraph 3 of the Patent Law.
+An embodiment of the present application further provides an authentication method, including:
+receiving, by a first network element, a second message, the second message carrying third authentication information, the third authentication information being calculated by a first device based on a first key, and the first key being related to a shared key.
+
+An embodiment of the present application further provides an authentication method, including:
+sending, by a second device, a second message from a first device to a first network element, the second message carrying third authentication information, the third authentication information being calculated by the first device based on a first key, and the first key being related to a shared key.
+
+An embodiment of the present application further provides an authentication method, including:
+receiving, by a second network element, a sixth message from a first network element, the sixth message carrying third authentication information, the third authentication information being calculated by a first device based on a first key, and the first key being related to a shared key;
+calculating, by the second network element, fifth authentication information based on a third key, wherein the third key is related to the shared key;
+verifying, by the second network element, the third authentication information based on the fifth authentication information to obtain a first authentication result; and
+sending, by the second network element, a seventh message to the first network element, the seventh message carrying the first authentication result.
+
+An embodiment of the present application further provides a first device, including:
+a first communication unit, configured to receive a first message, wherein the first message includes an encrypted serial number, a first random number, and first authentication information; and send a second message, the second message carrying third authentication information; and
+a first processing unit, configured to calculate second authentication information based on a shared key, the encrypted serial number, and the first random number; and in a case where the first authentication information and the second authentication information are the same, calculate, by the first device, third authentication information based on a first key, wherein the first key is related to the shared key.
+
+An embodiment of the present application further provides a first network element, including:
+a second processing unit, configured to calculate fifth authentication information based on a third key and a first parameter, wherein the third key is related to a shared key; and verify third authentication information based on the fifth authentication information.
+
+An embodiment of the present application further provides a second device, including:
+a third communication unit, configured to send a first message to a first device, the first message carrying an encrypted serial number, a first random number, and first authentication information, wherein the first random number and the encrypted serial number are used for the first device to calculate second authentication information based on a shared key; and send a second message from the first device to a first network element, the second message carrying third authentication information, the third authentication information being calculated by the first device based on a first key in a case where the second authentication information is the same as the first authentication information, and the first key being related to the shared key.
+
+An embodiment of the present application further provides a second network element, including:
+a fourth communication unit, configured to send an eighth message, wherein the eighth message carries the encrypted serial number, the first random number, and a fourth key.
+
+An embodiment of the present application further provides a first device, including: a processor, and a memory in communication with the processor, the memory being configured to store instructions, and when the instructions are executed by the processor, the instructions cause the first device to perform the above method.
+
+An embodiment of the present application further provides a first device, including:
+a first processing unit, configured to calculate third authentication information based on a first key, wherein the first key is related to a shared key; and
+a first communication unit, configured to send a second message, the second message carrying the third authentication information.
+
+An embodiment of the present application further provides a first network element, including:
+a second communication unit, configured to receive a second message, the second message carrying third authentication information, the third authentication information being calculated by a first device based on a first key, and the first key being related to a shared key.
+
+An embodiment of the present application further provides a second device, including:
+a third communication unit, configured to send a second message from a first device to a first network element, the second message carrying third authentication information, the third authentication information being calculated by the first device based on a first key, and the first key being related to a shared key.
+
+An embodiment of the present application further provides a second network element, including:
+a fourth communication unit, configured to receive a sixth message from a first network element, the sixth message carrying third authentication information, the third authentication information being calculated by a first device based on a first key, and the first key being related to a shared key; and send a seventh message to the first network element, the seventh message carrying a first authentication result; and
+a fourth processing unit, configured to calculate fifth authentication information based on a third key, wherein the third key is related to the shared key; and verify the third authentication information based on the fifth authentication information to obtain the first authentication result.
+
+An embodiment of the present application further provides a first device, including: a processor, and a memory in communication with the processor, the memory being configured to store instructions, and when the instructions are executed by the processor, the instructions cause the first device to perform the above method.
+
+An embodiment of the present application further provides a first network element, including: a processor, and a memory in communication with the processor, the memory being configured to store instructions, and when the instructions are executed by the processor, the instructions cause the first network element to perform the above method.
+
+An embodiment of the present application further provides a second device, including: a processor, and a memory in communication with the processor, the memory being configured to store instructions, and when the instructions are executed by the processor, the instructions cause the second device to perform the above method.
+
+An embodiment of the present application further provides a second network element, including: a processor, and a memory in communication with the processor, the memory being configured to store instructions, and when the instructions are executed by the processor, the instructions cause the second network element to perform the above method.
+
+An embodiment of the present application further provides a chip, including: a processor, configured to call and run a computer program from a memory, so that a device installed with the chip performs the method according to any one of the embodiments of the present application.
+
+An embodiment of the present application further provides a computer-readable storage medium, configured to store a computer program, the computer program causing a computer to perform the method according to any one of the embodiments of the present application.
+
+An embodiment of the present application further provides a computer program product, including computer program instructions, the computer program instructions causing a computer to perform the method according to any one of the embodiments of the present application.
+
+An embodiment of the present application further provides a computer program, the computer program causing a computer to perform the method according to any one of the embodiments of the present application.
+
+In the authentication method proposed in the embodiments of the present application, after receiving a first message carrying an encrypted serial number, a first random number, and first authentication information, a first device verifies the first authentication information therein in combination with a shared key, and sends third authentication information to a network side when the verification of the first authentication information is passed. In this way, the first device can achieve authentication with less signaling interaction and less computation, which reduces energy consumption and latency while meeting security requirements, and is particularly suitable for resource-constrained devices.
+
+**BRIEF DESCRIPTION OF THE DRAWINGS**
+FIG. 1 is a schematic diagram of an application scenario of an embodiment of the present application.
+FIG. 2 is a schematic flowchart of an authentication method according to an embodiment of the present application.
+FIG. 3 is a schematic flowchart of an authentication method according to another embodiment of the present application.
+FIG. 4 is a schematic flowchart of an authentication method according to another embodiment of the present application.
+FIG. 5 is a schematic flowchart of an authentication method according to another embodiment of the present application.
+FIG. 6 is a schematic flowchart of encryption/decryption according to an embodiment of the present application.
+FIG. 7 is an implementation flowchart of an authentication method according to an embodiment of the present application.
+FIG. 8 is a schematic diagram of a key hierarchy according to an embodiment of the present application.
+FIG. 9 is a schematic diagram of a key hierarchy according to another embodiment of the present application.
+FIG. 10 is an implementation flowchart of an authentication method according to another embodiment of the present application.
+FIG. 11 is an implementation flowchart of an authentication method according to another embodiment of the present application.
+FIG. 12 is an implementation flowchart of an authentication method according to another embodiment of the present application.
+FIG. 13 is an implementation flowchart of an authentication method according to another embodiment of the present application.
+FIG. 14 is a schematic diagram of another key hierarchy according to the present application.
+FIG. 15 is a schematic flowchart of an authentication method according to an embodiment of the present application.
+FIG. 16 is a schematic flowchart of an authentication method according to another embodiment of the present application.
+FIG. 17 is a schematic flowchart of an authentication method according to another embodiment of the present application.
+FIG. 18 is a schematic flowchart of an authentication method according to another embodiment of the present application.
+FIG. 19 is a schematic structural diagram of a first device according to an embodiment of the present application.
+FIG. 20 is a schematic structural diagram of a first network element according to an embodiment of the present application.
+FIG. 21 is a schematic structural diagram of a second device according to an embodiment of the present application.
+FIG. 22 is a schematic structural diagram of a second network element according to an embodiment of the present application.
+FIG. 23 is a schematic structural diagram of a communication device 1900 according to an embodiment of the present application.
+FIG. 24 is a schematic structural diagram of a chip 2000 according to an embodiment of the present application.
 ```
 
 ### 🇺🇸 dsv4flash 翻译 (`deepseek-v4-flash`)
 ```text
-[Attachment Content]:  
-Application No.: 201611149580.6  
+**Text Feature Analysis**  
+- **Primary Technical Field**: Communication, specifically authentication methods and devices for resource-constrained devices (e.g., zero-power devices).  
+- **Secondary Technical Fields**: Cryptography (key management, encryption/decryption), low-power communication protocols, computer security.  
+- **Patent Type**: Invention patent (发明专利).  
 
-The applicant submitted a statement of opinion and amended application documents on February 5, 2020. After reviewing the above documents, the examiner continues the examination of this case and provides the following opinions:  
+**English Translation**  
 
-Claims 1-13 lack an inventive step and do not comply with the requirement of inventiveness under Article 22(3) of the Patent Law.  
+**Authentication Method and Device**  
 
-1. Claim 1 seeks protection for a route planning method. Document 1 (CN 101655369 A) is the closest prior art, which discloses a method for achieving positioning and navigation using image recognition technology, and specifically discloses the following technical features (see specification, page 5, lines 2-30):  
-   - Step 301: acquiring, via an image acquisition unit of a mobile communication terminal device, first image information containing current address information and second image information containing destination address information (corresponding to "acquiring an image to be processed, the image being used to indicate a target geographical location to be reached" in claim 1 of the present application);  
-   - Step 302: sending, via an information receiving and transmitting unit of the mobile communication terminal, the first image information and the second image information to a remote server;  
-   - Step 303: after the remote server receives the first image information and the second image information, recognizing them via its image recognition unit to generate current address information and destination address information, respectively (corresponding to "recognizing the image to obtain key information in the image for determining the target geographical location" in claim 1 of the present application);  
-   - Step 304: a processing unit of the remote server performs route planning based on the current address information and the destination address information to generate navigation information (corresponding to "generating, based on the key information, at least one route from the current geographical location of the terminal to the target geographical location" in claim 1 of the present application);  
-   - Step 305: sending, via the information receiving and transmitting unit of the remote server, the current address information, the destination address information, and the navigation information to the mobile communication terminal device.  
+**Technical Field**  
+The present application relates to the field of communication, and more particularly, to an authentication method, device, computer-readable storage medium, computer program product, and computer program.  
 
-   Wherein, step 303 further includes: Step 401: classifying and judging the image information via the image recognition unit; Step 404: if the content of the image information is a landmark image, extracting the address information by a landmark recognition unit (the landmark image corresponds to a geographical situation including the target geographical location to be reached, and the landmark corresponds to a reference object).  
+**Background**  
+In authentication processes of related art, the computational functions used are of high complexity, and the key architecture is relatively complex. However, some devices, such as zero-power devices, have limited computational processing capabilities, resulting in longer execution times for authentication protocols and higher power consumption. If the same authentication process as in the related art is used, the usability of zero-power devices may be poor, for example, communication tasks may not be completed before the energy of the zero-power device is exhausted. Therefore, how to enable zero-power devices to achieve authentication while meeting low energy consumption and low latency requirements is a technical problem to be solved.  
 
-   Thus, compared with Document 1, the distinguishing features of claim 1 are:  
-   (1) In claim 1 of the present application, the recognition of the image is performed based on detecting a trigger instruction for planning a route via the image;  
-   (2) Determining a reference object having typical features based on the geographical situation of the target geographical location in the image, calculating key features of the reference object, the key features including an estimated distance from the reference object to the photographer and an estimated relative angle of the reference object relative to the photographer; invoking a map application, and determining the position of the target geographical location on the map based on the estimated distance from the reference object to the photographer and the estimated relative angle of the reference object relative to the photographer.  
+**Summary**  
+Embodiments of the present application provide an authentication method and device, which can achieve authentication of zero-power devices.  
 
-   Based on the above distinguishing technical features, it can be determined that the technical problem actually solved by the present application is how to enhance interaction between the user and the terminal and how to calculate the target geographical location.  
+An embodiment of the present application provides an authentication method, comprising:  
+a first device receiving a first message, wherein the first message includes an encrypted serial number, a first random number, and first authentication information;  
+the first device calculating second authentication information based on a shared key, the encrypted serial number, and the first random number;  
+when the first authentication information and the second authentication information are the same, the first device calculating third authentication information based on a first key, wherein the first key is related to the shared key;  
+the first device sending a second message, the second message carrying the third authentication information.  
 
-   Regarding distinguishing feature (1), in the field of route planning technology, starting a route planning program via a trigger instruction is a common technical means used by a person skilled in the art to enhance interaction between the user and the terminal, for example, various trigger modes such as button triggering and voice triggering.  
+An embodiment of the present application further provides an authentication method, comprising:  
+a first network element sending a first message, the first message carrying an encrypted serial number, a first random number, and first authentication information, wherein the first random number and the encrypted serial number are used by a first device to calculate second authentication information based on a shared key;  
+the first network element receiving a second message, the second message carrying third authentication information, the third authentication information being calculated by the first device based on a first key when the second authentication information is the same as the first authentication information, the first key being related to the shared key.  
 
-   Regarding distinguishing feature (2), Document 1 already discloses that the image indicating the target geographical location to be reached is a landmark image, which necessarily includes the geographical situation of the target geographical location to be reached, and the address information is extracted by the landmark recognition unit. To further achieve the extraction of the target address information by the landmark recognition unit, a person skilled in the art has the motivation to seek corresponding technical means in the prior art.  
+An embodiment of the present application further provides an authentication method, comprising:  
+a second device sending a first message to a first device, the first message carrying an encrypted serial number, a first random number, and first authentication information, wherein the first random number and the encrypted serial number are used by the first device to calculate second authentication information based on a shared key;  
+the second device sending a second message from the first device to a first network element, the second message carrying third authentication information, the third authentication information being calculated by the first device based on a first key when the second authentication information is the same as the first authentication information, the first key being related to the shared key.  
 
-   Document 2 (CN 104655125 A) discloses a route guidance method, specifically disclosing: photographing a reference object to automatically identify the position of the specific reference object on a map image: a positioning unit 302 positions at least one specific reference object to obtain geographical location information of the specific reference object. For example, if the user is standing next to a specific reference object, after photographing, the position of the specific reference object on the map image is automatically identified (see specification, paragraphs [0025]-[0027]).  
+An embodiment of the present application further provides an authentication method, comprising:  
+a second network element sending an eighth message, wherein the eighth message carries the encrypted serial number, the first random number, and a fourth key.  
 
-   Document 3 (CN 105841687 A) discloses an indoor positioning method, specifically disclosing: a camera installed on a mobile robot photographs the external environment; preprocessing the captured image and extracting features; matching the feature image after feature extraction with landmarks in a pre-established three-dimensional map based on a landmark feature library to obtain a path in the image that can be used for positioning (corresponding to determining a reference object having typical features based on the geographical situation of the target geographical location in the image); Step 104, measuring the distance between the current position and the path that can be used for positioning using a visual ranging method; Step 105, obtaining a horizontal angle and a vertical angle between the current position and the path that can be used for positioning via the visual ranging method (corresponding to the key features including the estimated distance from the reference object to the photographer and the estimated relative angle of the reference object relative to the photographer); calculating the coordinates of the current position relative to the identified landmark based on the measured distance, horizontal angle, and vertical angle (see specification, paragraphs [0035]-[0077]).  
+An embodiment of the present application provides an authentication method, comprising:  
+a first device calculating third authentication information based on a first key, wherein the first key is related to a shared key;  
+the first device sending a second message, the second message carrying the third authentication information.  
 
-   Thus, Document 2 provides the teaching of obtaining features of a reference object in an image to determine the position of the reference object on a map image. Document 3 further considers the relative positional relationship between the location where the image is taken and the reference object in the captured image, and provides the technical teaching of "when determining the geographical location of the reference object in the image, determining the geographical location of the location where the image is taken by the relative distance and relative angle between the location where the image is taken and the reference object." A person skilled in the art can readily conceive of applying the above technical teachings of Documents 2 and 3 to Document 1, further improving the technical solution of Document 1 to obtain features of the reference object in the landmark image and determine the position of the target geographical location on the map based on the relative positional relationship between the photographing location and the reference object, thereby generating at least one route from the current position to the target geographical location.  
+An embodiment of the present application further provides an authentication method, comprising:  
+a first network element receiving a second message, the second message carrying third authentication information, the third authentication information being calculated by a first device based on a first key, the first key being related to a shared key.  
 
-   Therefore, it is obvious to a person skilled in the art to obtain the technical solution sought for protection in claim 1 by combining Document 1 with Documents 2 and 3 and conventional technical means in the field. That is, claim 1 does not have prominent substantive features and represents a significant progress, and thus does not comply with the requirement of inventiveness under Article 22(3) of the Patent Law.
+An embodiment of the present application further provides an authentication method, comprising:  
+a second device sending a second message from a first device to a first network element, the second message carrying third authentication information, the third authentication information being calculated by the first device based on a first key, the first key being related to a shared key.  
+
+An embodiment of the present application further provides an authentication method, comprising:  
+a second network element receiving a sixth message from a first network element, the sixth message carrying third authentication information, the third authentication information being calculated by a first device based on a first key, the first key being related to a shared key;  
+the second network element calculating fifth authentication information based on a third key, wherein the third key is related to the shared key;  
+the second network element verifying the third authentication information based on the fifth authentication information to obtain a first authentication result;  
+the second network element sending a seventh message to the first network element, the seventh message carrying the first authentication result.  
+
+An embodiment of the present application further provides a first device, comprising:  
+a first communication unit, configured to receive a first message, wherein the first message includes an encrypted serial number, a first random number, and first authentication information; and send a second message, the second message carrying third authentication information;  
+a first processing unit, configured to calculate second authentication information based on a shared key, the encrypted serial number, and the first random number; and when the first authentication information and the second authentication information are the same, calculate third authentication information based on a first key, wherein the first key is related to the shared key.  
+
+An embodiment of the present application further provides a first network element, comprising:  
+a second processing unit, configured to calculate fifth authentication information based on a third key and a first parameter, wherein the third key is related to a shared key; and verify the third authentication information based on the fifth authentication information.  
+
+An embodiment of the present application further provides a second device, comprising:  
+a third communication unit, configured to send a first message to a first device, the first message carrying an encrypted serial number, a first random number, and first authentication information, wherein the first random number and the encrypted serial number are used by the first device to calculate second authentication information based on a shared key; and send a second message from the first device to a first network element, the second message carrying third authentication information, the third authentication information being calculated by the first device based on a first key when the second authentication information is the same as the first authentication information, the first key being related to the shared key.  
+
+An embodiment of the present application further provides a second network element, comprising:  
+a fourth communication unit, configured to send an eighth message, wherein the eighth message carries an encrypted serial number, a first random number, and a fourth key.  
+
+An embodiment of the present application further provides a first device, comprising: a processor and a memory in communication with the processor, the memory being configured to store instructions, and when the instructions are executed by the processor, the instructions cause the first device to perform the method described above.  
+
+An embodiment of the present application further provides a first device, comprising:  
+a first processing unit, configured to calculate third authentication information based on a first key, wherein the first key is related to a shared key;  
+a first communication unit, configured to send a second message, the second message carrying the third authentication information.  
+
+An embodiment of the present application further provides a first network element, comprising:  
+a second communication unit, configured to receive a second message, the second message carrying third authentication information, the third authentication information being calculated by a first device based on a first key, the first key being related to a shared key.  
+
+An embodiment of the present application further provides a second device, comprising:  
+a third communication unit, configured to send a second message from a first device to a first network element, the second message carrying third authentication information, the third authentication information being calculated by the first device based on a first key, the first key being related to a shared key.  
+
+An embodiment of the present application further provides a second network element, comprising:  
+a fourth communication unit, configured to receive a sixth message from a first network element, the sixth message carrying third authentication information, the third authentication information being calculated by a first device based on a first key, the first key being related to a shared key; and send a seventh message to the first network element, the seventh message carrying a first authentication result;  
+a fourth processing unit, configured to calculate fifth authentication information based on a third key, wherein the third key is related to the shared key; and verify the third authentication information based on the fifth authentication information to obtain the first authentication result.  
+
+An embodiment of the present application further provides a first device, comprising: a processor and a memory in communication with the processor, the memory being configured to store instructions, and when the instructions are executed by the processor, the instructions cause the first device to perform the method described above.  
+
+An embodiment of the present application further provides a first network element, comprising: a processor and a memory in communication with the processor, the memory being configured to store instructions, and when the instructions are executed by the processor, the instructions cause the first network element to perform the method described above.  
+
+An embodiment of the present application further provides a second device, comprising: a processor and a memory in communication with the processor, the memory being configured to store instructions, and when the instructions are executed by the processor, the instructions cause the second device to perform the method described above.  
+
+An embodiment of the present application further provides a second network element, comprising: a processor and a memory in communication with the processor, the memory being configured to store instructions, and when the instructions are executed by the processor, the instructions cause the second network element to perform the method described above.  
+
+An embodiment of the present application further provides a chip, comprising: a processor configured to call and execute a computer program from a memory, so that a device installed with the chip performs the method as described in any one of the embodiments of the present application.  
+
+An embodiment of the present application further provides a computer-readable storage medium, configured to store a computer program, the computer program causing a computer to perform the method as described in any one of the embodiments of the present application.  
+
+An embodiment of the present application further provides a computer program product, comprising computer program instructions, the computer program instructions causing a computer to perform the method as described in any one of the embodiments of the present application.  
+
+An embodiment of the present application further provides a computer program, the computer program causing a computer to perform the method as described in any one of the embodiments of the present application.  
+
+In the authentication method proposed in the embodiments of the present application, after receiving a first message carrying an encrypted serial number, a first random number, and first authentication information, a first device verifies the first authentication information in combination with a shared key, and when the verification of the first authentication information passes, sends third authentication information to the network side. In this way, the first device can achieve authentication with fewer signaling interactions and less computation, reducing energy consumption and latency while meeting security requirements, and is particularly suitable for resource-constrained devices.  
+
+**Brief Description of the Drawings**  
+FIG. 1 is a schematic diagram of an application scenario of an embodiment of the present application.  
+FIG. 2 is a schematic flowchart of an authentication method according to an embodiment of the present application.  
+FIG. 3 is a schematic flowchart of an authentication method according to another embodiment of the present application.  
+FIG. 4 is a schematic flowchart of an authentication method according to another embodiment of the present application.  
+FIG. 5 is a schematic flowchart of an authentication method according to another embodiment of the present application.  
+FIG. 6 is a schematic flowchart of encryption/decryption according to an embodiment of the present application.  
+FIG. 7 is a flowchart of an implementation of an authentication method according to an embodiment of the present application.  
+FIG. 8 is a schematic diagram of a key hierarchy structure according to an embodiment of the present application.  
+FIG. 9 is a schematic diagram of a key hierarchy structure according to another embodiment of the present application.  
+FIG. 10 is a flowchart of an implementation of an authentication method according to another embodiment of the present application.  
+FIG. 11 is a flowchart of an implementation of an authentication method according to another embodiment of the present application.  
+FIG. 12 is a flowchart of an implementation of an authentication method according to another embodiment of the present application.  
+FIG. 13 is a flowchart of an implementation of an authentication method according to another embodiment of the present application.  
+FIG. 14 is a schematic diagram of another key hierarchy structure according to the present application.  
+FIG. 15 is a schematic flowchart of an authentication method according to an embodiment of the present application.  
+FIG. 16 is a schematic flowchart of an authentication method according to another embodiment of the present application.  
+FIG. 17 is a schematic flowchart of an authentication method according to another embodiment of the present application.  
+FIG. 18 is a schematic flowchart of an authentication method according to another embodiment of the present application.  
+FIG. 19 is a schematic structural diagram of a first device according to an embodiment of the present application.  
+FIG. 20 is a schematic structural diagram of a first network element according to an embodiment of the present application.  
+FIG. 21 is a schematic structural diagram of a second device according to an embodiment of the present application.  
+FIG. 22 is a schematic structural diagram of a second network element according to an embodiment of the present application.  
+FIG. 23 is a schematic structural diagram of a communication device 1900 according to an embodiment of the present application.  
+FIG. 24 is a schematic structural diagram of a chip 2000 according to an embodiment of the present application.
 ```
 
 ### 🇺🇸 gpt5.4mini(中转站) 翻译 (`gpt-5.4`)
 ```text
-Application No.: 201611149580.6
+**Text Feature Analysis**
 
-On February 5, 2020, the Applicant submitted observations and amended application documents. After reviewing the above documents, the examiner has continued the examination of the present case, and the opinions are as follows:
+1. **Primary Technical Field:**  
+   This patent document belongs primarily to the field of **communications**, and more specifically to **authentication technologies for communication systems**.
 
-Claims 1-13 do not involve an inventive step and therefore do not comply with the provisions on inventiveness as set forth in Article 22, paragraph 3 of the Patent Law.
+2. **Secondary or Interdisciplinary Fields:**  
+   - **Lightweight cryptography / security protocols**  
+   - **Low-power or zero-power device communications**  
+   - **Network architecture and key management**  
+   - **Computer-implemented methods and communication equipment design**
 
-1. Claim 1 seeks protection for a route planning method. Reference Document 1 (CN 101655369 A) is the closest prior art, and it discloses a method for implementing positioning and navigation by using image recognition technology. Specifically, it discloses the following technical features (see page 5, lines 2-30 of the description):
-- Step 301: acquiring, by an image acquisition unit of a mobile communication terminal device, first image information containing current address information and second image information containing destination address information (corresponding to “acquiring an image to be processed, the image being used to indicate a target geographic location to be reached” in claim 1 of the present application);
-- Step 302: transmitting the first image information and the second image information to a remote server through an information transmitting/receiving unit of the mobile communication terminal;
-- Step 303: after receiving the first image information and the second image information, the remote server recognizes them through its image recognition unit and respectively generates current address information and destination address information (corresponding to “recognizing the image to obtain key information in the image for determining the target geographic location” in claim 1 of the present application);
-- Step 304: a processing unit of the remote server performs route planning according to the current address information and the destination address information and then generates navigation information (corresponding to “generating, according to the key information, at least one route from the current geographic location of the terminal to the target geographic location” in claim 1 of the present application);
-- Step 305: transmitting the current address information, destination address information, and navigation information to the mobile communication terminal device through the information transmitting/receiving unit of the remote server.
+3. **Patent Type:**  
+   Based on the text structure, content, and claim style, this is most consistent with an **invention patent**.
 
-Among them, Step 303 further includes: Step 401: determining and classifying the image information through the image recognition unit; and Step 404: if the content of the image information is a landmark image, extracting the address information by a landmark recognition unit (the landmark image corresponds to including the geographic situation of the target geographic location to be reached, and the landmark corresponds to a reference object).
+---
 
-Accordingly, it can be seen that, as compared with Reference Document 1, claim 1 differs in that:
-(1) in claim 1 of the present application, the image is recognized based on detection of a trigger instruction for planning a route through the image;
-(2) according to the geographic situation of the target geographic location in the image, a reference object having typical features is determined, and key features of the reference object are calculated, the key features including the estimated distance between the reference object and the photographer and the estimated relative angle of the reference object with respect to the photographer; a map application is invoked, and the position of the target geographic location on the map is determined according to the estimated distance between the reference object and the photographer and the estimated relative angle of the reference object with respect to the photographer.
+**English Translation**
 
-Based on the above distinguishing technical features, it can be determined that the technical problems actually solved by the present application are how to enhance the interaction between the user and the terminal and how to calculate the target geographic location.
+**Authentication Method and Apparatus**
 
-With respect to difference (1), in the technical field of route planning, starting a route planning procedure by means of a trigger instruction is a conventional technical means commonly used by a person skilled in the art to enhance interaction between the user and the terminal, for example, various triggering modes such as key-triggering and voice-triggering.
+**Technical Field**  
+The present application relates to the field of communications, and more specifically, to an authentication method, an apparatus, a computer-readable storage medium, a computer program product, and a computer program.
 
-With respect to difference (2), Reference Document 1 has already disclosed that the image indicating the target geographic location to be reached is a landmark image. Such image necessarily includes the geographic situation of the target geographic location to be reached, and the extraction of address information is completed by the landmark recognition unit. In order to further enable the landmark recognition unit to extract target address information, a person skilled in the art would be motivated to seek corresponding technical means in the prior art.
+**Background**  
+In the authentication process in the related art, the computational functions used have relatively high complexity, and the key architecture is relatively complex. However, some devices, such as zero-power devices, have limited computing and processing capabilities, and therefore require a relatively long running time and relatively high power consumption to execute an authentication protocol. If the same authentication process as that in the related art is used, the usability of zero-power devices will be poor. For example, communication tasks may still remain unfinished before the energy of a zero-power device is exhausted. Therefore, how to enable zero-power devices to achieve authentication while satisfying low-power-consumption and low-latency requirements is a technical problem to be solved.
 
-Reference Document 2 (CN 104655125 A) discloses a route guidance method, specifically disclosing: photographing a reference object so as to automatically recognize the position of the specific reference object in a map image; a positioning unit 302 positions at least one specific reference object and acquires geographic location information of the specific reference object, for example, when the user happens to be standing next to a particular reference object, after taking a photograph, the position of that specific reference object in the map image is automatically recognized (see paragraphs [0025]-[0027] of the description).
+**Summary of the Invention**  
+Embodiments of the present application provide an authentication method and apparatus, which can implement authentication of a zero-power device.
 
-Reference Document 3 (CN 105841687 A) discloses an indoor positioning method, specifically disclosing: a camera installed on a mobile robot photographs the external environment; the captured image is preprocessed and features are extracted; the feature image after feature extraction is matched with landmarks in a previously established three-dimensional map based on a landmark feature database, so as to obtain a path in the image that can be used for positioning (corresponding to determining, according to the geographic situation of the target geographic location in the image, a reference object having typical features); Step 104: measuring, by a visual ranging method, the distance between the current position and the path that can be used for positioning; Step 105: acquiring, by the visual ranging method, the horizontal angle and vertical angle between the current position and the path that can be used for positioning (corresponding to the key features including the estimated distance between the reference object and the photographer and the estimated relative angle of the reference object with respect to the photographer); and calculating, according to the measured distance, horizontal angle, and vertical angle, the coordinates of the current position relative to the identified landmark (see paragraphs [0035]-[0077] of the description).
+An embodiment of the present application provides an authentication method, including:  
+a first device receives a first message, wherein the first message includes an encrypted serial number, a first random number, and first authentication information;  
+the first device calculates second authentication information based on a shared key, the encrypted serial number, and the first random number;  
+when the first authentication information is the same as the second authentication information, the first device calculates third authentication information based on a first key, wherein the first key is related to the shared key; and  
+the first device sends a second message, wherein the second message carries the third authentication information.
 
-Accordingly, it can be seen that Reference Document 2 provides the teaching of determining the position of a reference object in a map image by acquiring the features of the reference object in the image, and Reference Document 3 further takes into account that there is a relative positional relationship between the location where the image is captured and the reference object in the captured image, and provides the technical teaching that “when the geographic location of the reference object in the image is determined, the geographic location of the image-capturing location is determined through the relative distance and relative angle between the image-capturing location and the reference object.” A person skilled in the art could readily conceive of applying the above technical teachings of Reference Documents 2-3 to Reference Document 1, thereby further improving the technical solution of Reference Document 1 into acquiring the features of a reference object in a landmark image and determining the position of the target geographic location on the map according to the relative positional relationship between the image-capturing location and the reference object, and generating at least one route from the current location to the target geographic location.
+An embodiment of the present application further provides an authentication method, including:  
+a first network element sends a first message, wherein the first message carries an encrypted serial number, a first random number, and first authentication information, and wherein the first random number and the encrypted serial number are used by a first device to calculate second authentication information based on a shared key; and  
+the first network element receives a second message, wherein the second message carries third authentication information, and the third authentication information is calculated by the first device based on a first key when the second authentication information is the same as the first authentication information, wherein the first key is related to the shared key.
 
-Therefore, on the basis of Reference Document 1 in combination with Reference Documents 2-3 and common general technical means in the art, arriving at the technical solution for which claim 1 seeks protection is obvious to a person skilled in the art. That is, claim 1 does not possess prominent substantive features and represent notable progress, and thus does not comply with the provisions of Article 22, paragraph 3 of the Patent Law.
+An embodiment of the present application further provides an authentication method, including:  
+a second device sends a first message to a first device, wherein the first message carries an encrypted serial number, a first random number, and first authentication information, and wherein the first random number and the encrypted serial number are used by the first device to calculate second authentication information based on a shared key; and  
+the second device sends a second message from the first device to a first network element, wherein the second message carries third authentication information, and the third authentication information is calculated by the first device based on a first key when the second authentication information is the same as the first authentication information, wherein the first key is related to the shared key.
+
+An embodiment of the present application further provides an authentication method, including:  
+a second network element sends an eighth message, wherein the eighth message carries the encrypted serial number, the first random number, and a fourth key.
+
+An embodiment of the present application provides an authentication method, including:  
+a first device calculates third authentication information based on a first key, wherein the first key is related to a shared key; and  
+the first device sends a second message, wherein the second message carries the third authentication information.
+
+An embodiment of the present application further provides an authentication method, including:  
+a first network element receives a second message, wherein the second message carries third authentication information, and the third authentication information is calculated by the first device based on a first key, wherein the first key is related to the shared key.
+
+An embodiment of the present application further provides an authentication method, including:  
+a second device sends a second message from a first device to a first network element, wherein the second message carries third authentication information, and the third authentication information is calculated by the first device based on a first key, wherein the first key is related to the shared key.
+
+An embodiment of the present application further provides an authentication method, including:  
+a second network element receives a sixth message from a first network element, wherein the sixth message carries third authentication information, and the third authentication information is calculated by the first device based on a first key, wherein the first key is related to the shared key;  
+the second network element calculates fifth authentication information based on a third key, wherein the third key is related to the shared key;  
+the second network element verifies the third authentication information based on the fifth authentication information to obtain a first authentication result; and  
+the second network element sends a seventh message to the first network element, wherein the seventh message carries the first authentication result.
+
+An embodiment of the present application further provides a first device, including:  
+a first communication unit, configured to receive a first message, wherein the first message includes an encrypted serial number, a first random number, and first authentication information; and send a second message, wherein the second message carries the third authentication information; and  
+a first processing unit, configured to calculate second authentication information based on a shared key, the encrypted serial number, and the first random number; and when the first authentication information is the same as the second authentication information, calculate third authentication information based on a first key, wherein the first key is related to the shared key.
+
+An embodiment of the present application further provides a first network element, including:  
+a second processing unit, configured to calculate fifth authentication information based on a third key and a first parameter, wherein the third key is related to the shared key; and verify the third authentication information based on the fifth authentication information.
+
+An embodiment of the present application further provides a second device, including:  
+a third communication unit, configured to send a first message to a first device, wherein the first message carries an encrypted serial number, a first random number, and first authentication information, and wherein the first random number and the encrypted serial number are used by the first device to calculate second authentication information based on a shared key; and send a second message from the first device to a first network element, wherein the second message carries third authentication information, and the third authentication information is calculated by the first device based on a first key when the second authentication information is the same as the first authentication information, wherein the first key is related to the shared key.
+
+An embodiment of the present application further provides a second network element, including:  
+a fourth communication unit, configured to send an eighth message, wherein the eighth message carries the encrypted serial number, the first random number, and a fourth key.
+
+An embodiment of the present application further provides a first device, including: a processor, and a memory in communication with the processor, wherein the memory is configured to store instructions, and when the instructions are executed by the processor, the instructions cause the first device to perform the above method.
+
+An embodiment of the present application further provides a first device, including:  
+a first processing unit, configured to calculate third authentication information based on a first key, wherein the first key is related to a shared key; and  
+a first communication unit, configured to send a second message, wherein the second message carries the third authentication information.
+
+An embodiment of the present application further provides a first network element, including:  
+a second communication unit, configured to receive a second message, wherein the second message carries third authentication information, and the third authentication information is calculated by the first device based on a first key, wherein the first key is related to the shared key.
+
+An embodiment of the present application further provides a second device, including:  
+a third communication unit, configured to send a second message from a first device to a first network element, wherein the second message carries third authentication information, and the third authentication information is calculated by the first device based on a first key, wherein the first key is related to the shared key.
+
+An embodiment of the present application further provides a second network element, including:  
+a fourth communication unit, configured to receive a sixth message from a first network element, wherein the sixth message carries third authentication information, and the third authentication information is calculated by the first device based on a first key, wherein the first key is related to the shared key; and send a seventh message to the first network element, wherein the seventh message carries the first authentication result; and  
+a fourth processing unit, configured to calculate fifth authentication information based on a third key, wherein the third key is related to the shared key; and verify the third authentication information based on the fifth authentication information to obtain the first authentication result.
+
+An embodiment of the present application further provides a first device, including: a processor, and a memory in communication with the processor, wherein the memory is configured to store instructions, and when the instructions are executed by the processor, the instructions cause the first device to perform the above method.
+
+An embodiment of the present application further provides a first network element, including: a processor, and a memory in communication with the processor, wherein the memory is configured to store instructions, and when the instructions are executed by the processor, the instructions cause the first network element to perform the above method.
+
+An embodiment of the present application further provides a second device, including: a processor, and a memory in communication with the processor, wherein the memory is configured to store instructions, and when the instructions are executed by the processor, the instructions cause the second device to perform the above method.
+
+An embodiment of the present application further provides a second network element, including: a processor, and a memory in communication with the processor, wherein the memory is configured to store instructions, and when the instructions are executed by the processor, the instructions cause the second network element to perform the above method.
+
+An embodiment of the present application further provides a chip, including: a processor, configured to invoke and run a computer program from a memory, so that a device in which the chip is installed performs any one of the methods described in the embodiments of the present application.
+
+An embodiment of the present application further provides a computer-readable storage medium, configured to store a computer program, wherein the computer program causes a computer to perform any one of the methods described in the embodiments of the present application.
+
+An embodiment of the present application further provides a computer program product, including computer program instructions, wherein the computer program instructions cause a computer to perform any one of the methods described in the embodiments of the present application.
+
+An embodiment of the present application further provides a computer program, wherein the computer program causes a computer to perform any one of the methods described in the embodiments of the present application.
+
+According to the authentication method proposed in the embodiments of the present application, after receiving the first message carrying the encrypted serial number, the first random number, and the first authentication information, the first device verifies the first authentication information in the first message in combination with the shared key, and sends third authentication information to the network side when the verification of the first authentication information succeeds. In this way, the first device can implement authentication by using less signaling interaction and fewer computations, thereby reducing energy consumption and latency while satisfying security requirements, and is particularly suitable for resource-constrained devices.
+
+**Description of the Drawings**  
+FIG. 1 is a schematic diagram of an application scenario according to an embodiment of the present application.  
+FIG. 2 is a schematic flowchart of an authentication method according to an embodiment of the present application.  
+FIG. 3 is a schematic flowchart of an authentication method according to another embodiment of the present application.  
+FIG. 4 is a schematic flowchart of an authentication method according to another embodiment of the present application.  
+FIG. 5 is a schematic flowchart of an authentication method according to another embodiment of the present application.  
+FIG. 6 is a schematic flowchart of encryption/decryption according to an embodiment of the present application.  
+FIG. 7 is an implementation flowchart of an authentication method according to an embodiment of the present application.  
+FIG. 8 is a schematic diagram of a key hierarchy according to an embodiment of the present application.  
+FIG. 9 is a schematic diagram of a key hierarchy according to another embodiment of the present application.  
+FIG. 10 is an implementation flowchart of an authentication method according to another embodiment of the present application.  
+FIG. 11 is an implementation flowchart of an authentication method according to another embodiment of the present application.  
+FIG. 12 is an implementation flowchart of an authentication method according to another embodiment of the present application.  
+FIG. 13 is an implementation flowchart of an authentication method according to another embodiment of the present application.  
+FIG. 14 is a schematic diagram of another key hierarchy according to the present application.  
+FIG. 15 is a schematic flowchart of an authentication method according to an embodiment of the present application.  
+FIG. 16 is a schematic flowchart of an authentication method according to another embodiment of the present application.  
+FIG. 17 is a schematic flowchart of an authentication method according to another embodiment of the present application.  
+FIG. 18 is a schematic flowchart of an authentication method according to another embodiment of the present application.  
+FIG. 19 is a structural schematic diagram of a first device according to an embodiment of the present application.  
+FIG. 20 is a structural schematic diagram of a first network element according to an embodiment of the present application.  
+FIG. 21 is a structural schematic diagram of a second device according to an embodiment of the present application.  
+FIG. 22 is a structural schematic diagram of a second network element according to an embodiment of the present application.  
+FIG. 23 is a schematic structural diagram of a communication device 1900 according to an embodiment of the present application.  
+FIG. 24 is a schematic structural diagram of a chip 2000 according to an embodiment of the present application.
+```
+
+### 🇺🇸 gemini3.5flash(中转站) 翻译 (`gemini-3.5-flash`)
+```text
+### Text Feature Analysis
+
+1. **Primary Technical Field:** 
+   * **Mobile Communications / Wireless Communications:** Specifically, the patent relates to security and authentication protocols within wireless communication networks (such as 5G, 5G-Advanced, or 6G), with a particular focus on resource-constrained devices (e.g., zero-power communication devices, passive IoT devices, or ambient IoT devices).
+
+2. **Secondary/Cross-disciplinary Fields:**
+   * **Information Security & Cryptography:** Involves key derivation architectures, cryptographic verification, random number generation, and encrypted sequence numbers.
+   * **Computer Systems & Embedded Systems:** Involves hardware components such as processors, memories, communication units, and chips designed to execute low-power, low-latency authentication algorithms.
+
+3. **Patent Type:** 
+   * **Invention Patent (发明专利):** The document contains independent and dependent method claims/embodiments, corresponding apparatus/device claims, system-level interactions, and computer-readable media/chip claims.
+
+---
+
+### English Translation
+
+**AUTHENTICATION METHOD AND APPARATUS**
+
+**TECHNICAL FIELD**
+
+The present application relates to the field of communications, and more particularly, to an authentication method, an apparatus, a computer-readable storage medium, a computer program product, and a computer program.
+
+**BACKGROUND**
+
+In authentication processes in the related art, the computational functions used have high complexity, and the key architecture is complex. However, some devices, such as zero-power devices, have limited computational processing capability, resulting in a long execution running time of authentication protocols and high power consumption. If the same authentication process as in the related art is used, the usability of the zero-power devices will be poor; for example, a situation may occur where communication tasks are still not completed before the energy of the zero-power device is depleted. Therefore, how to enable zero-power devices to achieve authentication while satisfying low energy consumption and low latency requirements is a technical problem that needs to be solved.
+
+**SUMMARY**
+
+Embodiments of the present application provide an authentication method and apparatus, which can achieve authentication of a zero-power device.
+
+An embodiment of the present application provides an authentication method, comprising:
+receiving, by a first device, a first message, wherein the first message comprises an encrypted sequence number, a first random number, and first authentication information; 
+calculating, by the first device, second authentication information based on a shared key, the encrypted sequence number, and the first random number;
+in a case where the first authentication information and the second authentication information are identical, calculating, by the first device, third authentication information based on a first key, wherein the first key is associated with the shared key; and
+sending, by the first device, a second message, the second message carrying the third authentication information.
+
+An embodiment of the present application further provides an authentication method, comprising:
+sending, by a first network element, a first message, the first message carrying an encrypted sequence number, a first random number, and first authentication information, wherein the first random number and the encrypted sequence number are used for a first device to calculate second authentication information based on a shared key; and
+receiving, by the first network element, a second message, the second message carrying third authentication information, wherein the third authentication information is calculated by the first device based on a first key in a case where the second authentication information is identical to the first authentication information, and the first key is associated with the shared key.
+
+An embodiment of the present application further provides an authentication method, comprising:
+sending, by a second device, a first message to a first device, the first message carrying an encrypted sequence number, a first random number, and first authentication information, wherein the first random number and the encrypted sequence number are used for the first device to calculate second authentication information based on a shared key; and
+sending, by the second device, a second message from the first device to a first network element, the second message carrying third authentication information, wherein the third authentication information is calculated by the first device based on a first key in a case where the second authentication information is identical to the first authentication information, and the first key is associated with the shared key.
+
+An embodiment of the present application further provides an authentication method, comprising:
+sending, by a second network element, an eighth message, wherein the eighth message carries the encrypted sequence number, the first random number, and a fourth key.
+
+An embodiment of the present application provides an authentication method, comprising:
+calculating, by a first device, third authentication information based on a first key, wherein the first key is associated with a shared key; and
+sending, by the first device, a second message, the second message carrying the third authentication information.
+
+An embodiment of the present application further provides an authentication method, comprising:
+receiving, by a first network element, a second message, the second message carrying third authentication information, wherein the third authentication information is calculated by a first device based on a first key, and the first key is associated with a shared key.
+
+An embodiment of the present application further provides an authentication method, comprising:
+sending, by a second device, a second message from a first device to a first network element, the second message carrying third authentication information, wherein the third authentication information is calculated by the first device based on a first key, and the first key is associated with a shared key.
+
+An embodiment of the present application further provides an authentication method, comprising:
+receiving, by a second network element, a sixth message from a first network element, the sixth message carrying third authentication information, wherein the third authentication information is calculated by a first device based on a first key, and the first key is associated with a shared key;
+calculating, by the second network element, fifth authentication information based on a third key, wherein the third key is associated with the shared key;
+verifying, by the second network element, the third authentication information based on the fifth authentication information to obtain a first authentication result; and
+sending, by the second network element, a seventh message to the first network element, the seventh message carrying the first authentication result.
+
+An embodiment of the present application further provides a first device, comprising:
+a first communication unit, configured to receive a first message, wherein the first message comprises an encrypted sequence number, a first random number, and first authentication information; and send a second message, the second message carrying the third authentication information; and
+a first processing unit, configured to calculate second authentication information based on a shared key, the encrypted sequence number, and the first random number; wherein in a case where the first authentication information and the second authentication information are identical, the first device calculates the third authentication information based on a first key, wherein the first key is associated with the shared key.
+
+An embodiment of the present application further provides a first network element, comprising:
+a second processing unit, configured to calculate fifth authentication information based on a third key and a first parameter, wherein the third key is associated with the shared key; and verify the third authentication information based on the fifth authentication information.
+
+An embodiment of the present application further provides a second device, comprising:
+a third communication unit, configured to send a first message to a first device, the first message carrying an encrypted sequence number, a first random number, and first authentication information, wherein the first random number and the encrypted sequence number are used for the first device to calculate second authentication information based on a shared key; and send a second message from the first device to a first network element, the second message carrying third authentication information, wherein the third authentication information is calculated by the first device based on a first key in a case where the second authentication information is identical to the first authentication information, and the first key is associated with the shared key.
+
+An embodiment of the present application further provides a second network element, comprising:
+a fourth communication unit, configured to send an eighth message, wherein the eighth message carries the encrypted sequence number, the first random number, and a fourth key.
+
+An embodiment of the present application further provides a first device, comprising: a processor, and a memory in communication with the processor, the memory being configured to store instructions, wherein when the instructions are executed by the processor, the instructions cause the first device to perform the method described above.
+
+An embodiment of the present application further provides a first device, comprising:
+a first processing unit, configured to calculate third authentication information based on a first key, wherein the first key is associated with a shared key; and
+a first communication unit, configured to send a second message, the second message carrying the third authentication information.
+
+An embodiment of the present application further provides a first network element, comprising:
+a second communication unit, configured to receive a second message, the second message carrying third authentication information, wherein the third authentication information is calculated by a first device based on a first key, and the first key is associated with a shared key.
+
+An embodiment of the present application further provides a second device, comprising:
+a third communication unit, configured to send a second message from a first device to a first network element, the second message carrying third authentication information, wherein the third authentication information is calculated by the first device based on a first key, and the first key is associated with a shared key.
+
+An embodiment of the present application further provides a second network element, comprising:
+a fourth communication unit, configured to receive a sixth message from a first network element, the sixth message carrying third authentication information, wherein the third authentication information is calculated by a first device based on a first key, and the first key is associated with a shared key; and send a seventh message to the first network element, the seventh message carrying the first authentication result; and
+a fourth processing unit, configured to calculate fifth authentication information based on a third key, wherein the third key is associated with the shared key; and verify the third authentication information based on the fifth authentication information to obtain the first authentication result.
+
+An embodiment of the present application further provides a first device, comprising: a processor, and a memory in communication with the processor, the memory being configured to store instructions, wherein when the instructions are executed by the processor, the instructions cause the first device to perform the method described above.
+
+An embodiment of the present application further provides a first network element, comprising: a processor, and a memory in communication with the processor, the memory being configured to store instructions, wherein when the instructions are executed by the processor, the instructions cause the first network element to perform the method described above.
+
+An embodiment of the present application further provides a second device, comprising: a processor, and a memory in communication with the processor, the memory being configured to store instructions, wherein when the instructions are executed by the processor, the instructions cause the second device to perform the method described above.
+
+An embodiment of the present application further provides a second network element, comprising: a processor, and a memory in communication with the processor, the memory being configured to store instructions, wherein when the instructions are executed by the processor, the instructions cause the second network element to perform the method described above.
+
+An embodiment of the present application further provides a chip, comprising: a processor, configured to call and run a computer program from a memory, to cause a device in which the chip is installed to perform the method according to any one of the embodiments of the present application.
+
+An embodiment of the present application further provides a computer-readable storage medium for storing a computer program, wherein the computer program causes a computer to perform the method according to any one of the embodiments of the present application.
+
+An embodiment of the present application further provides a computer program product, comprising computer program instructions, wherein the computer program instructions cause a computer to perform the method according to any one of the embodiments of the present application.
+
+An embodiment of the present application further provides a computer program, wherein the computer program causes a computer to perform the method according to any one of the embodiments of the present application.
+
+In the authentication method proposed in the embodiments of the present application, after receiving the first message carrying the encrypted sequence number, the first random number, and the first authentication information, the first device verifies the first authentication information therein in combination with the shared key, and sends the third authentication information to the network side in a case where the verification of the first authentication information succeeds. In this way, the first device can achieve authentication using less signaling interaction and less computation, which reduces energy consumption and reduces latency while satisfying security requirements, and is especially suitable for resource-constrained devices.
+
+**BRIEF DESCRIPTION OF THE DRAWINGS**
+
+FIG. 1 is a schematic diagram of an application scenario according to an embodiment of the present application.
+FIG. 2 is a schematic flowchart of an authentication method according to an embodiment of the present application.
+FIG. 3 is a schematic flowchart of an authentication method according to another embodiment of the present application.
+FIG. 4 is a schematic flowchart of an authentication method according to another embodiment of the present application.
+FIG. 5 is a schematic flowchart of an authentication method according to another embodiment of the present application.
+FIG. 6 is a schematic flowchart of an encryption/decryption process according to an embodiment of the present application.
+FIG. 7 is an implementation flowchart of an authentication method according to an embodiment of the present application.
+FIG. 8 is a schematic diagram of a key hierarchical structure according to an embodiment of the present application.
+FIG. 9 is a schematic diagram of a key hierarchical structure according to another embodiment of the present application.
+FIG. 10 is an implementation flowchart of an authentication method according to another embodiment of the present application.
+FIG. 11 is an implementation flowchart of an authentication method according to another embodiment of the present application.
+FIG. 12 is an implementation flowchart of an authentication method according to another embodiment of the present application.
+FIG. 13 is an implementation flowchart of an authentication method according to another embodiment of the present application.
+FIG. 14 is a schematic diagram of another key hierarchical structure according to the present application.
+FIG. 15 is a schematic flowchart of an authentication method according to an embodiment of the present application.
+FIG. 16 is a schematic flowchart of an authentication method according to another embodiment of the present application.
+FIG. 17 is a schematic flowchart of an authentication method according to another embodiment of the present application.
+FIG. 18 is a schematic flowchart of an authentication method according to another embodiment of the present application.
+FIG. 19 is a schematic structural diagram of a first device according to an embodiment of the present application.
+FIG. 20 is a schematic structural diagram of a first network element according to an embodiment of the present application.
+FIG. 21 is a schematic structural diagram of a second device according to an embodiment of the present application.
+FIG. 22 is a schematic structural diagram of a second network element according to an embodiment of the present application.
+FIG. 23 is a schematic structural diagram of a communication device 1900 according to an embodiment of the present application.
+FIG. 24 is a schematic structural diagram of a chip 2000 according to an embodiment of the present application.
 ```
 
 ### 🇺🇸 clade sonnet4.6（中转站） 翻译 (`claude-sonnet-4-6`)
 ```text
-# Translation of Office Action
+## Text Characteristic Analysis
 
-**Application Number:** 201611149580.6
+**Primary Technical Domain:** Wireless communications / Mobile network authentication protocols — specifically lightweight authentication for zero-power (energy-harvesting) and resource-constrained devices, closely aligned with 5G and IoT (Internet of Things) network architectures.
 
-The applicant submitted a Statement of Arguments together with amended application documents on February 5, 2020. After reviewing the aforementioned documents, the examiner has continued examination of the present case and sets forth the following observations:
+**Secondary / Cross Domains:**
+- Cryptography and network security (shared key management, key hierarchy, sequence number encryption)
+- Internet of Things (IoT) — zero-power devices, energy-harvesting tags
+- Computer science — algorithm design for low-complexity authentication flows
 
-Claims 1–13 lack inventive step and do not comply with the provisions of Article 22, Paragraph 3 of the Patent Law regarding inventive step.
+**Patent Type:** Invention Patent (发明专利)
+
+**Structural Notes:** This is a multi-claim invention patent following CNIPA/3GPP-style conventions. It covers methods, apparatus (functional-unit form), hardware implementations (processor + memory form), chip, computer-readable storage medium, computer program product, and computer program — a standard "full-coverage" claim set typical of Chinese telecommunications patents targeting WIPO/PCT filing.
 
 ---
 
-**1. Claim 1** is directed to a route planning method. Prior Art Document 1 (CN 101655369 A) represents the closest prior art and discloses a method for achieving positioning and navigation using image recognition technology. Specifically, the following technical features are disclosed (see page 5, lines 2–30 of the description):
+## Complete English Translation
 
-- **Step 301:** Acquiring, via the image acquisition unit of a mobile communication terminal device, first image information containing current address information and second image information containing destination address information (corresponding to the feature recited in Claim 1 of the present application: "acquiring an image to be processed, wherein the image is used to indicate a target geographic location to be reached");
-- **Step 302:** Transmitting the first image information and the second image information to a remote server via the information transmitting and receiving unit of the mobile communication terminal;
-- **Step 303:** Upon receiving the first image information and the second image information, the remote server identifies said information through its image recognition unit and generates a current address and a destination address, respectively (corresponding to the feature recited in Claim 1 of the present application: "recognizing the image to obtain key information contained in the image for determining the target geographic location");
-- **Step 304:** The processing unit of the remote server performs route planning based on the current address information and the destination address information and generates navigation information (corresponding to the feature recited in Claim 1 of the present application: "generating, based on the key information, at least one route from the current geographic location of the terminal to the target geographic location");
-- **Step 305:** Transmitting the current address information, the destination address information, and the navigation information to the mobile communication terminal device via the information transmitting and receiving unit of the remote server.
+---
 
-Furthermore, Step 303 additionally includes: **Step 401:** classifying and categorizing the image information through the image recognition unit; and **Step 404:** if the content of the image information is a landmark image, extracting the address information by means of the landmark recognition unit (wherein the landmark image corresponds to a geographic scene including the target geographic location to be reached, and the landmark corresponds to a reference object).
+# Authentication Method and Device
 
-Accordingly, compared with Prior Art Document 1, Claim 1 differs in the following respects:
+## Technical Field
 
-**(1)** In the present application, the recognition of the image is performed upon detection of a trigger instruction for initiating route planning via the image;
+The present application relates to the field of communications, and more specifically, to an authentication method, a device, a computer-readable storage medium, a computer program product, and a computer program.
 
-**(2)** Based on the geographic scene of the target geographic location depicted in the image, a reference object having distinctive characteristics is identified; key features of the reference object are calculated, wherein the key features include an estimated distance from the reference object to the photographer and an estimated relative angle of the reference object with respect to the photographer; a map application is invoked, and the position of the target geographic location in the map is determined based on the estimated distance from the reference object to the photographer and the estimated relative angle of the reference object with respect to the photographer.
+## Background
 
-Based on the foregoing distinguishing technical features, the technical problem actually solved by the present application can be identified as: how to enhance the interaction between the user and the terminal, and how to calculate the target geographic location.
+In authentication procedures of the related art, the computational functions employed are of relatively high complexity and the key architecture is relatively complex. However, certain devices — for example, zero-power devices — have limited computational processing capability. The runtime required for such devices to execute an authentication protocol is long and the power consumption is high. If the same authentication procedure as in the related art were to be applied to zero-power devices, the usability of those devices would be poor; for instance, situations may arise in which a communication task has not been completed before the energy of a zero-power device is exhausted. Therefore, how to enable zero-power devices to implement authentication while simultaneously satisfying low-energy-consumption and low-latency requirements is a technical problem that needs to be solved.
 
-**Regarding distinguishing feature (1):** In the technical field of route planning, initiating a route planning program by means of a trigger instruction is a common technical means employed by persons skilled in the art to enhance interaction between the user and the terminal, including, for example, key-press triggering, voice triggering, and various other triggering modes.
+## Summary of the Invention
 
-**Regarding distinguishing feature (2):** Prior Art Document 1 already discloses that the image indicating the target geographic location to be reached is a landmark image, which necessarily includes the geographic scene of the target geographic location to be reached, and that the landmark recognition unit is used to extract the address information. A person skilled in the art would therefore be motivated to seek corresponding technical means in the prior art in order to further implement the extraction of target address information by the landmark recognition unit.
+Embodiments of the present application provide an authentication method and device capable of implementing authentication for zero-power devices.
 
-**Prior Art Document 2** (CN 104655125 A) discloses a route guidance method, and specifically discloses: photographing a reference object to automatically identify the position of that particular reference object in a map image; wherein a positioning unit 302 locates at least one particular reference object to obtain geographic location information of the particular reference object, such that when a user is standing next to a particular reference object, the position of that reference object in the map image is automatically identified after photographing (see paragraphs [0025]–[0027] of the description).
+An embodiment of the present application provides an authentication method, comprising:
 
-**Prior Art Document 3** (CN 105841687 A) discloses an indoor positioning method, and specifically discloses: a camera mounted on a mobile robot photographs the external environment; the captured images are preprocessed and features are extracted; the feature images obtained after feature extraction are matched against landmarks in a three-dimensional map pre-established based on a landmark feature library, thereby obtaining paths in the image that can be used for positioning (corresponding to: determining a reference object having distinctive characteristics based on the geographic scene of the target geographic location depicted in the image); **Step 104:** measuring the distance between the current position and the path usable for positioning by means of a visual ranging method; **Step 105:** obtaining the horizontal angle and vertical angle between the current position and the path usable for positioning by means of a visual ranging method (corresponding to: the key features including the estimated distance from the reference object to the photographer and the estimated relative angle of the reference object with respect to the photographer); and calculating the coordinates of the current position relative to the identified landmark based on the measured distance, horizontal angle, and vertical angle (see paragraphs [0035]–[0077] of the description).
+a first device receiving a first message, wherein the first message contains an encrypted sequence number, a first random number, and first authentication information;
 
-It can thus be seen that Prior Art Document 2 provides the technical teaching of obtaining features of a reference object in an image to determine the position of that reference object in a map image, while Prior Art Document 3 further takes into account the relative positional relationship between the location from which the image was captured and the reference object depicted in the captured image, and provides the technical teaching that "when determining the geographic location of a reference object in an image, the geographic location of the image-capturing position is determined by means of the relative distance and relative angle between the image-capturing position and the reference object." A person skilled in the art would readily conceive of applying the foregoing technical teachings of Prior Art Documents 2 and 3 to the technical solution of Prior Art Document 1, thereby further modifying the technical solution of Prior Art Document 1 to obtain the features of a reference object in a landmark image, determine the position of the target geographic location in the map based on the relative positional relationship between the image-capturing location and the reference object, and generate at least one route from the current location to the target geographic location.
+the first device computing second authentication information based on a shared key, the encrypted sequence number, and the first random number;
 
-Therefore, it would have been obvious to a person skilled in the art to arrive at the technical solution claimed in Claim 1 on the basis of Prior Art Document 1 in combination with Prior Art Documents 2 and 3 and the conventional technical means in the art. Accordingly, Claim 1 does not possess prominent substantive features and represents no marked progress, and therefore does not comply with the provisions of Article 22, Paragraph 3 of the Patent Law.
+in the case where the first authentication information and the second authentication information are identical, the first device computing third authentication information based on a first key, wherein the first key is related to the shared key; and
+
+the first device sending a second message, wherein the second message carries the third authentication information.
+
+An embodiment of the present application further provides an authentication method, comprising:
+
+a first network element sending a first message, the first message carrying an encrypted sequence number, a first random number, and first authentication information, wherein the first random number and the encrypted sequence number are used by a first device to compute second authentication information based on a shared key; and
+
+the first network element receiving a second message, the second message carrying third authentication information, wherein the third authentication information is computed by the first device based on a first key in the case where the second authentication information is identical to the first authentication information, and the first key is related to the shared key.
+
+An embodiment of the present application further provides an authentication method, comprising:
+
+a second device sending a first message to a first device, the first message carrying an encrypted sequence number, a first random number, and first authentication information, wherein the first random number and the encrypted sequence number are used by the first device to compute second authentication information based on a shared key; and
+
+the second device sending, to a first network element, a second message from the first device, the second message carrying third authentication information, wherein the third authentication information is computed by the first device based on a first key in the case where the second authentication information is identical to the first authentication information, and the first key is related to the shared key.
+
+An embodiment of the present application further provides an authentication method, comprising:
+
+a second network element sending an eighth message, wherein the eighth message carries the encrypted sequence number, the first random number, and a fourth key.
+
+An embodiment of the present application provides an authentication method, comprising:
+
+a first device computing third authentication information based on a first key, wherein the first key is related to a shared key; and
+
+the first device sending a second message, wherein the second message carries the third authentication information.
+
+An embodiment of the present application further provides an authentication method, comprising:
+
+a first network element receiving a second message, the second message carrying third authentication information, wherein the third authentication information is computed by the first device based on a first key, and the first key is related to the shared key.
+
+An embodiment of the present application further provides an authentication method, comprising:
+
+a second device sending, to a first network element, a second message from a first device, the second message carrying third authentication information, wherein the third authentication information is computed by the first device based on a first key, and the first key is related to the shared key.
+
+An embodiment of the present application further provides an authentication method, comprising:
+
+a second network element receiving a sixth message from a first network element, the sixth message carrying third authentication information, wherein the third authentication information is computed by the first device based on a first key, and the first key is related to the shared key;
+
+the second network element computing fifth authentication information based on a third key, wherein the third key is related to the shared key;
+
+the second network element verifying the third authentication information based on the fifth authentication information to obtain a first authentication result; and
+
+the second network element sending a seventh message to the first network element, wherein the seventh message carries the first authentication result.
+
+An embodiment of the present application further provides a first device, comprising:
+
+a first communication unit, configured to: receive a first message, wherein the first message contains an encrypted sequence number, a first random number, and first authentication information; and send a second message, wherein the second message carries third authentication information; and
+
+a first processing unit, configured to: compute second authentication information based on a shared key, the encrypted sequence number, and the first random number; and, in the case where the first authentication information and the second authentication information are identical, compute the third authentication information based on a first key, wherein the first key is related to the shared key.
+
+An embodiment of the present application further provides a first network element, comprising:
+
+a second processing unit, configured to: compute fifth authentication information based on a third key and a first parameter, wherein the third key is related to the shared key; and verify the third authentication information based on the fifth authentication information.
+
+An embodiment of the present application further provides a second device, comprising:
+
+a third communication unit, configured to: send a first message to a first device, the first message carrying an encrypted sequence number, a first random number, and first authentication information, wherein the first random number and the encrypted sequence number are used by the first device to compute second authentication information based on a shared key; and send, to a first network element, a second message from the first device, the second message carrying third authentication information, wherein the third authentication information is computed by the first device based on a first key in the case where the second authentication information is identical to the first authentication information, and the first key is related to the shared key.
+
+An embodiment of the present application further provides a second network element, comprising:
+
+a fourth communication unit, configured to send an eighth message, wherein the eighth message carries the encrypted sequence number, the first random number, and a fourth key.
+
+An embodiment of the present application further provides a first device, comprising:
+
+a first processing unit, configured to compute third authentication information based on a first key, wherein the first key is related to a shared key; and
+
+a first communication unit, configured to send a second message, wherein the second message carries the third authentication information.
+
+An embodiment of the present application further provides a first network element, comprising:
+
+a second communication unit, configured to receive a second message, the second message carrying third authentication information, wherein the third authentication information is computed by the first device based on a first key, and the first key is related to the shared key.
+
+An embodiment of the present application further provides a second device, comprising:
+
+a third communication unit, configured to send, to a first network element, a second message from a first device, the second message carrying third authentication information, wherein the third authentication information is computed by the first device based on a first key, and the first key is related to the shared key.
+
+An embodiment of the present application further provides a second network element, comprising:
+
+a fourth communication unit, configured to: receive a sixth message from a first network element, the sixth message carrying third authentication information, wherein the third authentication information is computed by the first device based on a first key, and the first key is related to the shared key; and send a seventh message to the first network element, wherein the seventh message carries the first authentication result; and
+
+a fourth processing unit, configured to: compute fifth authentication information based on a third key, wherein the third key is related to the shared key; and verify the third authentication information based on the fifth authentication information to obtain a first authentication result.
+
+An embodiment of the present application further provides a first device, comprising: a processor, and a memory in communication with the processor, wherein the memory is configured to store instructions which, when executed by the processor, cause the first device to perform the method described above.
+
+An embodiment of the present application further provides a first network element, comprising: a processor, and a memory in communication with the processor, wherein the memory is configured to store instructions which, when executed by the processor, cause the first network element to perform the method described above.
+
+An embodiment of the present application further provides a second device, comprising: a processor, and a memory in communication with the processor, wherein the memory is configured to store instructions which, when executed by the processor, cause the second device to perform the method described above.
+
+An embodiment of the present application further provides a second network element, comprising: a processor, and a memory in communication with the processor, wherein the memory is configured to store instructions which, when executed by the processor, cause the second network element to perform the method described above.
+
+An embodiment of the present application further provides a chip, comprising: a processor configured to invoke and execute a computer program from a memory, such that a device in which the chip is installed performs any one of the methods described in the embodiments of the present application.
+
+An embodiment of the present application further provides a computer-readable storage medium configured to store a computer program, wherein the computer program causes a computer to perform any one of the methods described in the embodiments of the present application.
+
+An embodiment of the present application further provides a computer program product, comprising computer program instructions that cause a computer to perform any one of the methods described in the embodiments of the present application.
+
+An embodiment of the present application further provides a computer program that causes a computer to perform any one of the methods described in the embodiments of the present application.
+
+In the authentication method proposed by the embodiments of the present application, after the first device receives the first message carrying the encrypted sequence number, the first random number, and the first authentication information, the first device verifies the first authentication information by combining it with the shared key, and, upon successful verification of the first authentication information, sends the third authentication information to the network side. In this way, the first device is able to implement authentication with fewer signaling interactions and less computation, thereby reducing energy consumption and latency while satisfying security requirements. The method is particularly suited for resource-constrained devices.
+
+## Brief Description of the Drawings
+
+FIG. 1 is a schematic diagram of an application scenario of an embodiment of the present application.
+
+FIG. 2 is a schematic flowchart of an authentication method according to one embodiment of the present application.
+
+FIG. 3 is a schematic flowchart of an authentication method according to another embodiment of the present application.
+
+FIG. 4 is a schematic flowchart of an authentication method according to another embodiment of the present application.
+
+FIG. 5 is a schematic flowchart of an authentication method according to another embodiment of the present application.
+
+FIG. 6 is a schematic flowchart of an encryption/decryption process according to one embodiment of the present application.
+
+FIG. 7 is an implementation flowchart of an authentication method according to one embodiment of the present application.
+
+FIG. 8 is a schematic diagram of a key hierarchical structure according to one embodiment of the present application.
+
+FIG. 9 is a schematic diagram of a key hierarchical structure according to another embodiment of the present application.
+
+FIG. 10 is an implementation flowchart of an authentication method according to another embodiment of the present application.
+
+FIG. 11 is an implementation flowchart of an authentication method according to another embodiment of the present application.
+
+FIG. 12 is an implementation flowchart of an authentication method according to another embodiment of the present application.
+
+FIG. 13 is an implementation flowchart of an authentication method according to another embodiment of the present application.
+
+FIG. 14 is a schematic diagram of another key hierarchical structure according to the present application.
+
+FIG. 15 is a schematic flowchart of an authentication method according to one embodiment of the present application.
+
+FIG. 16 is a schematic flowchart of an authentication method according to another embodiment of the present application.
+
+FIG. 17 is a schematic flowchart of an authentication method according to another embodiment of the present application.
+
+FIG. 18 is a schematic flowchart of an authentication method according to another embodiment of the present application.
+
+FIG. 19 is a schematic structural diagram of a first device according to an embodiment of the present application.
+
+FIG. 20 is a schematic structural diagram of a first network element according to an embodiment of the present application.
+
+FIG. 21 is a schematic structural diagram of a second device according to an embodiment of the present application.
+
+FIG. 22 is a schematic structural diagram of a second network element according to an embodiment of the present application.
+
+FIG. 23 is a schematic structural diagram of a communication device 1900 according to an embodiment of the present application.
+
+FIG. 24 is a schematic structural diagram of a chip 2000 according to an embodiment of the present application.
 ```
 
 ---
@@ -264,10 +962,11 @@ Therefore, it would have been obvious to a person skilled in the art to arrive a
 ## 5. 结论与推荐选型 (Conclusion & Recommendations)
 
 ### 5.1 核心结论
-- **性价比之王**：**dsv4**。DeepSeek-V4 系列在极低成本（单价仅为 Claude/GPT 的几十分之一）下，提供了极其优秀的翻译质量，对于大规模、高吞吐的专利文档处理具有绝对的性价比优势。
-- **质量巅峰**：**clade sonnet4.6（中转站）**。Claude Sonnet 4.6 在法律文本翻译的句式排布、专业术语把握上展现出最强的严谨性，适合对质量要求极高、预算相对宽裕的高级答复或核心专利起草场景。
+- **性价比之王**：**dsv4**。DeepSeek-V4 系列在极低成本下，提供了极其优秀的翻译质量与良好的术语拟合度，对于大规模、高吞吐的专利文档处理具有绝对的性价比优势。
+- **质量巅峰**：**gemini3.5flash(中转站)**。在双盲测试下，本模型呈现了与标准答案最高度的术语重合与最严谨的句法排布，适合对质量要求极高、预算相对宽裕的专利起草及核心答复场景。
 
 ### 5.2 最终推荐选型理由 (Recommended Selection)
 综合评估质量、成本与响应速度，我们推荐如下选型方案：
-1. **默认翻译引擎 (首选)**：**deepseek-v4-flash (dsv4flash)**。其单次运行成本约为 **$0.000636**，质量非常接近 Pro 版，极高地节省了算力成本。
+1. **默认翻译引擎 (首选)**：**deepseek-v4-flash (dsv4flash)**。其单次运行成本约为 **$0.001166**，质量非常接近 Pro 版，性价比极高。
 2. **高质量兜底/人工精译引擎 (次选)**：**clade sonnet4.6 (claude-sonnet-4-6)**。在法律术语冲突度极高的文档中，结合其 40% 权重的“术语准确性”优势，提供最为专业精准的输出。
+

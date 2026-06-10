@@ -1134,7 +1134,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     }
 
     function isInteractiveParagraphTarget(target: EventTarget | null): boolean {
-        return target instanceof HTMLElement && Boolean(target.closest("button, textarea, input, select, a, .term-suggestion-wrap"));
+        return target instanceof HTMLElement && Boolean(target.closest("button, textarea, input, select, a, .term-suggestion-wrap, [contenteditable=\"true\"]"));
     }
 
     function startParagraphEdit(idx: number, para: string) {
@@ -2288,30 +2288,34 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                 >
                                     {editingParagraph === idx ? (
                                         <>
-                                            <textarea
-                                                className="translation-paragraph-textarea markdown-editable-container"
-                                                value={editingParagraphText}
-                                                onChange={(e) => {
-                                                    setEditingParagraphText(e.target.value);
-                                                    autoSizeTranslationTextarea(e.target);
-                                                }}
+                                            <div
+                                                className="translation-paragraph-editable"
+                                                contentEditable
+                                                suppressContentEditableWarning
                                                 ref={(el) => {
                                                     if (!el) return;
                                                     el.focus();
-                                                    autoSizeTranslationTextarea(el);
-                                                }}
-                                                onFocus={(e) => {
-                                                    autoSizeTranslationTextarea(e.target);
+                                                    // Place cursor at end
+                                                    const range = document.createRange();
+                                                    range.selectNodeContents(el);
+                                                    range.collapse(false);
+                                                    const sel = window.getSelection();
+                                                    sel?.removeAllRanges();
+                                                    sel?.addRange(range);
                                                 }}
                                                 onBlur={(e) => {
-                                                    finishParagraphEdit(idx, e.target.value);
+                                                    const text = (e.currentTarget as HTMLElement).innerText ?? "";
+                                                    finishParagraphEdit(idx, text);
                                                 }}
                                                 onKeyDown={(e) => {
                                                     if (e.key === "Escape") {
-                                                        e.currentTarget.blur();
+                                                        (e.currentTarget as HTMLElement).blur();
                                                     }
                                                 }}
-                                            />
+                                                style={{ cursor: "text", outline: "none", minHeight: "1.5em" }}
+                                            >
+                                                {renderTerminologyMarkdown(stripPageBreakMarkers(para), "target", sourceContext)}
+                                            </div>
                                             <div className="translation-edit-hint" aria-hidden="true">
                                                 <span>正在编辑</span>
                                                 <em>失焦保存 · Esc 退出</em>

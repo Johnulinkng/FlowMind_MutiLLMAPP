@@ -147,7 +147,7 @@ export async function chatCompletion(
             method: "POST",
             headers,
             body: JSON.stringify(body),
-            signal: AbortSignal.timeout(300000)
+            signal: AbortSignal.timeout(600_000)
         });
     } catch (e: any) {
         throw e;
@@ -217,7 +217,7 @@ export async function chatCompletionStream(
             method: "POST",
             headers,
             body: JSON.stringify(body),
-            signal: AbortSignal.timeout(300000)
+            signal: AbortSignal.timeout(600_000)
         });
     } catch (e: any) {
         throw e;
