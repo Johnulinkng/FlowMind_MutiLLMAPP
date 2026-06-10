@@ -29,7 +29,8 @@
     "smoke:stack": "node .\\scripts\\smoke-flowmind.mjs --base-url http://127.0.0.1:3000",
     "smoke:api": "node .\\scripts\\smoke-flowmind.mjs --base-url http://127.0.0.1:4300",
     "benchmark": "node ./scripts/benchmark-flowmind.mjs",
-    "benchmark:no-docker": "node ./scripts/benchmark-flowmind.mjs --no-docker-up"
+    "benchmark:no-docker": "node ./scripts/benchmark-flowmind.mjs --no-docker-up",
+    "smoke:patent-standards": "npm run build --workspace @flowmind/agent-orchestrator && node ./scripts/smoke-patent-translation-standards.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"

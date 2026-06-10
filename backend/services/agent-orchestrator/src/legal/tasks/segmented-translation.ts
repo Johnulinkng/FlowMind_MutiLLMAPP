@@ -3,6 +3,7 @@ import { chatCompletion, type LLMMessage } from "../llm/client";
 import { resolveModelByRole } from "../llm/model-routing";
 import { getBus } from "../stream/agent-bus";
 import { buildTranslationSystemPrompt, type SupportedTranslationLanguage, type TranslationTerminologyEntry, type TranslationTermMap } from "../prompts";
+import { buildPatentTranslationStandardGuidance } from "./patent-translation-standards";
 
 export interface DraftSegmentValue {
     target: string;
@@ -695,8 +696,10 @@ async function translateBatchOnce(
     glossary: TranslationTerminologyEntry[] = []
 ): Promise<Record<string, string>> {
     const glossaryText = formatGlossaryForBatch(batchSegments, targetLanguage, glossary);
+    const sourceLanguage = detectTextLanguage(batchSegments.map((segment) => segment.source).join("\n"));
+    const standardGuidance = buildPatentTranslationStandardGuidance(batchSegments, sourceLanguage, targetLanguage);
     const messages: LLMMessage[] = [
-        { role: "system", content: buildTranslationSystemPrompt(targetLanguage, glossaryText) },
+        { role: "system", content: buildTranslationSystemPrompt(targetLanguage, glossaryText, standardGuidance) },
         { role: "user", content: JSON.stringify(batchPromptPayload(batchSegments, batch)) },
     ];
 

@@ -98,7 +98,7 @@ function injectContext(basePrompt: string, ctx?: PromptContext): string {
    return prompt;
 }
 
-export function buildTranslationSystemPrompt(targetLanguage: string, glossaryText = ""): string {
+export function buildTranslationSystemPrompt(targetLanguage: string, glossaryText = "", standardGuidance = ""): string {
    const normalizedTarget = targetLanguage.trim().toLowerCase();
    const isEnglish = normalizedTarget === "en" || normalizedTarget === "english";
    const isChinese = normalizedTarget === "zh" || normalizedTarget === "chinese" || targetLanguage.includes("中");
@@ -127,6 +127,9 @@ export function buildTranslationSystemPrompt(targetLanguage: string, glossaryTex
    ];
    if (glossaryText.trim()) {
       lines.push(`下面是用户确认的术语对照表。凡是原文中出现了对应术语，译文中必须使用这里的译法，不自行替换为近义词或你认为更好的表达，除非你觉得该词在当前词在该语境完全错误可以极少量单独处理:\n${glossaryText.trim()}`);
+   }
+   if (standardGuidance.trim()) {
+      lines.push("下面是系统内置的专利翻译规范。它来自专利翻译规范和权项表达规则，用于补充固定术语、条件术语、权利要求法律措辞、格式和异常处理要求。若与用户确认的术语表冲突，以用户确认的术语表为准；否则严格遵守。注意：条件术语不是普通替换词，必须先判断所在部分和上下文再选择译法:\n" + standardGuidance.trim());
    }
    return lines.join("\n");
 }

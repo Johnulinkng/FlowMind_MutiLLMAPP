@@ -1,0 +1,473 @@
+zh,en,type,scope,priority,forbidden,note,source
+专利文献,patent document,definition,full_document,medium,,PDF 3.1 术语和定义,专利文献汉英翻译规范
+原文,source text,definition,full_document,medium,,PDF 3.2 术语和定义,专利文献汉英翻译规范
+译文,target text,definition,full_document,medium,,PDF 3.3 术语和定义,专利文献汉英翻译规范
+顾客,customer,definition,full_document,medium,,PDF 3.4 术语和定义,专利文献汉英翻译规范
+既定译名,established translation,definition,full_document,high,,PDF 3.5 术语和定义,专利文献汉英翻译规范
+发明,invention,definition,full_document,medium,,PDF 3.6 术语和定义,专利文献汉英翻译规范
+摘要,abstract,definition,abstract,high,,PDF 3.7 术语和定义,专利文献汉英翻译规范
+权利要求书,claim(s),definition,claims,high,,PDF 3.8 术语和定义,专利文献汉英翻译规范
+说明书,description,definition,specification,high,,PDF 3.9 术语和定义,专利文献汉英翻译规范
+附图,drawing(s),definition,drawings,high,,PDF 3.10 术语和定义,专利文献汉英翻译规范
+附图标记,reference sign(s),definition,drawings,high,,PDF 3.11 术语和定义,专利文献汉英翻译规范
+发明名称,title of the invention,definition,title,high,,PDF 3.12 术语和定义,专利文献汉英翻译规范
+技术领域,(technical) field,definition,specification,high,domain; area,PDF 3.13 术语和定义,专利文献汉英翻译规范
+背景技术,background,definition,specification,medium,,PDF 3.14 术语和定义,专利文献汉英翻译规范
+发明内容,summary,definition,specification,medium,,PDF 3.15 术语和定义,专利文献汉英翻译规范
+附图说明,brief description of the drawings,definition,specification,medium,,PDF 3.16 术语和定义,专利文献汉英翻译规范
+具体实施方式,detailed description (of the embodiments),definition,specification,medium,,PDF 3.17 术语和定义,专利文献汉英翻译规范
+申请人,applicant,definition,full_document,medium,,PDF 3.18 术语和定义,专利文献汉英翻译规范
+发明人,inventor,definition,full_document,medium,,PDF 3.19 术语和定义,专利文献汉英翻译规范
+所属技术领域的技术人员,person skilled in the art,definition,full_document,high,,PDF 3.20 术语和定义,专利文献汉英翻译规范
+实施方式,implementation,term,full_document,high,,OPPO 要求：实施方式 -> implementation,专利翻译基本规范V3
+公开,disclose,term,full_document,high,publish,动词用法,专利翻译基本规范V3; 专利文献汉英翻译规范
+揭露,disclose,term,full_document,high,publish,动词用法,专利翻译基本规范V3
+涉及,relate to,term,full_document,high,,,专利翻译基本规范V3
+属于,belong to,term,full_document,medium,,,专利翻译基本规范V3
+含有,contain,term,full_document,medium,,,专利文献汉英翻译规范
+组分……选自由……组成的组,selected from the group consisting of...,phrase,claims,high,,,专利文献汉英翻译规范
+一个或多个,one or more,term,full_document,high,,,专利翻译基本规范V3
+多种,various,term,full_document,medium,various types/kinds/sorts,后面一般不再加 type/kind/sort,专利翻译基本规范V3
+至少,at least,term,full_document,high,,,专利翻译基本规范V3
+匹配,be matched with,term,full_document,medium,,,专利翻译基本规范V3
+连通,communicate with,term,full_document,high,,,专利翻译基本规范V3
+方法,method,term,claims,high,,,专利翻译基本规范V3
+用户设备,user equipment (UE),term,electrical_communication,high,,通信领域固定术语,专利翻译基本规范V3
+组件,assembly,term,full_document,medium,,,专利翻译基本规范V3
+器件,device,term,full_document,medium,,,专利翻译基本规范V3
+单元,unit,term,claims,high,,,专利翻译基本规范V3
+数据,data,term,full_document,medium,,不可数,专利翻译基本规范V3
+媒体,media,term,full_document,medium,,不可数,专利翻译基本规范V3
+介质,medium,term,full_document,medium,,,专利翻译基本规范V3
+媒介,medium,term,full_document,medium,,,专利翻译基本规范V3
+需要,need / require,term,full_document,medium,,,专利翻译基本规范V3
+方向,direction,term,full_document,medium,,介词常用 in,专利翻译基本规范V3
+穿过,pass through,term,full_document,medium,,,专利翻译基本规范V3
+经由,via,term,full_document,medium,,,专利翻译基本规范V3
+侧面,side surface / lateral surface,term,full_document,medium,,位置术语：在侧面，介词用 on,专利翻译基本规范V3
+端面,end face,term,full_document,medium,,位置术语：介词用 on,专利翻译基本规范V3
+上侧,upper side,term,full_document,medium,,位置术语：介词用 on,专利翻译基本规范V3
+下侧,lower side,term,full_document,medium,,位置术语：介词用 on,专利翻译基本规范V3
+上端,upper end,term,full_document,medium,,位置术语：介词用 at,专利翻译基本规范V3
+下端,lower end,term,full_document,medium,,位置术语：介词用 at,专利翻译基本规范V3
+内侧,inner side,term,full_document,medium,,位置术语：介词用 on,专利翻译基本规范V3
+外侧,outer side,term,full_document,medium,,位置术语：介词用 on,专利翻译基本规范V3
+内部,inside,term,full_document,medium,,,专利翻译基本规范V3
+外部,outside,term,full_document,medium,,,专利翻译基本规范V3
+上部,upper part,term,full_document,medium,,位置术语：介词用 at/on,专利翻译基本规范V3
+下部,lower part,term,full_document,medium,,位置术语：介词用 at/on,专利翻译基本规范V3
+前部,front part,term,full_document,medium,,位置术语：介词用 at/on,专利翻译基本规范V3
+后部,back part,term,full_document,medium,,位置术语：介词用 at/on,专利翻译基本规范V3
+外围,periphery,term,full_document,medium,,位置术语：介词用 at/on,专利翻译基本规范V3
+圆周,circumference,term,full_document,medium,,位置术语：介词用 at/on,专利翻译基本规范V3
+中心,center,term,full_document,medium,,位置术语：介词用 in,专利翻译基本规范V3
+中央,center,term,full_document,medium,,位置术语：介词用 in,专利翻译基本规范V3
+固定地,fixedly,term,full_document,medium,,,专利翻译基本规范V3
+可移动地,movably,term,full_document,medium,,,专利翻译基本规范V3
+电气地,electrically,term,full_document,medium,,,专利翻译基本规范V3
+电性地,electrically,term,full_document,medium,,,专利翻译基本规范V3
+可转动地,rotationally,term,full_document,medium,,,专利翻译基本规范V3
+垂直地,vertically,term,full_document,medium,,,专利翻译基本规范V3
+水平地,horizontally,term,full_document,medium,,,专利翻译基本规范V3
+向上,upwards,term,full_document,medium,,,专利翻译基本规范V3
+向下,downwards,term,full_document,medium,,,专利翻译基本规范V3
+向外,outwards,term,full_document,medium,,,专利翻译基本规范V3
+向内,inwards,term,full_document,medium,,,专利翻译基本规范V3
+向前,frontwards,term,full_document,medium,,,专利翻译基本规范V3
+朝向,towards,term,full_document,medium,,,专利翻译基本规范V3
+紧密地,closely / tightly,term,full_document,medium,,,专利翻译基本规范V3
+夹设,sandwiched,term,full_document,medium,,,专利翻译基本规范V3
+夹持,sandwiched,term,full_document,medium,,,专利翻译基本规范V3
+串联,in series,term,full_document,medium,,,专利翻译基本规范V3
+并联,in parallel,term,full_document,medium,,,专利翻译基本规范V3
+并排,side by side,term,full_document,medium,,,专利翻译基本规范V3
+T形,T-shaped,shape_term,shape,medium,,PDF 附录 A 常见形状译法示例,专利文献汉英翻译规范
+8 字形,8-shaped,shape_term,shape,medium,,PDF 附录 A 常见形状译法示例,专利文献汉英翻译规范
+工字形,I-shaped,shape_term,shape,medium,,PDF 附录 A 常见形状译法示例,专利文献汉英翻译规范
+一字形,line-shaped,shape_term,shape,medium,,PDF 附录 A 常见形状译法示例,专利文献汉英翻译规范
+之字形,zigzag,shape_term,shape,medium,,PDF 附录 A 常见形状译法示例,专利文献汉英翻译规范
+乙字形,Z-shaped,shape_term,shape,medium,,PDF 附录 A 常见形状译法示例,专利文献汉英翻译规范
+十字形,cross-shaped,shape_term,shape,medium,,PDF 附录 A 常见形状译法示例,专利文献汉英翻译规范
+凹字形,U-shaped,shape_term,shape,medium,,PDF 附录 A 常见形状译法示例,专利文献汉英翻译规范
+凸字形,inverted-T-shaped,shape_term,shape,medium,,PDF 附录 A 常见形状译法示例,专利文献汉英翻译规范
+人字形,inverted-V-shaped / herringbone,shape_term,shape,medium,,PDF 附录 A 常见形状译法示例,专利文献汉英翻译规范
+冂字形,n-shaped,shape_term,shape,medium,,PDF 附录 A 常见形状译法示例,专利文献汉英翻译规范
+几字形,omega-shaped / n-shaped,shape_term,shape,medium,,PDF 附录 A 常见形状译法示例,专利文献汉英翻译规范
+口字形,square / square-shaped,shape_term,shape,medium,,PDF 附录 A 常见形状译法示例,专利文献汉英翻译规范
+品字形,delta-shaped,shape_term,shape,medium,,PDF 附录 A 常见形状译法示例,专利文献汉英翻译规范
+本地,local,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+无线,wireless,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+无源,passive,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+便携式的,portable,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+一次性的,disposable,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+分布式,distributed,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+相关联的,associated,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+消息,message,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+信息,information,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+支路,branch,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+基底,base,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+接口,interface,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+节点,node,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+请求,request,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+外壳,housing,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+程序,program,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+业务,service,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+盲孔,blind hole,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+通孔,through hole,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+性能,performance,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+通信,communication,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+彩铃,customized ring back tone (CRBT),domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+主叫,calling,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+主叫方/主叫用户,calling party,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+被叫方/被叫用户,called party,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+交换机,switch,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+变频器,converter,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+导电率,conductivity,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+收发器,transceiver,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+第一级,a first stage,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+存储系统,storage system,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+上行链路,uplink,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+下行链路,downlink,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+数据分组,data packet,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+给定时间,given time,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+覆盖范围,coverage area,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+显示设备,display device,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+显示面板,display panel,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+移动设备,mobile equipment,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+电路基板,circuit substrate,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+活性材料,active material,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+存储器模块,memory module,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+可用带宽,available bandwidth,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+电子元件,electronic component,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+单片机,single-chip microcomputer,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+贴片技术,surface mount technology (SMT),domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+贴片机,surface mount device,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+常闭（端、触点）,"normally closed (end, contact)",domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+常开（端、触点）,"normally open (end, contact)",domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+二位开关,two-gang switch,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+二段式开关，双掷开关,double-throw switch,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+单刀双掷开关,single-pole double-throw switch,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+双刀双掷开关,double- pole double-throw switch,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+多个通道,a plurality of / multiple channels,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+计算机存取/计算机访问,computer access,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+模板,template,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+用户,user,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+用户设备,"user equipment, UE",domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+用户线路模块,subscriber line module,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+探纬器,weft feeler,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+电晕机,corona machine,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+卡侬头,cannon plug,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+现收现付制,pay-as-you-go system,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+光伏并网发电系统,grid-connected photovoltaic power system,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+点胶机,glue dispensing machine,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+止带频率,stopband frequency,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+固封极柱,solid-sealed post terminal,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+可控硅,silicon controlled rectifier,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+音盆,cone,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+管中泵,pump in tube,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+寄生电容,"parasitic capacitance, stray capacitance",domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+非易失性的,nonvolatile,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+对射式光电开关,slotted optical switch,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+本质安全型（简称―本安型）,intrinsic safety,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+动画制作,animation authoring,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+遥测,telemetering,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+电机对拖装置,motor mutual-driving apparatus,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+六脉动换流器,six-pulse converter,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+带陷的,band-notched,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+接线排,"terminal block, bar connector",domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+晃电（电压骤降）,voltage sag,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+盘线座,coiling seat,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+建立,establish,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+配置,configure,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+检测,detect,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+准直,collimate,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+获取,acquire,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+切换,switch,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+读取,read,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+充电,charge,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+通电,power up,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+断电,power down,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+接入,access,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+转发,forward,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+匹配,match,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+标识,identify,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+认证,authenticate,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+确定,determine,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+解码,decode,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+编码,encode,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+发送/接收,send / receive,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+存储,store,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+响应,respond to,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+转换,convert,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+提示,prompt,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+激活,activate,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+恢复,retrieve,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+与…兼容的,compatible with,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+发起,initiate,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+施加（信号、电压等）,apply,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+擦除（存储器或记忆设备上）内容,scrub / erase,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+分割,divide,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+二氧化碳,carbon dioxide,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+氧化亚铁,iron(II) oxide / ferrous oxide,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+氧化铁,iron(III) oxide / ferric oxide,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+氧化亚铜,copper(I) oxide / cuprous oxide,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+氧化铜,copper(II) oxide / cupric oxide,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+硒化氢,hydrogen selenide,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+硫酸氢钠,sodium bisulfate,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+氯化钠,sodium chloride,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+氢氧化铕,europium hydroxide,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+高锰酸钾,potassium permanganate,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+氰酸,cyanic acid,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+碘酸,iodic acid,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+氢碘酸,hydroiodic acid,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+高碘酸,periodic acid,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+亚碘酸,iodous acid,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+次氯酸,hypochlorous acid,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+烷,alkane,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+脂环烃,cycloalkane,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+烯,alkene,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+炔,alkyne,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+二烯烃,alkadiene,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+芳香烃,aromatics,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+醇,alcohol,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+酚,phenol,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+醚,ether,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+冠醚,crown ether,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+环氧化合物,epoxide,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+醛,aldehyde,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+酮,ketone,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+羧酸,carboxylic acid,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+酰卤,acyl halide,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+酸酐,anhydride,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+酯,ester,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+酰胺,amide,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+腈,nitrile,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+胺,amine,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+铵,ammonium,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+氨,ammonia,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+碳水化合物,carbohydrate,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+糖,saccharide,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+单糖,monosaccharides,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+脎,osazone,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+双糖,disaccharides,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+环糊精,cyclodextrin,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+多糖,polysaccharides,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+杂环化合物,heterocyclic compound,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+氨基酸,amino acid,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+蛋白质,protein,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+萜,terpene,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+甾族化合物,steroid,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+呋喃,furan,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+噻酚,thiophene,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+吡咯,pyrrole,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+咪唑,imidazole,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+吡唑,pyrazole,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+噻唑,thiazole,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+噁唑,oxazole,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+唑,azole,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+吡啶,pyridine,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+哒嗪,pyridazine,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+嘧啶,pyrimidine,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+吡嗪,pyrazine,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+噁嗪,oxazine,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+喹啉,quinoline,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+异喹啉,isoquinoline,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+吲哚,indole,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+嘌呤,purine,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+吖啶,acridine,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+菲醌,phenanthrenequinone,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+菲咯啉,phenanthroline,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+甲烷,methane,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+乙烷,ethane,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+丙烷,propane,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+丁烷,butane,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+戊烷,pentane,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+己烷,hexane,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+庚烷,heptane,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+辛烷,octane,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+壬烷,nonane,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+癸烷,decane,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+十一烷,undecane,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+十二烷,dodecane,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+十八烷,octadecane,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+丙醇,propanol,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+丙醛,propanal,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+丙酮,propanone,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+丙腈,propionitrile,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+丙酸,propanoic acid,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+丙酰氯,propionyl chloride,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+丙酸酐,propionic anhydride,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+丙酰胺,propanamide,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+丙酸酯,propionate,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+丙胺,propylamine,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+丙醚,propyl ether,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+丙烯,propylene,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+丙烯醛,acraldehyde,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+丙烯酸,acrylic acid,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+丙烯酸脂/丙烯酸盐,acrylate,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+基团,group,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+自由基,(free) radical,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+均聚,homopolymerization,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+共聚,copolymerization,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+嵌段/接枝共聚物,block / grafted copolymer,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+交联的,crosslinked,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+化合物,compound,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+组合物,composition,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+混合物,mixture,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+复合材料,composite material,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+偶联物,conjugate,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+偶联剂,coupling agent,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+络合物,complex,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+聚合物,polymer,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+衍生物,derivative,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+沉淀物,precipitate,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+制剂,preparation,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+活性成分,active ingredient,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+药物可接受的,pharmaceutically acceptable,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+悬浮液,suspension,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+直链或支链的,linear or branched,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+取代的,substituted,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+中间体,intermediate,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+固含量,solid content,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+N-元环,N-membered ring,domain_term,chemical,medium,,PDF 附录 C 化学领域常用术语,专利文献汉英翻译规范
+基因,gene,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+核酸,nucleic acid,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+克隆,clone,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+复制,duplication,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+表达,expression,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+失活,inactivation,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+测序,sequencing,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+缺失,deletion,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+插入,insertion,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+敲除,knockout,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+突变,mutation,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+杂交,hybridization,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+整合,integration,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+表型,phenotype,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+引物,primer,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+载体,vector,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+单倍体,haploid,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+二倍体,diploid,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+核苷酸,nucleotide,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+染色体,chromosome,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+核糖体,ribosome,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+基因组,genome,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+基因型,genotype,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+基因库,gene pool,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+碱基对,base pair,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+密码子,codon,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+启动子,promotor,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+外显子,exon,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+内含子,intron,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+增强子,enhancer,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+双螺旋,double helix,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+遗传图,genetic map,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+正义链,sense strand / positive strand,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+反义链,antisense strand / negative strand,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+显性的,dominant,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+隐性的,recessive,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+同源的,homologous,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+异源的,heterologous,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+杂合的,heterozygous,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+纯合的,homozygous,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+等位基因,allele,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+基因扩增,gene amplification,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+基因表达,gene expression,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+基因治疗,gene therapy,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+基因转移,gene transfer,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+基因图谱,gene mapping,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+基因工程,gene engineering,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+遗传密码,genetic code,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+遗传标记,genetic marker,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+常染色体,autosome,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+寡核苷酸,oligonucleotide,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+核糖核酸,ribonucleic acid (RNA),domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+转基因的,transgenic,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+嵌合 DNA,chimeric DNA,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+信使 RNA,messenger RNA (mRNA),domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+RNA 印记,Northern blot,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+DNA 印记,Southern blot,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+蛋白质印记,Western blot,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+顺式作用元件,cis-acting element,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+反式作用因子,trans-acting factor,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+常染色体显性,autosomal dominant,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+聚合酶链反应,polymerase chain reaction (PCR),domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+脱氧核糖核酸,deoxyribonucleic acid (DNA),domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+模板,template,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+试剂盒,kit,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+cDNA 文库,cDNA library,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+高通量,high throughput,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+体外,in vitro,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+体内,in vivo,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+汤剂,decoction,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+丸剂,pill,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+浸膏,extract,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+软膏,ointment,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+散剂,powder,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+膏药,plaster,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+擦剂,liniment,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+丹剂,pellet,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+片剂,tablet,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+针剂,injection,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+锭剂,lozenge,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+胶囊,capsule,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+洗剂,lotion,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+栓剂,suppository,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+蜜丸,honeyed pill,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+蜡丸,waxed pill,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+糊丸,pasted pill,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+冲剂,soluble granules,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+药酒,medicated wine,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+饮片,decocting pieces,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+制剂,formulation / preparation,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+巴布剂,cataplasm,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+中成药,Chinese proprietary medicine,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+剂型,dosage form / preparation form,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+奇/偶方,odd / even-numbered formula,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+寒下剂,cold purgative formula,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+表里双解剂,exterior-interior releasing formula,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+气,qi,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+血,blood,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+阴,yin,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+阳,yang,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+风,wind,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+寒,cold,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+暑,summer heat,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+湿,dampness,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+燥,dryness,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+火,heat,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+生药,crude drugs,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+君药,monarch drug,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+臣药,minister drug,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+佐药,assistant drug,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+使药,guide drug,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+针刺,acupuncture / needle,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+灸疗,moxibustion,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+疗效,effect of treatment / therapeutic effect,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+疗程,course of treatment,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+控释,controlled release,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+缓释,sustained release,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+包衣层,coating layer,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+药物组合物,pharmaceutical composition,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+局部用药的,topically administered,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+治疗有效量的,a therapeutically effective amount of,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+协同有效量的,a synergistically effective amount of,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+口服,orally administered,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+外用,externally applied,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+用量,dosage,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+显效率,marked / obvious effective rate,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+有效率,effective rate,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+活性成分,active ingredient,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+药用辅料,pharmaceutical adjuvant,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+筛选,screen,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+转染,transfect,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+沉默,silence,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+构建,construct,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+表达,express,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+转化,transform,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+调节,regulate,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+编码,encode,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+转录,transcribe,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+诱导,induce,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+导入,introduce,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范
+受体,receptor,domain_term,medical,medium,,PDF 附录 D 医药领域常用术语,专利文献汉英翻译规范

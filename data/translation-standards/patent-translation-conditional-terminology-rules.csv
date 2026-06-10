@@ -1,0 +1,60 @@
+zh,en,type,scope,priority,forbidden,note,source
+本发明,the present invention,term,full_document,medium,,与 the present disclosure 按客户偏好确认,专利翻译基本规范V3
+本申请,the present disclosure,term,full_document,medium,,与 the present invention 按客户偏好确认,专利翻译基本规范V3
+实施例,embodiment,term,full_document,high,,OPPO 要求：实施例 -> embodiment,专利翻译基本规范V3
+本发明实施例,embodiment(s) of the disclosure,phrase,specification,medium,,也可按客户偏好用 embodiment(s) of the present invention,专利翻译基本规范V3
+披露,disclose / disclosure,term,full_document,high,publish,,专利文献汉英翻译规范
+解决……的技术问题,solve the technical problem of/that,phrase,specification,medium,,可按语境灵活处理,专利翻译基本规范V3
+克服……的缺陷,overcome the defect(s) of,phrase,specification,medium,,可按语境灵活处理,专利翻译基本规范V3
+现有技术,prior art,term,full_document,high,existing technology,PDF 推荐 prior art,专利文献汉英翻译规范
+现有技术,the related art,term,full_document,medium,existing technology,DOCX 常用 related art；与 prior art 按客户确认,专利翻译基本规范V3
+与现有技术相比,compared with the related art,phrase,specification,medium,,,专利翻译基本规范V3
+在现有技术中,in the related art,phrase,specification,medium,,,专利翻译基本规范V3
+具有……的优点,have the advantage(s) of/that,phrase,specification,low,,很多时候可直接译具体优点,专利翻译基本规范V3
+具有……的特点,have the characteristic(s) of/that / be characterized by,phrase,specification,low,,可按语境灵活处理,专利翻译基本规范V3
+包括,comprise,term,claims,high,consist of,权利要求中开放式表达,专利翻译基本规范V3; 专利文献汉英翻译规范
+包括,include,term,specification,medium,consist of,权利要求之外可用,专利翻译基本规范V3
+包括,include,term,abstract,medium,consist of,摘要中可用,专利翻译基本规范V3
+包含,contain,term,full_document,medium,,,专利翻译基本规范V3
+由……组成,consist of,term,claims,high,comprise,封闭式表达,专利文献汉英翻译规范
+由……组成,be composed of,term,specification,low,,一般不用，按语境确认,专利翻译基本规范V3
+具有,be provided with,term,full_document,medium,,表示从属关系,专利翻译基本规范V3
+具有,have,term,full_document,medium,,表示固有属性，如矩形有四个边,专利翻译基本规范V3
+其中,wherein,term,claims,high,where at sentence start,权利要求中常用，不用于句首,专利翻译基本规范V3
+其中,where,term,specification,medium,,说明书中可对应使用,专利翻译基本规范V3
+特征在于,wherein,phrase,claims,medium,,也可不译或按客户偏好用 characterized in that/by,专利翻译基本规范V3
+其特征在于,characterized in that,phrase,claims,medium,,PDF 可用译法,专利文献汉英翻译规范
+其特征在于,characterized by,phrase,claims,medium,,PDF 可用译法,专利文献汉英翻译规范
+多个,a plurality of,term,claims,high,,权利要求中优先,专利翻译基本规范V3
+若干个,a plurality of,term,claims,high,,权利要求中优先,专利翻译基本规范V3
+多个,multiple,term,specification,medium,,权利要求之外常用,专利翻译基本规范V3
+若干个,some / several,term,specification,medium,,按语境选择,专利翻译基本规范V3
+一种,a / an,term,claims,high,a kind of; a sort of,专利中表示至少一个,专利翻译基本规范V3; 专利文献汉英翻译规范
+所述,the,term,claims,high,omit,不可遗漏,专利翻译基本规范V3; 专利文献汉英翻译规范
+该,the,term,claims,high,omit,不可遗漏,专利文献汉英翻译规范
+连接,be connected to,term,full_document,high,,,专利翻译基本规范V3
+连接,in connection with/to,term,full_document,medium,,,专利翻译基本规范V3
+设有,be arranged / disposed on/at/in/outside/inside,term,full_document,high,,介词按语境选择,专利翻译基本规范V3
+设在,be arranged / disposed on/at/in/outside/inside,term,full_document,high,,介词按语境选择,专利翻译基本规范V3
+形成,define,term,full_document,high,form blindly,形成孔、缝隙、空腔等空的结构,专利翻译基本规范V3
+形成,form,term,full_document,high,define blindly,形成实体结构,专利翻译基本规范V3
+安装,be installed / mounted on/at/in/outside/inside,term,full_document,medium,,介词按语境选择,专利翻译基本规范V3
+步骤,step,term,claims,medium,,许多客户要求避免 step，可用 operation,专利翻译基本规范V3
+步骤,operation,term,claims,medium,,客户要求避免 step 时使用,专利翻译基本规范V3
+装置,apparatus,term,claims,high,,多数情况下译为 apparatus,专利翻译基本规范V3
+装置,device,term,full_document,medium,,按语境选择,专利翻译基本规范V3
+设备,device,term,full_document,medium,,多数情况下译为 device,专利翻译基本规范V3
+设备,equipment,term,full_document,low,,固定术语除外,专利翻译基本规范V3
+可以,can,term,specification,medium,,表示能够；权利要求中慎用,专利翻译基本规范V3
+可以,may,term,specification,medium,,表示一种可能的实现方式；权利要求中慎用,专利翻译基本规范V3
+可以,be able to / be capable of,term,full_document,medium,,按语境选择,专利翻译基本规范V3
+使……,lead to / result in / cause,phrase,full_document,medium,make / let blindly,多数时候不用 make/let,专利翻译基本规范V3
+从而,so that / so as to / thereby,term,full_document,medium,,按句法选择,专利翻译基本规范V3
+以便,so that / so as to / thereby,term,full_document,medium,,按句法选择,专利翻译基本规范V3
+使得,so that / so as to / thereby,term,full_document,medium,,按句法选择,专利翻译基本规范V3
+便于,facilitate / be beneficial to / be conducive to,term,full_document,medium,,,专利翻译基本规范V3
+确保,ensure / guarantee,term,full_document,medium,,,专利翻译基本规范V3
+通过,through / via,term,full_document,medium,,需结合技术方案确定介词,专利翻译基本规范V3
+等等,and the like / etc.,term,specification,low,,权利要求中慎用,专利翻译基本规范V3
+回叫,callback,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
+回叫,call back,domain_term,electrical_communication,medium,,PDF 附录 B 电学领域常用术语,专利文献汉英翻译规范
