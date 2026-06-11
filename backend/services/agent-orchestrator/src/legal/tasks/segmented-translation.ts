@@ -178,52 +178,83 @@ export function buildSegments(sourceText: string): TranslationSegment[] {
     const text = normalizeText(sourceText);
     if (!text) return [];
 
+    const hasDoubleNewlines = /\n\s*\n/.test(text);
     const blocks = splitSourceBlocksByPageMarker(text);
     const segments: TranslationSegment[] = [];
     let order = 0;
 
     for (const block of blocks) {
-        if (block.text.startsWith("```") || block.text.startsWith("~~~")) {
-            segments.push(createSegment(block.text, order++, "paragraph", { pageNumber: block.pageNumber ?? undefined }));
+        let blockText = block.text;
+
+        if (blockText.startsWith("```") || blockText.startsWith("~~~")) {
+            segments.push(createSegment(blockText, order++, "paragraph", { pageNumber: block.pageNumber ?? undefined }));
             continue;
         }
 
-        const lines = block.text.split("\n").map((l) => l.trim()).filter(Boolean);
+        const asciiDiagramPattern = /[┌─┐│└┘├┤┬┴┼]/;
+        const hasMultipleSpaces = / {3,}/;
+        const hasTab = /\t/;
+        const blockLines = blockText.split("\n");
+        const looksLikeDiagramOrTable = blockLines.length > 1 && blockLines.some(l => l.trim().length > 0 && (l.includes("   ") || l.includes("\t")));
+
+        if (
+            asciiDiagramPattern.test(blockText) ||
+            (hasMultipleSpaces.test(blockText) && looksLikeDiagramOrTable) ||
+            (hasTab.test(blockText) && looksLikeDiagramOrTable)
+        ) {
+            segments.push(createSegment(`\`\`\`text\n${blockText}\n\`\`\``, order++, "paragraph", { pageNumber: block.pageNumber ?? undefined }));
+            continue;
+        }
+
+        let currentParagraph: string[] = [];
+        const flush = () => {
+            if (currentParagraph.length > 0) {
+                segments.push(createSegment(currentParagraph.join("\n"), order++, "paragraph", { pageNumber: block.pageNumber ?? undefined }));
+                currentParagraph = [];
+            }
+        };
+
+        const lines = blockLines.map((l) => l.trim()).filter(Boolean);
         if (lines.length === 0) continue;
 
-        if (lines.every(isTableRow)) {
-            for (let i = 0; i < lines.length; i++) {
-                segments.push(createSegment(lines[i]!, order++, "table_row", {
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i]!;
+            
+            if (isTableRow(line)) {
+                flush();
+                segments.push(createSegment(line, order++, "table_row", {
                     tableRowIndex: i,
                     pageNumber: block.pageNumber ?? undefined,
                 }));
+                continue;
             }
-            continue;
-        }
 
-        if (lines.length === 1) {
-            const heading = isHeading(lines[0]!);
+            const heading = isHeading(line);
             if (heading.yes) {
-                segments.push(createSegment(lines[0]!, order++, "heading", {
+                flush();
+                segments.push(createSegment(line, order++, "heading", {
                     headingLevel: heading.level,
                     pageNumber: block.pageNumber ?? undefined,
                 }));
                 continue;
             }
-        }
 
-        const allList = lines.every((line) => detectListKind(line));
-        if (allList) {
-            for (const line of lines) {
+            const listKind = detectListKind(line);
+            if (listKind) {
+                flush();
                 segments.push(createSegment(line, order++, "list_item", {
-                    listKind: detectListKind(line) ?? undefined,
+                    listKind,
                     pageNumber: block.pageNumber ?? undefined,
                 }));
+                continue;
             }
-            continue;
-        }
 
-        segments.push(createSegment(lines.join("\n"), order++, "paragraph", { pageNumber: block.pageNumber ?? undefined }));
+            currentParagraph.push(line);
+            if (!hasDoubleNewlines) {
+                flush();
+            }
+        }
+        flush();
     }
 
     return segments;
