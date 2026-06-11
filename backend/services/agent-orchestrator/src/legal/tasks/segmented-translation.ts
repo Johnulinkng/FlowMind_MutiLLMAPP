@@ -62,8 +62,9 @@ function isHeading(line: string): { yes: boolean; level?: number } {
 
 function detectListKind(line: string): TranslationSegment["listKind"] | null {
     if (/^\s*[-*+]\s+\S/.test(line)) return "unordered";
-    if (/^\s*\d+[.)]\s+\S/.test(line)) return "ordered";
-    if (/^\s*[一二三四五六七八九十百千]+[、.)]\s+\S/.test(line)) return "chinese_ordered";
+    // We intentionally disable ordered list detection for legal/patent translations
+    // because claims (e.g. "1. A method...") should stay as part of paragraph blocks
+    // to preserve context, and so markdown rendering doesn't strip their numbers.
     return null;
 }
 
@@ -205,11 +206,11 @@ export function buildSegments(sourceText: string): TranslationSegment[] {
             continue;
         }
 
-        let currentParagraph: string[] = [];
+        let currentParagraphText = "";
         const flush = () => {
-            if (currentParagraph.length > 0) {
-                segments.push(createSegment(currentParagraph.join(" "), order++, "paragraph", { pageNumber: block.pageNumber ?? undefined }));
-                currentParagraph = [];
+            if (currentParagraphText.length > 0) {
+                segments.push(createSegment(currentParagraphText, order++, "paragraph", { pageNumber: block.pageNumber ?? undefined }));
+                currentParagraphText = "";
             }
         };
 
@@ -248,7 +249,12 @@ export function buildSegments(sourceText: string): TranslationSegment[] {
                 continue;
             }
 
-            currentParagraph.push(line);
+            if (currentParagraphText.length > 0) {
+                const isDeliberateBreak = /[;:：；,，]\s*$/.test(currentParagraphText);
+                currentParagraphText += (isDeliberateBreak ? "\n" : " ") + line;
+            } else {
+                currentParagraphText = line;
+            }
             if (/[.!?。！？]\s*$/.test(line)) {
                 flush();
             }

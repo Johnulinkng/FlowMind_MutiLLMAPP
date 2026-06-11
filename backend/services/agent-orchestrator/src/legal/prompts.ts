@@ -113,6 +113,7 @@ export function buildTranslationSystemPrompt(targetLanguage: string, glossaryTex
       "Return JSON only in this shape: {\"translations\":{\"seg_0001\":\"...\"}}.",
       "Every requested segment id appears once, and segment boundaries stay unchanged.",
       "Preserve markdown markers and table row structure if present in the source.",
+      "If the source segment starts with a numbered prefix like '1.', '2)', '（一）', etc., you MUST keep the EXACT SAME prefix in the translated output. Do not strip or renumber it.",
       "Preserve structural HTML tags such as <center>, <b>, <strong>, and <br>; translate only the visible text inside them.",
       `If a segment is a code block (such as a mermaid diagram starting with \`\`\`mermaid and ending with \`\`\`), you MUST preserve the EXACT markdown formatting, the outer code block fences, and ALL syntax structure (e.g. 'graph TD', 'classDef', node IDs, connections like '-->'). You are strictly forbidden from modifying or removing the diagram's syntax. ONLY translate the natural language text labels/descriptions inside the syntax components (such as node labels inside brackets/quotes like 'A[Some Text]') into ${langName}. Do NOT flatten the code block into a single line; preserve all original line breaks.`,
       `Target language is ${langName}.`,

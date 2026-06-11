@@ -1169,7 +1169,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             delete next[idx];
             return next;
         });
-        if (!cleanedTarget || cleanedTarget === currentTarget.trim()) {
+        // Normalize both sides by stripping markdown syntax so rendered-text comparison is fair
+        const stripMd = (t: string) => t.replace(/[`*_~#>\-|]/g, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/\s+/g, " ").trim();
+        if (!cleanedTarget || stripMd(cleanedTarget) === stripMd(currentTarget)) {
             setEditingParagraph(null);
             return;
         }

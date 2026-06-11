@@ -123,7 +123,7 @@ function buildRequestParams(
         "Authorization": `Bearer ${MASTER_KEY}`,
     };
 
-    if (model === "deepseek-chat" || model === "deepseek-reasoner") {
+    if (model === "deepseek-chat" || model === "deepseek-reasoner" || model === "deepseek-v4-flash" || model === "ds-v4-flash") {
         url = `https://api.deepseek.com/chat/completions`;
         headers["Authorization"] = `Bearer ${process.env.DEEPSEEK_API_KEY || "sk-b2ac79df8e874cf083f2da831946ecef"}`;
     }
