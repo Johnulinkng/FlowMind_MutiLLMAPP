@@ -803,7 +803,15 @@ async function translateBatch(
     const remaining = missingSegmentIds(batch, results);
     if (remaining.length === 0) return results;
 
-    throw lastError ?? new Error(`translateBatch failed for ${batch.batchId}; missing ${remaining.join(", ")}`);
+    console.warn(`[translateBatch] ${batch.batchId} failed after all retries and repairs. Falling back to source text for ${remaining.length} segments: ${remaining.join(", ")}`);
+    for (const segmentId of remaining) {
+        const seg = segmentMap.get(segmentId);
+        if (seg) {
+            results[segmentId] = seg.source;
+        }
+    }
+
+    return results;
 }
 
 async function runWithConcurrency<T>(
