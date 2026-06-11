@@ -178,7 +178,6 @@ export function buildSegments(sourceText: string): TranslationSegment[] {
     const text = normalizeText(sourceText);
     if (!text) return [];
 
-    const hasDoubleNewlines = /\n\s*\n/.test(text);
     const blocks = splitSourceBlocksByPageMarker(text);
     const segments: TranslationSegment[] = [];
     let order = 0;
@@ -209,7 +208,7 @@ export function buildSegments(sourceText: string): TranslationSegment[] {
         let currentParagraph: string[] = [];
         const flush = () => {
             if (currentParagraph.length > 0) {
-                segments.push(createSegment(currentParagraph.join("\n"), order++, "paragraph", { pageNumber: block.pageNumber ?? undefined }));
+                segments.push(createSegment(currentParagraph.join(" "), order++, "paragraph", { pageNumber: block.pageNumber ?? undefined }));
                 currentParagraph = [];
             }
         };
@@ -250,7 +249,7 @@ export function buildSegments(sourceText: string): TranslationSegment[] {
             }
 
             currentParagraph.push(line);
-            if (!hasDoubleNewlines) {
+            if (/[.!?。！？]\s*$/.test(line)) {
                 flush();
             }
         }

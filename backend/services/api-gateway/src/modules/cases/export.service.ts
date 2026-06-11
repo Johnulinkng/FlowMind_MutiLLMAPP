@@ -50,6 +50,7 @@ export class ExportService {
                         paragraphs.push(new Paragraph({
                             children: [new ImageRun({
                                 data: block.buffer,
+                                type: "png",
                                 transformation: {
                                     width: Math.floor(block.width * scale),
                                     height: Math.floor(block.height * scale),
