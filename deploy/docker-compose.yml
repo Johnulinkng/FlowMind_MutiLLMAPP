@@ -103,10 +103,11 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY}
       GEMINI_BASE_URL: ${GEMINI_BASE_URL}
       LLM_FALLBACK_MODELS: ${LLM_FALLBACK_MODELS:-openai/gpt-5.4,gemini/gemini-3.1-pro-preview}
-      LEGAL_MODEL_UNIFIED: legal-claude-core
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
+      LEGAL_MODEL_UNIFIED: ds-v4-flash
       LEGAL_MODEL_SUPERVISOR: legal-claude-core
-      LEGAL_MODEL_INTENT: gemini/gemini-3.1-pro-preview
-      LEGAL_MODEL_SESSION_TITLE: gemini/gemini-3.1-pro-preview
+      LEGAL_MODEL_INTENT: ds-v4-flash
+      LEGAL_MODEL_SESSION_TITLE: ds-v4-flash
       LEGAL_MODEL_RESEARCH: legal-claude-core
       LEGAL_MODEL_DRAFTING: legal-claude-core
       LEGAL_MODEL_STAGE0: ${LEGAL_MODEL_STAGE0:-gemini/gemini-3.1-pro-preview}
