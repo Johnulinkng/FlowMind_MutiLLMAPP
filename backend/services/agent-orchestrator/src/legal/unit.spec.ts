@@ -1014,16 +1014,36 @@ test("draft_oa_reply: Situation B and duplicate claims tab test", async (t) => {
 
         // Budget is 300.
         // Total tier1+2 = 1300.
-        // overhead = 25 (OA truncation) + 25 (Claims truncation) + 2 (joiner) = 52.
-        // available = 248.
-        // oaBudget = Math.floor(248 * (900 / 1300)) = 171.
-        // claimsBudget = 248 - 171 = 77.
+        // overhead = 26 (OA truncation) + 26 (Claims truncation) + 2 (joiner) = 54.
+        // available = 246.
+        // oaBudget = Math.floor(246 * (900 / 1300)) = 170.
+        // claimsBudget = 246 - 170 = 76.
         const result = assembleBudgetedContext(tier1, tier2, spec, secondary, 300);
         assert.ok(result.length <= 300);
         assert.ok(result.includes("A"));
         assert.ok(result.includes("B"));
         const bCount = (result.match(/B/g) || []).length;
-        assert.ok(bCount >= 70 && bCount <= 85);
+        assert.ok(bCount >= 70 && bCount <= 80);
+    });
+
+    await t.test("assembleBudgetedContext allocates pro-rata under realistic high scale", () => {
+        const tier1 = ["A".repeat(80_000)];
+        const tier2 = ["B".repeat(30_000)];
+        const spec = "C".repeat(10_000);
+        const secondary = "D".repeat(10_000);
+
+        // Budget is 90,000.
+        // Total tier1+2 = 110,002.
+        // overhead = 26 (OA truncation) + 26 (Claims truncation) + 2 (joiner) = 54.
+        // available = 89,946.
+        // oaBudget = Math.floor(89,946 * 80,000 / 110,002) = 65,414.
+        // claimsBudget = 89,946 - 65,414 = 24,532.
+        const result = assembleBudgetedContext(tier1, tier2, spec, secondary, 90_000);
+        assert.ok(result.length <= 90_000);
+        assert.ok(result.includes("A"));
+        assert.ok(result.includes("B"));
+        const bCount = (result.match(/B/g) || []).length;
+        assert.strictEqual(bCount, 24_532);
     });
 
     await t.test("retrieveSpecChunksUsingStage0Queries cleans up collection even on search failure", async () => {

@@ -32,6 +32,7 @@ const MAX_FINAL_OPINION_EXPANSION_PASSES = Math.max(1, Number(process.env.OA_FIN
 const OA_OPTIONS_BLOCK_PATTERN = /```json\s*:\s*oa_options\s*\n[\s\S]*?\n?\s*```/gi;
 const OA_SELECTED_OPTION_BLOCK_PATTERN = /```json\s*:\s*oa_selected_option\s*\n([\s\S]*?)\n?\s*```/i;
 const OA_DRAFT_FAILURE_TEXT = "这次 OA 正式起草没有完整生成";
+export const OA_TRUNCATION_MARKER = "\n\n...(内容过长，已截断供本阶段起草使用)...";
 
 const ALLOWED_OA_KINDS = new Set([
     "oa_opinion",
@@ -179,7 +180,7 @@ export function extractSelectedOaOption(value: unknown): any | null {
 function clipText(value: unknown, maxChars: number): string {
     const text = typeof value === "string" ? value.trim() : "";
     if (text.length <= maxChars) return text;
-    return `${text.slice(0, maxChars)}\n\n...(内容过长，已截断供本阶段起草使用)...`;
+    return `${text.slice(0, maxChars)}${OA_TRUNCATION_MARKER}`;
 }
 
 function clipTextPreservingEdges(value: unknown, maxChars: number): string {
@@ -401,9 +402,8 @@ export function assembleBudgetedContext(
     
     if (tier12Length >= maxBudget) {
         console.warn(`[draft_oa_reply] Tier 1+2 length (${tier12Length}) exceeds budget (${maxBudget}). Allocating pro-rata.`);
-        const truncationMarkerLen = 25;
-        const overhead = (oaText.length > 0 ? truncationMarkerLen : 0) + 
-                         (claimsText.length > 0 ? truncationMarkerLen : 0) + 
+        const overhead = (oaText.length > 0 ? OA_TRUNCATION_MARKER.length : 0) + 
+                         (claimsText.length > 0 ? OA_TRUNCATION_MARKER.length : 0) + 
                          (oaText.length > 0 && claimsText.length > 0 ? 2 : 0);
         const available = Math.max(10, maxBudget - overhead);
         const minFloor = Math.max(5, Math.floor(available * 0.05));
