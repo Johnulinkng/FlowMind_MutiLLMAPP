@@ -166,14 +166,10 @@ export function useAgentStream() {
             ...(isOaSelected ? { canvasIntent: "oa_drafting" } : {}),
         });
 
-        const qs = new URLSearchParams();
-        qs.set("q", query);
-        if (sessionId) qs.set("sessionId", sessionId);
-        if (caseId) qs.set("caseId", caseId);
-        const url = `/api/v1/legal/stream?${qs.toString()}`;
+        let currentSessionId = sessionId;
+        let lastError: any = null;
 
         const MAX_RETRIES = 2;
-        let lastError: any = null;
 
         for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
             if (controller.signal.aborted) {
@@ -181,9 +177,31 @@ export function useAgentStream() {
                 return;
             }
 
+            const qs = new URLSearchParams();
+            qs.set("q", query);
+            if (currentSessionId) qs.set("sessionId", currentSessionId);
+            if (caseId) qs.set("caseId", caseId);
+            const url = `/api/v1/legal/stream?${qs.toString()}`;
+
             // Delay before retry (not on first attempt)
             if (attempt > 0) {
                 console.log(`[SSE-DEBUG] waiting 1500ms before retry attempt ${attempt + 1}`);
+                
+                // Reset non-idempotent buffers before retrying so we don't append duplicate text
+                setState(prev => ({
+                    ...prev,
+                    draftChunks: [],
+                    draft: "",
+                    replyChunks: [],
+                    directReply: "",
+                    visibleReply: "",
+                    statusEvents: [],
+                    toolEvents: [],
+                    processingEvents: [],
+                    segments: [],
+                    draftSegments: {}
+                }));
+
                 await new Promise(r => setTimeout(r, 1500));
                 if (controller.signal.aborted) {
                     console.log(`[SSE-DEBUG] signal aborted during retry wait, bailing`);
@@ -214,6 +232,7 @@ export function useAgentStream() {
                 const headerSessionId = response.headers.get("x-session-id");
                 if (headerSessionId) {
                     setState(prev => ({ ...prev, sessionId: headerSessionId }));
+                    currentSessionId = headerSessionId;
                 }
 
                 const reader = response.body.getReader();
@@ -237,6 +256,10 @@ export function useAgentStream() {
                             event = JSON.parse(line);
                         } catch {
                             continue;
+                        }
+
+                        if (event.type === "session_created" && event.data?.sessionId) {
+                            currentSessionId = event.data.sessionId;
                         }
 
                         setState(prev => applyEvent(prev, event));
