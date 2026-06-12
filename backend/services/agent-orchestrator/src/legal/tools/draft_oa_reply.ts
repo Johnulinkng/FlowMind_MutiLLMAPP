@@ -288,7 +288,7 @@ export function classifyBlock(header: string, content: string): { role: DocBlock
     return { role: "other", tier: 4 };
 }
 
-async function retrieveSpecChunksUsingStage0Queries(
+export async function retrieveSpecChunksUsingStage0Queries(
     specText: string,
     queries: string[],
     sessionId: string,
@@ -309,77 +309,123 @@ async function retrieveSpecChunksUsingStage0Queries(
         return clipText(specText, maxChars);
     }
 
-    const chunks: string[] = [];
-    const chunkSize = 1200;
-    const overlap = 200;
-    let start = 0;
-    while (start < specText.length) {
-        let end = Math.min(start + chunkSize, specText.length);
-        if (end < specText.length) {
-            const nextNewline = specText.indexOf("\n", end - 100);
-            if (nextNewline !== -1 && nextNewline < end + 100) {
-                end = nextNewline + 1;
-            }
-        }
-        const chunk = specText.slice(start, end).trim();
-        if (chunk) chunks.push(chunk);
-        start += chunkSize - overlap;
-    }
-
-    const points: any[] = [];
-    for (let i = 0; i < chunks.length; i++) {
-        const chunk = chunks[i]!;
-        try {
-            const vector = await getEmbedding(chunk);
-            points.push({
-                id: i,
-                vector,
-                payload: { text: chunk }
-            });
-        } catch (err) {
-            console.warn(`[draft_oa_reply] Temp embedding error at chunk ${i}:`, err);
-        }
-    }
-
-    if (points.length > 0) {
-        try {
-            await qdrant.upsert(tempCollectionName, { points });
-        } catch (err) {
-            console.warn(`[draft_oa_reply] Temp upsert failed:`, err);
-            return clipText(specText, maxChars);
-        }
-    } else {
-        return "";
-    }
-
-    const retrievedSet = new Set<string>();
-    const limitPerQuery = Math.max(3, Math.ceil(8 / queries.length));
-    
-    for (const query of queries) {
-        try {
-            const vector = await getEmbedding(query);
-            const results = await qdrant.search(tempCollectionName, {
-                vector,
-                limit: limitPerQuery,
-                with_payload: true
-            });
-            for (const r of results) {
-                const text = r.payload?.text;
-                if (typeof text === "string" && text.trim()) {
-                    retrievedSet.add(text.trim());
+    try {
+        const chunks: string[] = [];
+        const chunkSize = 1200;
+        const overlap = 200;
+        let start = 0;
+        while (start < specText.length) {
+            let end = Math.min(start + chunkSize, specText.length);
+            if (end < specText.length) {
+                const nextNewline = specText.indexOf("\n", end - 100);
+                if (nextNewline !== -1 && nextNewline < end + 100) {
+                    end = nextNewline + 1;
                 }
             }
-        } catch (err) {
-            console.warn(`[draft_oa_reply] Temp search failed query=${query}:`, err);
+            const chunk = specText.slice(start, end).trim();
+            if (chunk) chunks.push(chunk);
+            start += chunkSize - overlap;
+        }
+
+        const points: any[] = [];
+        for (let i = 0; i < chunks.length; i++) {
+            const chunk = chunks[i]!;
+            try {
+                const vector = await getEmbedding(chunk);
+                points.push({
+                    id: i,
+                    vector,
+                    payload: { text: chunk }
+                });
+            } catch (err) {
+                console.warn(`[draft_oa_reply] Temp embedding error at chunk ${i}:`, err);
+            }
+        }
+
+        if (points.length > 0) {
+            try {
+                await qdrant.upsert(tempCollectionName, { points });
+            } catch (err) {
+                console.warn(`[draft_oa_reply] Temp upsert failed:`, err);
+                return clipText(specText, maxChars);
+            }
+        } else {
+            return "";
+        }
+
+        const retrievedSet = new Set<string>();
+        const limitPerQuery = Math.max(3, Math.ceil(8 / queries.length));
+        
+        for (const query of queries) {
+            try {
+                const vector = await getEmbedding(query);
+                const results = await qdrant.search(tempCollectionName, {
+                    vector,
+                    limit: limitPerQuery,
+                    with_payload: true
+                });
+                for (const r of results) {
+                    const text = r.payload?.text;
+                    if (typeof text === "string" && text.trim()) {
+                        retrievedSet.add(text.trim());
+                    }
+                }
+            } catch (err) {
+                console.warn(`[draft_oa_reply] Temp search failed query=${query}:`, err);
+            }
+        }
+
+        const joined = Array.from(retrievedSet).join("\n\n---\n\n");
+        return clipText(joined, maxChars);
+    } finally {
+        try {
+            await qdrant.deleteCollection(tempCollectionName);
+            console.log(`[draft_oa_reply] Cleaned up temporary collection: ${tempCollectionName}`);
+        } catch (e) {
+            console.warn(`[draft_oa_reply] Failed to clean up temporary collection ${tempCollectionName}:`, e);
         }
     }
+}
 
-    try {
-        await qdrant.deleteCollection(tempCollectionName);
-    } catch (e) {}
-
-    const joined = Array.from(retrievedSet).join("\n\n---\n\n");
-    return clipText(joined, maxChars);
+export function assembleBudgetedContext(
+    tier1OA: string[],
+    tier2Claims: string[],
+    specContext: string,
+    retrievedSecondary: string,
+    maxBudget: number
+): string {
+    const oaText = tier1OA.join("\n\n").trim();
+    const claimsText = tier2Claims.join("\n\n").trim();
+    
+    const tier12Length = oaText.length + (oaText.length && claimsText.length ? 2 : 0) + claimsText.length;
+    
+    if (tier12Length >= maxBudget) {
+        console.warn(`[draft_oa_reply] Tier 1+2 length (${tier12Length}) exceeds budget (${maxBudget}). Allocating pro-rata.`);
+        const minFloor = Math.max(10, Math.floor(maxBudget * 0.05));
+        const oaBudget = Math.max(minFloor, Math.floor(maxBudget * (oaText.length / (tier12Length || 1))));
+        const claimsBudget = Math.max(minFloor, maxBudget - oaBudget - 2);
+        const clippedOa = clipText(oaText, oaBudget);
+        const clippedClaims = clipText(claimsText, claimsBudget);
+        const joined = [clippedOa, clippedClaims].filter(Boolean).join("\n\n");
+        return joined.length > maxBudget ? joined.slice(0, maxBudget) : joined;
+    }
+    
+    let remainingBudget = maxBudget - tier12Length;
+    
+    const specTarget = Math.min(specContext.length, Math.floor(remainingBudget * 0.6));
+    const clippedSpec = clipText(specContext, specTarget);
+    
+    remainingBudget -= clippedSpec.length;
+    if (clippedSpec.length > 0) remainingBudget -= 2;
+    
+    const clippedSecondary = clipText(retrievedSecondary, Math.max(0, remainingBudget));
+    
+    return [
+        oaText,
+        claimsText,
+        clippedSpec,
+        clippedSecondary
+    ].filter((t) => t.trim().length > 0).join("\n\n").trim();
 }
 
 function getTextStageMaxTokens(stageName: "argument_draft" | "claim_amendment" | "final_opinion"): number {
@@ -1416,14 +1462,14 @@ export const draft_oa_reply = {
             };
 
             if (isUnderWatermark) {
-                console.log(`[draft_oa_reply] Situation A: estimatedTokens=${estimatedTokens} < 800000. Using 100% full context.`);
+                console.log(`[draft_oa_reply] [SITUATION_A_TRIGGERED] Session=${currentSessionId} estimatedTokens=${estimatedTokens} < 800000. Using 100% full context.`);
                 downstreamOriginalEvidenceContext = {
                     argument_draft: rawDocumentContext,
                     claim_amendment: rawDocumentContext,
                     final_opinion: rawDocumentContext,
                 };
             } else {
-                console.log(`[draft_oa_reply] Situation B: estimatedTokens=${estimatedTokens} >= 800000. Running tier-based RAG.`);
+                console.log(`[draft_oa_reply] [SITUATION_B_TRIGGERED] Session=${currentSessionId} estimatedTokens=${estimatedTokens} >= 800000. Running tier-based RAG.`);
                 try {
                     const queries = stage0.retrievalQueries || [];
                     const blocks = splitDocumentContextBlocks(rawDocumentContext);
@@ -1463,21 +1509,16 @@ export const draft_oa_reply = {
                     const secondaryText = [...tier3PriorArt, ...tier4Other].join("\n\n");
                     const retrievedSecondary = await retrieveSpecChunksUsingStage0Queries(secondaryText, queries, currentSessionId, 45_000);
 
-                    // Assemble the condensed context: Tier 1 OA (full) + Tier 2 Claims (full) + spec + secondary RAG
-                    const condensedContext = [
-                        tier1OA.join("\n\n"),
-                        tier2Claims.join("\n\n"),
-                        specContext,
-                        retrievedSecondary
-                    ].filter((t) => t.trim().length > 0).join("\n\n").trim();
-
-                    console.log(`[draft_oa_reply] Condensed context from ${rawDocumentContext.length} to ${condensedContext.length} chars.`);
-
+                    // Assemble the condensed context using prioritized budget allocation
                     downstreamOriginalEvidenceContext = {
-                        argument_draft: buildOriginalEvidenceContext(condensedContext, getStageSourceContextCharBudget("argument_draft")),
-                        claim_amendment: buildOriginalEvidenceContext(condensedContext, getStageSourceContextCharBudget("claim_amendment")),
-                        final_opinion: buildOriginalEvidenceContext(condensedContext, getStageSourceContextCharBudget("final_opinion")),
+                        argument_draft: assembleBudgetedContext(tier1OA, tier2Claims, specContext, retrievedSecondary, getStageSourceContextCharBudget("argument_draft")),
+                        claim_amendment: assembleBudgetedContext(tier1OA, tier2Claims, specContext, retrievedSecondary, getStageSourceContextCharBudget("claim_amendment")),
+                        final_opinion: assembleBudgetedContext(tier1OA, tier2Claims, specContext, retrievedSecondary, getStageSourceContextCharBudget("final_opinion")),
                     };
+
+                    console.log(
+                        `[draft_oa_reply] Budgeted context lengths: argument_draft=${downstreamOriginalEvidenceContext.argument_draft.length}, claim_amendment=${downstreamOriginalEvidenceContext.claim_amendment.length}, final_opinion=${downstreamOriginalEvidenceContext.final_opinion.length}`
+                    );
                 } catch (err: any) {
                     console.warn(`[draft_oa_reply] Situation B RAG failed: ${err?.message || err}. Falling back to old pro-rata clipping.`);
                     downstreamOriginalEvidenceContext = {

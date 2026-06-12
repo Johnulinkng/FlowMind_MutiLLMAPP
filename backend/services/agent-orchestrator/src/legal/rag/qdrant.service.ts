@@ -4,7 +4,7 @@ const QDRANT_URL = process.env.QDRANT_URL || "http://127.0.0.1:6333";
 const LITELLM_PROXY = process.env.LITELLM_PROXY_BASE_URL || "http://127.0.0.1:4000";
 const MASTER_KEY = process.env.LITELLM_MASTER_KEY || "change-this-litellm-master-key";
 
-export const qdrant = new QdrantClient({ url: QDRANT_URL });
+export const qdrant = new QdrantClient({ url: QDRANT_URL, checkCompatibility: false });
 export const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
 export const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
 

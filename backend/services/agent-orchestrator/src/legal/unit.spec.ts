@@ -937,8 +937,10 @@ test("draft_oa_reply: Situation B and duplicate claims tab test", async (t) => {
     const {
         buildClaimAmendmentFromText,
         estimateTokenCount,
-        classifyBlock
+        classifyBlock,
+        assembleBudgetedContext
     } = await import("./tools/draft_oa_reply");
+    const { qdrant } = await import("./rag/qdrant.service");
 
     await t.test("rejects duplicated opinion texts as claim amendment", () => {
         const dupText = `意见陈述书\n\n尊敬的审查员：\n\n关于第一次审查意见通知书的答复如下...\n无须修改权利要求。`;
@@ -969,5 +971,174 @@ test("draft_oa_reply: Situation B and duplicate claims tab test", async (t) => {
         const priorArtBlock = classifyBlock("对比文件 D1", "D1公开了一种背景技术");
         assert.strictEqual(priorArtBlock.role, "prior_art");
         assert.strictEqual(priorArtBlock.tier, 3);
+    });
+
+    await t.test("assembleBudgetedContext allocates budget under normal bounds", () => {
+        const tier1 = ["[审查意见]\n第一条意见"];
+        const tier2 = ["[权利要求]\n第1条要求"];
+        const spec = "说明书内容文本";
+        const secondary = "对比文件 RAG 内容";
+
+        const result = assembleBudgetedContext(tier1, tier2, spec, secondary, 100);
+        assert.ok(result.includes("第一条意见"));
+        assert.ok(result.includes("第1条要求"));
+        assert.ok(result.includes("说明书"));
+        assert.ok(result.includes("对比文件"));
+        assert.ok(result.length <= 100);
+    });
+
+    await t.test("assembleBudgetedContext allocates pro-rata if Tier 1+2 alone exceeds budget", () => {
+        const tier1 = ["A".repeat(800)];
+        const tier2 = ["B".repeat(400)];
+        const spec = "C".repeat(200);
+        const secondary = "D".repeat(200);
+
+        // Under pro-rata, budget is 300.
+        // tier1 (800) + tier2 (400) = 1200.
+        // oaBudget = Math.max(minFloor, Math.floor(300 * (800 / 1200))) = 200.
+        // claimsBudget = Math.max(minFloor, 300 - 200 - 2) = 98.
+        // So total is around 298.
+        const result = assembleBudgetedContext(tier1, tier2, spec, secondary, 300);
+        assert.ok(result.length <= 300);
+        assert.ok(result.includes("A"));
+        assert.ok(result.includes("B"));
+        assert.strictEqual(result.includes("C"), false);
+        assert.strictEqual(result.includes("D"), false);
+    });
+
+    await t.test("retrieveSpecChunksUsingStage0Queries cleans up collection even on search failure", async () => {
+        const originalFetch = globalThis.fetch;
+        globalThis.fetch = (async (url: any) => {
+            if (String(url).endsWith("/v1/embeddings")) {
+                return new Response(JSON.stringify({
+                    data: [{ embedding: Array(1536).fill(0.1) }]
+                }), { status: 200 });
+            }
+            return new Response(JSON.stringify({}), { status: 200 });
+        }) as any;
+
+        const originalDelete = qdrant.deleteCollection;
+        const originalGet = qdrant.getCollection;
+        const originalUpsert = qdrant.upsert;
+        const originalSearch = qdrant.search;
+
+        let deleteCount = 0;
+        qdrant.deleteCollection = async (name: any) => {
+            deleteCount++;
+            return { status: "ok" } as any;
+        };
+        qdrant.getCollection = async (name: any) => {
+            return {
+                config: { params: { vectors: { size: 1536 } } },
+                points_count: 0
+            } as any;
+        };
+        qdrant.upsert = async (name: any, data: any) => {
+            return { status: "ok" } as any;
+        };
+        qdrant.search = async (name: any, data: any) => {
+            throw new Error("Simulated Qdrant search error");
+        };
+
+        const { retrieveSpecChunksUsingStage0Queries } = await import("./tools/draft_oa_reply");
+        try {
+            await retrieveSpecChunksUsingStage0Queries("This is dummy spec text", ["key"], "test_sess_cleanup", 100);
+        } catch (e) {
+            // Expected search failure
+        } finally {
+            globalThis.fetch = originalFetch;
+            qdrant.deleteCollection = originalDelete;
+            qdrant.getCollection = originalGet;
+            qdrant.upsert = originalUpsert;
+            qdrant.search = originalSearch;
+        }
+
+        assert.ok(deleteCount >= 2);
+    });
+
+    await t.test("end-to-end Situation B flow routing test", async () => {
+        const originalFetch = globalThis.fetch;
+        let completionCallCount = 0;
+        globalThis.fetch = (async (url: any, init: any) => {
+            const urlStr = String(url);
+            if (urlStr.endsWith("/v1/embeddings")) {
+                return new Response(JSON.stringify({
+                    data: [{ embedding: Array(1536).fill(0.1) }]
+                }), { status: 200 });
+            }
+            if (urlStr.includes("/chat/completions")) {
+                completionCallCount++;
+                let content = "";
+                if (completionCallCount === 1) {
+                    content = JSON.stringify({
+                        retrievalQueries: ["motivation", "prior art"],
+                        checklist: ["Reasoning checklist item"],
+                        report: {
+                            combinationMotivationAnalysis: "motivation logic",
+                            priorArtReasoning: "prior art logic"
+                        }
+                    });
+                } else if (completionCallCount === 2) {
+                    content = "### 关于权利要求1\n\n【事实对照】D1 未公开核心特征。";
+                } else if (completionCallCount === 3) {
+                    content = "NO_CLAIM_AMENDMENT";
+                } else if (completionCallCount === 4) {
+                    content = "### 一、结论\n答复合格。";
+                } else {
+                    content = "Mocked default response";
+                }
+
+                return new Response(JSON.stringify({
+                    choices: [{
+                        message: { content },
+                        finish_reason: "stop"
+                    }]
+                }), { status: 200 });
+            }
+            return new Response(JSON.stringify({}), { status: 200 });
+        }) as any;
+
+        const originalDelete = qdrant.deleteCollection;
+        const originalGet = qdrant.getCollection;
+        const originalUpsert = qdrant.upsert;
+        const originalSearch = qdrant.search;
+
+        qdrant.deleteCollection = async (name: any) => ({ status: "ok" } as any);
+        qdrant.getCollection = async (name: any) => ({
+            config: { params: { vectors: { size: 1536 } } },
+            points_count: 0
+        } as any);
+        qdrant.upsert = async (name: any, data: any) => ({ status: "ok" } as any);
+        qdrant.search = async (name: any, data: any) => ([
+            { id: 1, version: 1, score: 0.9, payload: { text: "reclaimed spec segment details" } }
+        ] as any);
+
+        const { draft_oa_reply } = await import("./tools/draft_oa_reply");
+
+        // Synthesize long text to trigger Situation B (exceeding 800,000 token limit)
+        // 800,000 tokens of Chinese text is roughly 533,333 Chinese characters.
+        // We pass a context containing distinct blocks.
+        const largeText = [
+            "[第一次审查意见通知书]\n意见：" + "A".repeat(10_000),
+            "[权利要求书]\n权利要求一：" + "B".repeat(10_000),
+            "[说明书]\n本发明说明：" + "中".repeat(600_000),
+            "[对比文件 D1]\nD1背景技术：" + "D".repeat(50_000)
+        ].join("\n\n");
+
+        try {
+            const response = await draft_oa_reply.execute({
+                strategyInstruction: "请起草针对D1创造性评价的答复。",
+                __documentContext: largeText,
+                __threadId: "test_thread_e2e_sit_b"
+            });
+            assert.ok(response);
+            assert.strictEqual(response.error, undefined);
+        } finally {
+            globalThis.fetch = originalFetch;
+            qdrant.deleteCollection = originalDelete;
+            qdrant.getCollection = originalGet;
+            qdrant.upsert = originalUpsert;
+            qdrant.search = originalSearch;
+        }
     });
 });
