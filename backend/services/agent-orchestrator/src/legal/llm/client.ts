@@ -103,7 +103,7 @@ function buildRequestParams(
     // We no longer hard-cap them at 8192, allowing the requested maxTokens to pass through.
     const safeMaxTokens = maxTokens || 4096;
     const body: Record<string, any> = {
-        model,
+        model: model === "ds-v4-flash" ? "deepseek-v4-flash" : model,
         messages: prepareMessagesForLiteLLM(messages),
         max_tokens: safeMaxTokens,
         temperature: 0.3,
