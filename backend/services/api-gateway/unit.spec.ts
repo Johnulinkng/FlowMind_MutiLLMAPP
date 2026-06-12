@@ -1920,3 +1920,26 @@ test("DocumentsService.processDocumentInternal: exact pdf fails when page split 
     assert.strictEqual(docState.parseStatusByMode.exact, "failed");
     assert.match(String(docState.parseErrorByMode.exact || ""), /No split PDF pages were produced/);
 });
+
+// ─── 14. AgentBus & LegalStreamController Re-attachment ────────────────────────
+test("AgentBus & LegalStreamController: SSE stream re-attachment & cache", async (t) => {
+    const { createBus, destroyBus, getBus } = await import("./src/stream/agent-bus");
+
+    await t.test("AgentBus collects events in eventCache and clears them", () => {
+        const bus = createBus("thread-test-1");
+        bus.emit("event", { type: "connected", data: { ts: 100 } });
+        bus.emit("event", { type: "reply_chunk", data: { text: "Hello" } });
+
+        const retrieved = getBus("thread-test-1");
+        assert.ok(retrieved);
+        assert.deepStrictEqual(retrieved.eventCache, [
+            { type: "connected", data: { ts: 100 } },
+            { type: "reply_chunk", data: { text: "Hello" } }
+        ]);
+
+        destroyBus("thread-test-1");
+        const after = getBus("thread-test-1");
+        assert.strictEqual(after, undefined);
+    });
+});
+
