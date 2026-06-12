@@ -7,7 +7,7 @@ import { AuthService } from "../auth/auth.service";
 import { CasesService } from "../cases/cases.service";
 import { MemoryService } from "../cases/memory.service";
 import { TermsService } from "../terminology/terms.service";
-import { createBus, destroyBus } from "../../stream/agent-bus";
+import { createBus, destroyBus, getBus } from "../../stream/agent-bus";
 import { AgentClientService } from "../agent/agent.service";
 import { DocumentsService } from "../cases/documents.service";
 import { StoreService } from "../storage/store.service";
@@ -152,6 +152,10 @@ function cleanMessageContent(content: string, maxDraftChars = 1000): string {
 
 @Controller("api/v1/legal")
 export class LegalStreamController {
+    private activeStreams = new Map<string, {
+        promise: Promise<void>;
+        bus: any;
+    }>();
     constructor(
         private readonly authService: AuthService,
         private readonly casesService: CasesService,
@@ -176,11 +180,21 @@ export class LegalStreamController {
             return reply.status(400).send({ error: "Query parameter 'q' is required." });
         }
 
-        const threadId = `thread_${crypto.randomUUID().replace(/-/g, "")}`;
+        let threadId = `thread_${crypto.randomUUID().replace(/-/g, "")}`;
         const startMs = Date.now();
 
         const normalizedQuery = query.trim();
         let currentSessionId = sessionId;
+        if (currentSessionId) {
+            try {
+                const session = await this.casesService.getSession(currentSessionId, user.id);
+                if (session?.threadId) {
+                    threadId = session.threadId;
+                }
+            } catch (err) {
+                // Ignore and use generated threadId
+            }
+        }
         let isNewSession = false;
         let fallbackSessionTitle = "新对话";
 
@@ -199,6 +213,57 @@ export class LegalStreamController {
         });
         reply.raw.flushHeaders?.();
 
+        // Check if there is already an active stream for this thread
+        const active = this.activeStreams.get(threadId);
+        if (active) {
+            console.log(`[LegalStream] Re-attaching client to existing stream for thread=${threadId}`);
+            const { bus, promise } = active;
+
+            const writeReattached = (event: any) => {
+                try {
+                    reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+                } catch {
+                    // Client disconnected
+                }
+            };
+
+            // Flush cached events immediately
+            for (const cachedEvent of bus.eventCache || []) {
+                writeReattached(cachedEvent);
+            }
+
+            const onEvent = (event: any) => {
+                writeReattached(event);
+            };
+            bus.on("event", onEvent);
+
+            const localHeartbeat = setInterval(() => {
+                try {
+                    reply.raw.write(`data: ${JSON.stringify({ type: "heartbeat", data: {} })}\n\n`);
+                } catch {
+                    // Client gone
+                }
+            }, 8000);
+
+            try {
+                await promise;
+            } finally {
+                clearInterval(localHeartbeat);
+                bus.off("event", onEvent);
+                if (bus.listenerCount("event") === 0) {
+                    destroyBus(threadId);
+                }
+                reply.raw.end();
+            }
+            return;
+        }
+
+        const bus = createBus(threadId);
+
+        const write = (event: { type: string; data: any }) => {
+            bus.emit("event", event);
+        };
+
         // Set up write function
         let finalReplyBuffer = "";
         let finalDraftBuffer = "";
@@ -206,7 +271,7 @@ export class LegalStreamController {
         const finalVfsFiles: Record<string, string> = {};
         let generatedDraft = false;
 
-        const write = (event: { type: string; data: any }) => {
+        const writeToRawReply = (event: { type: string; data: any }) => {
             try {
                 if (event.type === "reply_chunk" && event.data?.text) {
                     finalReplyBuffer += event.data.text;
@@ -339,8 +404,8 @@ export class LegalStreamController {
             write({ type: "processing_stage", data: { stage, status, ...extra, ts: Date.now() } });
         };
 
-        const bus = createBus(threadId);
-        bus.on("event", (event: any) => {
+        const onEvent = (event: any) => {
+
             if (event.type === "tool_execution") {
                 const toolName = event.data?.tool_name;
                 const toolStatus = event.data?.status;
@@ -369,8 +434,9 @@ export class LegalStreamController {
                     }
                 }
             }
-            write(event);
-        });
+            writeToRawReply(event);
+        };
+        bus.on("event", onEvent);
 
         // Start heartbeat IMMEDIATELY using data: format (not SSE comment)
         // so that proxies and browsers treat it as real traffic.
@@ -378,7 +444,8 @@ export class LegalStreamController {
             try { reply.raw.write(`data: ${JSON.stringify({ type: "heartbeat", data: {} })}\n\n`); } catch { /* client gone */ }
         }, 8_000);
 
-        try {
+        const runPromise = (async () => {
+            try {
             if (!didLogParseModeStrategy) {
                 didLogParseModeStrategy = true;
                 console.log(
@@ -938,14 +1005,24 @@ export class LegalStreamController {
             write({ type: "done", data: {} });
         } finally {
             if (sseHeartbeat) clearInterval(sseHeartbeat);
-            bus.removeAllListeners();
-            destroyBus(threadId);
+            bus.off("event", onEvent);
+            if (bus.listenerCount("event") === 0) {
+                destroyBus(threadId);
+            }
             reply.raw.end();
 
             // Cleanup Gemini File API uploads in background (fire-and-forget)
             for (const ref of geminiFileRefs) {
                 deleteGeminiFile(ref.name).catch(() => { });
             }
+        }
+        })();
+
+        this.activeStreams.set(threadId, { promise: runPromise, bus });
+        try {
+            await runPromise;
+        } finally {
+            this.activeStreams.delete(threadId);
         }
     }
 }

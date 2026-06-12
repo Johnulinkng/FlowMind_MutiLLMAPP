@@ -6,8 +6,13 @@ import { EventEmitter } from "node:events";
  * The agent-orchestrator modules import from their own copy in legal/stream/agent-bus.ts.
  */
 export class AgentBus extends EventEmitter {
+    public readonly eventCache: any[] = [];
+
     constructor(public readonly threadId: string) {
         super();
+        this.on("event", (event) => {
+            this.eventCache.push(event);
+        });
     }
 
     emit_status(agent: string, status: string, message: string) {
