@@ -401,9 +401,15 @@ export function assembleBudgetedContext(
     
     if (tier12Length >= maxBudget) {
         console.warn(`[draft_oa_reply] Tier 1+2 length (${tier12Length}) exceeds budget (${maxBudget}). Allocating pro-rata.`);
-        const minFloor = Math.max(10, Math.floor(maxBudget * 0.05));
-        const oaBudget = Math.max(minFloor, Math.floor(maxBudget * (oaText.length / (tier12Length || 1))));
-        const claimsBudget = Math.max(minFloor, maxBudget - oaBudget - 2);
+        const truncationMarkerLen = 25;
+        const overhead = (oaText.length > 0 ? truncationMarkerLen : 0) + 
+                         (claimsText.length > 0 ? truncationMarkerLen : 0) + 
+                         (oaText.length > 0 && claimsText.length > 0 ? 2 : 0);
+        const available = Math.max(10, maxBudget - overhead);
+        const minFloor = Math.max(5, Math.floor(available * 0.05));
+        const oaBudget = Math.max(minFloor, Math.floor(available * (oaText.length / (tier12Length || 1))));
+        const claimsBudget = Math.max(minFloor, available - oaBudget);
+        
         const clippedOa = clipText(oaText, oaBudget);
         const clippedClaims = clipText(claimsText, claimsBudget);
         const joined = [clippedOa, clippedClaims].filter(Boolean).join("\n\n");

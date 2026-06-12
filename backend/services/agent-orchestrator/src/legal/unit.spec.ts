@@ -1006,6 +1006,26 @@ test("draft_oa_reply: Situation B and duplicate claims tab test", async (t) => {
         assert.strictEqual(result.includes("D"), false);
     });
 
+    await t.test("assembleBudgetedContext allocates pro-rata under highly asymmetric sizes", () => {
+        const tier1 = ["A".repeat(900)];
+        const tier2 = ["B".repeat(400)];
+        const spec = "C".repeat(100);
+        const secondary = "D".repeat(100);
+
+        // Budget is 300.
+        // Total tier1+2 = 1300.
+        // overhead = 25 (OA truncation) + 25 (Claims truncation) + 2 (joiner) = 52.
+        // available = 248.
+        // oaBudget = Math.floor(248 * (900 / 1300)) = 171.
+        // claimsBudget = 248 - 171 = 77.
+        const result = assembleBudgetedContext(tier1, tier2, spec, secondary, 300);
+        assert.ok(result.length <= 300);
+        assert.ok(result.includes("A"));
+        assert.ok(result.includes("B"));
+        const bCount = (result.match(/B/g) || []).length;
+        assert.ok(bCount >= 70 && bCount <= 85);
+    });
+
     await t.test("retrieveSpecChunksUsingStage0Queries cleans up collection even on search failure", async () => {
         const originalFetch = globalThis.fetch;
         globalThis.fetch = (async (url: any) => {
