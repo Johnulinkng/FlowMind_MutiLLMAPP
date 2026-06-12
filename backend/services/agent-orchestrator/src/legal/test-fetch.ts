@@ -6,10 +6,14 @@ async function main() {
         console.log("Translation model:", resolveModelByRole("translation"));
         const response = await chatCompletion(
             resolveModelByRole("translation"),
-            [{ role: "user", content: "Hello, translate 'hello' into Chinese." }],
+            [
+                { role: "system", content: "You are a JSON assistant. Respond with JSON containing a message key." },
+                { role: "user", content: "Hello, translate 'hello' into Chinese." }
+            ],
             undefined,
             100,
-            0
+            0,
+            { responseFormat: { type: "json_object" } }
         );
         console.log("Success:", JSON.stringify(response));
     } catch (e: any) {
