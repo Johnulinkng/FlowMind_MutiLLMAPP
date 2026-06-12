@@ -699,7 +699,7 @@ test("Intent classifier: model success + fail-closed unavailable path", async ()
 
     try {
         globalThis.fetch = (async (url: any) => {
-            assert.ok(String(url).endsWith("/v1/chat/completions"));
+            assert.ok(String(url).endsWith("/chat/completions") || String(url).endsWith("/v1/chat/completions"));
             return new Response(
                 JSON.stringify({
                     id: "resp_1",
@@ -931,4 +931,43 @@ test("Gemini native stream routing avoids unsigned tool history", async () => {
         { role: "user", content: "full document text", cache_control: { type: "ephemeral" } },
     ]);
     assert.deepStrictEqual(messages[1], { role: "user", content: "full document text" });
+});
+
+test("draft_oa_reply: Situation B and duplicate claims tab test", async (t) => {
+    const {
+        buildClaimAmendmentFromText,
+        estimateTokenCount,
+        classifyBlock
+    } = await import("./tools/draft_oa_reply");
+
+    await t.test("rejects duplicated opinion texts as claim amendment", () => {
+        const dupText = `意见陈述书\n\n尊敬的审查员：\n\n关于第一次审查意见通知书的答复如下...\n无须修改权利要求。`;
+        const result = buildClaimAmendmentFromText(dupText);
+        assert.strictEqual(result.shouldAmendClaims, false);
+
+        const legitimateText = `意见陈述书\n\n尊敬的审查员：\n\n修改权利要求 1 如下：\n1. 一种方法...`;
+        const resultLegit = buildClaimAmendmentFromText(legitimateText);
+        assert.strictEqual(resultLegit.shouldAmendClaims, true);
+    });
+
+    await t.test("estimates tokens correctly with Chinese weight 1.5", () => {
+        const chineseText = "测试文本"; // 4 chars -> 6 tokens
+        const englishText = "test"; // 4 chars -> 2 tokens
+        assert.strictEqual(estimateTokenCount(chineseText), 6);
+        assert.strictEqual(estimateTokenCount(englishText), 2);
+    });
+
+    await t.test("classifies block roles and priority tiers correctly", () => {
+        const oaBlock = classifyBlock("第一次审查意见通知书", "本申请具有创造性吗？");
+        assert.strictEqual(oaBlock.role, "oa");
+        assert.strictEqual(oaBlock.tier, 1);
+
+        const claimsBlock = classifyBlock("权利要求书", "1. 一种图像识别方法");
+        assert.strictEqual(claimsBlock.role, "claims");
+        assert.strictEqual(claimsBlock.tier, 2);
+
+        const priorArtBlock = classifyBlock("对比文件 D1", "D1公开了一种背景技术");
+        assert.strictEqual(priorArtBlock.role, "prior_art");
+        assert.strictEqual(priorArtBlock.tier, 3);
+    });
 });

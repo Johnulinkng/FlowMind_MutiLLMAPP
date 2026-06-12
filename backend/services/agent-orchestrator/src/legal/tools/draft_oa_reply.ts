@@ -12,14 +12,10 @@ import { chatCompletion, chatCompletionStream, type LLMMessage } from "../llm/cl
 import { resolveModelByRole } from "../llm/model-routing";
 import { mapOaArtifactsToDualDocs, normalizeCanvasArtifacts, type CanvasArtifact } from "../oa-artifacts";
 import { getBus } from "../stream/agent-bus";
-import { searchKnowledgeBase } from "../rag/qdrant.service";
+import { searchKnowledgeBase, ensureVectorCollection, getEmbedding, qdrant } from "../rag/qdrant.service";
 
 function getMaxDocumentContextChars(): number {
-    const model = resolveModelByRole("drafting").toLowerCase();
-    if (model.includes("claude") || model.includes("sonnet")) {
-        return 90_000; // Keep a local raw-text pool, then stage payloads slice from it.
-    }
-    return 260_000;
+    return 2_000_000;
 }
 
 const MAX_HISTORY_CONTEXT_CHARS = 20_000;
@@ -217,18 +213,173 @@ function isClaudeLikeDraftingModel(): boolean {
 function getRagContextCharBudget(): number {
     const configured = Number(process.env.OA_RAG_CONTEXT_CHARS || 0);
     if (configured > 0) return configured;
-    return isClaudeLikeDraftingModel() ? 10_000 : MAX_RAG_CONTEXT_CHARS;
+    return MAX_RAG_CONTEXT_CHARS;
 }
 
 function getStageSourceContextCharBudget(stageName: "argument_draft" | "claim_amendment" | "final_opinion"): number {
     const configured = Number(process.env.OA_DOWNSTREAM_SOURCE_CONTEXT_CHARS || 0);
     if (configured > 0) return configured;
-    if (!isClaudeLikeDraftingModel()) {
-        return stageName === "argument_draft" ? 80_000 : stageName === "claim_amendment" ? 55_000 : 45_000;
+    if (stageName === "argument_draft") return 120_000;
+    if (stageName === "claim_amendment") return 90_000;
+    return 80_000;
+}
+
+export function estimateTokenCount(text: string): number {
+    let tokens = 0;
+    for (let i = 0; i < text.length; i++) {
+        const charCode = text.charCodeAt(i);
+        if (charCode >= 0x4e00 && charCode <= 0x9fff) {
+            tokens += 1.5;
+        } else {
+            tokens += 0.35;
+        }
     }
-    if (stageName === "argument_draft") return 28_000;
-    if (stageName === "claim_amendment") return 18_000;
-    return 16_000;
+    return Math.ceil(tokens);
+}
+
+interface DocBlock {
+    header: string;
+    content: string;
+    role: "oa" | "claims" | "spec" | "prior_art" | "other";
+    tier: number;
+}
+
+export function classifyBlock(header: string, content: string): { role: DocBlock["role"], tier: number } {
+    const lowerHeader = header.toLowerCase();
+    const lowerContent = lowerHeader + "\n" + content.toLowerCase();
+    
+    // Tier 1: OA
+    if (
+        lowerHeader.includes("审查意见") || lowerHeader.includes("通知书") || 
+        lowerHeader.includes("office action") || lowerHeader.includes("oa") || 
+        lowerHeader.includes("驳回") || lowerHeader.includes("opinion")
+    ) {
+        return { role: "oa", tier: 1 };
+    }
+    
+    // Tier 2: Claims & Spec
+    if (lowerHeader.includes("权利要求") || lowerHeader.includes("claim")) {
+        return { role: "claims", tier: 2 };
+    }
+    if (
+        lowerHeader.includes("说明书") || lowerHeader.includes("specification") || 
+        lowerHeader.includes("description") || lowerHeader.includes("本申请")
+    ) {
+        return { role: "spec", tier: 2 };
+    }
+    
+    // Tier 3: Cited Prior Art
+    if (
+        lowerHeader.includes("d1") || lowerHeader.includes("d2") || lowerHeader.includes("d3") || 
+        lowerHeader.includes("对比文件") || lowerHeader.includes("现有技术") ||
+        lowerContent.includes("d1") || lowerContent.includes("d2") || lowerContent.includes("对比文件1")
+    ) {
+        return { role: "prior_art", tier: 3 };
+    }
+    
+    // Default fallback keywords check in content
+    if (lowerContent.includes("权利要求")) {
+        return { role: "claims", tier: 2 };
+    }
+    if (lowerContent.includes("审查意见") || lowerContent.includes("通知书")) {
+        return { role: "oa", tier: 1 };
+    }
+    
+    return { role: "other", tier: 4 };
+}
+
+async function retrieveSpecChunksUsingStage0Queries(
+    specText: string,
+    queries: string[],
+    sessionId: string,
+    maxChars = 50_000
+): Promise<string> {
+    if (!specText.trim() || queries.length === 0) return "";
+    
+    const tempCollectionName = `temp_oa_${sessionId.replace(/[^a-zA-Z0-9_]/g, "_").toLowerCase()}`;
+    
+    try {
+        await qdrant.deleteCollection(tempCollectionName);
+    } catch (e) {}
+    
+    try {
+        await ensureVectorCollection(tempCollectionName);
+    } catch (err) {
+        console.warn(`[draft_oa_reply] Failed to create temp collection:`, err);
+        return clipText(specText, maxChars);
+    }
+
+    const chunks: string[] = [];
+    const chunkSize = 1200;
+    const overlap = 200;
+    let start = 0;
+    while (start < specText.length) {
+        let end = Math.min(start + chunkSize, specText.length);
+        if (end < specText.length) {
+            const nextNewline = specText.indexOf("\n", end - 100);
+            if (nextNewline !== -1 && nextNewline < end + 100) {
+                end = nextNewline + 1;
+            }
+        }
+        const chunk = specText.slice(start, end).trim();
+        if (chunk) chunks.push(chunk);
+        start += chunkSize - overlap;
+    }
+
+    const points: any[] = [];
+    for (let i = 0; i < chunks.length; i++) {
+        const chunk = chunks[i]!;
+        try {
+            const vector = await getEmbedding(chunk);
+            points.push({
+                id: i,
+                vector,
+                payload: { text: chunk }
+            });
+        } catch (err) {
+            console.warn(`[draft_oa_reply] Temp embedding error at chunk ${i}:`, err);
+        }
+    }
+
+    if (points.length > 0) {
+        try {
+            await qdrant.upsert(tempCollectionName, { points });
+        } catch (err) {
+            console.warn(`[draft_oa_reply] Temp upsert failed:`, err);
+            return clipText(specText, maxChars);
+        }
+    } else {
+        return "";
+    }
+
+    const retrievedSet = new Set<string>();
+    const limitPerQuery = Math.max(3, Math.ceil(8 / queries.length));
+    
+    for (const query of queries) {
+        try {
+            const vector = await getEmbedding(query);
+            const results = await qdrant.search(tempCollectionName, {
+                vector,
+                limit: limitPerQuery,
+                with_payload: true
+            });
+            for (const r of results) {
+                const text = r.payload?.text;
+                if (typeof text === "string" && text.trim()) {
+                    retrievedSet.add(text.trim());
+                }
+            }
+        } catch (err) {
+            console.warn(`[draft_oa_reply] Temp search failed query=${query}:`, err);
+        }
+    }
+
+    try {
+        await qdrant.deleteCollection(tempCollectionName);
+    } catch (e) {}
+
+    const joined = Array.from(retrievedSet).join("\n\n---\n\n");
+    return clipText(joined, maxChars);
 }
 
 function getTextStageMaxTokens(stageName: "argument_draft" | "claim_amendment" | "final_opinion"): number {
@@ -445,7 +596,14 @@ function shouldIncludeClaimAmendment(text: string): boolean {
     const normalized = text.trim();
     if (!normalized) return false;
     if (/^NO_CLAIM_AMENDMENT\b/i.test(normalized)) return false;
-    if (normalized.length < 120 && /不(?:需要|作|进行)?修改|无需修改|无须修改/.test(normalized)) return false;
+    if (normalized.length < 300 && /不(?:需要|作|进行)?修改|无需修改|无须修改|没有修改|保持不变/.test(normalized)) return false;
+    
+    if (/^(?:#\s*)?意见陈述书/i.test(normalized) && normalized.includes("尊敬的审查员")) {
+        const hasClaimIndicator = /(?:权利要求\s*\d+|第\s*\d+\s*项权利要求|\bClaim\s*\d+|[项第]\s*\d+\s*项?)/i.test(normalized);
+        if (!hasClaimIndicator) {
+            return false;
+        }
+    }
     return true;
 }
 
@@ -666,7 +824,7 @@ async function runJsonStage(stageName: string, systemPrompt: string, payload: Re
 async function runTextStage(stageName: "argument_draft" | "claim_amendment" | "final_opinion", systemPrompt: string, payload: Record<string, any>, maxTokens = 16384): Promise<string> {
     const messages: LLMMessage[] = [
         { role: "system", content: systemPrompt },
-        { role: "user", content: JSON.stringify(payload, null, 2) },
+        { role: "user", content: JSON.stringify(payload, null, 2), cache_control: { type: "ephemeral" } },
     ];
 
     const model = resolveModelByRole("drafting");
@@ -1246,11 +1404,90 @@ export const draft_oa_reply = {
             console.log(`[draft_oa_reply] stage=stage0_legal_reasoning success usedGeminiFileRefs=${stage0.usedGeminiFileRefs} ragQueries=${stage0.retrievalQueries.length}`);
             globalVFS.write("oa_stage0_reasoning_report.json", JSON.stringify(stage0.report, null, 2));
             const downstreamHistoryContext = stringifyHistory(args.__structuredHistory, MAX_DOWNSTREAM_HISTORY_CONTEXT_CHARS);
-            const downstreamOriginalEvidenceContext = {
-                argument_draft: buildOriginalEvidenceContext(rawDocumentContext, getStageSourceContextCharBudget("argument_draft")),
-                claim_amendment: buildOriginalEvidenceContext(rawDocumentContext, getStageSourceContextCharBudget("claim_amendment")),
-                final_opinion: buildOriginalEvidenceContext(rawDocumentContext, getStageSourceContextCharBudget("final_opinion")),
+
+            const currentSessionId = args.__threadId || args.sessionId || "global_session";
+            const estimatedTokens = estimateTokenCount(rawDocumentContext);
+            const isUnderWatermark = estimatedTokens < 800_000;
+            
+            let downstreamOriginalEvidenceContext: {
+                argument_draft: string;
+                claim_amendment: string;
+                final_opinion: string;
             };
+
+            if (isUnderWatermark) {
+                console.log(`[draft_oa_reply] Situation A: estimatedTokens=${estimatedTokens} < 800000. Using 100% full context.`);
+                downstreamOriginalEvidenceContext = {
+                    argument_draft: rawDocumentContext,
+                    claim_amendment: rawDocumentContext,
+                    final_opinion: rawDocumentContext,
+                };
+            } else {
+                console.log(`[draft_oa_reply] Situation B: estimatedTokens=${estimatedTokens} >= 800000. Running tier-based RAG.`);
+                try {
+                    const queries = stage0.retrievalQueries || [];
+                    const blocks = splitDocumentContextBlocks(rawDocumentContext);
+                    
+                    const tier1OA: string[] = [];
+                    const tier2Claims: string[] = [];
+                    const tier2Spec: string[] = [];
+                    const tier3PriorArt: string[] = [];
+                    const tier4Other: string[] = [];
+
+                    for (const block of blocks) {
+                        const headerMatch = block.match(/^\[([^\]\r\n]{1,240})\]\n/);
+                        const header = (headerMatch && headerMatch[1]) ? headerMatch[1] : "unknown_block";
+                        const content = headerMatch ? block.slice(headerMatch[0].length).trim() : block;
+                        const { role } = classifyBlock(header, content);
+                        if (role === "oa") {
+                            tier1OA.push(block);
+                        } else if (role === "claims") {
+                            tier2Claims.push(block);
+                        } else if (role === "spec") {
+                            tier2Spec.push(block);
+                        } else if (role === "prior_art") {
+                            tier3PriorArt.push(block);
+                        } else {
+                            tier4Other.push(block);
+                        }
+                    }
+
+                    // For extremely long specification, index and retrieve relevant parts
+                    let specContext = tier2Spec.join("\n\n");
+                    const specTokens = estimateTokenCount(specContext);
+                    if (specTokens > 100_000) {
+                        specContext = await retrieveSpecChunksUsingStage0Queries(specContext, queries, currentSessionId, 50_000);
+                    }
+
+                    // Retrieve relevant chunks from Tier 3 Prior Art and Tier 4 Others
+                    const secondaryText = [...tier3PriorArt, ...tier4Other].join("\n\n");
+                    const retrievedSecondary = await retrieveSpecChunksUsingStage0Queries(secondaryText, queries, currentSessionId, 45_000);
+
+                    // Assemble the condensed context: Tier 1 OA (full) + Tier 2 Claims (full) + spec + secondary RAG
+                    const condensedContext = [
+                        tier1OA.join("\n\n"),
+                        tier2Claims.join("\n\n"),
+                        specContext,
+                        retrievedSecondary
+                    ].filter((t) => t.trim().length > 0).join("\n\n").trim();
+
+                    console.log(`[draft_oa_reply] Condensed context from ${rawDocumentContext.length} to ${condensedContext.length} chars.`);
+
+                    downstreamOriginalEvidenceContext = {
+                        argument_draft: buildOriginalEvidenceContext(condensedContext, getStageSourceContextCharBudget("argument_draft")),
+                        claim_amendment: buildOriginalEvidenceContext(condensedContext, getStageSourceContextCharBudget("claim_amendment")),
+                        final_opinion: buildOriginalEvidenceContext(condensedContext, getStageSourceContextCharBudget("final_opinion")),
+                    };
+                } catch (err: any) {
+                    console.warn(`[draft_oa_reply] Situation B RAG failed: ${err?.message || err}. Falling back to old pro-rata clipping.`);
+                    downstreamOriginalEvidenceContext = {
+                        argument_draft: buildOriginalEvidenceContext(rawDocumentContext, getStageSourceContextCharBudget("argument_draft")),
+                        claim_amendment: buildOriginalEvidenceContext(rawDocumentContext, getStageSourceContextCharBudget("claim_amendment")),
+                        final_opinion: buildOriginalEvidenceContext(rawDocumentContext, getStageSourceContextCharBudget("final_opinion")),
+                    };
+                }
+            }
+
             globalVFS.write("oa_stage0_context.json", JSON.stringify({
                 checklist: stage0.checklist,
                 usedGeminiFileRefs: stage0.usedGeminiFileRefs,
