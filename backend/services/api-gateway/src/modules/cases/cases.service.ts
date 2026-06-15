@@ -199,9 +199,17 @@ export class CasesService {
     }
 
     async updateCanvasMessageInternal(
-        sessionId: string,
+        sessionIdOrThreadId: string,
         patch: { messageId?: string; intent?: string; draft?: string; vfsFiles?: Record<string, string> }
     ) {
+        let session = await this.store.sessions.findOne({ id: sessionIdOrThreadId });
+        if (!session) {
+            session = await this.store.sessions.findOne({ threadId: sessionIdOrThreadId });
+        }
+        if (!session) throw new NotFoundException("Session not found");
+
+        const sessionId = session.id;
+
         const baseFilter: Record<string, any> = {
             sessionId,
             role: "assistant",
