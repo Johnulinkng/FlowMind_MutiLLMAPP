@@ -194,7 +194,10 @@ async function runQAOnDocumentPaths(
             const termPrompt = buildTranslationQATerminologyPrompt(JSON.stringify(candidates, null, 2));
             const response = await chatCompletion(
                 resolveModelByRole("review"),
-                [{ role: "system", content: termPrompt }],
+                [
+                    { role: "system", content: "You are an expert Patent Translation Quality Assurance Agent." },
+                    { role: "user", content: termPrompt }
+                ],
                 undefined,
                 4096,
                 0,
@@ -249,7 +252,10 @@ async function runQAOnDocumentPaths(
             const windowPrompt = buildTranslationQASlidingWindowPrompt(windowJson);
             const response = await chatCompletion(
                 resolveModelByRole("review"),
-                [{ role: "system", content: windowPrompt }],
+                [
+                    { role: "system", content: "You are an expert Patent Translation Quality Assurance Agent." },
+                    { role: "user", content: windowPrompt }
+                ],
                 undefined,
                 4096,
                 0,
