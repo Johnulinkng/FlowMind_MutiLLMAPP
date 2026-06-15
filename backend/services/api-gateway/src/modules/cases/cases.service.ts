@@ -198,6 +198,34 @@ export class CasesService {
         return { id: message.id };
     }
 
+    async updateCanvasMessageInternal(
+        sessionId: string,
+        patch: { messageId?: string; intent?: string; draft?: string; vfsFiles?: Record<string, string> }
+    ) {
+        const baseFilter: Record<string, any> = {
+            sessionId,
+            role: "assistant",
+            content: { $regex: "__DRAFT_READY__" }
+        };
+        const message = patch.messageId
+            ? await this.store.messages.findOne({ ...baseFilter, id: patch.messageId })
+            : await this.store.messages.find(baseFilter).sort({ createdAt: -1 }).limit(1).next();
+        if (!message) throw new NotFoundException("Canvas message not found");
+
+        const nextContent = this.updateDraftReadyBlock(message.content, patch);
+        if (!nextContent) throw new NotFoundException("Canvas marker not found");
+
+        await this.store.messages.updateOne(
+            { id: message.id, sessionId },
+            { $set: { content: nextContent } }
+        );
+        await this.store.sessions.updateOne(
+            { id: sessionId },
+            { $set: { updatedAt: new Date().toISOString() } }
+        );
+        return { id: message.id };
+    }
+
     // --- User Preferences (Long Term Memory) ---
 
     async getUserPreferences(lawyerId: string) {

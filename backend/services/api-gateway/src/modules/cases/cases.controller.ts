@@ -102,6 +102,20 @@ export class CasesController {
         return { ok: true, messageId: updated.id };
     }
 
+    @Patch("internal/sessions/:sessionId/canvas")
+    async updateCanvasMessageInternal(
+        @Param("sessionId") sessionId: string,
+        @Body() body: { messageId?: string; intent?: string; draft?: string; vfsFiles?: Record<string, string> }
+    ) {
+        const updated = await this.casesService.updateCanvasMessageInternal(sessionId, {
+            messageId: body.messageId,
+            intent: body.intent,
+            draft: body.draft,
+            vfsFiles: body.vfsFiles && typeof body.vfsFiles === "object" ? body.vfsFiles : undefined,
+        });
+        return { ok: true, messageId: updated.id };
+    }
+
     // --- Documents ---
 
     @Post("cases/:caseId/documents")
