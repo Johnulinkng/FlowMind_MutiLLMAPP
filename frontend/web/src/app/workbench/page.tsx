@@ -923,6 +923,49 @@ export default function WorkbenchPage() {
     return () => observer.disconnect();
   }, []);
 
+  // Poll active session messages/VFS when QA is in progress in the background
+  useEffect(() => {
+    if (!activeSessionId || state.isStreaming) return;
+
+    const isQaInProgress = canvasPanelContent?.draftSegments?.__qaStatus?.status === "in_progress";
+    if (!isQaInProgress) return;
+
+    const intervalId = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/v1/sessions/${encodeURIComponent(activeSessionId)}/messages`, { credentials: "include" });
+        if (!res.ok) return;
+        const data: SessionMessagePayload[] = await res.json();
+        
+        let latestVfsFiles: Record<string, string> | null = null;
+        for (let i = data.length - 1; i >= 0; i--) {
+          const m = data[i]!;
+          if (m.role === "assistant" && m.content?.includes("__DRAFT_READY__") && m.content.includes("__VFS_FILES__:")) {
+            const vfsLine = m.content.split("\n").find(l => l.startsWith("__VFS_FILES__:"));
+            if (vfsLine) {
+              const files = decodeCanvasFiles(vfsLine.slice("__VFS_FILES__:".length).trim());
+              const draftSegs = parseDraftSegments(files["draft_segments.json"]);
+              if (draftSegs?.__qaStatus?.status !== "in_progress") {
+                latestVfsFiles = files;
+                break;
+              }
+            }
+          }
+        }
+
+        if (latestVfsFiles) {
+          clearInterval(intervalId);
+          await handleSelectSession(activeSessionId);
+        }
+      } catch (err) {
+        // non-blocking
+      }
+    }, 4000);
+
+    return () => {
+      clearInterval(intervalId);
+    };
+  }, [activeSessionId, state.isStreaming, canvasPanelContent?.draftSegments?.__qaStatus?.status, handleSelectSession]);
+
   const activeCanvasContent = useMemo(() => {
     if (!activeCanvasMsgId) return null;
     return chatMessages.find(m => m.id === activeCanvasMsgId)?.canvasContent ?? null;

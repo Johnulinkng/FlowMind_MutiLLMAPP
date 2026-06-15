@@ -637,7 +637,12 @@ async function runOaDraftFastPath(threadId: string, userQuery: string, promptCon
         return;
     }
 
-    bus?.emit_reply_chunk("OA 答复文件已经在画布中生成，请重点核对意见陈述书和权利要求修改部分。");
+    await emitOaDraftSummary(
+        threadId,
+        userQuery,
+        instruction.strategyInstruction,
+        instruction.caseNotes
+    );
 }
 
 async function emitTranslationSummary(threadId: string, userQuery: string, sourceText: string, draftText: string) {
@@ -650,7 +655,12 @@ async function emitTranslationSummary(threadId: string, userQuery: string, sourc
             [
                 {
                     role: "system",
-                    content: "You are FlowMind. In one short, natural Chinese sentence, tell the user the translation is ready in the canvas. Do not include the translated text or internal file names.",
+                    content: `You are FlowMind, a professional patent translation assistant. Write a short, premium, natural Chinese response to the user.
+                    Inform them that:
+                    1. The translation has been successfully prepared and loaded into the canvas.
+                    2. A professional patent translation QA (quality control) agent is now starting in the background to analyze the draft. It will automatically scan for claim term compliance (e.g. comprising vs consisting of), cross-reference consistency (e.g. mapping "a processor" -> "the processor" to "所述处理器"), and drawing tag mappings.
+                    3. Once the QA completes, the text will be automatically annotated and highlighted (green for auto-fixes, yellow for items requiring manual review) in the canvas.
+                    Keep the tone professional, encouraging, and natural. Keep it to 2-3 sentences.`,
                 },
                 {
                     role: "user",
@@ -662,12 +672,53 @@ async function emitTranslationSummary(threadId: string, userQuery: string, sourc
                 },
             ],
             [],
-            256,
+            512,
             (text) => bus.emit_reply_chunk(text),
-            0
+            0.2
         );
     } catch {
-        bus.emit_reply_chunk("翻译已经完成，我已把译文放到画布中。");
+        bus.emit_reply_chunk("翻译已成功放置在画布中。同时，专利译文智能质检 Agent 已在后台启动，将自动校验术语一致性并高亮标记，请您在画布中查看。");
+    }
+}
+
+async function emitOaDraftSummary(
+    threadId: string,
+    userQuery: string,
+    strategyInstruction: string,
+    caseNotes?: string
+) {
+    const bus = getBus(threadId);
+    if (!bus) return;
+
+    try {
+        await chatCompletionStream(
+            resolveModelByRole("review"),
+            [
+                {
+                    role: "system",
+                    content: `You are FlowMind, a professional patent drafting assistant. Write a short, premium, natural Chinese response to the user.
+                    Inform them that:
+                    1. The formal OA response documents (including the Opinion Statement / 意见陈述书 and Claim Amendments / 权利要求修改) have been successfully generated and loaded into the canvas.
+                    2. Briefly summarize the key argument/amendment route taken (based on the strategy instruction and case notes provided).
+                    3. Advise them to focus their review on the key arguments and claim amendments in the canvas.
+                    Keep the tone professional, encouraging, and natural. Keep it to 2-3 sentences.`,
+                },
+                {
+                    role: "user",
+                    content: JSON.stringify({
+                        request: userQuery,
+                        strategyInstruction,
+                        caseNotes: caseNotes || "",
+                    }),
+                },
+            ],
+            [],
+            512,
+            (text) => bus.emit_reply_chunk(text),
+            0.2
+        );
+    } catch {
+        bus.emit_reply_chunk("OA 答复及权利要求修改文件已经成功在画布中生成，请重点核对意见陈述书和权利要求修改部分。");
     }
 }
 

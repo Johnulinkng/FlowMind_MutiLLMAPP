@@ -2293,7 +2293,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     style={{ display: "flex", flexDirection: "column", flex: 1, overflowY: "auto", padding: "24px 20px", position: "relative" }}
                 >
                     {isTranslation && (
-                        <div className="translation-pane-heading target" style={{ display: "flex", alignItems: "center", width: "100%", justifyContent: "flex-start", gap: "8px" }}>
+                        <div className="translation-pane-heading target" style={{ display: "flex", alignItems: "center", width: "100%", justifyContent: "flex-start", gap: "8px", marginBottom: "12px" }}>
                             {isExpanded && <span />}
                             译文 Translation
                             {translationProgress && (
@@ -2301,57 +2301,87 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                     {translationProgress.done}/{translationProgress.total} ({translationProgress.percent}%)
                                 </em>
                             )}
-                            {qaStats.status === "in_progress" && (
+                        </div>
+                    )}
+                    {isTranslation && qaStats.status === "in_progress" && (
+                        <div style={{
+                            margin: "0 0 16px 0",
+                            padding: "10px 16px",
+                            borderRadius: "12px",
+                            background: "linear-gradient(135deg, rgba(59,130,246,0.08) 0%, rgba(59,130,246,0.03) 100%)",
+                            border: "1px solid rgba(59, 130, 246, 0.15)",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            boxShadow: "0 4px 12px rgba(59, 130, 246, 0.03)",
+                            backdropFilter: "blur(4px)"
+                        }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                                <span className="spin" style={{ color: "#3b82f6", display: "inline-block" }}>↻</span>
+                                <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--paper-ink-strong)" }}>专利译文智能质检中...</span>
+                            </div>
+                            <span style={{ fontSize: "0.72rem", color: "var(--paper-ink-muted)" }}>正在交叉校验指代一致性与术语漂移</span>
+                        </div>
+                    )}
+                    {isTranslation && qaStats.status === "failed" && (
+                        <div style={{
+                            margin: "0 0 16px 0",
+                            padding: "10px 16px",
+                            borderRadius: "12px",
+                            background: "linear-gradient(135deg, rgba(239,68,68,0.08) 0%, rgba(239,68,68,0.03) 100%)",
+                            border: "1px solid rgba(239, 68, 68, 0.15)",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            boxShadow: "0 4px 12px rgba(239, 68, 68, 0.03)",
+                            backdropFilter: "blur(4px)"
+                        }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                                <span style={{ color: "#ef4444", fontSize: "1rem" }}>⚠️</span>
+                                <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--paper-ink-strong)" }}>智能质检未完成</span>
+                            </div>
+                            <span style={{ fontSize: "0.72rem", color: "var(--paper-ink-muted)" }}>质检分析执行时遇到了异常错误</span>
+                        </div>
+                    )}
+                    {isTranslation && qaStats.status === "complete" && (
+                        <div style={{
+                            margin: "0 0 16px 0",
+                            padding: "10px 16px",
+                            borderRadius: "12px",
+                            background: "linear-gradient(135deg, rgba(16,185,129,0.08) 0%, rgba(16,185,129,0.03) 100%)",
+                            border: "1px solid rgba(16, 185, 129, 0.15)",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            boxShadow: "0 4px 12px rgba(16, 185, 129, 0.03)",
+                            backdropFilter: "blur(4px)"
+                        }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                                <span style={{ color: "#10b981", fontSize: "1rem" }}>✓</span>
+                                <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--paper-ink-strong)" }}>智能质检完成</span>
+                            </div>
+                            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                                 <span style={{
-                                    fontSize: "11px",
-                                    fontWeight: 500,
-                                    color: "#3b82f6",
-                                    backgroundColor: "rgba(59, 130, 246, 0.08)",
-                                    border: "1px solid rgba(59, 130, 246, 0.2)",
-                                    borderRadius: "4px",
-                                    padding: "2px 6px",
-                                    marginLeft: "auto",
-                                    display: "flex",
-                                    alignItems: "center",
-                                    gap: "4px"
-                                }}>
-                                    <span className="spin">↻</span> 🔍 质检进行中...
-                                </span>
-                            )}
-                            {qaStats.status === "failed" && (
-                                <span style={{
-                                    fontSize: "11px",
-                                    fontWeight: 500,
-                                    color: "#ef4444",
-                                    backgroundColor: "rgba(239, 68, 68, 0.08)",
-                                    border: "1px solid rgba(239, 68, 68, 0.2)",
-                                    borderRadius: "4px",
-                                    padding: "2px 6px",
-                                    marginLeft: "auto",
-                                    display: "flex",
-                                    alignItems: "center",
-                                    gap: "4px"
-                                }}>
-                                    ⚠️ 质检未完成
-                                </span>
-                            )}
-                            {qaStats.status === "complete" && (
-                                <span style={{
-                                    fontSize: "11px",
+                                    fontSize: "0.72rem",
                                     fontWeight: 500,
                                     color: "#10b981",
-                                    backgroundColor: "rgba(16, 185, 129, 0.08)",
-                                    border: "1px solid rgba(16, 185, 129, 0.2)",
-                                    borderRadius: "4px",
+                                    backgroundColor: "rgba(16, 185, 129, 0.1)",
                                     padding: "2px 6px",
-                                    marginLeft: "auto",
-                                    display: "flex",
-                                    alignItems: "center",
-                                    gap: "4px"
+                                    borderRadius: "4px"
                                 }}>
-                                    🔍 质检完成：自动修正 {qaStats.autoFixes} 处，待确认 {qaStats.reviewIssues} 处
+                                    自动修正 {qaStats.autoFixes} 处
                                 </span>
-                            )}
+                                <span style={{
+                                    fontSize: "0.72rem",
+                                    fontWeight: 500,
+                                    color: qaStats.reviewIssues > 0 ? "#f59e0b" : "#888",
+                                    backgroundColor: qaStats.reviewIssues > 0 ? "rgba(245, 158, 11, 0.1)" : "rgba(120, 120, 120, 0.1)",
+                                    padding: "2px 6px",
+                                    borderRadius: "4px"
+                                }}>
+                                    待确认 {qaStats.reviewIssues} 处
+                                </span>
+                            </div>
                         </div>
                     )}
                     {(draft || displayParagraphs.length > 0 || displayBreaks.length > 0) ? (
