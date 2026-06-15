@@ -190,6 +190,14 @@ type LanguageCode = "zh" | "en" | "ja" | "ko";
 type LanguageTermMap = Partial<Record<LanguageCode, string>>;
 type TermEntry = { id?: string; _id?: string; zh?: string; en?: string; ja?: string; ko?: string; terms?: LanguageTermMap; domain?: string; source?: string };
 type EditDiff = { before: string; after: string };
+type PatentOfficeExportFormat = "USPTO" | "EPO" | "JPO" | "KIPO";
+type ExportFileFormat = "docx" | "pdf";
+const PATENT_OFFICE_EXPORT_OPTIONS: { value: PatentOfficeExportFormat; label: string }[] = [
+    { value: "USPTO", label: "USPTO" },
+    { value: "EPO", label: "EPO" },
+    { value: "JPO", label: "JPO" },
+    { value: "KIPO", label: "KIPO" },
+];
 type TermCandidate = {
     id: string;
     terms: LanguageTermMap;
@@ -1806,6 +1814,39 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             : hasCanvasArtifacts
                 ? (activeArtifact?.content || "")
                 : (editedDraft || draft);
+    async function exportDraftFile(format: ExportFileFormat, patentOffice?: PatentOfficeExportFormat) {
+        try {
+            const cId = caseId || "temp_export";
+            const res = await fetch(`/api/v1/cases/${cId}/export/${format}`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                credentials: "include",
+                body: JSON.stringify({
+                    draftContent: exportContent,
+                    ...(patentOffice ? { patentOffice } : {}),
+                })
+            });
+            if (!res.ok) throw new Error("Export failed");
+            const blob = await res.blob();
+            const dateStr = new Date().toISOString().slice(0, 10);
+            const filename = patentOffice
+                ? `Patent_Application_${patentOffice}_${dateStr}.${format}`
+                : `FlowMind_Draft_${dateStr}.${format}`;
+            const reader = new FileReader();
+            reader.onload = () => {
+                const a = document.createElement("a");
+                a.href = reader.result as string;
+                a.download = filename;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+            };
+            reader.readAsDataURL(blob);
+        } catch (err) {
+            console.error(err);
+            alert(`${format.toUpperCase()} Export failed, please try again.`);
+        }
+    }
     const statusBarContent = activeTab === "sources" ? referenceContent : exportContent;
     const statusBarCharCount = useMemo(() => countReadableChars(statusBarContent), [statusBarContent]);
     const translationCompareReady = isTranslation && !isGenerating && displayParagraphs.some((paragraph) => paragraph.trim().length > 0);
@@ -2685,70 +2726,38 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                 position: "absolute", top: "100%", left: 0, marginTop: 4, 
                                 background: "var(--bg-elevated)", border: "1px solid var(--border)", 
                                 borderRadius: 6, padding: 4, display: "flex", flexDirection: "column", 
-                                gap: 2, zIndex: 50, boxShadow: "var(--shadow-md)", minWidth: 120 
+                                gap: 2, zIndex: 50, boxShadow: "var(--shadow-md)", minWidth: 220
                             }}>
-                                <button className="dropdown-item" onMouseDown={async (e) => {
+                                <button className="dropdown-item" onMouseDown={(e) => {
                                     e.preventDefault();
                                     setExportFormatMenuOpen(false);
-                                    try {
-                                        const cId = caseId || "temp_export";
-                                        const res = await fetch(`/api/v1/cases/${cId}/export/docx`, {
-                                            method: 'POST',
-                                            headers: { 'Content-Type': 'application/json' },
-                                            credentials: 'include',
-                                            body: JSON.stringify({ draftContent: exportContent })
-                                        });
-                                        if (!res.ok) throw new Error("Export failed");
-                                        const blob = await res.blob();
-                                        const dateStr = new Date().toISOString().slice(0, 10);
-                                        const filename = `FlowMind_Draft_${dateStr}.docx`;
-                                        // Use FileReader to convert to data: URL — avoids blob UUID filename bug in Chrome
-                                        const reader = new FileReader();
-                                        reader.onload = () => {
-                                            const a = document.createElement("a");
-                                            a.href = reader.result as string;
-                                            a.download = filename;
-                                            document.body.appendChild(a);
-                                            a.click();
-                                            document.body.removeChild(a);
-                                        };
-                                        reader.readAsDataURL(blob);
-                                    } catch (err) {
-                                        console.error(err);
-                                        alert("Word Export failed, please try again.");
-                                    }
+                                    void exportDraftFile("docx");
                                 }}>导出为 Word</button>
                                 
-                                <button className="dropdown-item" onMouseDown={async (e) => {
+                                <button className="dropdown-item" onMouseDown={(e) => {
                                     e.preventDefault();
                                     setExportFormatMenuOpen(false);
-                                    try {
-                                        const cId = caseId || "temp_export";
-                                        const res = await fetch(`/api/v1/cases/${cId}/export/pdf`, {
-                                            method: 'POST',
-                                            headers: { 'Content-Type': 'application/json' },
-                                            credentials: 'include',
-                                            body: JSON.stringify({ draftContent: exportContent })
-                                        });
-                                        if (!res.ok) throw new Error("Export failed");
-                                        const blob = await res.blob();
-                                        const dateStrPdf = new Date().toISOString().slice(0, 10);
-                                        const filenamePdf = `FlowMind_Draft_${dateStrPdf}.pdf`;
-                                        const readerPdf = new FileReader();
-                                        readerPdf.onload = () => {
-                                            const a = document.createElement("a");
-                                            a.href = readerPdf.result as string;
-                                            a.download = filenamePdf;
-                                            document.body.appendChild(a);
-                                            a.click();
-                                            document.body.removeChild(a);
-                                        };
-                                        readerPdf.readAsDataURL(blob);
-                                    } catch (err) {
-                                        console.error(err);
-                                        alert("PDF Export failed, please try again.");
-                                    }
+                                    void exportDraftFile("pdf");
                                 }}>导出为 PDF</button>
+                                <div style={{ height: 1, background: "var(--border)", margin: "4px 2px" }} />
+                                <div style={{ padding: "4px 8px", fontSize: "0.72rem", color: "var(--ink-muted)", fontWeight: 600 }}>
+                                    专利局格式导出
+                                </div>
+                                {PATENT_OFFICE_EXPORT_OPTIONS.map((office) => (
+                                    <div key={office.value} style={{ display: "grid", gridTemplateColumns: "1fr auto auto", gap: 4, alignItems: "center" }}>
+                                        <span style={{ padding: "6px 8px", fontSize: "0.8rem", color: "var(--ink)", fontWeight: 600 }}>{office.label}</span>
+                                        <button className="dropdown-item" onMouseDown={(e) => {
+                                            e.preventDefault();
+                                            setExportFormatMenuOpen(false);
+                                            void exportDraftFile("docx", office.value);
+                                        }}>Word</button>
+                                        <button className="dropdown-item" onMouseDown={(e) => {
+                                            e.preventDefault();
+                                            setExportFormatMenuOpen(false);
+                                            void exportDraftFile("pdf", office.value);
+                                        }}>PDF</button>
+                                    </div>
+                                ))}
                             </div>
                         )}
                     </div>
