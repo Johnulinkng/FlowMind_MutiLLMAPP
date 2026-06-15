@@ -200,7 +200,8 @@ async function runQAOnDocumentPaths(
                 0,
                 { responseFormat: { type: "json_object" } }
             );
-            const content = response.choices[0]?.message?.content || "{}";
+            const rawContent = response.choices[0]?.message?.content;
+            const content = typeof rawContent === "string" ? rawContent : "{}";
             const parsedResult = cleanAndParseJson(content);
             if (Array.isArray(parsedResult.issues)) {
                 terminologyIssues = parsedResult.issues;
@@ -255,7 +256,8 @@ async function runQAOnDocumentPaths(
                 { responseFormat: { type: "json_object" } }
             );
 
-            const content = response.choices[0]?.message?.content || "{}";
+            const rawContent = response.choices[0]?.message?.content;
+            const content = typeof rawContent === "string" ? rawContent : "{}";
             const parsedResult = cleanAndParseJson(content);
 
             // Apply auto-fixes
