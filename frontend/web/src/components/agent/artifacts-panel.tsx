@@ -60,7 +60,16 @@ const MonacoDiffEditor = dynamic(() => import('@monaco-editor/react').then(mod =
 });
 
 type SourceSegment = { id: string; order: number; type: "heading" | "paragraph" | "list_item" | "table_row"; source?: string; pageNumber?: number | null };
-type DraftSegment = { id: string; order: number; target: string; batchId: string };
+type DraftSegment = {
+    id: string;
+    order: number;
+    target: string;
+    batchId: string;
+    userOverridden?: boolean;
+    changes?: Array<{ type: string; before: string; after: string; reason: string }>;
+    reviewIssues?: Array<{ type: string; severity: string; message: string; conflictSegments: string[] }>;
+    status?: string;
+};
 type DraftSegments = Record<string, DraftSegment>;
 
 function normalizeSourceSegmentType(value: unknown): SourceSegment["type"] {
@@ -358,6 +367,11 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         return [...effectiveSegments].sort((a, b) => a.order - b.order);
     }, [effectiveSegments]);
     const vfsDraftSegments = useMemo(() => parseDraftSegmentsFromVfs(vfsFiles?.["draft_segments.json"], orderedSegments), [vfsFiles, orderedSegments]);
+
+    const effectiveDraftSegments = useMemo(() => {
+        if (hasDraftSegmentsValue(draftSegments)) return draftSegments;
+        return vfsDraftSegments;
+    }, [draftSegments, vfsDraftSegments]);
     const qaStats = useMemo(() => {
         let autoFixes = 0;
         let reviewIssues = 0;
@@ -389,10 +403,6 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
         return { autoFixes, reviewIssues, status };
     }, [effectiveDraftSegments]);
-    const effectiveDraftSegments = useMemo(() => {
-        if (hasDraftSegmentsValue(draftSegments)) return draftSegments;
-        return vfsDraftSegments;
-    }, [draftSegments, vfsDraftSegments]);
     const segmentedMode = isTranslation && orderedSegments.length > 0;
 
     // Translation pane data:
