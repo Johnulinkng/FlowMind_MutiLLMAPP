@@ -103,7 +103,11 @@ function parseDraftSegmentsFromVfs(raw: string | null | undefined, sourceSegment
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
         const sourceOrder = new Map(sourceSegments.map((segment) => [segment.id, segment.order]));
         const result: DraftSegments = {};
-        Object.entries(parsed as Record<string, unknown>).forEach(([id, value], index) => {
+        Object.entries(parsed as Record<string, any>).forEach(([id, value], index) => {
+            if (id === "__qaStatus") {
+                result[id] = value;
+                return;
+            }
             if (typeof value === "string") {
                 result[id] = {
                     id,
@@ -114,7 +118,7 @@ function parseDraftSegmentsFromVfs(raw: string | null | undefined, sourceSegment
                 return;
             }
             if (!value || typeof value !== "object") return;
-            const record = value as Record<string, unknown>;
+            const record = value as Record<string, any>;
             const target = typeof record.target === "string" ? record.target : "";
             if (!target && !("target" in record)) return;
             result[id] = {
@@ -122,6 +126,10 @@ function parseDraftSegmentsFromVfs(raw: string | null | undefined, sourceSegment
                 order: typeof record.order === "number" && Number.isFinite(record.order) ? record.order : (sourceOrder.get(id) ?? index),
                 target,
                 batchId: typeof record.batchId === "string" && record.batchId ? record.batchId : "vfs",
+                userOverridden: !!record.userOverridden,
+                changes: Array.isArray(record.changes) ? record.changes : undefined,
+                reviewIssues: Array.isArray(record.reviewIssues) ? record.reviewIssues : undefined,
+                status: typeof record.status === "string" ? record.status : undefined,
             };
         });
         return Object.keys(result).length > 0 ? result : undefined;
@@ -350,6 +358,37 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         return [...effectiveSegments].sort((a, b) => a.order - b.order);
     }, [effectiveSegments]);
     const vfsDraftSegments = useMemo(() => parseDraftSegmentsFromVfs(vfsFiles?.["draft_segments.json"], orderedSegments), [vfsFiles, orderedSegments]);
+    const qaStats = useMemo(() => {
+        let autoFixes = 0;
+        let reviewIssues = 0;
+        let status = "none";
+
+        if (effectiveDraftSegments) {
+            const qaStatus = (effectiveDraftSegments as any).__qaStatus;
+            if (qaStatus && typeof qaStatus === "object") {
+                status = qaStatus.status || "none";
+            }
+
+            Object.keys(effectiveDraftSegments).forEach((key) => {
+                if (key === "__qaStatus") return;
+                const seg = effectiveDraftSegments[key];
+                if (seg) {
+                    if (Array.isArray(seg.changes)) {
+                        autoFixes += seg.changes.length;
+                    }
+                    if (Array.isArray(seg.reviewIssues)) {
+                        reviewIssues += seg.reviewIssues.length;
+                    }
+                }
+            });
+
+            if (status === "none" && (autoFixes > 0 || reviewIssues > 0)) {
+                status = "complete";
+            }
+        }
+
+        return { autoFixes, reviewIssues, status };
+    }, [effectiveDraftSegments]);
     const effectiveDraftSegments = useMemo(() => {
         if (hasDraftSegmentsValue(draftSegments)) return draftSegments;
         return vfsDraftSegments;
@@ -521,9 +560,11 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             const nextSegs = { ...(effectiveDraftSegments ?? {}) };
             orderedSegments.forEach((seg, i) => {
                 if (seg.id && paras[i] !== undefined) {
+                    const isEdited = Array.isArray(editedIndices) ? editedIndices.includes(i) : editedIndices.has(i);
                     nextSegs[seg.id] = {
                         ...(nextSegs[seg.id] ?? { id: seg.id, order: seg.order, target: "", batchId: "manual-edit" }),
                         target: paras[i],
+                        ...(isEdited ? { userOverridden: true } : {}),
                     };
                 }
             });
@@ -2241,14 +2282,65 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     onScroll={() => handleScroll("right")}
                     style={{ display: "flex", flexDirection: "column", flex: 1, overflowY: "auto", padding: "24px 20px", position: "relative" }}
                 >
-                    {isExpanded && (
-                        <div className="translation-pane-heading target">
-                            <span />
+                    {isTranslation && (
+                        <div className="translation-pane-heading target" style={{ display: "flex", alignItems: "center", width: "100%", justifyContent: "flex-start", gap: "8px" }}>
+                            {isExpanded && <span />}
                             译文 Translation
                             {translationProgress && (
                                 <em>
                                     {translationProgress.done}/{translationProgress.total} ({translationProgress.percent}%)
                                 </em>
+                            )}
+                            {qaStats.status === "in_progress" && (
+                                <span style={{
+                                    fontSize: "11px",
+                                    fontWeight: 500,
+                                    color: "#3b82f6",
+                                    backgroundColor: "rgba(59, 130, 246, 0.08)",
+                                    border: "1px solid rgba(59, 130, 246, 0.2)",
+                                    borderRadius: "4px",
+                                    padding: "2px 6px",
+                                    marginLeft: "auto",
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: "4px"
+                                }}>
+                                    <span className="spin">↻</span> 🔍 质检进行中...
+                                </span>
+                            )}
+                            {qaStats.status === "failed" && (
+                                <span style={{
+                                    fontSize: "11px",
+                                    fontWeight: 500,
+                                    color: "#ef4444",
+                                    backgroundColor: "rgba(239, 68, 68, 0.08)",
+                                    border: "1px solid rgba(239, 68, 68, 0.2)",
+                                    borderRadius: "4px",
+                                    padding: "2px 6px",
+                                    marginLeft: "auto",
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: "4px"
+                                }}>
+                                    ⚠️ 质检未完成
+                                </span>
+                            )}
+                            {qaStats.status === "complete" && (
+                                <span style={{
+                                    fontSize: "11px",
+                                    fontWeight: 500,
+                                    color: "#10b981",
+                                    backgroundColor: "rgba(16, 185, 129, 0.08)",
+                                    border: "1px solid rgba(16, 185, 129, 0.2)",
+                                    borderRadius: "4px",
+                                    padding: "2px 6px",
+                                    marginLeft: "auto",
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: "4px"
+                                }}>
+                                    🔍 质检完成：自动修正 {qaStats.autoFixes} 处，待确认 {qaStats.reviewIssues} 处
+                                </span>
                             )}
                         </div>
                     )}
@@ -2268,6 +2360,10 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                 const isActiveTranslation = activeTransIndex === idx;
                                 const isEditedTranslation = editedParaIndices.has(idx);
                                 const hasSavedTerm = savedTermParaIndices.has(idx);
+                                const segment = orderedSegments[idx];
+                                const draftSeg = segment ? effectiveDraftSegments?.[segment.id] : undefined;
+                                const isAutoFixed = draftSeg?.changes && draftSeg.changes.length > 0;
+                                const isRequiresReview = draftSeg?.reviewIssues && draftSeg.reviewIssues.length > 0;
                                 return (
                                 <div 
                                     key={`trans-para-${idx}`}
@@ -2277,7 +2373,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         isActiveTranslation ? "active" : "",
                                         editingParagraph === idx ? "editing" : "",
                                         isEditedTranslation ? "edited" : "",
-                                        hasSavedTerm ? "saved-term" : ""
+                                        hasSavedTerm ? "saved-term" : "",
+                                        isAutoFixed ? "auto-fixed" : "",
+                                        isRequiresReview ? "requires-review" : ""
                                     ].filter(Boolean).join(" ")}
                                     data-trans-idx={idx}
                                     onClick={(event) => {
@@ -2331,6 +2429,56 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         </div>
                                     )}
                                     {renderTermSuggestion(idx)}
+                                    {editingParagraph !== idx && (
+                                        <>
+                                            {draftSeg?.changes && draftSeg.changes.length > 0 && (
+                                                <div style={{
+                                                    fontSize: "11px",
+                                                    color: "#059669",
+                                                    backgroundColor: "rgba(16, 185, 129, 0.08)",
+                                                    border: "1px solid rgba(16, 185, 129, 0.2)",
+                                                    borderRadius: "4px",
+                                                    padding: "6px 10px",
+                                                    marginTop: "8px",
+                                                    display: "flex",
+                                                    flexDirection: "column",
+                                                    gap: "4px",
+                                                    textAlign: "left"
+                                                }}>
+                                                    <div style={{ fontWeight: 600 }}>✓ 质检已自动修正：</div>
+                                                    {draftSeg.changes.map((change, cIdx) => (
+                                                        <div key={cIdx} style={{ paddingLeft: "8px", borderLeft: "2px solid rgba(16, 185, 129, 0.3)" }}>
+                                                            <span style={{ textDecoration: "line-through", color: "#ef4444", marginRight: "6px" }}>{change.before}</span>
+                                                            <span style={{ fontWeight: 500, color: "#10b981" }}>{change.after}</span>
+                                                            <span style={{ opacity: 0.7, marginLeft: "8px" }}>({change.reason})</span>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            )}
+                                            {draftSeg?.reviewIssues && draftSeg.reviewIssues.length > 0 && (
+                                                <div style={{
+                                                    fontSize: "11px",
+                                                    color: "#d97706",
+                                                    backgroundColor: "rgba(245, 158, 11, 0.08)",
+                                                    border: "1px solid rgba(245, 158, 11, 0.2)",
+                                                    borderRadius: "4px",
+                                                    padding: "6px 10px",
+                                                    marginTop: "8px",
+                                                    display: "flex",
+                                                    flexDirection: "column",
+                                                    gap: "4px",
+                                                    textAlign: "left"
+                                                }}>
+                                                    <div style={{ fontWeight: 600 }}>⚠ 质检待确认问题：</div>
+                                                    {draftSeg.reviewIssues.map((issue, iIdx) => (
+                                                        <div key={iIdx} style={{ paddingLeft: "8px", borderLeft: "2px solid rgba(245, 158, 11, 0.3)" }}>
+                                                            <span>{issue.message}</span>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            )}
+                                        </>
+                                    )}
                                 </div>
                             )})}
                         </div>

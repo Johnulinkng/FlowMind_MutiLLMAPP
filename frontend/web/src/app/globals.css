@@ -3147,6 +3147,26 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   background: linear-gradient(180deg, rgba(247, 255, 251, 0.52) 0%, rgba(255, 252, 247, 0.48) 100%);
 }
 
+.translation-paragraph-block.auto-fixed {
+  border-left-color: #10b981; /* emerald-500 */
+  border-color: rgba(16, 185, 129, 0.16);
+  background: linear-gradient(180deg, rgba(209, 250, 229, 0.2) 0%, rgba(255, 255, 255, 0.1) 100%);
+}
+
+.translation-paragraph-block.auto-fixed:hover {
+  border-color: rgba(16, 185, 129, 0.32);
+}
+
+.translation-paragraph-block.requires-review {
+  border-left-color: #f59e0b; /* amber-500 */
+  border-color: rgba(245, 158, 11, 0.16);
+  background: linear-gradient(180deg, rgba(254, 243, 199, 0.25) 0%, rgba(255, 255, 255, 0.1) 100%);
+}
+
+.translation-paragraph-block.requires-review:hover {
+  border-color: rgba(245, 158, 11, 0.32);
+}
+
 .translation-paragraph-block.saved-term {
   border-right-color: #2685b8;
 }

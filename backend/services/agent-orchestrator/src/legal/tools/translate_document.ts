@@ -3,6 +3,7 @@ import { Tool } from "./index";
 import { getBus } from "../stream/agent-bus";
 import { globalVFS } from "../middleware/filesystem";
 import { runSegmentedTranslation } from "../tasks/segmented-translation";
+import { triggerTranslationQA } from "../tasks/translation-qa";
 
 const SOURCE_WAIT_TIMEOUT_MS = Number(process.env.TRANSLATION_SOURCE_WAIT_TIMEOUT_MS || 8000);
 const SOURCE_WAIT_POLL_MS = Number(process.env.TRANSLATION_SOURCE_WAIT_POLL_MS || 100);
@@ -57,12 +58,14 @@ export const translate_document: Tool = {
             return { error: `source.txt wait timeout (${SOURCE_WAIT_TIMEOUT_MS}ms). Cannot start segmented translation pipeline.` };
         }
 
+        const targetLanguage = typeof args.__translationTargetLanguage === "string" && args.__translationTargetLanguage.trim()
+            ? args.__translationTargetLanguage.trim()
+            : "zh";
+
         const result = await runSegmentedTranslation(source, __threadId, {
             scopeInstruction: typeof args.__currentUserQuery === "string" ? args.__currentUserQuery : undefined,
             glossary: Array.isArray(args.__translationTerminology) ? args.__translationTerminology : [],
-            targetLanguage: typeof args.__translationTargetLanguage === "string" && args.__translationTargetLanguage.trim()
-                ? args.__translationTargetLanguage
-                : undefined,
+            targetLanguage: targetLanguage,
         });
         const selectedSource = result.segments
             .slice()
@@ -90,6 +93,12 @@ export const translate_document: Tool = {
         bus?.emit_vfs("segments.json", JSON.stringify(meta, null, 2));
 
         bus?.emit_draft_snapshot(result.draft);
+
+        if (!args.__isFastPath) {
+            triggerTranslationQA(__threadId, targetLanguage).catch((err) => {
+                console.error(`[translate_document] QA async trigger failed: ${err.message}`);
+            });
+        }
 
         return {
             status: "translated",

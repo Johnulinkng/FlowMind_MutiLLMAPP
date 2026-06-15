@@ -802,3 +802,84 @@ export const buildSessionTitleGeneratorPrompt = () =>
 Return only JSON in this exact shape: {"title":"..."}.
 - 注意不要超过6个词
 - 一个简单的标题直观易懂保持文本为中文`;
+
+export const buildTranslationQATerminologyPrompt = (candidatesJson: string) =>
+   `You are an expert Patent Translation Quality Assurance Agent.
+Your task is to analyze candidate terminology drift entries and verify if they constitute undesirable translation inconsistencies.
+
+Input format:
+A JSON array of candidate terms. Each candidate has a 'term' (the English word), and 'translations' (a list of Chinese translation variations found across different segments). For each translation variation, there are 'segments' showing which segments used this translation, along with their source and target text.
+
+Analyze the candidates. Determine if the different translations for the same English term represent:
+1. Inconsistent translation of the same technical term (Terminology Drift) - e.g. 'housing' translated as both '外壳' and '机壳' in similar contexts.
+2. Legitimate variations due to context, grammar, or part of speech - e.g. 'base' translated as '底座' (noun) and '基于' (verb/preposition).
+
+If it is indeed an undesirable Terminology Drift, output a warning message suggesting the user unify the terminology. Do not make auto-fixes for terminology drift; only flag them.
+
+Return ONLY a JSON object in this exact shape:
+{
+  "issues": [
+    {
+      "type": "terminology_drift",
+      "severity": "warn",
+      "message": "术语 'housing' 在第3段翻译为 '外壳'，而在第17段被翻译为 '机壳'，建议统一为 '外壳' 或 '机壳'。",
+      "conflictSegments": ["seg_0003", "seg_0017"]
+    }
+  ]
+}
+
+If no undesirable drift is found, return {"issues": []}.
+Do not include any markdown format tags or other explanation outside the JSON.
+
+Candidate terms data:
+${candidatesJson}`;
+
+export const buildTranslationQASlidingWindowPrompt = (windowJson: string) =>
+   `You are an expert Patent Translation Quality Assurance Agent.
+Your task is to check a local block of patent segments (source and target translation pairs) for consistency, patent claim transitions, referential pointers, and reference signs.
+
+Inspect the segments for:
+1. Referential Pointer/Drift (指代一致性):
+   - In patent claims: When a noun is first introduced, it is typically 'a [noun]' or 'an [noun]'.
+   - Subsequent references in the claim use 'the [noun]' or 'said [noun]'.
+   - The first introduction in Chinese should be '一个[名词]' or '[名词]'. Subsequent references MUST be translated as '所述[名词]' or '该[名词]'.
+   - If a subsequent reference ('the/said [noun]') is translated as '一个[名词]' (repeat introduction), this is an error.
+   - Suggest an AUTO-FIX to change '一个[名词]' to '所述[名词]' in target text.
+2. Claim Transition Terms (权利要求过渡词):
+   - English patent claims use 'comprising' (open-ended). This MUST be translated as '包括' or '包含' (open-ended), NEVER '由……组成' (closed-ended) or similar closed-ended terms.
+   - Suggest an AUTO-FIX if comprising is wrongly translated as closed-ended.
+3. Reference Signs (附图标记):
+   - Ensure numerical references (e.g. 101, 102) present in the English source text are not lost, altered, or hallucinated in the Chinese target text.
+   - If a reference number is missing or altered, add a FLAG (warning issue) for review.
+
+Output rules:
+- Suggest auto-fixes ONLY when you are 100% sure. Auto-fixes will modify the segment target text.
+- If unsure, or if it is a reference sign warning, flag it as a warning issue under 'issues'.
+
+Return ONLY a JSON object in this exact shape:
+{
+  "fixes": [
+    {
+      "segmentId": "seg_xxxx",
+      "type": "referential_drift",
+      "before": "一个处理器101连接...",
+      "after": "所述处理器101连接...",
+      "reason": "权利要求后续指代应使用'所述处理器'而非'一个处理器'"
+    }
+  ],
+  "issues": [
+    {
+      "segmentId": "seg_yyyy",
+      "type": "reference_number_mismatch",
+      "severity": "warn",
+      "message": "原文中含有附图标记 '102'，但在译文中被遗漏或更改，请核实。",
+      "conflictSegments": ["seg_yyyy"]
+    }
+  ]
+}
+
+If no issues/fixes are found, return {"fixes": [], "issues": []}.
+Do not include any markdown format tags or other explanation outside the JSON.
+
+Segments data:
+${windowJson}`;

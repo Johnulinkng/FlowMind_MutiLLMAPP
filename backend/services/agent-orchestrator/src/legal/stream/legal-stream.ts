@@ -5,6 +5,7 @@ import { buildInlineTranslationSourceExtractionPrompt, buildUnifiedAgentPrompt }
 import type { PromptContext } from "../prompts";
 import { resolveModelByRole } from "../llm/model-routing";
 import { chatCompletion, chatCompletionStream } from "../llm/client";
+import { triggerTranslationQA } from "../tasks/translation-qa";
 
 // Tools
 import { search_laws, search_cases, search_patents, write_file, write_canvas_artifacts, read_file, write_todos, translate_document, draft_oa_reply, fetch_prior_art, propose_oa_strategies } from "../tools";
@@ -703,6 +704,7 @@ async function runTranslationFastPath(
             __translationTerminology: promptContext?.translationTerminology ?? [],
             __translationTargetLanguage: normalizeTargetLanguage(promptContext?.translationTargetLanguage) || source.targetLanguage,
             __currentUserQuery: userQuery,
+            __isFastPath: true,
         });
         const latencyMs = Date.now() - startedAt;
 
@@ -768,6 +770,9 @@ async function runTranslationFastPath(
         bus.emit_draft_snapshot(combinedDraft);
         bus.emit_status("translator", "done", "Translation complete");
         await emitTranslationSummary(threadId, userQuery, combinedSource, combinedDraft);
+        triggerTranslationQA(threadId, normalizeTargetLanguage(promptContext?.translationTargetLanguage) || sources[0]?.targetLanguage || "zh").catch((err) => {
+            console.error(`[runTranslationFastPath] QA async trigger failed: ${err.message}`);
+        });
         return;
     }
 
@@ -775,6 +780,9 @@ async function runTranslationFastPath(
     bus.emit_vfs("translation_edits.json", "{}");
     bus.emit_status("translator", "done", "Translation complete");
     await emitTranslationSummary(threadId, userQuery, translatedDocs[0]!.text, translatedDocs[0]!.draft);
+    triggerTranslationQA(threadId, normalizeTargetLanguage(promptContext?.translationTargetLanguage) || sources[0]?.targetLanguage || "zh").catch((err) => {
+        console.error(`[runTranslationFastPath] QA async trigger failed: ${err.message}`);
+    });
 }
 
 export async function runLegalStream(

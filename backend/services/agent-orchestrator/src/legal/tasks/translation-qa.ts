@@ -1,0 +1,347 @@
+import { globalVFS } from "../middleware/filesystem";
+import { getBus } from "../stream/agent-bus";
+import { chatCompletion, type LLMMessage } from "../llm/client";
+import { resolveModelByRole } from "../llm/model-routing";
+import { buildTranslationQATerminologyPrompt, buildTranslationQASlidingWindowPrompt } from "../prompts";
+
+interface Segment {
+    id: string;
+    source: string;
+    target: string;
+    userOverridden?: boolean;
+    changes?: any[];
+    reviewIssues?: any[];
+    status?: string;
+    order: number;
+}
+
+interface TermOccurrence {
+    id: string;
+    source: string;
+    target: string;
+}
+
+interface TermCandidate {
+    term: string;
+    occurrences: TermOccurrence[];
+}
+
+function cleanAndParseJson(raw: string): any {
+    let cleaned = raw.trim();
+    if (cleaned.startsWith("```")) {
+        cleaned = cleaned.replace(/^```[a-zA-Z]*\n/, "").replace(/\n```$/, "").trim();
+    }
+    try {
+        return JSON.parse(cleaned);
+    } catch (e: any) {
+        const firstBrace = cleaned.indexOf("{");
+        const lastBrace = cleaned.lastIndexOf("}");
+        if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
+            const inner = cleaned.substring(firstBrace, lastBrace + 1);
+            try {
+                return JSON.parse(inner);
+            } catch (innerErr: any) {
+                throw new Error(`JSON parse failed: ${e.message}`);
+            }
+        }
+        throw e;
+    }
+}
+
+function extractCandidates(segments: Segment[]): TermCandidate[] {
+    const wordMap = new Map<string, TermOccurrence[]>();
+    const STOP_WORDS = new Set([
+        "the", "and", "for", "with", "this", "that", "from", "into", "said", "each", "such",
+        "both", "some", "any", "other", "under", "over", "were", "been", "have", "here", "there",
+        "then", "when", "than", "will", "would", "should", "could", "are", "was", "has", "had",
+        "its", "their", "our", "your", "his", "her", "but", "not", "only", "also", "wherein",
+        "thereof", "thereto", "therein", "about", "above", "below", "between", "through",
+        "during", "before", "after", "while", "against", "among", "throughout", "upon", "within"
+    ]);
+
+    for (const seg of segments) {
+        const matches = seg.source.match(/[a-zA-Z-]{3,}/g) || [];
+        const uniqueInSeg = new Set(matches.map(w => w.toLowerCase()));
+        for (const word of uniqueInSeg) {
+            if (STOP_WORDS.has(word)) continue;
+            if (!wordMap.has(word)) {
+                wordMap.set(word, []);
+            }
+            wordMap.get(word)!.push({
+                id: seg.id,
+                source: seg.source,
+                target: seg.target
+            });
+        }
+    }
+
+    const candidates: TermCandidate[] = [];
+    for (const [term, occurrences] of wordMap.entries()) {
+        if (occurrences.length >= 2) {
+            candidates.push({ term, occurrences });
+        }
+    }
+
+    candidates.sort((a, b) => b.occurrences.length - a.occurrences.length);
+    return candidates.slice(0, 30);
+}
+
+export async function triggerTranslationQA(threadId: string, targetLanguage = "zh"): Promise<void> {
+    const bus = getBus(threadId);
+    console.log(`[QA Agent] Triggered QA for thread ${threadId}`);
+
+    // Check if multi-document manifest exists
+    const manifestRaw = globalVFS.read("translation_manifest.json");
+    if (manifestRaw) {
+        try {
+            const manifest = JSON.parse(manifestRaw);
+            console.log(`[QA Agent] Found translation manifest with ${manifest.documents?.length} documents`);
+            for (const doc of manifest.documents || []) {
+                await runQAOnDocumentPaths(threadId, doc.segmentsPath, doc.draftSegmentsPath, doc.draftPath, targetLanguage);
+            }
+            // Reconstruct the root draft.txt
+            const combinedDraft = (manifest.documents || [])
+                .map((doc: any) => `## ${doc.title}\n\n${globalVFS.read(doc.draftPath) || ""}`)
+                .join("\n\n")
+                .trim();
+            globalVFS.write("draft.txt", combinedDraft);
+            bus?.emit_vfs("draft.txt", combinedDraft);
+            bus?.emit_draft_snapshot(combinedDraft);
+            console.log(`[QA Agent] Multi-doc QA complete, updated combined draft.txt`);
+        } catch (err: any) {
+            console.error(`[QA Agent] Failed to parse translation manifest: ${err.message}`);
+        }
+    } else {
+        // Single document QA
+        await runQAOnDocumentPaths(threadId, "segments.json", "draft_segments.json", "draft.txt", targetLanguage);
+    }
+}
+
+async function runQAOnDocumentPaths(
+    threadId: string,
+    segmentsPath: string,
+    draftSegmentsPath: string,
+    draftPath: string,
+    targetLanguage: string
+): Promise<void> {
+    const bus = getBus(threadId);
+    console.log(`[QA Agent] Starting QA on document paths: segments=${segmentsPath}, draftSegments=${draftSegmentsPath}`);
+
+    let draftSegmentsData: Record<string, any> = {};
+    try {
+        const rawDraftSegs = globalVFS.read(draftSegmentsPath);
+        if (rawDraftSegs) {
+            draftSegmentsData = JSON.parse(rawDraftSegs);
+        }
+    } catch (err: any) {
+        console.error(`[QA Agent] Failed to read/parse ${draftSegmentsPath}: ${err.message}`);
+        return;
+    }
+
+    // Set status to in_progress and write immediately so frontend can show "质检进行中..."
+    draftSegmentsData.__qaStatus = { status: "in_progress", ts: Date.now() };
+    globalVFS.write(draftSegmentsPath, JSON.stringify(draftSegmentsData, null, 2));
+    bus?.emit_vfs(draftSegmentsPath, JSON.stringify(draftSegmentsData, null, 2));
+
+    try {
+        const rawSegments = globalVFS.read(segmentsPath);
+        if (!rawSegments) {
+            throw new Error(`Segments metadata file ${segmentsPath} not found in VFS`);
+        }
+        const segmentsMeta: any[] = JSON.parse(rawSegments);
+
+        // Build our list of active segments mapping meta to targets
+        const segments: Segment[] = segmentsMeta.map(meta => {
+            const draftVal = draftSegmentsData[meta.id];
+            let target = "";
+            let userOverridden = false;
+            let changes: any[] = [];
+            let reviewIssues: any[] = [];
+            let status = "translated";
+
+            if (draftVal) {
+                if (typeof draftVal === "string") {
+                    target = draftVal;
+                } else {
+                    target = draftVal.target || "";
+                    userOverridden = !!draftVal.userOverridden;
+                    changes = Array.isArray(draftVal.changes) ? draftVal.changes : [];
+                    reviewIssues = Array.isArray(draftVal.reviewIssues) ? draftVal.reviewIssues : [];
+                    status = draftVal.status || "translated";
+                }
+            }
+
+            return {
+                id: meta.id,
+                source: meta.source || "",
+                target,
+                userOverridden,
+                changes,
+                reviewIssues,
+                status,
+                order: typeof meta.order === "number" ? meta.order : 0
+            };
+        });
+
+        // Filter and sort
+        const sortedSegments = segments.slice().sort((a, b) => a.order - b.order);
+
+        // Step 1: Candidate Terminology Drift
+        const candidates = extractCandidates(sortedSegments);
+        let terminologyIssues: any[] = [];
+        if (candidates.length > 0) {
+            console.log(`[QA Agent] Running Terminology Drift check on ${candidates.length} candidates`);
+            const termPrompt = buildTranslationQATerminologyPrompt(JSON.stringify(candidates, null, 2));
+            const response = await chatCompletion(
+                resolveModelByRole("review"),
+                [{ role: "system", content: termPrompt }],
+                undefined,
+                4096,
+                0,
+                { responseFormat: { type: "json_object" } }
+            );
+            const content = response.choices[0]?.message?.content || "{}";
+            const parsedResult = cleanAndParseJson(content);
+            if (Array.isArray(parsedResult.issues)) {
+                terminologyIssues = parsedResult.issues;
+            }
+        }
+
+        // Map terminology drift issues back to segments
+        for (const issue of terminologyIssues) {
+            if (Array.isArray(issue.conflictSegments)) {
+                for (const segId of issue.conflictSegments) {
+                    const seg = sortedSegments.find(s => s.id === segId);
+                    if (seg && !seg.userOverridden) {
+                        // Avoid duplicates
+                        const duplicate = (seg.reviewIssues || []).some(
+                            (ri: any) => ri.type === "terminology_drift" && ri.message === issue.message
+                        );
+                        if (!duplicate) {
+                            seg.reviewIssues = seg.reviewIssues || [];
+                            seg.reviewIssues.push({
+                                type: "terminology_drift",
+                                severity: issue.severity || "warn",
+                                message: issue.message,
+                                conflictSegments: issue.conflictSegments
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        // Step 2: Sliding Window Consistency checks (Size 15, Overlap 3)
+        const windowSize = 15;
+        const overlap = 3;
+        for (let i = 0; i < sortedSegments.length; i += (windowSize - overlap)) {
+            const win = sortedSegments.slice(i, i + windowSize);
+            if (win.length === 0) break;
+
+            console.log(`[QA Agent] Scanning sliding window [${i} to ${i + win.length}]`);
+            const windowJson = JSON.stringify(win.map(s => ({
+                id: s.id,
+                source: s.source,
+                target: s.target
+            })), null, 2);
+
+            const windowPrompt = buildTranslationQASlidingWindowPrompt(windowJson);
+            const response = await chatCompletion(
+                resolveModelByRole("review"),
+                [{ role: "system", content: windowPrompt }],
+                undefined,
+                4096,
+                0,
+                { responseFormat: { type: "json_object" } }
+            );
+
+            const content = response.choices[0]?.message?.content || "{}";
+            const parsedResult = cleanAndParseJson(content);
+
+            // Apply auto-fixes
+            if (Array.isArray(parsedResult.fixes)) {
+                for (const fix of parsedResult.fixes) {
+                    const seg = sortedSegments.find(s => s.id === fix.segmentId);
+                    if (seg && !seg.userOverridden) {
+                        // Make sure target text actually has the 'before' text before applying
+                        if (seg.target.includes(fix.before)) {
+                            const beforeTarget = seg.target;
+                            seg.target = seg.target.replace(fix.before, fix.after);
+                            seg.changes = seg.changes || [];
+                            seg.changes.push({
+                                type: fix.type || "auto_fix",
+                                before: fix.before,
+                                after: fix.after,
+                                reason: fix.reason || "自动修正"
+                            });
+                            console.log(`[QA Agent] Applied auto-fix on segment ${seg.id}: "${fix.before}" -> "${fix.after}"`);
+                        }
+                    }
+                }
+            }
+
+            // Apply warnings/review issues
+            if (Array.isArray(parsedResult.issues)) {
+                for (const issue of parsedResult.issues) {
+                    const seg = sortedSegments.find(s => s.id === issue.segmentId);
+                    if (seg && !seg.userOverridden) {
+                        const duplicate = (seg.reviewIssues || []).some(
+                            (ri: any) => ri.message === issue.message
+                        );
+                        if (!duplicate) {
+                            seg.reviewIssues = seg.reviewIssues || [];
+                            seg.reviewIssues.push({
+                                type: issue.type || "consistency_check",
+                                severity: issue.severity || "warn",
+                                message: issue.message,
+                                conflictSegments: issue.conflictSegments || [seg.id]
+                            });
+                        }
+                    }
+                }
+            }
+
+            if (i + windowSize >= sortedSegments.length) {
+                break;
+            }
+        }
+
+        // Set status of all processed segments to "reviewed"
+        for (const seg of sortedSegments) {
+            seg.status = "reviewed";
+        }
+
+        // Construct updated draft_segments mapping
+        const nextDraftSegments: Record<string, any> = {};
+        for (const seg of sortedSegments) {
+            nextDraftSegments[seg.id] = {
+                target: seg.target,
+                status: seg.status,
+                userOverridden: seg.userOverridden,
+                changes: seg.changes && seg.changes.length > 0 ? seg.changes : undefined,
+                reviewIssues: seg.reviewIssues && seg.reviewIssues.length > 0 ? seg.reviewIssues : undefined
+            };
+        }
+
+        // Add final status metadata
+        nextDraftSegments.__qaStatus = { status: "complete", ts: Date.now() };
+
+        // Save back to VFS
+        globalVFS.write(draftSegmentsPath, JSON.stringify(nextDraftSegments, null, 2));
+        bus?.emit_vfs(draftSegmentsPath, JSON.stringify(nextDraftSegments, null, 2));
+
+        // Reconstruct draft.txt
+        const nextDraftText = sortedSegments.map(s => s.target).join("\n\n");
+        globalVFS.write(draftPath, nextDraftText);
+        bus?.emit_vfs(draftPath, nextDraftText);
+        bus?.emit_draft_snapshot(nextDraftText);
+
+        console.log(`[QA Agent] QA finished successfully for ${draftSegmentsPath}`);
+    } catch (err: any) {
+        console.error(`[QA Agent] QA execution failed for ${draftSegmentsPath}: ${err.message}`);
+        // Fallback error status in VFS
+        draftSegmentsData.__qaStatus = { status: "failed", error: err.message, ts: Date.now() };
+        globalVFS.write(draftSegmentsPath, JSON.stringify(draftSegmentsData, null, 2));
+        bus?.emit_vfs(draftSegmentsPath, JSON.stringify(draftSegmentsData, null, 2));
+    }
+}
