@@ -689,6 +689,12 @@ async function runTranslationFastPath(
 
     const translatedDocs: Array<TranslationSource & { draft: string; draftSegmentsJson: string; segmentsJson: string }> = [];
 
+    let overallTargetLanguage = normalizeTargetLanguage(promptContext?.translationTargetLanguage) || sources[0]?.targetLanguage;
+    if (!overallTargetLanguage) {
+        const hasChinese = sources.some(s => /[\u4e00-\u9fa5]/.test(s.text));
+        overallTargetLanguage = hasChinese ? "en" : "zh";
+    }
+
     for (let index = 0; index < sources.length; index++) {
         const source = sources[index]!;
         globalVFS.write("source.txt", source.text);
@@ -702,7 +708,7 @@ async function runTranslationFastPath(
             __intent: "translation",
             __attachmentDocIds: source.docId ? [source.docId] : [],
             __translationTerminology: promptContext?.translationTerminology ?? [],
-            __translationTargetLanguage: normalizeTargetLanguage(promptContext?.translationTargetLanguage) || source.targetLanguage,
+            __translationTargetLanguage: overallTargetLanguage,
             __currentUserQuery: userQuery,
             __isFastPath: true,
         });
@@ -770,7 +776,7 @@ async function runTranslationFastPath(
         bus.emit_draft_snapshot(combinedDraft);
         bus.emit_status("translator", "done", "Translation complete");
         await emitTranslationSummary(threadId, userQuery, combinedSource, combinedDraft);
-        triggerTranslationQA(threadId, normalizeTargetLanguage(promptContext?.translationTargetLanguage) || sources[0]?.targetLanguage || "zh").catch((err) => {
+        triggerTranslationQA(threadId, overallTargetLanguage).catch((err) => {
             console.error(`[runTranslationFastPath] QA async trigger failed: ${err.message}`);
         });
         return;
@@ -780,7 +786,7 @@ async function runTranslationFastPath(
     bus.emit_vfs("translation_edits.json", "{}");
     bus.emit_status("translator", "done", "Translation complete");
     await emitTranslationSummary(threadId, userQuery, translatedDocs[0]!.text, translatedDocs[0]!.draft);
-    triggerTranslationQA(threadId, normalizeTargetLanguage(promptContext?.translationTargetLanguage) || sources[0]?.targetLanguage || "zh").catch((err) => {
+    triggerTranslationQA(threadId, overallTargetLanguage).catch((err) => {
         console.error(`[runTranslationFastPath] QA async trigger failed: ${err.message}`);
     });
 }

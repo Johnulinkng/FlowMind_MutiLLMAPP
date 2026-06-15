@@ -58,9 +58,13 @@ export const translate_document: Tool = {
             return { error: `source.txt wait timeout (${SOURCE_WAIT_TIMEOUT_MS}ms). Cannot start segmented translation pipeline.` };
         }
 
-        const targetLanguage = typeof args.__translationTargetLanguage === "string" && args.__translationTargetLanguage.trim()
+        let targetLanguage = typeof args.__translationTargetLanguage === "string" && args.__translationTargetLanguage.trim()
             ? args.__translationTargetLanguage.trim()
-            : "zh";
+            : "";
+        if (!targetLanguage) {
+            const hasChinese = /[\u4e00-\u9fa5]/.test(source);
+            targetLanguage = hasChinese ? "en" : "zh";
+        }
 
         const result = await runSegmentedTranslation(source, __threadId, {
             scopeInstruction: typeof args.__currentUserQuery === "string" ? args.__currentUserQuery : undefined,
