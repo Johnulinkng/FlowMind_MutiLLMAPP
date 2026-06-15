@@ -9,6 +9,7 @@ import { extractOaOptionsFromText, extractOaSelectedOptionFromText } from "@/lib
 import { preprocessMarkdownMath } from "@/lib/format";
 import type { ChatMsg } from "./chat-types";
 import { MarkdownCodeBlock } from "./markdown-code";
+import { BookOpen, Check, Loader2, X } from "lucide-react";
 
 interface Suggestion { label: string; body: string; }
 
@@ -19,8 +20,42 @@ type DocumentTextErrorPayload = {
   message?: string;
 };
 
+type LanguageCode = "zh" | "en" | "ja" | "ko";
+type LanguageTermMap = Partial<Record<LanguageCode, string>>;
+
+type SourceTermCandidate = {
+  id: string;
+  selected: boolean;
+  sourceLanguage: LanguageCode;
+  targetLanguage: LanguageCode;
+  sourceTerm: string;
+  targetTerm: string;
+  terms: LanguageTermMap;
+  zh?: string;
+  en?: string;
+  ja?: string;
+  ko?: string;
+  confidence?: number;
+  frequency?: number;
+  context?: string;
+  reason?: string;
+};
+
+type PendingPreflightSubmit = {
+  queryWithContext: string;
+  usedCaseId?: string;
+};
+
+type TerminologyPreflightState =
+  | { status: "idle" }
+  | { status: "checking"; message: string }
+  | { status: "review"; candidates: SourceTermCandidate[] }
+  | { status: "saving"; candidates: SourceTermCandidate[] };
+
 const FILE_PREVIEW_RETRY_INTERVAL_MS = 1500;
 const FILE_PREVIEW_MAX_RETRIES = 40;
+const TERMINOLOGY_PREFLIGHT_MAX_DOC_ATTEMPTS = 4;
+const TERMINOLOGY_PREFLIGHT_RETRY_MS = 1200;
 
 type ChatColumnText = {
   stepSupervisor: string;
@@ -152,6 +187,84 @@ function caseIdFromStorageUri(uri: string | undefined): string | undefined {
   const rest = uri.slice(prefix.length);
   const slash = rest.indexOf("/");
   return slash > 0 ? rest.slice(0, slash) : undefined;
+}
+
+function docIdFromStorageUri(uri: string | undefined): string | null {
+  const match = String(uri || "").match(/^storage:\/\/[^/]+\/([^\s\n]+)/);
+  return match?.[1] ?? null;
+}
+
+function detectTargetLanguageFromQuery(query: string): LanguageCode | undefined {
+  const raw = query.toLowerCase();
+  if (/译成日文|翻译成日文|翻译为日文|翻译到日文|译为日文|译成日语|翻译成日语|翻译为日语|translate into japanese|to japanese/.test(raw)) return "ja";
+  if (/译成韩文|翻译成韩文|翻译为韩文|翻译到韩文|译为韩文|译成韩语|翻译成韩语|翻译为韩语|translate into korean|to korean/.test(raw)) return "ko";
+  if (/译成英文|翻译成英文|翻译为英文|翻译到英文|译为英文|译成英语|翻译成英语|翻译为英语|translate into english|to english/.test(raw)) return "en";
+  if (/译成中文|翻译成中文|翻译为中文|翻译到中文|译为中文|translate into chinese|to chinese/.test(raw)) return "zh";
+  return undefined;
+}
+
+function looksLikeTranslationRequest(query: string, hasAttachments: boolean): boolean {
+  const clean = query.trim();
+  if (hasAttachments && /翻译|译文|translate|translation|日文|日语|韩文|韩语|英文|中文/i.test(clean)) return true;
+  return clean.length > 120 && /翻译|translate|translation/i.test(clean);
+}
+
+function normalizeLanguage(value: unknown, fallback: LanguageCode): LanguageCode {
+  return value === "zh" || value === "en" || value === "ja" || value === "ko" ? value : fallback;
+}
+
+function normalizeSourceTermCandidate(raw: any, index: number): SourceTermCandidate | null {
+  const sourceLanguage = normalizeLanguage(raw?.sourceLanguage, "zh");
+  const targetLanguage = normalizeLanguage(raw?.targetLanguage, sourceLanguage === "zh" ? "en" : "zh");
+  const terms: LanguageTermMap = {
+    zh: String(raw?.terms?.zh ?? raw?.zh ?? "").trim(),
+    en: String(raw?.terms?.en ?? raw?.en ?? "").trim(),
+    ja: String(raw?.terms?.ja ?? raw?.ja ?? "").trim(),
+    ko: String(raw?.terms?.ko ?? raw?.ko ?? "").trim(),
+  };
+  const sourceTerm = String(raw?.sourceTerm ?? terms[sourceLanguage] ?? "").trim();
+  const targetTerm = String(raw?.targetTerm ?? terms[targetLanguage] ?? "").trim();
+  if (!sourceTerm || !targetTerm) return null;
+  terms[sourceLanguage] = sourceTerm;
+  terms[targetLanguage] = targetTerm;
+  return {
+    id: `source_term_${Date.now()}_${index}`,
+    selected: true,
+    sourceLanguage,
+    targetLanguage,
+    sourceTerm,
+    targetTerm,
+    terms,
+    ...(terms.zh ? { zh: terms.zh } : {}),
+    ...(terms.en ? { en: terms.en } : {}),
+    ...(terms.ja ? { ja: terms.ja } : {}),
+    ...(terms.ko ? { ko: terms.ko } : {}),
+    confidence: typeof raw?.confidence === "number" ? raw.confidence : undefined,
+    frequency: typeof raw?.frequency === "number" ? raw.frequency : undefined,
+    context: typeof raw?.context === "string" ? raw.context : undefined,
+    reason: typeof raw?.reason === "string" ? raw.reason : undefined,
+  };
+}
+
+function preflightTermsPayload(candidates: SourceTermCandidate[]) {
+  return candidates
+    .filter((candidate) => candidate.selected && candidate.sourceTerm.trim() && candidate.targetTerm.trim())
+    .map((candidate) => {
+      const terms = {
+        ...candidate.terms,
+        [candidate.sourceLanguage]: candidate.sourceTerm.trim(),
+        [candidate.targetLanguage]: candidate.targetTerm.trim(),
+      };
+      return {
+        terms,
+        zh: terms.zh || undefined,
+        en: terms.en || undefined,
+        ja: terms.ja || undefined,
+        ko: terms.ko || undefined,
+        domain: "patent",
+        source: "source_preflight",
+      };
+    });
 }
 
 function latestUserMessageIndex(messages: ChatMsg[]): number {
@@ -413,6 +526,8 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
 
   // Store uploaded URIs right away
   const [uploadedFiles, setUploadedFiles] = useState<{file: File, uri?: string, error?: boolean}[]>([]);
+  const [terminologyPreflight, setTerminologyPreflight] = useState<TerminologyPreflightState>({ status: "idle" });
+  const [pendingPreflightSubmit, setPendingPreflightSubmit] = useState<PendingPreflightSubmit | null>(null);
 
 
   const stepLabels: Record<string, string> = {
@@ -495,6 +610,136 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, thought, isStreaming]);
 
+  async function fetchDocumentTextForPreflight(docId: string): Promise<string> {
+    for (let attempt = 0; attempt < TERMINOLOGY_PREFLIGHT_MAX_DOC_ATTEMPTS; attempt += 1) {
+      try {
+        const res = await fetch(
+          `/api/v1/internal/documents/${encodeURIComponent(docId)}/text?parseMode=default`,
+          { credentials: "include" }
+        );
+        const body = await res.json().catch(() => null) as { text?: string; ready?: boolean } | null;
+        if (res.ok && body?.text?.trim()) return stripPageBreakMarkers(body.text).trim();
+        if (res.status !== 202 && body?.ready !== false) return "";
+      } catch {
+        return "";
+      }
+      await new Promise((resolve) => setTimeout(resolve, TERMINOLOGY_PREFLIGHT_RETRY_MS));
+    }
+    return "";
+  }
+
+  async function collectSourceTextForTerminologyPreflight(query: string, uploadedUrls: string[]): Promise<string> {
+    const parts: string[] = [];
+    const inlineText = query.trim();
+    if (inlineText.length > 160 && !uploadedUrls.length) parts.push(inlineText);
+
+    for (const uri of uploadedUrls.slice(0, 3)) {
+      const docId = docIdFromStorageUri(uri);
+      if (!docId) continue;
+      const text = await fetchDocumentTextForPreflight(docId);
+      if (text) parts.push(text);
+    }
+
+    return parts.join("\n\n").slice(0, 80000);
+  }
+
+  async function startTerminologyPreflightIfNeeded(
+    query: string,
+    uploadedUrls: string[],
+    submitPayload: PendingPreflightSubmit
+  ): Promise<boolean> {
+    if (!looksLikeTranslationRequest(query, uploadedUrls.length > 0)) return false;
+
+    setTerminologyPreflight({ status: "checking", message: "正在从原文中预抽候选术语..." });
+    const sourceText = await collectSourceTextForTerminologyPreflight(query, uploadedUrls);
+    if (sourceText.trim().length < 80) {
+      setTerminologyPreflight({ status: "idle" });
+      return false;
+    }
+
+    try {
+      const res = await fetch("/api/v1/terminology/extract-source", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sourceText,
+          targetLanguage: detectTargetLanguageFromQuery(query),
+          maxTerms: 20,
+        }),
+      });
+      if (!res.ok) {
+        setTerminologyPreflight({ status: "idle" });
+        return false;
+      }
+      const data = await res.json();
+      const candidates = (Array.isArray(data?.terms) ? data.terms : [])
+        .map((term: any, index: number) => normalizeSourceTermCandidate(term, index))
+        .filter((term: SourceTermCandidate | null): term is SourceTermCandidate => Boolean(term))
+        .slice(0, 20);
+
+      if (candidates.length === 0) {
+        setTerminologyPreflight({ status: "idle" });
+        return false;
+      }
+
+      setPendingPreflightSubmit(submitPayload);
+      setTerminologyPreflight({ status: "review", candidates });
+      return true;
+    } catch {
+      setTerminologyPreflight({ status: "idle" });
+      return false;
+    }
+  }
+
+  function continuePendingPreflightSubmit() {
+    const pending = pendingPreflightSubmit;
+    setPendingPreflightSubmit(null);
+    setTerminologyPreflight({ status: "idle" });
+    if (pending) onSubmit(pending.queryWithContext, pending.usedCaseId);
+  }
+
+  function updatePreflightCandidate(id: string, field: "selected" | "sourceTerm" | "targetTerm", value: string | boolean) {
+    setTerminologyPreflight((current) => {
+      if (current.status !== "review" && current.status !== "saving") return current;
+      const candidates = current.candidates.map((candidate) => {
+        if (candidate.id !== id) return candidate;
+        if (field === "selected") return { ...candidate, selected: Boolean(value) };
+        const next = { ...candidate, [field]: String(value) } as SourceTermCandidate;
+        next.terms = {
+          ...next.terms,
+          [field === "sourceTerm" ? next.sourceLanguage : next.targetLanguage]: String(value),
+        };
+        return next;
+      });
+      return { ...current, candidates };
+    });
+  }
+
+  async function savePreflightTermsAndContinue() {
+    if (terminologyPreflight.status !== "review") return;
+    const candidates = terminologyPreflight.candidates;
+    const terms = preflightTermsPayload(candidates);
+    if (terms.length === 0) {
+      continuePendingPreflightSubmit();
+      return;
+    }
+
+    setTerminologyPreflight({ status: "saving", candidates });
+    try {
+      const res = await fetch("/api/v1/terminology/bulk", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ terms }),
+      });
+      if (!res.ok) throw new Error("Failed to save terminology");
+    } catch {
+      // Saving failure should not trap the user in preflight; they can retry by importing/saving later.
+    }
+    continuePendingPreflightSubmit();
+  }
+
   async function handleSend() {
     if (!input.trim() && files.length === 0 && uploadedFiles.length === 0) return;
     if (uploadedFiles.some((f) => !f.uri && !f.error)) return;
@@ -514,8 +759,8 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
 
     let queryWithContext = query;
     let usedCaseId: string | undefined;
+    const uploadedUrls = uploadedFiles.map(f => f.uri).filter(Boolean) as string[];
     if (uploadedFiles.length > 0) {
-      const uploadedUrls = uploadedFiles.map(f => f.uri).filter(Boolean) as string[];
       if (uploadedUrls.length > 0) {
           queryWithContext = `${query}\n\n${text.attachedDocuments}\n${uploadedUrls.join("\n")}`;
           usedCaseId = caseIdFromStorageUri(uploadedUrls[0]);
@@ -524,7 +769,12 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     }
 
     setUploadedFiles([]);
-    onSubmit(queryWithContext, usedCaseId);
+    const shouldBlock = await startTerminologyPreflightIfNeeded(
+      query,
+      uploadedUrls,
+      { queryWithContext, usedCaseId }
+    );
+    if (!shouldBlock) onSubmit(queryWithContext, usedCaseId);
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -628,8 +878,8 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     setIsUploading(true);
     let queryWithContext = translationPrompt;
     let usedCaseId: string | undefined;
+    let uploadedUrls: string[] = [];
     try {
-      const uploadedUrls: string[] = [];
       const caseId = activeCaseId ?? (activeConvId && !activeConvId.startsWith("conv_") ? activeConvId : `temp_${Date.now()}`);
       usedCaseId = caseId;
 
@@ -662,7 +912,12 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
       setIsUploading(false);
     }
 
-    onSubmit(queryWithContext, usedCaseId);
+    const shouldBlock = await startTerminologyPreflightIfNeeded(
+      translationPrompt,
+      uploadedUrls,
+      { queryWithContext, usedCaseId }
+    );
+    if (!shouldBlock) onSubmit(queryWithContext, usedCaseId);
   }
 
   const isEmpty = messages.length === 0 && !isStreaming && !hasDraft && !sessionLoading;
@@ -1105,6 +1360,101 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
           <p className="input-hint">{text.inputHint}</p>
         </div>
       </div>
+
+      {terminologyPreflight.status !== "idle" && (
+        <div className="terminology-preflight-overlay" role="dialog" aria-modal="true">
+          <div className="terminology-preflight-modal">
+            <div className="terminology-preflight-head">
+              <div className="terminology-preflight-title">
+                <BookOpen size={18} />
+                <span>译前术语确认</span>
+              </div>
+              {(terminologyPreflight.status === "review" || terminologyPreflight.status === "saving") && (
+                <button
+                  className="terminology-preflight-close"
+                  type="button"
+                  onClick={continuePendingPreflightSubmit}
+                  aria-label="跳过术语确认"
+                  disabled={terminologyPreflight.status === "saving"}
+                >
+                  <X size={16} />
+                </button>
+              )}
+            </div>
+
+            {terminologyPreflight.status === "checking" ? (
+              <div className="terminology-preflight-loading">
+                <Loader2 size={20} className="spin" />
+                <span>{terminologyPreflight.message}</span>
+              </div>
+            ) : (
+              <>
+                <div className="terminology-preflight-summary">
+                  已从原文中预抽取 {terminologyPreflight.candidates.length} 个候选术语。请确认后入库，本次翻译会优先使用已保存术语。
+                </div>
+                <div className="terminology-preflight-list">
+                  {terminologyPreflight.candidates.map((candidate) => (
+                    <div key={candidate.id} className={`terminology-preflight-row${candidate.selected ? " selected" : ""}`}>
+                      <label className="terminology-preflight-check">
+                        <input
+                          type="checkbox"
+                          checked={candidate.selected}
+                          onChange={(event) => updatePreflightCandidate(candidate.id, "selected", event.target.checked)}
+                          disabled={terminologyPreflight.status === "saving"}
+                        />
+                        <span>{candidate.selected ? <Check size={13} /> : null}</span>
+                      </label>
+                      <div className="terminology-preflight-fields">
+                        <div className="terminology-preflight-field">
+                          <span>{candidate.sourceLanguage.toUpperCase()}</span>
+                          <input
+                            value={candidate.sourceTerm}
+                            onChange={(event) => updatePreflightCandidate(candidate.id, "sourceTerm", event.target.value)}
+                            disabled={terminologyPreflight.status === "saving"}
+                          />
+                        </div>
+                        <div className="terminology-preflight-field">
+                          <span>{candidate.targetLanguage.toUpperCase()}</span>
+                          <input
+                            value={candidate.targetTerm}
+                            onChange={(event) => updatePreflightCandidate(candidate.id, "targetTerm", event.target.value)}
+                            disabled={terminologyPreflight.status === "saving"}
+                          />
+                        </div>
+                        {(candidate.context || candidate.reason || candidate.frequency) && (
+                          <div className="terminology-preflight-meta">
+                            {candidate.frequency ? `出现 ${candidate.frequency} 次` : ""}
+                            {candidate.frequency && (candidate.reason || candidate.context) ? " · " : ""}
+                            {candidate.reason || candidate.context}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="terminology-preflight-actions">
+                  <button
+                    type="button"
+                    className="terminology-preflight-secondary"
+                    onClick={continuePendingPreflightSubmit}
+                    disabled={terminologyPreflight.status === "saving"}
+                  >
+                    跳过，直接翻译
+                  </button>
+                  <button
+                    type="button"
+                    className="terminology-preflight-primary"
+                    onClick={() => void savePreflightTermsAndContinue()}
+                    disabled={terminologyPreflight.status === "saving"}
+                  >
+                    {terminologyPreflight.status === "saving" ? "保存中..." : `确认入库并翻译 (${preflightTermsPayload(terminologyPreflight.candidates).length})`}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* File preview — covers only the chat column, not the canvas */}
       {filePreview && (

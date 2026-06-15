@@ -150,7 +150,7 @@ export interface StoredTerm {
     ko?: string;
   };
   domain: string;
-  source: "system" | "import" | "manual" | "translation";
+  source: "system" | "import" | "manual" | "translation" | "source_preflight";
   createdAt?: string;
   updatedAt?: string;
 }

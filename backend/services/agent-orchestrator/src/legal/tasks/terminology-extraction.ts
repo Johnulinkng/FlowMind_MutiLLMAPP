@@ -1,6 +1,6 @@
 import { chatCompletion } from "../llm/client";
 import { resolveModelByRole } from "../llm/model-routing";
-import { buildTerminologyEditExtractionPrompt, type SupportedTranslationLanguage, type TranslationTermMap } from "../prompts";
+import { buildSourceTerminologyExtractionPrompt, buildTerminologyEditExtractionPrompt, type SupportedTranslationLanguage, type TranslationTermMap } from "../prompts";
 
 export interface TerminologyEditExtractionRequest {
     sourceParagraph: string;
@@ -27,9 +27,63 @@ export interface TerminologyEditTermCandidate {
     note?: string;
 }
 
+export interface SourceTerminologyExtractionRequest {
+    sourceText: string;
+    sourceLanguage?: SupportedTranslationLanguage | string;
+    targetLanguage?: SupportedTranslationLanguage | string;
+    existingTerminology?: Array<{
+        terms?: TranslationTermMap;
+        zh?: string;
+        en?: string;
+        ja?: string;
+        ko?: string;
+    }>;
+    maxTerms?: number;
+}
+
+export interface SourceTerminologyCandidate extends TerminologyEditTermCandidate {
+    frequency?: number;
+    context?: string;
+    reason?: string;
+}
+
+const CONDITIONAL_LEGAL_WORDS = new Set([
+    "包括", "包含", "其中", "可以", "能够", "用于", "设置", "配置", "所述", "该", "本发明",
+    "include", "includes", "including", "comprise", "comprises", "comprising", "consist", "wherein",
+    "whereby", "configured", "adapted", "may", "can", "said", "the", "a", "an",
+]);
+
+const COMMON_PATENT_ZH_EN_TERMS: Record<string, string> = {
+    "权利要求": "claim",
+    "权利要求书": "claims",
+    "说明书": "specification",
+    "实施例": "embodiment",
+    "技术领域": "technical field",
+    "背景技术": "background art",
+    "发明内容": "summary of the invention",
+    "附图说明": "brief description of the drawings",
+    "具体实施方式": "detailed description",
+    "通信装置": "communication apparatus",
+    "处理器": "processor",
+    "存储介质": "storage medium",
+    "计算机可读存储介质": "computer-readable storage medium",
+    "服务器": "server",
+    "控制信息": "control information",
+    "反馈信息": "feedback information",
+    "二氧化碳": "carbon dioxide",
+    "聚合物": "polymer",
+    "组合物": "composition",
+    "现有技术": "prior art",
+    "技术问题": "technical problem",
+};
+
 function truncate(text: string, max = 4000): string {
     const clean = String(text || "").trim();
     return clean.length <= max ? clean : `${clean.slice(0, max)}...`;
+}
+
+function termKey(language: SupportedTranslationLanguage, term: string): string {
+    return `${language}:${String(term || "").trim().toLowerCase().replace(/\s+/g, " ")}`;
 }
 
 function parseJsonObject(raw: string): any {
@@ -48,6 +102,22 @@ function normalizeLanguage(value: unknown): SupportedTranslationLanguage | null 
     if (["ja", "jp", "japanese", "日文", "日语", "日本語"].includes(raw)) return "ja";
     if (["ko", "kr", "korean", "韩文", "韩语", "한국어"].includes(raw)) return "ko";
     return null;
+}
+
+function existingTermKeys(existingTerminology: SourceTerminologyExtractionRequest["existingTerminology"] = []): Set<string> {
+    const keys = new Set<string>();
+    for (const item of existingTerminology) {
+        const terms: TranslationTermMap = {
+            zh: String(item?.terms?.zh ?? item?.zh ?? "").trim(),
+            en: String(item?.terms?.en ?? item?.en ?? "").trim(),
+            ja: String(item?.terms?.ja ?? item?.ja ?? "").trim(),
+            ko: String(item?.terms?.ko ?? item?.ko ?? "").trim(),
+        };
+        for (const lang of ["zh", "en", "ja", "ko"] as const) {
+            if (terms[lang]) keys.add(termKey(lang, terms[lang]!));
+        }
+    }
+    return keys;
 }
 
 function detectTextLanguage(text: string): SupportedTranslationLanguage {
@@ -150,6 +220,11 @@ function looksReusableSourceTerm(text: string, language: SupportedTranslationLan
     return false;
 }
 
+function isConditionalLegalWord(text: string): boolean {
+    const normalized = String(text || "").trim().toLowerCase().replace(/\s+/g, " ");
+    return CONDITIONAL_LEGAL_WORDS.has(normalized);
+}
+
 function looksReusableTargetWording(text: string, language: SupportedTranslationLanguage): boolean {
     const clean = String(text || "").trim();
     if (!clean || clean.length > 120 || /[。！？!?；;\n\r]/.test(clean)) return false;
@@ -158,6 +233,87 @@ function looksReusableTargetWording(text: string, language: SupportedTranslation
     if (language === "ja") return /[\u3040-\u30ff\u3400-\u9fff]/.test(clean) && clean.length <= 60;
     if (language === "ko") return /[\uac00-\ud7af]/.test(clean) && clean.length <= 80;
     return false;
+}
+
+function normalizeSourceCandidate(
+    value: any,
+    fallbackSourceLanguage: SupportedTranslationLanguage,
+    fallbackTargetLanguage: SupportedTranslationLanguage,
+    existingKeys: Set<string>
+): SourceTerminologyCandidate | null {
+    const base = normalizeCandidate(value, fallbackSourceLanguage, fallbackTargetLanguage);
+    if (!base) return null;
+    if (isConditionalLegalWord(base.sourceTerm) || isConditionalLegalWord(base.targetTerm)) return null;
+    if (existingKeys.has(termKey(base.sourceLanguage, base.sourceTerm))) return null;
+    if (existingKeys.has(termKey(base.targetLanguage, base.targetTerm))) return null;
+
+    const frequency = Number(value?.frequency);
+    return {
+        ...base,
+        ...(Number.isFinite(frequency) ? { frequency: Math.max(1, Math.min(999, Math.round(frequency))) } : {}),
+        ...(typeof value?.context === "string" && value.context.trim()
+            ? { context: truncate(value.context, 180) }
+            : {}),
+        ...(typeof value?.reason === "string" && value.reason.trim()
+            ? { reason: truncate(value.reason, 160) }
+            : {}),
+    };
+}
+
+function countOccurrences(text: string, term: string): number {
+    const source = String(text || "");
+    const needle = String(term || "").trim();
+    if (!source || !needle) return 0;
+    let count = 0;
+    let index = source.indexOf(needle);
+    while (index >= 0) {
+        count += 1;
+        index = source.indexOf(needle, index + needle.length);
+    }
+    return count;
+}
+
+function contextSnippet(text: string, term: string): string {
+    const source = String(text || "");
+    const index = source.indexOf(term);
+    if (index < 0) return "";
+    const start = Math.max(0, index - 36);
+    const end = Math.min(source.length, index + term.length + 36);
+    return source.slice(start, end).replace(/\s+/g, " ").trim();
+}
+
+function fallbackTermsFromSource(
+    sourceText: string,
+    sourceLanguage: SupportedTranslationLanguage,
+    targetLanguage: SupportedTranslationLanguage,
+    existingKeys: Set<string>,
+    maxTerms: number
+): SourceTerminologyCandidate[] {
+    if (sourceLanguage !== "zh" || targetLanguage !== "en") return [];
+
+    const terms: SourceTerminologyCandidate[] = [];
+    for (const [zh, en] of Object.entries(COMMON_PATENT_ZH_EN_TERMS)) {
+        const frequency = countOccurrences(sourceText, zh);
+        if (frequency <= 0) continue;
+        if (existingKeys.has(termKey("zh", zh)) || existingKeys.has(termKey("en", en))) continue;
+        terms.push({
+            terms: { zh, en },
+            sourceLanguage: "zh",
+            targetLanguage: "en",
+            sourceTerm: zh,
+            targetTerm: en,
+            zh,
+            en,
+            confidence: 0.72,
+            frequency,
+            context: contextSnippet(sourceText, zh),
+            reason: "命中内置专利常见术语，建议确认后入库。",
+        });
+    }
+
+    return terms
+        .sort((a, b) => (b.frequency ?? 0) - (a.frequency ?? 0))
+        .slice(0, maxTerms);
 }
 
 export function fallbackTermsFromDiff(
@@ -264,5 +420,66 @@ export async function extractTerminologyFromEdit(
     } catch (err: any) {
         console.warn(`[TerminologyExtraction] failed: ${err?.message || err}`);
         return { terms: fallbackTermsFromDiff(sourceParagraph, edits, sourceLanguage, targetLanguage) };
+    }
+}
+
+export async function extractTerminologyFromSource(
+    payload: SourceTerminologyExtractionRequest
+): Promise<{ terms: SourceTerminologyCandidate[] }> {
+    const sourceText = truncate(payload.sourceText, 24000);
+    const sourceLanguage = normalizeLanguage(payload.sourceLanguage) ?? detectTextLanguage(sourceText);
+    const targetLanguage = normalizeLanguage(payload.targetLanguage) ?? (sourceLanguage === "zh" ? "en" : "zh");
+    const maxTerms = Math.max(3, Math.min(30, Number(payload.maxTerms) || 20));
+    const existingKeys = existingTermKeys(payload.existingTerminology);
+
+    if (!sourceText || sourceText.length < 80) {
+        return { terms: [] };
+    }
+
+    try {
+        console.log(`[SourceTerminologyExtraction] Calling LLM with model: ${resolveModelByRole("extraction")}`);
+        const response = await chatCompletion(
+            resolveModelByRole("extraction"),
+            [
+                { role: "system", content: buildSourceTerminologyExtractionPrompt() },
+                {
+                    role: "user",
+                    content: JSON.stringify({
+                        sourceLanguage,
+                        targetLanguage,
+                        existingTerminology: payload.existingTerminology ?? [],
+                        maxTerms,
+                        sourceText,
+                    }),
+                },
+            ],
+            undefined,
+            4096,
+            0
+        );
+        const raw = response.choices[0]?.message?.content;
+        if (typeof raw !== "string" || !raw.trim()) {
+            return { terms: fallbackTermsFromSource(sourceText, sourceLanguage, targetLanguage, existingKeys, maxTerms) };
+        }
+
+        const parsed = parseJsonObject(raw);
+        const rows: any[] = Array.isArray(parsed?.terms) ? parsed.terms : [];
+        const seen = new Set<string>();
+        const terms = rows
+            .map((row) => normalizeSourceCandidate(row, sourceLanguage, targetLanguage, existingKeys))
+            .filter((term): term is SourceTerminologyCandidate => Boolean(term))
+            .filter((term) => {
+                const key = `${termKey(term.sourceLanguage, term.sourceTerm)}\u0000${termKey(term.targetLanguage, term.targetTerm)}`;
+                if (seen.has(key)) return false;
+                seen.add(key);
+                return true;
+            })
+            .slice(0, maxTerms);
+
+        if (terms.length > 0) return { terms };
+        return { terms: fallbackTermsFromSource(sourceText, sourceLanguage, targetLanguage, existingKeys, maxTerms) };
+    } catch (err: any) {
+        console.warn(`[SourceTerminologyExtraction] failed: ${err?.message || err}`);
+        return { terms: fallbackTermsFromSource(sourceText, sourceLanguage, targetLanguage, existingKeys, maxTerms) };
     }
 }
