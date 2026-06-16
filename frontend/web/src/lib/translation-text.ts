@@ -126,10 +126,26 @@ function stripEchoedLineNumbers(text: string): string {
   return mapOutsideFences(text, (plain) => plain.replace(/^[ \t]*\d+[ \t]*[:|][ \t]+(.*)$/gm, "$1"));
 }
 
+export function healSplitWords(text: string): string {
+  if (!text) return "";
+  let t = text;
+  // Heal language fences like ```markdow\nn, ```mermai\nd, ```tex\nt
+  t = t.replace(/(```+|~~~+)\s*markdow\s*n/gi, "$1markdown");
+  t = t.replace(/(```+|~~~+)\s*mermai\s*d/gi, "$1mermaid");
+  t = t.replace(/(```+|~~~+)\s*tex\s*t/gi, "$1text");
+  
+  // Heal HTML align attribute like alig\nn="center" or alig\nn
+  t = t.replace(/\balig\s*n\b/gi, "align");
+  return t;
+}
+
 /** Clean a translation draft / segment for rendering and export. */
 export function cleanTranslationText(text: string): string {
   if (!text) return "";
   let cleaned = stripWrapperCodeFence(text.trim());
+
+  // Heal any splits in translated text
+  cleaned = healSplitWords(cleaned);
 
   // Leading "markdown"/"md" keyword left behind by the model
   cleaned = cleaned.replace(/^(?:markdown|md)\s+/i, "");

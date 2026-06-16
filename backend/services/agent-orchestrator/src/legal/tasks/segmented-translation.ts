@@ -47,6 +47,19 @@ const DEFAULT_MAX_SEGMENTS_PER_BATCH = Number(process.env.TRANSLATION_MAX_SEGMEN
 const DEFAULT_OUTPUT_TOKENS = Number(process.env.TRANSLATION_OUTPUT_TOKENS || 8192);
 const PAGE_BREAK_RE = /<§§FM_PAGE:(\d+)§§>/g;
 
+function healSplitWords(text: string): string {
+    if (!text) return "";
+    let t = text;
+    // Heal language fences like ```markdow\nn, ```mermai\nd, ```tex\nt
+    t = t.replace(/(```+|~~~+)\s*markdow\s*n/gi, "$1markdown");
+    t = t.replace(/(```+|~~~+)\s*mermai\s*d/gi, "$1mermaid");
+    t = t.replace(/(```+|~~~+)\s*tex\s*t/gi, "$1text");
+    
+    // Heal HTML align attribute like alig\nn="center" or alig\nn
+    t = t.replace(/\balig\s*n\b/gi, "align");
+    return t;
+}
+
 function normalizeText(text: string): string {
     let t = text.replace(/\r\n/g, "\n").trim();
     
@@ -61,6 +74,9 @@ function normalizeText(text: string): string {
 
     // Heal hyphenated words split across page breaks
     t = t.replace(/([a-zA-Z]+)-\s*(<§§FM_PAGE:\d+§§>)\s*([a-zA-Z]+)/gi, "$1$3\n\n$2\n");
+
+    // General split word healing
+    t = healSplitWords(t);
 
     return t;
 }
@@ -485,6 +501,9 @@ function cleanTranslationOutput(text: string): string {
         cleaned = cleaned.replace(/\s*```$/g, "");
     }
     
+    // Heal any splits in translated output
+    cleaned = healSplitWords(cleaned);
+    
     return cleaned.trim();
 }
 
@@ -870,11 +889,40 @@ async function translateBatch(
     const remaining = missingSegmentIds(batch, results);
     if (remaining.length === 0) return results;
 
-    console.warn(`[translateBatch] ${batch.batchId} failed after all retries and repairs. Falling back to source text for ${remaining.length} segments: ${remaining.join(", ")}`);
+    console.warn(`[translateBatch] ${batch.batchId} has ${remaining.length} remaining segments. Running individual segment translation fallback...`);
     for (const segmentId of remaining) {
         const seg = segmentMap.get(segmentId);
-        if (seg) {
-            results[segmentId] = seg.source;
+        if (!seg) continue;
+        try {
+            console.log(`[translateBatch] Translating segment ${segmentId} individually...`);
+            const singleBatch: TranslationBatch = {
+                batchId: `${batch.batchId}_single_${segmentId}`,
+                segmentIds: [segmentId],
+                tokenEstimate: estimateTokens(seg.source) + 48,
+                contextWindow: {
+                    sectionCatalog: batch.contextWindow.sectionCatalog,
+                    prevSummaries: batch.contextWindow.prevSummaries,
+                    nextSummaries: batch.contextWindow.nextSummaries,
+                }
+            };
+            const singleResult = await translateBatchOnce(singleBatch, [seg], targetLanguage, glossary);
+            if (singleResult[segmentId]) {
+                results[segmentId] = singleResult[segmentId];
+                console.log(`[translateBatch] Successfully translated segment ${segmentId} individually.`);
+            }
+        } catch (err: any) {
+            console.error(`[translateBatch] Individual translation fallback failed for segment ${segmentId}: ${err?.message || err}`);
+        }
+    }
+
+    const finalRemaining = missingSegmentIds(batch, results);
+    if (finalRemaining.length > 0) {
+        console.warn(`[translateBatch] ${batch.batchId} failed after all retries, repairs, and individual fallbacks. Falling back to source text for ${finalRemaining.length} segments: ${finalRemaining.join(", ")}`);
+        for (const segmentId of finalRemaining) {
+            const seg = segmentMap.get(segmentId);
+            if (seg) {
+                results[segmentId] = seg.source;
+            }
         }
     }
 

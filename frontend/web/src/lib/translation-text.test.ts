@@ -78,3 +78,9 @@ test("stripWrapperCodeFence never strips non-wrapper languages", () => {
   const python = "```python\nprint('hi')\n```";
   assert.equal(stripWrapperCodeFence(python), python);
 });
+
+test("cleanTranslationText heals split words and fences", () => {
+  assert.equal(cleanTranslationText("```markdow\nn\nbody\n```"), "```markdown\nbody\n```");
+  assert.equal(cleanTranslationText("```mermai\nd\nbody\n```"), "```mermaid\nbody\n```");
+  assert.equal(cleanTranslationText("<div alig\nn=\"center\">"), "<div align=\"center\">");
+});

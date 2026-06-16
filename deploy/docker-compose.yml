@@ -15,11 +15,12 @@ services:
     deploy:
       resources:
         limits:
-          memory: 512M
+          memory: 1024M
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGODB_ROOT_USERNAME}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGODB_ROOT_PASSWORD}
       MONGO_INITDB_DATABASE: ${MONGODB_DB_NAME}
+    command: [ "--wiredTigerCacheSizeGB", "0.25" ]
     ports:
       - "27017:27017"
     volumes:
