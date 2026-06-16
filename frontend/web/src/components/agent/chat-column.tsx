@@ -57,6 +57,10 @@ const FILE_PREVIEW_RETRY_INTERVAL_MS = 1500;
 const FILE_PREVIEW_MAX_RETRIES = 40;
 const TERMINOLOGY_PREFLIGHT_MAX_DOC_ATTEMPTS = 30;
 const TERMINOLOGY_PREFLIGHT_RETRY_MS = 2000;
+// Backstop only: the extraction LLM call runs after the source is parsed and can
+// legitimately take 20-40s. Users can hit "直接翻译" at any time, so this timeout
+// just guards against a hung/failed call, and is intentionally generous.
+const TERMINOLOGY_EXTRACTION_TIMEOUT_MS = 60000;
 
 type ChatColumnText = {
   stepSupervisor: string;
@@ -266,6 +270,16 @@ function preflightTermsPayload(candidates: SourceTermCandidate[]) {
         source: "source_preflight",
       };
     });
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("terminology_extraction_timeout")), ms);
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (err) => { clearTimeout(timer); reject(err); }
+    );
+  });
 }
 
 function latestUserMessageIndex(messages: ChatMsg[]): number {
@@ -524,11 +538,13 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const currentReplyRef = useRef<string>("");
   const wasStreamingRef = useRef(false);
+  const terminologyPreflightRequestRef = useRef(0);
+  // Translation submission held back until the term preflight resolves (confirm / skip / timeout).
+  const pendingPreflightSubmitRef = useRef<PendingPreflightSubmit | null>(null);
 
   // Store uploaded URIs right away
   const [uploadedFiles, setUploadedFiles] = useState<{file: File, uri?: string, error?: boolean}[]>([]);
   const [terminologyPreflight, setTerminologyPreflight] = useState<TerminologyPreflightState>({ status: "idle" });
-  const [pendingPreflightSubmit, setPendingPreflightSubmit] = useState<PendingPreflightSubmit | null>(null);
 
 
   const stepLabels: Record<string, string> = {
@@ -655,14 +671,36 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     return parts.join("\n\n").slice(0, 80000);
   }
 
+  async function extractTerminologyCandidates(
+    sourceText: string,
+    targetLanguage: LanguageCode | undefined
+  ): Promise<SourceTermCandidate[]> {
+    const res = await fetch("/api/v1/terminology/extract-source", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sourceText,
+        targetLanguage,
+        maxTerms: 20,
+      }),
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (Array.isArray(data?.terms) ? data.terms : [])
+      .map((term: any, index: number) => normalizeSourceTermCandidate(term, index))
+      .filter((term: SourceTermCandidate | null): term is SourceTermCandidate => Boolean(term))
+      .slice(0, 20);
+  }
+
+  // Block translation until the term preflight is resolved so confirmed terms
+  // are guaranteed to land in this run's glossary. The translation submission is
+  // held in pendingPreflightSubmitRef and released by continuePendingPreflightSubmit.
   async function startTerminologyPreflightIfNeeded(
     query: string,
     uploadedUrls: string[],
-    submitPayload: PendingPreflightSubmit
-  ): Promise<boolean> {
-    if (!looksLikeTranslationRequest(query, uploadedUrls.length > 0)) return false;
-
-    setPendingPreflightSubmit(submitPayload);
+    requestId: number
+  ): Promise<void> {
     setTerminologyPreflight({
       status: "checking",
       message: uploadedUrls.length > 0
@@ -670,6 +708,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
         : "正在从原文中预抽候选术语...",
     });
     const sourceText = await collectSourceTextForTerminologyPreflight(query, uploadedUrls, (totalDocuments) => {
+      if (requestId !== terminologyPreflightRequestRef.current) return;
       setTerminologyPreflight({
         status: "checking",
         message: totalDocuments > 1
@@ -677,52 +716,38 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
           : "正在解析附件原文，解析完成并识别到候选术语后会自动弹出确认窗口...",
       });
     });
-    if (sourceText.trim().length < 80) {
-      setPendingPreflightSubmit(null);
-      setTerminologyPreflight({ status: "idle" });
-      return false;
+    if (requestId !== terminologyPreflightRequestRef.current) return;
+    if (!sourceText.trim()) {
+      continuePendingPreflightSubmit();
+      return;
     }
 
     try {
-      const res = await fetch("/api/v1/terminology/extract-source", {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sourceText,
-          targetLanguage: detectTargetLanguageFromQuery(query),
-          maxTerms: 20,
-        }),
-      });
-      if (!res.ok) {
-        setPendingPreflightSubmit(null);
-        setTerminologyPreflight({ status: "idle" });
-        return false;
-      }
-      const data = await res.json();
-      const candidates = (Array.isArray(data?.terms) ? data.terms : [])
-        .map((term: any, index: number) => normalizeSourceTermCandidate(term, index))
-        .filter((term: SourceTermCandidate | null): term is SourceTermCandidate => Boolean(term))
-        .slice(0, 20);
+      const candidates = await withTimeout(
+        extractTerminologyCandidates(sourceText, detectTargetLanguageFromQuery(query)),
+        TERMINOLOGY_EXTRACTION_TIMEOUT_MS
+      );
+      if (requestId !== terminologyPreflightRequestRef.current) return;
 
       if (candidates.length === 0) {
-        setPendingPreflightSubmit(null);
-        setTerminologyPreflight({ status: "idle" });
-        return false;
+        continuePendingPreflightSubmit();
+        return;
       }
 
       setTerminologyPreflight({ status: "review", candidates });
-      return true;
     } catch {
-      setPendingPreflightSubmit(null);
-      setTerminologyPreflight({ status: "idle" });
-      return false;
+      // Timeout or extraction failure: never trap the user, just start translating.
+      if (requestId !== terminologyPreflightRequestRef.current) return;
+      continuePendingPreflightSubmit();
     }
   }
 
+  // Release the held-back translation submission. Bumps the request id so any
+  // in-flight preflight stops, and nulls the pending payload so it fires once.
   function continuePendingPreflightSubmit() {
-    const pending = pendingPreflightSubmit;
-    setPendingPreflightSubmit(null);
+    const pending = pendingPreflightSubmitRef.current;
+    pendingPreflightSubmitRef.current = null;
+    terminologyPreflightRequestRef.current += 1;
     setTerminologyPreflight({ status: "idle" });
     if (pending) onSubmit(pending.queryWithContext, pending.usedCaseId);
   }
@@ -763,7 +788,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
       });
       if (!res.ok) throw new Error("Failed to save terminology");
     } catch {
-      // Saving failure should not trap the user in preflight; they can retry by importing/saving later.
+      // Saving failure should not trap the user here; they can retry by importing or saving later.
     }
     continuePendingPreflightSubmit();
   }
@@ -797,12 +822,18 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     }
 
     setUploadedFiles([]);
-    const shouldBlock = await startTerminologyPreflightIfNeeded(
-      query,
-      uploadedUrls,
-      { queryWithContext, usedCaseId }
-    );
-    if (!shouldBlock) onSubmit(queryWithContext, usedCaseId);
+
+    // Non-translation requests submit immediately. Translation requests are held
+    // back until the term preflight resolves so confirmed terms apply to this run.
+    if (!looksLikeTranslationRequest(query, uploadedUrls.length > 0)) {
+      onSubmit(queryWithContext, usedCaseId);
+      return;
+    }
+
+    pendingPreflightSubmitRef.current = { queryWithContext, usedCaseId };
+    terminologyPreflightRequestRef.current += 1;
+    const terminologyRequestId = terminologyPreflightRequestRef.current;
+    void startTerminologyPreflightIfNeeded(query, uploadedUrls, terminologyRequestId);
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -940,12 +971,12 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
       setIsUploading(false);
     }
 
-    const shouldBlock = await startTerminologyPreflightIfNeeded(
-      translationPrompt,
-      uploadedUrls,
-      { queryWithContext, usedCaseId }
-    );
-    if (!shouldBlock) onSubmit(queryWithContext, usedCaseId);
+    // A dropped document is always a translation: hold the submission back until
+    // the term preflight resolves so confirmed terms apply to this run.
+    pendingPreflightSubmitRef.current = { queryWithContext, usedCaseId };
+    terminologyPreflightRequestRef.current += 1;
+    const terminologyRequestId = terminologyPreflightRequestRef.current;
+    void startTerminologyPreflightIfNeeded(translationPrompt, uploadedUrls, terminologyRequestId);
   }
 
   const isEmpty = messages.length === 0 && !isStreaming && !hasDraft && !sessionLoading;
@@ -1192,7 +1223,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
               />
             )}
 
-            {!isStreaming && terminologyPreflight.status === "checking" && (
+            {terminologyPreflight.status === "checking" && (
               <div className="thinking-trace">
                 <div className="thinking-disclosure">
                   <span className="thinking-dots inline" aria-hidden="true">
@@ -1201,6 +1232,13 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                     <span className="dot" />
                   </span>
                   <span>{terminologyPreflight.message}</span>
+                  <button
+                    type="button"
+                    className="terminology-preflight-skip-inline"
+                    onClick={continuePendingPreflightSubmit}
+                  >
+                    直接翻译
+                  </button>
                 </div>
               </div>
             )}
@@ -1415,7 +1453,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                   className="terminology-preflight-close"
                   type="button"
                   onClick={continuePendingPreflightSubmit}
-                  aria-label="跳过术语确认"
+                  aria-label="跳过术语确认，直接翻译"
                   disabled={terminologyPreflight.status === "saving"}
                 >
                   <X size={16} />
@@ -1442,7 +1480,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
             ) : (
               <>
                 <div className="terminology-preflight-summary">
-                  已从原文中预抽取 {terminologyPreflight.candidates.length} 个候选术语。请确认后入库，本次翻译会优先使用已保存术语。
+                  已从原文中预抽取 {terminologyPreflight.candidates.length} 个候选术语。确认入库后本次翻译会优先使用这些术语。
                 </div>
                 <div className="terminology-preflight-list">
                   {terminologyPreflight.candidates.map((candidate) => (
