@@ -1568,6 +1568,14 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 .msg-markdown h3, .doc-markdown h3 { font-size: 0.95rem; font-weight: 600; margin: 14px 0 6px; }
 .msg-markdown h4, .doc-markdown h4 { font-size: 0.9rem;  font-weight: 600; margin: 10px 0 4px; }
 
+/* Fix markdown headings collapse in translation canvas blocks */
+.translation-source-block .doc-markdown h1,
+.translation-paragraph-block .doc-markdown h1 { margin: 8px 0; border-bottom: none; padding-bottom: 0; }
+.translation-source-block .doc-markdown h2,
+.translation-paragraph-block .doc-markdown h2 { margin: 6px 0; }
+.translation-source-block .doc-markdown h3,
+.translation-paragraph-block .doc-markdown h3 { margin: 4px 0; }
+
 /* Lists */
 .msg-markdown ul, .doc-markdown ul,
 .msg-markdown ol, .doc-markdown ol {
