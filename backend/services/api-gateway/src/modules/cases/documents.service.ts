@@ -1281,7 +1281,7 @@ export class DocumentsService {
 
         if (parseMode === "default") {
             this.schedulePreviewTextWarmup(doc);
-        } else if (modeStatus !== "processing" && modeStatus !== "pending") {
+        } else if (modeStatus !== "processing") {
             await this.queueDocumentProcessing(docId, parseMode);
         }
 
