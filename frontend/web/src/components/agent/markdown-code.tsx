@@ -48,6 +48,7 @@ export function MermaidDiagram({ chart }: { chart: string }) {
             tertiaryColor: "#fefce8",
           },
         });
+        await mermaid.parse(source, { suppressErrors: false });
         const result = await mermaid.render(diagramId, source);
         if (!cancelled) {
           setSvg(result.svg);

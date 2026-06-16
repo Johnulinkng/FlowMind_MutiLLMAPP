@@ -19,8 +19,33 @@ import type { ParseErrorByMode, ParseMode, ParseStatus, ParseStatusByMode } from
 const DOCUMENT_READY_TIMEOUT_MS = 1_800_000;
 const DOCUMENT_READY_POLL_MS = 1_000;
 const PAGE_SEPARATOR_PREFIX = "<§§FM_PAGE";
-const EXACT_PAGED_OCR_CONCURRENCY = 8;
+const EXACT_PAGED_OCR_CONCURRENCY = Number(process.env.EXACT_PAGED_OCR_CONCURRENCY || 3);
 const EXACT_PAGE_FAILED_PLACEHOLDER = "[PAGE_OCR_FAILED]";
+
+async function retryWithBackoff<T>(
+    fn: () => Promise<T>,
+    retries = 3,
+    delayMs = 2000,
+    factor = 2
+): Promise<T> {
+    let lastError: any;
+    for (let i = 0; i < retries; i++) {
+        try {
+            return await fn();
+        } catch (err: any) {
+            lastError = err;
+            if (err instanceof DocumentProcessingCancelledError || err?.message?.includes("cancelled")) {
+                throw err;
+            }
+            if (i < retries - 1) {
+                const backoff = delayMs * Math.pow(factor, i) + Math.random() * 1000;
+                console.warn(`[DocumentService] OCR Retryable error: ${err?.message || err}. Retrying in ${Math.round(backoff)}ms (Attempt ${i + 1}/${retries})`);
+                await new Promise(resolve => setTimeout(resolve, backoff));
+            }
+        }
+    }
+    throw lastError;
+}
 const TOFU_CHAR_PATTERN = /[■□▢▣▤▥▦▧▨▩▪▫◼◻◾◽█▓▒]+/g;
 
 function hasMeaningfulExtractedText(text: string): boolean {
@@ -717,15 +742,12 @@ export class DocumentsService {
                     const pageNo = currentIndex + 1;
                     const pagePdf = pagePdfs[currentIndex]!;
                     try {
-                        const pageText = await extractTextWithDocumentOcr(pagePdf, path.basename(pagePdf), undefined, {
-                            cancellationCheck: async () => this.isCancellationRequested(docId, parseMode)
-                        });
+                        const pageText = await retryWithBackoff(async () => {
+                            return await extractTextWithDocumentOcr(pagePdf, path.basename(pagePdf), undefined, {
+                                cancellationCheck: async () => this.isCancellationRequested(docId, parseMode)
+                            });
+                        }, 4, 3000);
                         const normalized = pageText.trim();
-                        if (!normalized) {
-                            failedPageCount += 1;
-                            pageTexts[currentIndex] = `${PAGE_SEPARATOR_PREFIX}:${pageNo}§§>\n${EXACT_PAGE_FAILED_PLACEHOLDER}`;
-                            continue;
-                        }
                         pageTexts[currentIndex] = `${PAGE_SEPARATOR_PREFIX}:${pageNo}§§>\n${normalized}`;
                     } catch (err: any) {
                         failedPageCount += 1;

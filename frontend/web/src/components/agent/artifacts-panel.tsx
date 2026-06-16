@@ -2426,142 +2426,144 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         </div>
                     )}
                     {(draft || displayParagraphs.length > 0 || displayBreaks.length > 0) ? (
-                        <div className="doc-markdown translation-doc-markdown" style={{ fontSize: "0.88rem", lineHeight: 1.85, color: "var(--ink)" }}>
-                            {renderTargetAsFullMarkdown ? (
-                                <div className="translation-paragraph-block structural-markdown-block">
-                                    {renderTerminologyMarkdown(stripPageBreakMarkers(translationFullMarkdown), "target", sourceFullMarkdown)}
-                                </div>
-                            ) : translatedRenderBlocks.map((block, blockIndex) => {
-                                if (block.kind === "page_break") {
-                                    return <PageBreakCard key={`trans-break-${blockIndex}-${block.position}`} pageNumber={block.pageNumber} />;
-                                }
-                                const para = block.text;
-                                const idx = block.paragraphIndex;
-                                const sourceContext = sourceParagraphs[transToSrcMap[idx] ?? idx] ?? sourceParagraphs[idx] ?? "";
-                                const isActiveTranslation = activeTransIndex === idx;
-                                const isEditedTranslation = editedParaIndices.has(idx);
-                                const hasSavedTerm = savedTermParaIndices.has(idx);
-                                const segment = orderedSegments[idx];
-                                const draftSeg = segment ? effectiveDraftSegments?.[segment.id] : undefined;
-                                const isAutoFixed = draftSeg?.changes && draftSeg.changes.length > 0;
-                                const isRequiresReview = draftSeg?.reviewIssues && draftSeg.reviewIssues.length > 0;
-                                return (
-                                <div 
-                                    key={`trans-para-${idx}`}
-                                    className={[
-                                        "translation-paragraph-block",
-                                        isGenerating ? "stream-para-fade" : "",
-                                        isActiveTranslation ? "active" : "",
-                                        editingParagraph === idx ? "editing" : "",
-                                        isEditedTranslation ? "edited" : "",
-                                        hasSavedTerm ? "saved-term" : "",
-                                        isAutoFixed ? "auto-fixed" : "",
-                                        isRequiresReview ? "requires-review" : ""
-                                    ].filter(Boolean).join(" ")}
-                                    data-trans-idx={idx}
-                                    onClick={(event) => {
-                                        if (isInteractiveParagraphTarget(event.target)) {
-                                            focusTranslationParagraph(idx);
-                                            return;
-                                        }
-                                        startParagraphEdit(idx, displayParagraphs[idx] ?? para);
-                                    }}
-                                >
-                                    {editingParagraph === idx ? (
-                                        <>
-                                            <div
-                                                className="translation-paragraph-editable"
-                                                contentEditable
-                                                suppressContentEditableWarning
-                                                ref={(el) => {
-                                                    if (!el) return;
-                                                    el.focus();
-                                                    // Place cursor at end
-                                                    const range = document.createRange();
-                                                    range.selectNodeContents(el);
-                                                    range.collapse(false);
-                                                    const sel = window.getSelection();
-                                                    sel?.removeAllRanges();
-                                                    sel?.addRange(range);
-                                                }}
-                                                onBlur={(e) => {
-                                                    const text = (e.currentTarget as HTMLElement).innerText ?? "";
-                                                    finishParagraphEdit(idx, text);
-                                                }}
-                                                onKeyDown={(e) => {
-                                                    if (e.key === "Escape") {
-                                                        (e.currentTarget as HTMLElement).blur();
-                                                    }
-                                                }}
-                                                style={{ cursor: "text", outline: "none", minHeight: "1.5em" }}
-                                            >
-                                                {renderTerminologyMarkdown(stripPageBreakMarkers(para), "target", sourceContext)}
-                                            </div>
-                                            <div className="translation-edit-hint" aria-hidden="true">
-                                                <span>正在编辑</span>
-                                                <em>失焦保存 · Esc 退出</em>
-                                            </div>
-                                        </>
-                                     ) : (
-                                        <div style={{ cursor: "text" }}>
-                                            {editedParaIndices.has(idx) && termSuggestions[idx]?.diffs && !savedTermParaIndices.has(idx)
-                                                ? renderParagraphWithDiffs(stripPageBreakMarkers(para), termSuggestions[idx]!.diffs)
-                                                : renderTextWithPropagatedEdits(stripPageBreakMarkers(para), idx, sourceContext)}
-                                        </div>
-                                    )}
-                                    {renderTermSuggestion(idx)}
-                                    {editingParagraph !== idx && (
-                                        <>
-                                            {draftSeg?.changes && draftSeg.changes.length > 0 && (
-                                                <div style={{
-                                                    fontSize: "11px",
-                                                    color: "#059669",
-                                                    backgroundColor: "rgba(16, 185, 129, 0.08)",
-                                                    border: "1px solid rgba(16, 185, 129, 0.2)",
-                                                    borderRadius: "4px",
-                                                    padding: "6px 10px",
-                                                    marginTop: "8px",
-                                                    display: "flex",
-                                                    flexDirection: "column",
-                                                    gap: "4px",
-                                                    textAlign: "left"
-                                                }}>
-                                                    <div style={{ fontWeight: 600 }}>✓ 质检已自动修正：</div>
-                                                    {draftSeg.changes.map((change, cIdx) => (
-                                                        <div key={cIdx} style={{ paddingLeft: "8px", borderLeft: "2px solid rgba(16, 185, 129, 0.3)" }}>
-                                                            <span style={{ textDecoration: "line-through", color: "#ef4444", marginRight: "6px" }}>{change.before}</span>
-                                                            <span style={{ fontWeight: 500, color: "#10b981" }}>{change.after}</span>
-                                                            <span style={{ opacity: 0.7, marginLeft: "8px" }}>({change.reason})</span>
-                                                        </div>
-                                                    ))}
+                        <div style={{ flex: 1, overflowX: "hidden" }}>
+                            <div className="doc-markdown translation-doc-markdown" style={{ fontSize: "0.88rem", lineHeight: 1.85, color: "var(--ink)" }}>
+                                {renderTargetAsFullMarkdown ? (
+                                    <div className="translation-paragraph-block structural-markdown-block">
+                                        {renderTerminologyMarkdown(stripPageBreakMarkers(translationFullMarkdown), "target", sourceFullMarkdown)}
+                                    </div>
+                                ) : translatedRenderBlocks.map((block, blockIndex) => {
+                                    if (block.kind === "page_break") {
+                                        return <PageBreakCard key={`trans-break-${blockIndex}-${block.position}`} pageNumber={block.pageNumber} />;
+                                    }
+                                    const para = block.text;
+                                    const idx = block.paragraphIndex;
+                                    const sourceContext = sourceParagraphs[transToSrcMap[idx] ?? idx] ?? sourceParagraphs[idx] ?? "";
+                                    const isActiveTranslation = activeTransIndex === idx;
+                                    const isEditedTranslation = editedParaIndices.has(idx);
+                                    const hasSavedTerm = savedTermParaIndices.has(idx);
+                                    const segment = orderedSegments[idx];
+                                    const draftSeg = segment ? effectiveDraftSegments?.[segment.id] : undefined;
+                                    const isAutoFixed = draftSeg?.changes && draftSeg.changes.length > 0;
+                                    const isRequiresReview = draftSeg?.reviewIssues && draftSeg.reviewIssues.length > 0;
+                                    return (
+                                    <div 
+                                        key={`trans-para-${idx}`}
+                                        className={[
+                                            "translation-paragraph-block",
+                                            isGenerating ? "stream-para-fade" : "",
+                                            isActiveTranslation ? "active" : "",
+                                            editingParagraph === idx ? "editing" : "",
+                                            isEditedTranslation ? "edited" : "",
+                                            hasSavedTerm ? "saved-term" : "",
+                                            isAutoFixed ? "auto-fixed" : "",
+                                            isRequiresReview ? "requires-review" : ""
+                                        ].filter(Boolean).join(" ")}
+                                        data-trans-idx={idx}
+                                        onClick={(event) => {
+                                            if (isInteractiveParagraphTarget(event.target)) {
+                                                focusTranslationParagraph(idx);
+                                                return;
+                                            }
+                                            startParagraphEdit(idx, displayParagraphs[idx] ?? para);
+                                        }}
+                                    >
+                                        {editingParagraph === idx ? (
+                                            <>
+                                                <div
+                                                    className="translation-paragraph-editable"
+                                                    contentEditable
+                                                    suppressContentEditableWarning
+                                                    ref={(el) => {
+                                                        if (!el) return;
+                                                        el.focus();
+                                                        // Place cursor at end
+                                                        const range = document.createRange();
+                                                        range.selectNodeContents(el);
+                                                        range.collapse(false);
+                                                        const sel = window.getSelection();
+                                                        sel?.removeAllRanges();
+                                                        sel?.addRange(range);
+                                                    }}
+                                                    onBlur={(e) => {
+                                                        const text = (e.currentTarget as HTMLElement).innerText ?? "";
+                                                        finishParagraphEdit(idx, text);
+                                                    }}
+                                                    onKeyDown={(e) => {
+                                                        if (e.key === "Escape") {
+                                                            (e.currentTarget as HTMLElement).blur();
+                                                        }
+                                                    }}
+                                                    style={{ cursor: "text", outline: "none", minHeight: "1.5em" }}
+                                                >
+                                                    {renderTerminologyMarkdown(stripPageBreakMarkers(para), "target", sourceContext)}
                                                 </div>
-                                            )}
-                                            {draftSeg?.reviewIssues && draftSeg.reviewIssues.length > 0 && (
-                                                <div style={{
-                                                    fontSize: "11px",
-                                                    color: "#d97706",
-                                                    backgroundColor: "rgba(245, 158, 11, 0.08)",
-                                                    border: "1px solid rgba(245, 158, 11, 0.2)",
-                                                    borderRadius: "4px",
-                                                    padding: "6px 10px",
-                                                    marginTop: "8px",
-                                                    display: "flex",
-                                                    flexDirection: "column",
-                                                    gap: "4px",
-                                                    textAlign: "left"
-                                                }}>
-                                                    <div style={{ fontWeight: 600 }}>⚠ 质检待确认问题：</div>
-                                                    {draftSeg.reviewIssues.map((issue, iIdx) => (
-                                                        <div key={iIdx} style={{ paddingLeft: "8px", borderLeft: "2px solid rgba(245, 158, 11, 0.3)" }}>
-                                                            <span>{issue.message}</span>
-                                                        </div>
-                                                    ))}
+                                                <div className="translation-edit-hint" aria-hidden="true">
+                                                    <span>正在编辑</span>
+                                                    <em>失焦保存 · Esc 退出</em>
                                                 </div>
-                                            )}
-                                        </>
-                                    )}
-                                </div>
-                            )})}
+                                            </>
+                                         ) : (
+                                            <div style={{ cursor: "text" }}>
+                                                {editedParaIndices.has(idx) && termSuggestions[idx]?.diffs && !savedTermParaIndices.has(idx)
+                                                    ? renderParagraphWithDiffs(stripPageBreakMarkers(para), termSuggestions[idx]!.diffs)
+                                                    : renderTextWithPropagatedEdits(stripPageBreakMarkers(para), idx, sourceContext)}
+                                            </div>
+                                        )}
+                                        {renderTermSuggestion(idx)}
+                                        {editingParagraph !== idx && (
+                                            <>
+                                                {draftSeg?.changes && draftSeg.changes.length > 0 && (
+                                                    <div style={{
+                                                        fontSize: "11px",
+                                                        color: "#059669",
+                                                        backgroundColor: "rgba(16, 185, 129, 0.08)",
+                                                        border: "1px solid rgba(16, 185, 129, 0.2)",
+                                                        borderRadius: "4px",
+                                                        padding: "6px 10px",
+                                                        marginTop: "8px",
+                                                        display: "flex",
+                                                        flexDirection: "column",
+                                                        gap: "4px",
+                                                        textAlign: "left"
+                                                    }}>
+                                                        <div style={{ fontWeight: 600 }}>✓ 质检已自动修正：</div>
+                                                        {draftSeg.changes.map((change, cIdx) => (
+                                                            <div key={cIdx} style={{ paddingLeft: "8px", borderLeft: "2px solid rgba(16, 185, 129, 0.3)" }}>
+                                                                <span style={{ textDecoration: "line-through", color: "#ef4444", marginRight: "6px" }}>{change.before}</span>
+                                                                <span style={{ fontWeight: 500, color: "#10b981" }}>{change.after}</span>
+                                                                <span style={{ opacity: 0.7, marginLeft: "8px" }}>({change.reason})</span>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                                {draftSeg?.reviewIssues && draftSeg.reviewIssues.length > 0 && (
+                                                    <div style={{
+                                                        fontSize: "11px",
+                                                        color: "#d97706",
+                                                        backgroundColor: "rgba(245, 158, 11, 0.08)",
+                                                        border: "1px solid rgba(245, 158, 11, 0.2)",
+                                                        borderRadius: "4px",
+                                                        padding: "6px 10px",
+                                                        marginTop: "8px",
+                                                        display: "flex",
+                                                        flexDirection: "column",
+                                                        gap: "4px",
+                                                        textAlign: "left"
+                                                    }}>
+                                                        <div style={{ fontWeight: 600 }}>⚠ 质检待确认问题：</div>
+                                                        {draftSeg.reviewIssues.map((issue, iIdx) => (
+                                                            <div key={iIdx} style={{ paddingLeft: "8px", borderLeft: "2px solid rgba(245, 158, 11, 0.3)" }}>
+                                                                <span>{issue.message}</span>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </>
+                                        )}
+                                    </div>
+                                )})}
+                            </div>
                         </div>
                     ) : (
                         <div style={{ padding: "24px 0", color: "var(--ink-faint)", fontSize: "0.82rem", fontStyle: "italic" }}>

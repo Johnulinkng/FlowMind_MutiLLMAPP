@@ -213,6 +213,7 @@ async function runQAOnDocumentPaths(
     draftSegmentsData.__qaStatus = { status: "in_progress", ts: Date.now() };
     globalVFS.write(draftSegmentsPath, JSON.stringify(draftSegmentsData, null, 2));
     bus?.emit_vfs(draftSegmentsPath, JSON.stringify(draftSegmentsData, null, 2));
+    await saveVfsToDatabase(threadId);
 
     try {
         const rawSegments = globalVFS.read(segmentsPath);
