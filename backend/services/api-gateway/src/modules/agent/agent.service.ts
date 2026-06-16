@@ -228,7 +228,7 @@ export class AgentClientService implements OnModuleDestroy {
   async extractTerminologyFromSource(payload: SourceTerminologyExtractionRequest): Promise<any> {
     try {
       return await firstValueFrom(
-        this.client.send("agent.terminology.extract_source", payload).pipe(timeout(25000))
+        this.client.send("agent.terminology.extract_source", payload).pipe(timeout(180000))
       );
     } catch (err: any) {
       console.error("[AgentClientService] Source terminology extraction failed:", err?.message || err);
