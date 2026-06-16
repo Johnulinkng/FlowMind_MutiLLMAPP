@@ -94,6 +94,55 @@ function parseJsonObject(raw: string): any {
     return JSON.parse(candidate);
 }
 
+// Salvage complete term objects from possibly-truncated/malformed JSON. Small or
+// rate-limited models often cut off mid-array, which makes JSON.parse fail and
+// drops every candidate. Here we scan brace-balanced objects and keep the ones
+// that already parse and look like a term, ignoring the truncated tail.
+function salvageTermObjects(raw: string): any[] {
+    const text = raw.replace(/```json/gi, "").replace(/```/g, "");
+    const objects: any[] = [];
+    const stack: number[] = [];
+    let inStr = false;
+    let esc = false;
+    for (let i = 0; i < text.length; i += 1) {
+        const ch = text[i];
+        if (inStr) {
+            if (esc) esc = false;
+            else if (ch === "\\") esc = true;
+            else if (ch === '"') inStr = false;
+            continue;
+        }
+        if (ch === '"') inStr = true;
+        else if (ch === "{") stack.push(i);
+        else if (ch === "}") {
+            const start = stack.pop();
+            if (start === undefined) continue;
+            try {
+                const obj = JSON.parse(text.slice(start, i + 1));
+                // Skip the wrapper object ({ "terms": [...] }); keep real term entries.
+                if (obj && typeof obj === "object" && !Array.isArray((obj as any).terms)
+                    && ((obj as any).sourceTerm || (obj as any).targetTerm || (obj as any).zh || (obj as any).en)) {
+                    objects.push(obj);
+                }
+            } catch {
+                // Incomplete/invalid object; skip it.
+            }
+        }
+    }
+    return objects;
+}
+
+// Parse the term rows from an LLM response, tolerating truncated/malformed JSON.
+function extractTermRows(raw: string): any[] {
+    try {
+        const parsed = parseJsonObject(raw);
+        if (Array.isArray(parsed?.terms)) return parsed.terms;
+    } catch {
+        // Fall through to salvage below.
+    }
+    return salvageTermObjects(raw);
+}
+
 function normalizeLanguage(value: unknown): SupportedTranslationLanguage | null {
     const raw = String(value || "").trim().toLowerCase();
     if (!raw) return null;
@@ -410,8 +459,7 @@ export async function extractTerminologyFromEdit(
             return { terms: fallbackTermsFromDiff(sourceParagraph, edits, sourceLanguage, targetLanguage) };
         }
 
-        const parsed = parseJsonObject(raw);
-        const rows: any[] = Array.isArray(parsed?.terms) ? parsed.terms : [];
+        const rows = extractTermRows(raw);
         const terms = rows
             .map((row) => normalizeCandidate(row, sourceLanguage, targetLanguage))
             .filter((term): term is TerminologyEditTermCandidate => Boolean(term))
@@ -454,7 +502,7 @@ export async function extractTerminologyFromSource(
                 },
             ],
             undefined,
-            4096,
+            8192,
             0
         );
         const raw = response.choices[0]?.message?.content;
@@ -462,8 +510,7 @@ export async function extractTerminologyFromSource(
             return { terms: fallbackTermsFromSource(sourceText, sourceLanguage, targetLanguage, existingKeys, maxTerms) };
         }
 
-        const parsed = parseJsonObject(raw);
-        const rows: any[] = Array.isArray(parsed?.terms) ? parsed.terms : [];
+        const rows = extractTermRows(raw);
         const seen = new Set<string>();
         const terms = rows
             .map((row) => normalizeSourceCandidate(row, sourceLanguage, targetLanguage, existingKeys))

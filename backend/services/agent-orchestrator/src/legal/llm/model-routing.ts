@@ -18,7 +18,9 @@ const CORE_ROLE_MODEL_MAP: Record<LegalModelRole, string> = {
   translation: process.env.LEGAL_MODEL_TRANSLATION || "claude-4.6-sonnet",
   review: process.env.LEGAL_MODEL_REVIEW || "legal-review",
   unified: process.env.LEGAL_MODEL_UNIFIED || "ds-v4-flash",
-  extraction: process.env.LEGAL_MODEL_EXTRACTION || process.env.LEGAL_MODEL_INTENT || process.env.LEGAL_MODEL_TRANSLATION || "claude-4.6-sonnet"
+  // Extraction must emit strict JSON; small fast models (e.g. ds-v4-flash) produce
+  // truncated/invalid JSON, so prefer a strong reasoning model over the intent model.
+  extraction: process.env.LEGAL_MODEL_EXTRACTION || process.env.LEGAL_MODEL_SUPERVISOR || process.env.LEGAL_MODEL_TRANSLATION || "claude-4.6-sonnet"
 };
 
 export function resolveModelByRole(role: LegalModelRole): string {
