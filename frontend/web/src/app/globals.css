@@ -5306,6 +5306,22 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   font-size: 0.9rem;
 }
 
+.terminology-preflight-notice {
+  min-height: 160px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  padding: 20px 22px;
+  color: var(--paper-ink-soft);
+  line-height: 1.7;
+}
+
+.terminology-preflight-notice strong {
+  color: var(--paper-ink-strong);
+  font-size: 0.96rem;
+}
+
 .terminology-preflight-summary {
   padding: 14px 18px 10px;
   color: var(--paper-ink-soft);

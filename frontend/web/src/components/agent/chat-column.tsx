@@ -49,6 +49,7 @@ type PendingPreflightSubmit = {
 type TerminologyPreflightState =
   | { status: "idle" }
   | { status: "checking"; message: string }
+  | { status: "notice"; title: string; message: string }
   | { status: "review"; candidates: SourceTermCandidate[] }
   | { status: "saving"; candidates: SourceTermCandidate[] };
 
@@ -650,11 +651,18 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
   ): Promise<boolean> {
     if (!looksLikeTranslationRequest(query, uploadedUrls.length > 0)) return false;
 
+    setPendingPreflightSubmit(submitPayload);
     setTerminologyPreflight({ status: "checking", message: "正在从原文中预抽候选术语..." });
     const sourceText = await collectSourceTextForTerminologyPreflight(query, uploadedUrls);
     if (sourceText.trim().length < 80) {
-      setTerminologyPreflight({ status: "idle" });
-      return false;
+      setTerminologyPreflight({
+        status: "notice",
+        title: "未完成术语预检",
+        message: uploadedUrls.length > 0
+          ? "附件原文暂未解析完成，当前无法稳定抽取候选术语。你可以继续翻译，翻译过程中仍会使用已保存术语库。"
+          : "当前输入内容较短或没有检测到可抽取的原文，暂不生成候选术语。你可以继续翻译。",
+      });
+      return true;
     }
 
     try {
@@ -669,8 +677,12 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
         }),
       });
       if (!res.ok) {
-        setTerminologyPreflight({ status: "idle" });
-        return false;
+        setTerminologyPreflight({
+          status: "notice",
+          title: "术语预检失败",
+          message: "候选术语抽取接口暂时不可用。你可以继续翻译，后续仍可在译文画布中手动保存术语。",
+        });
+        return true;
       }
       const data = await res.json();
       const candidates = (Array.isArray(data?.terms) ? data.terms : [])
@@ -679,16 +691,23 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
         .slice(0, 20);
 
       if (candidates.length === 0) {
-        setTerminologyPreflight({ status: "idle" });
-        return false;
+        setTerminologyPreflight({
+          status: "notice",
+          title: "未发现候选术语",
+          message: "本次原文中没有识别到新的高置信候选术语，或相关术语已存在于术语库。你可以继续翻译。",
+        });
+        return true;
       }
 
-      setPendingPreflightSubmit(submitPayload);
       setTerminologyPreflight({ status: "review", candidates });
       return true;
     } catch {
-      setTerminologyPreflight({ status: "idle" });
-      return false;
+      setTerminologyPreflight({
+        status: "notice",
+        title: "术语预检异常",
+        message: "候选术语抽取过程中出现异常。你可以继续翻译，不会影响原有翻译流程。",
+      });
+      return true;
     }
   }
 
@@ -1369,7 +1388,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                 <BookOpen size={18} />
                 <span>译前术语确认</span>
               </div>
-              {(terminologyPreflight.status === "review" || terminologyPreflight.status === "saving") && (
+              {(terminologyPreflight.status === "review" || terminologyPreflight.status === "saving" || terminologyPreflight.status === "notice") && (
                 <button
                   className="terminology-preflight-close"
                   type="button"
@@ -1387,6 +1406,22 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                 <Loader2 size={20} className="spin" />
                 <span>{terminologyPreflight.message}</span>
               </div>
+            ) : terminologyPreflight.status === "notice" ? (
+              <>
+                <div className="terminology-preflight-notice">
+                  <strong>{terminologyPreflight.title}</strong>
+                  <span>{terminologyPreflight.message}</span>
+                </div>
+                <div className="terminology-preflight-actions">
+                  <button
+                    type="button"
+                    className="terminology-preflight-primary"
+                    onClick={continuePendingPreflightSubmit}
+                  >
+                    继续翻译
+                  </button>
+                </div>
+              </>
             ) : (
               <>
                 <div className="terminology-preflight-summary">
