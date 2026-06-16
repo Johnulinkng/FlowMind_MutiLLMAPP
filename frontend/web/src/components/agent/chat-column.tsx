@@ -55,8 +55,8 @@ type TerminologyPreflightState =
 
 const FILE_PREVIEW_RETRY_INTERVAL_MS = 1500;
 const FILE_PREVIEW_MAX_RETRIES = 40;
-const TERMINOLOGY_PREFLIGHT_MAX_DOC_ATTEMPTS = 4;
-const TERMINOLOGY_PREFLIGHT_RETRY_MS = 1200;
+const TERMINOLOGY_PREFLIGHT_MAX_DOC_ATTEMPTS = 30;
+const TERMINOLOGY_PREFLIGHT_RETRY_MS = 2000;
 
 type ChatColumnText = {
   stepSupervisor: string;
@@ -611,7 +611,10 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, thought, isStreaming]);
 
-  async function fetchDocumentTextForPreflight(docId: string): Promise<string> {
+  async function fetchDocumentTextForPreflight(
+    docId: string,
+    onWaiting?: (attempt: number) => void
+  ): Promise<string> {
     for (let attempt = 0; attempt < TERMINOLOGY_PREFLIGHT_MAX_DOC_ATTEMPTS; attempt += 1) {
       try {
         const res = await fetch(
@@ -624,20 +627,28 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
       } catch {
         return "";
       }
+      onWaiting?.(attempt + 1);
       await new Promise((resolve) => setTimeout(resolve, TERMINOLOGY_PREFLIGHT_RETRY_MS));
     }
     return "";
   }
 
-  async function collectSourceTextForTerminologyPreflight(query: string, uploadedUrls: string[]): Promise<string> {
+  async function collectSourceTextForTerminologyPreflight(
+    query: string,
+    uploadedUrls: string[],
+    onWaitingForDocument?: (attempt: number, totalDocuments: number) => void
+  ): Promise<string> {
     const parts: string[] = [];
     const inlineText = query.trim();
     if (inlineText.length > 160 && !uploadedUrls.length) parts.push(inlineText);
 
-    for (const uri of uploadedUrls.slice(0, 3)) {
+    const documentUris = uploadedUrls.slice(0, 3);
+    for (const uri of documentUris) {
       const docId = docIdFromStorageUri(uri);
       if (!docId) continue;
-      const text = await fetchDocumentTextForPreflight(docId);
+      const text = await fetchDocumentTextForPreflight(docId, (attempt) => {
+        onWaitingForDocument?.(attempt, documentUris.length);
+      });
       if (text) parts.push(text);
     }
 
@@ -652,14 +663,27 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     if (!looksLikeTranslationRequest(query, uploadedUrls.length > 0)) return false;
 
     setPendingPreflightSubmit(submitPayload);
-    setTerminologyPreflight({ status: "checking", message: "正在从原文中预抽候选术语..." });
-    const sourceText = await collectSourceTextForTerminologyPreflight(query, uploadedUrls);
+    setTerminologyPreflight({
+      status: "checking",
+      message: uploadedUrls.length > 0
+        ? "正在解析附件原文，请稍候。解析完成后会自动进入候选术语确认..."
+        : "正在从原文中预抽候选术语...",
+    });
+    const sourceText = await collectSourceTextForTerminologyPreflight(query, uploadedUrls, (attempt, totalDocuments) => {
+      const elapsedSeconds = Math.min(attempt * Math.round(TERMINOLOGY_PREFLIGHT_RETRY_MS / 1000), 60);
+      setTerminologyPreflight({
+        status: "checking",
+        message: totalDocuments > 1
+          ? `正在解析 ${totalDocuments} 个附件原文，请稍候。已等待约 ${elapsedSeconds} 秒，解析完成后会自动进入候选术语确认...`
+          : `正在解析附件原文，请稍候。已等待约 ${elapsedSeconds} 秒，解析完成后会自动进入候选术语确认...`,
+      });
+    });
     if (sourceText.trim().length < 80) {
       setTerminologyPreflight({
         status: "notice",
         title: "未完成术语预检",
         message: uploadedUrls.length > 0
-          ? "附件原文暂未解析完成，当前无法稳定抽取候选术语。你可以继续翻译，翻译过程中仍会使用已保存术语库。"
+          ? "附件原文在等待后仍未解析完成，当前无法稳定抽取候选术语。你可以继续翻译，翻译过程中仍会使用已保存术语库。"
           : "当前输入内容较短或没有检测到可抽取的原文，暂不生成候选术语。你可以继续翻译。",
       });
       return true;
