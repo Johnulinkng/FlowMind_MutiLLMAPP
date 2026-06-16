@@ -765,7 +765,20 @@ export class DocumentsService {
                 `[DocumentService] Exact paged OCR finished docId=${docId} provider=${getDocumentOcrProvider()} totalPages=${pagePdfs.length} failedPages=${failedPageCount} elapsedMs=${Date.now() - startedAt}`
             );
 
-            const joinedText = pageTexts.join("\n\n");
+            let joinedText = pageTexts.join("\n\n");
+            
+            // 1. Glue hyphenated words split across page breaks (e.g. infor-<§§FM_PAGE:75§§>\nmation -> information<§§FM_PAGE:75§§>\n)
+            joinedText = joinedText.replace(
+                /([a-zA-Z]+)-\s*<§§FM_PAGE:(\d+)§§>\s*([a-zA-Z]+)/gi,
+                "$1$3\n\n<§§FM_PAGE:$2§§>\n"
+            );
+
+            // 2. Glue code block fences split across page breaks (e.g. ```mermai<§§FM_PAGE:75§§>\nd -> ```mermaid<§§FM_PAGE:75§§>\n)
+            joinedText = joinedText.replace(
+                /(\x60{3,}|~{3,})([a-zA-Z]+)\s*<§§FM_PAGE:(\d+)§§>\s*([a-zA-Z]+)/g,
+                "$1$2$4\n\n<§§FM_PAGE:$3§§>\n"
+            );
+
             if (failedPageCount >= pagePdfs.length || !hasMeaningfulExtractedText(joinedText)) {
                 throw new Error(`Exact paged OCR failed for all ${pagePdfs.length} pages`);
             }
