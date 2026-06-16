@@ -101,12 +101,12 @@ export class CasesService {
 
     // --- Sessions ---
 
-    async createSession(caseId: string, lawyerId: string, title: string): Promise<StoredSession> {
+    async createSession(caseId: string, lawyerId: string, title: string, threadId?: string): Promise<StoredSession> {
         const session: StoredSession = {
             id: this.createId("session"),
             caseId,
             lawyerId,
-            threadId: this.createId("thread"), // Give it a unique AgentBus threadId
+            threadId: threadId || this.createId("thread"), // Give it a unique AgentBus threadId
             title,
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),

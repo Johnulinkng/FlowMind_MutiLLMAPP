@@ -321,7 +321,7 @@ export class LegalStreamController {
                 const caseTitle = rawTitle || "新案件";
                 const targetCaseId = caseId ?? (await this.casesService.createCase(user.orgId, user.id, caseTitle)).id;
                 fallbackSessionTitle = rawTitle || "新对话";
-                currentSessionId = (await this.casesService.createSession(targetCaseId, user.id, fallbackSessionTitle)).id;
+                currentSessionId = (await this.casesService.createSession(targetCaseId, user.id, fallbackSessionTitle, threadId)).id;
             }
 
             // Always save user's current query
