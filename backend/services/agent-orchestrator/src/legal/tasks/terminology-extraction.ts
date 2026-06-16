@@ -153,7 +153,16 @@ function normalizeLanguage(value: unknown): SupportedTranslationLanguage | null 
     return null;
 }
 
-function existingTermKeys(existingTerminology: SourceTerminologyExtractionRequest["existingTerminology"] = []): Set<string> {
+function termPairKey(
+    sourceLanguage: SupportedTranslationLanguage,
+    sourceTerm: string,
+    targetLanguage: SupportedTranslationLanguage,
+    targetTerm: string
+): string {
+    return `${termKey(sourceLanguage, sourceTerm)}\u0000${termKey(targetLanguage, targetTerm)}`;
+}
+
+function existingTermPairs(existingTerminology: SourceTerminologyExtractionRequest["existingTerminology"] = []): Set<string> {
     const keys = new Set<string>();
     for (const item of existingTerminology) {
         const terms: TranslationTermMap = {
@@ -162,8 +171,16 @@ function existingTermKeys(existingTerminology: SourceTerminologyExtractionReques
             ja: String(item?.terms?.ja ?? item?.ja ?? "").trim(),
             ko: String(item?.terms?.ko ?? item?.ko ?? "").trim(),
         };
-        for (const lang of ["zh", "en", "ja", "ko"] as const) {
-            if (terms[lang]) keys.add(termKey(lang, terms[lang]!));
+        const languages = ["zh", "en", "ja", "ko"] as const;
+        for (const sourceLanguage of languages) {
+            for (const targetLanguage of languages) {
+                if (sourceLanguage === targetLanguage) continue;
+                const sourceTerm = terms[sourceLanguage];
+                const targetTerm = terms[targetLanguage];
+                if (sourceTerm && targetTerm) {
+                    keys.add(termPairKey(sourceLanguage, sourceTerm, targetLanguage, targetTerm));
+                }
+            }
         }
     }
     return keys;
@@ -288,13 +305,12 @@ function normalizeSourceCandidate(
     value: any,
     fallbackSourceLanguage: SupportedTranslationLanguage,
     fallbackTargetLanguage: SupportedTranslationLanguage,
-    existingKeys: Set<string>
+    existingPairs: Set<string>
 ): SourceTerminologyCandidate | null {
     const base = normalizeCandidate(value, fallbackSourceLanguage, fallbackTargetLanguage);
     if (!base) return null;
     if (isConditionalLegalWord(base.sourceTerm) || isConditionalLegalWord(base.targetTerm)) return null;
-    if (existingKeys.has(termKey(base.sourceLanguage, base.sourceTerm))) return null;
-    if (existingKeys.has(termKey(base.targetLanguage, base.targetTerm))) return null;
+    if (existingPairs.has(termPairKey(base.sourceLanguage, base.sourceTerm, base.targetLanguage, base.targetTerm))) return null;
 
     const frequency = Number(value?.frequency);
     return {
@@ -335,7 +351,7 @@ function fallbackTermsFromSource(
     sourceText: string,
     sourceLanguage: SupportedTranslationLanguage,
     targetLanguage: SupportedTranslationLanguage,
-    existingKeys: Set<string>,
+    existingPairs: Set<string>,
     maxTerms: number
 ): SourceTerminologyCandidate[] {
     if (sourceLanguage !== "zh" || targetLanguage !== "en") return [];
@@ -344,7 +360,7 @@ function fallbackTermsFromSource(
     for (const [zh, en] of Object.entries(COMMON_PATENT_ZH_EN_TERMS)) {
         const frequency = countOccurrences(sourceText, zh);
         if (frequency <= 0) continue;
-        if (existingKeys.has(termKey("zh", zh)) || existingKeys.has(termKey("en", en))) continue;
+        if (existingPairs.has(termPairKey("zh", zh, "en", en))) continue;
         terms.push({
             terms: { zh, en },
             sourceLanguage: "zh",
@@ -478,7 +494,7 @@ export async function extractTerminologyFromSource(
     const sourceLanguage = normalizeLanguage(payload.sourceLanguage) ?? detectTextLanguage(sourceText);
     const targetLanguage = normalizeLanguage(payload.targetLanguage) ?? (sourceLanguage === "zh" ? "en" : "zh");
     const maxTerms = Math.max(3, Math.min(30, Number(payload.maxTerms) || 20));
-    const existingKeys = existingTermKeys(payload.existingTerminology);
+    const existingPairs = existingTermPairs(payload.existingTerminology);
 
     if (!sourceText.trim()) {
         return { terms: [] };
@@ -507,26 +523,35 @@ export async function extractTerminologyFromSource(
         );
         const raw = response.choices[0]?.message?.content;
         if (typeof raw !== "string" || !raw.trim()) {
-            return { terms: fallbackTermsFromSource(sourceText, sourceLanguage, targetLanguage, existingKeys, maxTerms) };
+            const fallbackTerms = fallbackTermsFromSource(sourceText, sourceLanguage, targetLanguage, existingPairs, maxTerms);
+            console.log(`[SourceTerminologyExtraction] Returning ${fallbackTerms.length} fallback terms`);
+            return { terms: fallbackTerms };
         }
 
         const rows = extractTermRows(raw);
         const seen = new Set<string>();
         const terms = rows
-            .map((row) => normalizeSourceCandidate(row, sourceLanguage, targetLanguage, existingKeys))
+            .map((row) => normalizeSourceCandidate(row, sourceLanguage, targetLanguage, existingPairs))
             .filter((term): term is SourceTerminologyCandidate => Boolean(term))
             .filter((term) => {
-                const key = `${termKey(term.sourceLanguage, term.sourceTerm)}\u0000${termKey(term.targetLanguage, term.targetTerm)}`;
+                const key = termPairKey(term.sourceLanguage, term.sourceTerm, term.targetLanguage, term.targetTerm);
                 if (seen.has(key)) return false;
                 seen.add(key);
                 return true;
             })
             .slice(0, maxTerms);
 
-        if (terms.length > 0) return { terms };
-        return { terms: fallbackTermsFromSource(sourceText, sourceLanguage, targetLanguage, existingKeys, maxTerms) };
+        if (terms.length > 0) {
+            console.log(`[SourceTerminologyExtraction] Returning ${terms.length} LLM terms`);
+            return { terms };
+        }
+        const fallbackTerms = fallbackTermsFromSource(sourceText, sourceLanguage, targetLanguage, existingPairs, maxTerms);
+        console.log(`[SourceTerminologyExtraction] Returning ${fallbackTerms.length} fallback terms after empty LLM result`);
+        return { terms: fallbackTerms };
     } catch (err: any) {
         console.warn(`[SourceTerminologyExtraction] failed: ${err?.message || err}`);
-        return { terms: fallbackTermsFromSource(sourceText, sourceLanguage, targetLanguage, existingKeys, maxTerms) };
+        const fallbackTerms = fallbackTermsFromSource(sourceText, sourceLanguage, targetLanguage, existingPairs, maxTerms);
+        console.log(`[SourceTerminologyExtraction] Returning ${fallbackTerms.length} fallback terms after failure`);
+        return { terms: fallbackTerms };
     }
 }
