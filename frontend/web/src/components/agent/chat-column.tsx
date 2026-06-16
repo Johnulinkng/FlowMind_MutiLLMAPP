@@ -55,7 +55,10 @@ type TerminologyPreflightState =
 
 const FILE_PREVIEW_RETRY_INTERVAL_MS = 1500;
 const FILE_PREVIEW_MAX_RETRIES = 40;
-const TERMINOLOGY_PREFLIGHT_MAX_DOC_ATTEMPTS = 30;
+// Scanned patents need OCR, which can take minutes; 60s was too short and the
+// dialog silently never showed. Wait up to ~5min (150 x 2s); users can hit
+// "直接翻译" any time to bail early.
+const TERMINOLOGY_PREFLIGHT_MAX_DOC_ATTEMPTS = 150;
 const TERMINOLOGY_PREFLIGHT_RETRY_MS = 2000;
 // Backstop only: the extraction LLM call runs after the source is parsed and can
 // legitimately take 20-40s. Users can hit "直接翻译" at any time, so this timeout
@@ -633,6 +636,11 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
   ): Promise<string> {
     for (let attempt = 0; attempt < TERMINOLOGY_PREFLIGHT_MAX_DOC_ATTEMPTS; attempt += 1) {
       try {
+        // Must use default: a GET in default mode auto-triggers OCR
+        // (schedulePreviewTextWarmup) and works for scanned PDFs, whereas exact
+        // paged OCR is only kicked off later by the translation stream, so polling
+        // exact here (before onSubmit) would never resolve. Terms extracted from
+        // default OCR are still valid glossary entries applied during translation.
         const res = await fetch(
           `/api/v1/internal/documents/${encodeURIComponent(docId)}/text?parseMode=default`,
           { credentials: "include" }
