@@ -1905,13 +1905,13 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                     ))}
                                 </tbody>
                             </table>
-                            <style jsx>{`
+                            <style>{`
                                 .oa-table-wrapper { width: 100%; overflow-x: auto; margin-top: 10px; }
-                                .legal-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.85rem; }
-                                .legal-table th, .legal-table td { border: 1px solid var(--border); padding: 8px 12px; }
-                                .legal-table th { background: var(--bg-elevated); color: var(--ink); font-weight: 600; }
-                                .opinion-type { color: var(--brand); font-weight: 500; }
-                                .claim-col { font-family: monospace; }
+                                .oa-table-wrapper .legal-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.85rem; }
+                                .oa-table-wrapper .legal-table th, .oa-table-wrapper .legal-table td { border: 1px solid var(--border); padding: 8px 12px; }
+                                .oa-table-wrapper .legal-table th { background: var(--bg-elevated); color: var(--ink); font-weight: 600; }
+                                .oa-table-wrapper .opinion-type { color: var(--brand); font-weight: 500; }
+                                .oa-table-wrapper .claim-col { font-family: monospace; }
                             `}</style>
                         </div>
                     );
@@ -2900,11 +2900,11 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 <span>{`${statusBarCharCount} 字`}</span>
             </div>
 
-            <style jsx>{`
-                .dropdown-item {
+            <style>{`
+                .artifacts-panel .dropdown-item {
                     display: block; width: 100%; text-align: left; padding: 6px 10px; background: none; border: none; font-size: 0.8rem; color: var(--ink); cursor: pointer; border-radius: 4px; transition: background 0.15s;
                 }
-                .dropdown-item:hover { background: var(--bg-hover); color: var(--brand); }
+                .artifacts-panel .dropdown-item:hover { background: var(--bg-hover); color: var(--brand); }
             `}</style>
         </aside>
     );

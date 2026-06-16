@@ -22,7 +22,7 @@ export function ConfirmDialog({
     if (!isOpen) return null;
 
     return (
-        <div className="dialog-overlay">
+        <div className="confirm-dialog-overlay">
             <div className="dialog-content">
                 <div className="dialog-header">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--danger, #ef4444)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -41,8 +41,8 @@ export function ConfirmDialog({
                 </div>
             </div>
             
-            <style jsx>{`
-                .dialog-overlay {
+            <style>{`
+                .confirm-dialog-overlay {
                     position: fixed;
                     top: 0; left: 0; right: 0; bottom: 0;
                     background: rgba(0, 0, 0, 0.5);
@@ -52,7 +52,7 @@ export function ConfirmDialog({
                     justify-content: center;
                     z-index: 10000;
                 }
-                .dialog-content {
+                .confirm-dialog-overlay .dialog-content {
                     background: var(--bg-elevated);
                     border: 1px solid var(--border);
                     border-radius: var(--r-md);
@@ -62,29 +62,29 @@ export function ConfirmDialog({
                     padding: 24px;
                     animation: zoomIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
                 }
-                .dialog-header {
+                .confirm-dialog-overlay .dialog-header {
                     display: flex;
                     align-items: center;
                     gap: 12px;
                     margin-bottom: 12px;
                 }
-                .dialog-header h3 {
+                .confirm-dialog-overlay .dialog-header h3 {
                     margin: 0;
                     font-size: 1.1rem;
                     color: var(--ink);
                 }
-                .dialog-body p {
+                .confirm-dialog-overlay .dialog-body p {
                     margin: 0 0 24px 0;
                     font-size: 0.9rem;
                     color: var(--ink-muted);
                     line-height: 1.5;
                 }
-                .dialog-footer {
+                .confirm-dialog-overlay .dialog-footer {
                     display: flex;
                     justify-content: flex-end;
                     gap: 12px;
                 }
-                .btn-cancel {
+                .confirm-dialog-overlay .btn-cancel {
                     padding: 8px 16px;
                     background: transparent;
                     border: 1px solid var(--border);
@@ -94,10 +94,10 @@ export function ConfirmDialog({
                     font-weight: 500;
                     transition: all 0.2s;
                 }
-                .btn-cancel:hover {
+                .confirm-dialog-overlay .btn-cancel:hover {
                     background: var(--bg-hover);
                 }
-                .btn-confirm-danger {
+                .confirm-dialog-overlay .btn-confirm-danger {
                     padding: 8px 16px;
                     background: var(--danger, #ef4444);
                     border: none;
@@ -107,7 +107,7 @@ export function ConfirmDialog({
                     font-weight: 500;
                     transition: all 0.2s;
                 }
-                .btn-confirm-danger:hover {
+                .confirm-dialog-overlay .btn-confirm-danger:hover {
                     filter: brightness(1.1);
                 }
                 @keyframes zoomIn {

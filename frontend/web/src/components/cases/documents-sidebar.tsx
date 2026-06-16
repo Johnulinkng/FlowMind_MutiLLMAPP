@@ -146,7 +146,7 @@ export function DocumentsSidebar({ caseId, open, onClose }: DocumentsSidebarProp
                 onCancel={() => setConfirmOpen(false)}
             />
 
-            <style jsx>{`
+            <style>{`
                 .documents-sidebar {
                     width: 300px;
                     border-left: 1px solid var(--border);
@@ -157,20 +157,20 @@ export function DocumentsSidebar({ caseId, open, onClose }: DocumentsSidebarProp
                     overflow: hidden;
                     flex-shrink: 0;
                 }
-                .docs-header {
+                .documents-sidebar .docs-header {
                     padding: 16px;
                     border-bottom: 1px solid var(--border);
                     display: flex;
                     justify-content: space-between;
                     align-items: center;
                 }
-                .docs-header h3 {
+                .documents-sidebar .docs-header h3 {
                     margin: 0;
                     font-size: 0.95rem;
                     font-weight: 600;
                     color: var(--ink);
                 }
-                .docs-close-btn {
+                .documents-sidebar .docs-close-btn {
                     background: none;
                     border: none;
                     font-size: 1.5rem;
@@ -178,8 +178,8 @@ export function DocumentsSidebar({ caseId, open, onClose }: DocumentsSidebarProp
                     color: var(--ink-faint);
                     cursor: pointer;
                 }
-                .docs-close-btn:hover { color: var(--red); }
-                .docs-body {
+                .documents-sidebar .docs-close-btn:hover { color: var(--red); }
+                .documents-sidebar .docs-body {
                     flex: 1;
                     overflow-y: auto;
                     padding: 12px;
@@ -187,61 +187,61 @@ export function DocumentsSidebar({ caseId, open, onClose }: DocumentsSidebarProp
                     flex-direction: column;
                     gap: 12px;
                 }
-                .docs-empty {
+                .documents-sidebar .docs-empty {
                     text-align: center;
                     color: var(--ink-muted);
                     font-size: 0.85rem;
                     padding: 40px 20px;
                 }
-                .doc-card {
+                .documents-sidebar .doc-card {
                     background: var(--bg-elevated);
                     border: 1px solid var(--border);
                     border-radius: var(--r-md);
                     padding: 12px;
                 }
-                .doc-card-header {
+                .documents-sidebar .doc-card-header {
                     display: flex;
                     justify-content: space-between;
                     align-items: flex-start;
                     margin-bottom: 8px;
                 }
-                .doc-name {
+                .documents-sidebar .doc-name {
                     font-size: 0.85rem;
                     font-weight: 500;
                     word-break: break-all;
                     color: var(--ink);
                 }
-                .doc-del-btn {
+                .documents-sidebar .doc-del-btn {
                     background: none;
                     border: none;
                     color: var(--ink-faint);
                     cursor: pointer;
                     padding: 4px;
                 }
-                .doc-del-btn:hover {
+                .documents-sidebar .doc-del-btn:hover {
                     color: var(--red);
                     background: var(--red-soft);
                     border-radius: 4px;
                 }
-                .doc-meta {
+                .documents-sidebar .doc-meta {
                     display: flex;
                     justify-content: space-between;
                     font-size: 0.75rem;
                     color: var(--ink-muted);
                     margin-bottom: 12px;
                 }
-                .doc-actions {
+                .documents-sidebar .doc-actions {
                     display: flex;
                     justify-content: space-between;
                     align-items: center;
                     border-top: 1px solid var(--border-light);
                     padding-top: 12px;
                 }
-                .approval-buttons {
+                .documents-sidebar .approval-buttons {
                     display: flex;
                     gap: 8px;
                 }
-                .btn-approve, .btn-reject {
+                .documents-sidebar .btn-approve, .documents-sidebar .btn-reject {
                     font-size: 0.75rem;
                     padding: 4px 10px;
                     border: 1px solid var(--border);
@@ -250,19 +250,19 @@ export function DocumentsSidebar({ caseId, open, onClose }: DocumentsSidebarProp
                     cursor: pointer;
                     color: var(--ink);
                 }
-                .btn-approve.active {
+                .documents-sidebar .btn-approve.active {
                     background: #e6f4ea;
                     border-color: #ceead6;
                     color: #137333;
                 }
-                .btn-approve:hover { background: #e6f4ea; }
+                .documents-sidebar .btn-approve:hover { background: #e6f4ea; }
                 
-                .btn-reject.active {
+                .documents-sidebar .btn-reject.active {
                     background: #fce8e6;
                     border-color: #fad2cf;
                     color: #c5221f;
                 }
-                .btn-reject:hover { background: #fce8e6; }
+                .documents-sidebar .btn-reject:hover { background: #fce8e6; }
             `}</style>
         </aside>
     );
