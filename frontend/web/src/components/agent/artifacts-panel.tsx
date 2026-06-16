@@ -335,8 +335,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         saved: boolean;
     } | null>(null);
 
-    // Detect translation intent
-    const isTranslation = canvasIntent === "translation" || canvasIntent?.includes("translat");
+    // Detect translation or audit intent
+    const isTranslation = canvasIntent === "translation" || canvasIntent?.includes("translat") || canvasIntent?.includes("audit") || canvasIntent?.includes("review") || canvasIntent?.includes("审核");
     const parsedCanvasArtifacts = useMemo(() => parseCanvasArtifacts(vfsFiles?.["canvas_artifacts.json"]), [vfsFiles]);
     // Detect OA drafting intent from either the stream marker or the artifact payload.
     const isOaDrafting = isOaDraftingIntent(canvasIntent) || isOaDraftingIntent(parsedCanvasArtifacts?.intent);
