@@ -480,7 +480,7 @@ export async function extractTerminologyFromSource(
     const maxTerms = Math.max(3, Math.min(30, Number(payload.maxTerms) || 20));
     const existingKeys = existingTermKeys(payload.existingTerminology);
 
-    if (!sourceText || sourceText.length < 80) {
+    if (!sourceText.trim()) {
         return { terms: [] };
     }
 

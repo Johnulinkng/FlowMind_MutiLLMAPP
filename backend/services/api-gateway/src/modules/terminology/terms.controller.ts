@@ -51,7 +51,7 @@ const ExtractEditTermSchema = z.object({
 });
 
 const ExtractSourceTermSchema = z.object({
-  sourceText: z.string().min(20).max(80000),
+  sourceText: z.string().min(1).max(80000),
   sourceLanguage: z.enum(["zh", "en", "ja", "ko"]).optional(),
   targetLanguage: z.enum(["zh", "en", "ja", "ko"]).optional(),
   maxTerms: z.number().int().min(3).max(30).optional()

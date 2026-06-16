@@ -56,13 +56,13 @@ type TerminologyPreflightState =
 const FILE_PREVIEW_RETRY_INTERVAL_MS = 1500;
 const FILE_PREVIEW_MAX_RETRIES = 40;
 // Scanned patents need OCR, which can take minutes; 60s was too short and the
-// dialog silently never showed. Wait up to ~5min (150 x 2s); users can hit
-// "直接翻译" any time to bail early.
+// dialog silently never showed. Wait up to ~5min (150 x 2s), then continue
+// gracefully if no usable source text is available.
 const TERMINOLOGY_PREFLIGHT_MAX_DOC_ATTEMPTS = 150;
 const TERMINOLOGY_PREFLIGHT_RETRY_MS = 2000;
 // Backstop only: the extraction LLM call runs after the source is parsed and can
-// legitimately take 20-40s. Users can hit "直接翻译" at any time, so this timeout
-// just guards against a hung/failed call, and is intentionally generous.
+// legitimately take 20-40s. This timeout guards against a hung/failed call and
+// is intentionally generous.
 const TERMINOLOGY_EXTRACTION_TIMEOUT_MS = 60000;
 
 type ChatColumnText = {
@@ -542,7 +542,9 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
   const currentReplyRef = useRef<string>("");
   const wasStreamingRef = useRef(false);
   const terminologyPreflightRequestRef = useRef(0);
-  // Translation submission held back until the term preflight resolves (confirm / skip / timeout).
+  // Translation submission is held until the source document is parsed and the
+  // terminology preflight is confirmed/skipped, so approved terms can apply to
+  // this translation run.
   const pendingPreflightSubmitRef = useRef<PendingPreflightSubmit | null>(null);
 
   // Store uploaded URIs right away
@@ -701,9 +703,9 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
       .slice(0, 20);
   }
 
-  // Block translation until the term preflight is resolved so confirmed terms
-  // are guaranteed to land in this run's glossary. The translation submission is
-  // held in pendingPreflightSubmitRef and released by continuePendingPreflightSubmit.
+  // Block translation until the source document is parsed and terminology
+  // preflight is resolved. This makes the flow: parse file -> confirm terms ->
+  // save glossary -> start translation.
   async function startTerminologyPreflightIfNeeded(
     query: string,
     uploadedUrls: string[],
@@ -831,8 +833,9 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
 
     setUploadedFiles([]);
 
-    // Non-translation requests submit immediately. Translation requests are held
-    // back until the term preflight resolves so confirmed terms apply to this run.
+    // Non-translation requests submit immediately. Translation requests wait for
+    // document parsing and terminology confirmation so confirmed terms apply to
+    // this run.
     if (!looksLikeTranslationRequest(query, uploadedUrls.length > 0)) {
       onSubmit(queryWithContext, usedCaseId);
       return;
@@ -980,7 +983,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     }
 
     // A dropped document is always a translation: hold the submission back until
-    // the term preflight resolves so confirmed terms apply to this run.
+    // document parsing and terminology confirmation finish.
     pendingPreflightSubmitRef.current = { queryWithContext, usedCaseId };
     terminologyPreflightRequestRef.current += 1;
     const terminologyRequestId = terminologyPreflightRequestRef.current;
@@ -1240,13 +1243,6 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                     <span className="dot" />
                   </span>
                   <span>{terminologyPreflight.message}</span>
-                  <button
-                    type="button"
-                    className="terminology-preflight-skip-inline"
-                    onClick={continuePendingPreflightSubmit}
-                  >
-                    直接翻译
-                  </button>
                 </div>
               </div>
             )}
@@ -1454,14 +1450,14 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
             <div className="terminology-preflight-head">
               <div className="terminology-preflight-title">
                 <BookOpen size={18} />
-                <span>译前术语确认</span>
+                <span>术语确认</span>
               </div>
               {(terminologyPreflight.status === "review" || terminologyPreflight.status === "saving" || terminologyPreflight.status === "notice") && (
                 <button
                   className="terminology-preflight-close"
                   type="button"
                   onClick={continuePendingPreflightSubmit}
-                  aria-label="跳过术语确认，直接翻译"
+                  aria-label="暂不入库，继续翻译"
                   disabled={terminologyPreflight.status === "saving"}
                 >
                   <X size={16} />
@@ -1488,7 +1484,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
             ) : (
               <>
                 <div className="terminology-preflight-summary">
-                  已从原文中预抽取 {terminologyPreflight.candidates.length} 个候选术语。确认入库后本次翻译会优先使用这些术语。
+                  已从原文中预抽取 {terminologyPreflight.candidates.length} 个候选术语。确认入库后将开始翻译，并优先使用这些术语。
                 </div>
                 <div className="terminology-preflight-list">
                   {terminologyPreflight.candidates.map((candidate) => (
@@ -1537,7 +1533,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                     onClick={continuePendingPreflightSubmit}
                     disabled={terminologyPreflight.status === "saving"}
                   >
-                    跳过，直接翻译
+                    暂不入库，继续翻译
                   </button>
                   <button
                     type="button"
