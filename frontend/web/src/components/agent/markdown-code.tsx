@@ -37,6 +37,7 @@ export function MermaidDiagram({ chart }: { chart: string }) {
         mermaid.initialize({
           startOnLoad: false,
           securityLevel: "strict",
+          suppressErrorRendering: true,
           theme: "base",
           themeVariables: {
             fontFamily: "Inter, system-ui, sans-serif",

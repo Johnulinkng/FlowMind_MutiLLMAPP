@@ -546,6 +546,11 @@ function looksCopiedFromSource(source: string, target: string, targetLanguage: S
     const sourceLanguage = detectTextLanguage(source);
     if (sourceLanguage === targetLanguage) return false;
 
+    // Skip checking if source text contains no alphabetic or CJK characters
+    if (!/[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7afA-Za-z]/.test(source)) {
+        return false;
+    }
+
     const sourceText = comparableText(source);
     const targetText = comparableText(target);
     if (sourceText.length < 16 || targetText.length < 16) return false;

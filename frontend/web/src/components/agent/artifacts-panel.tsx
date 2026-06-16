@@ -2287,6 +2287,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         onScroll={() => handleScroll("left")}
                         style={{
                             flex: 1,
+                            minWidth: 0,
                             overflowY: "auto",
                             padding: "24px 20px",
                             display: "flex",
@@ -2331,7 +2332,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     ref={transPaneRef}
                     className="translation-pane translation-target-pane"
                     onScroll={() => handleScroll("right")}
-                    style={{ display: "flex", flexDirection: "column", flex: 1, overflowY: "auto", padding: "24px 20px", position: "relative" }}
+                    style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0, overflowY: "auto", padding: "24px 20px", position: "relative" }}
                 >
                     {isTranslation && (
                         <div className="translation-pane-heading target" style={{ display: "flex", alignItems: "center", width: "100%", justifyContent: "flex-start", gap: "8px", marginBottom: "12px" }}>
@@ -2470,34 +2471,29 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                     >
                                         {editingParagraph === idx ? (
                                             <>
-                                                <div
-                                                    className="translation-paragraph-editable"
-                                                    contentEditable
-                                                    suppressContentEditableWarning
+                                                <textarea
+                                                    className="translation-paragraph-textarea"
                                                     ref={(el) => {
                                                         if (!el) return;
                                                         el.focus();
-                                                        // Place cursor at end
-                                                        const range = document.createRange();
-                                                        range.selectNodeContents(el);
-                                                        range.collapse(false);
-                                                        const sel = window.getSelection();
-                                                        sel?.removeAllRanges();
-                                                        sel?.addRange(range);
+                                                        autoSizeTranslationTextarea(el);
+                                                        el.selectionStart = el.value.length;
+                                                        el.selectionEnd = el.value.length;
                                                     }}
-                                                    onBlur={(e) => {
-                                                        const text = (e.currentTarget as HTMLElement).innerText ?? "";
-                                                        finishParagraphEdit(idx, text);
+                                                    value={editingParagraphText}
+                                                    onChange={(e) => {
+                                                        setEditingParagraphText(e.target.value);
+                                                        autoSizeTranslationTextarea(e.target);
+                                                    }}
+                                                    onBlur={() => {
+                                                        finishParagraphEdit(idx, editingParagraphText);
                                                     }}
                                                     onKeyDown={(e) => {
                                                         if (e.key === "Escape") {
-                                                            (e.currentTarget as HTMLElement).blur();
+                                                            e.currentTarget.blur();
                                                         }
                                                     }}
-                                                    style={{ cursor: "text", outline: "none", minHeight: "1.5em" }}
-                                                >
-                                                    {renderTerminologyMarkdown(stripPageBreakMarkers(para), "target", sourceContext)}
-                                                </div>
+                                                />
                                                 <div className="translation-edit-hint" aria-hidden="true">
                                                     <span>正在编辑</span>
                                                     <em>失焦保存 · Esc 退出</em>
