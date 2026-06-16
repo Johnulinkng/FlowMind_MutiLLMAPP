@@ -160,7 +160,10 @@ export async function chatCompletion(
         const isBalanceError = response.status === 402 || 
                                errLower.includes("insufficient") || 
                                errLower.includes("balance") || 
-                               errLower.includes("quota");
+                               errLower.includes("quota") ||
+                               errLower.includes("预扣费") ||
+                               errLower.includes("额度") ||
+                               errLower.includes("余额");
 
         if (isBalanceError && fallbackAttempts < FALLBACK_MODELS.length) {
             const nextModel = FALLBACK_MODELS[fallbackAttempts] as string;
@@ -230,7 +233,10 @@ export async function chatCompletionStream(
         const isBalanceError = response.status === 402 || 
                                errLower.includes("insufficient") || 
                                errLower.includes("balance") || 
-                               errLower.includes("quota");
+                               errLower.includes("quota") ||
+                               errLower.includes("预扣费") ||
+                               errLower.includes("额度") ||
+                               errLower.includes("余额");
 
         if (isBalanceError && fallbackAttempts < FALLBACK_MODELS.length) {
             const nextModel = FALLBACK_MODELS[fallbackAttempts] as string;

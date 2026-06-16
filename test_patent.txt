@@ -1,0 +1,6 @@
+Claim 1. A system for data processing, comprising:
+a processor 101;
+a memory 102 coupled to the processor 101;
+wherein the processor 101 is configured to execute instructions stored in the memory 102.
+
+Claim 2. The system of claim 1, wherein the processor 101 is configured to receive an input data stream, and said processor is configured to store the input data stream in the memory 102.

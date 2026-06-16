@@ -14,10 +14,9 @@ import PatentIPPanel from "@/components/knowledge/PatentIPPanel";
 import RAGHealthPanel from "@/components/knowledge/RAGHealthPanel";
 import { buildTranslationDocumentVfs, extractOaComplianceArtifactFromVfs, findLastUnboundDraftReadyMessageId, parseTranslationManifest, selectCanvasDraftFromVfs } from "@/lib/canvas-artifacts";
 import { stripPageBreakMarkers } from "@/lib/page-breaks";
-import { BookOpen as BookOpenKb, Scale, FileText as FileTextKb, Activity as ActivityKb } from "lucide-react";
 import { useI18n } from "@/components/providers/i18n-provider";
 import {
-  MessageSquare, BookOpen, FolderOpen, Plus, ChevronDown, ChevronRight, Activity, LogOut, Bell
+  MessageSquare, BookOpen, FolderOpen, Plus, ChevronDown, ChevronRight, Activity, LogOut, Bell, Scale, FileText
 } from "lucide-react";
 import { ReleaseNotesModal, CURRENT_VERSION, RELEASE_NOTES } from "@/components/ui/ReleaseNotesModal";
 
@@ -451,10 +450,10 @@ type KbSection = "terminology" | "cases" | "patents" | "health";
 const KnowledgeFullView = () => {
   const [kbActive, setKbActive] = useState<KbSection>("cases");
   const KB_NAV: { id: KbSection; icon: React.ReactNode; label: string; sub: string }[] = [
-    { id: "terminology", icon: <BookOpenKb size={16} />, label: "专利翻译词典", sub: "双语术语库" },
+    { id: "terminology", icon: <BookOpen size={16} />, label: "专利翻译词典", sub: "双语术语库" },
     { id: "cases",       icon: <Scale size={16} />,        label: "类案判例库",    sub: "民事与刑事卷宗" },
-    { id: "patents",     icon: <FileTextKb size={16} />,   label: "专利参考库",    sub: "现有技术文献" },
-    { id: "health",      icon: <ActivityKb size={16} />,   label: "RAG 健康监控",  sub: "向量集连通状态" },
+    { id: "patents",     icon: <FileText size={16} />,   label: "专利参考库",    sub: "现有技术文献" },
+    { id: "health",      icon: <Activity size={16} />,   label: "RAG 健康监控",  sub: "向量集连通状态" },
   ];
   const cur = KB_NAV.find(n => n.id === kbActive)!;
   return (
@@ -466,7 +465,7 @@ const KnowledgeFullView = () => {
         background: "var(--paper-surface-muted)", overflowY: "auto",
       }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "0 8px 12px", borderBottom: "1px solid var(--paper-line)", marginBottom: 8 }}>
-          <BookOpenKb size={18} style={{ color: "var(--brand)" }} />
+          <BookOpen size={18} style={{ color: "var(--brand)" }} />
           <span style={{ fontSize: "0.92rem", fontWeight: 700, color: "var(--paper-ink-strong)" }}>律所知识引擎</span>
         </div>
         <div style={{ fontSize: "0.7rem", fontWeight: 600, color: "var(--paper-ink-faint)", textTransform: "uppercase", letterSpacing: "0.05em", padding: "8px 8px 4px" }}>律所知识资产库</div>
