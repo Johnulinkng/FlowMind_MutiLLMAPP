@@ -63,7 +63,7 @@ const TERMINOLOGY_PREFLIGHT_RETRY_MS = 2000;
 // Backstop only: the extraction LLM call runs after the source is parsed and can
 // legitimately take 20-40s. This timeout guards against a hung/failed call and
 // is intentionally generous.
-const TERMINOLOGY_EXTRACTION_TIMEOUT_MS = 60000;
+const TERMINOLOGY_EXTRACTION_TIMEOUT_MS = 180000;
 
 type ChatColumnText = {
   stepSupervisor: string;
@@ -690,7 +690,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
       body: JSON.stringify({
         sourceText,
         targetLanguage,
-        maxTerms: 20,
+        maxTerms: 12,
       }),
     });
     if (!res.ok) return [];
@@ -698,7 +698,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     return (Array.isArray(data?.terms) ? data.terms : [])
       .map((term: any, index: number) => normalizeSourceTermCandidate(term, index))
       .filter((term: SourceTermCandidate | null): term is SourceTermCandidate => Boolean(term))
-      .slice(0, 20);
+      .slice(0, 12);
   }
 
   // Block translation until the source document is parsed and terminology

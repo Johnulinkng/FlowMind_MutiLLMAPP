@@ -490,7 +490,7 @@ export async function extractTerminologyFromEdit(
 export async function extractTerminologyFromSource(
     payload: SourceTerminologyExtractionRequest
 ): Promise<{ terms: SourceTerminologyCandidate[] }> {
-    const sourceText = truncate(payload.sourceText, 24000);
+    const sourceText = truncate(payload.sourceText, 12000);
     const sourceLanguage = normalizeLanguage(payload.sourceLanguage) ?? detectTextLanguage(sourceText);
     const targetLanguage = normalizeLanguage(payload.targetLanguage) ?? (sourceLanguage === "zh" ? "en" : "zh");
     const maxTerms = Math.max(3, Math.min(30, Number(payload.maxTerms) || 20));
@@ -518,7 +518,7 @@ export async function extractTerminologyFromSource(
                 },
             ],
             undefined,
-            8192,
+            4096,
             0
         );
         const raw = response.choices[0]?.message?.content;
