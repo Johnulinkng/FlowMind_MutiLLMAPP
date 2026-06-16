@@ -11,7 +11,13 @@ import { corsOrigins, env } from "./common/env";
 async function bootstrap() {
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
-    new FastifyAdapter({ logger: true, bodyLimit: 52428800 })
+    new FastifyAdapter({
+      logger: true,
+      bodyLimit: 52428800,
+      requestTimeout: 1800000,
+      connectionTimeout: 1800000,
+      keepAliveTimeout: 1800000
+    })
   );
 
   await app.register(cookie as any);

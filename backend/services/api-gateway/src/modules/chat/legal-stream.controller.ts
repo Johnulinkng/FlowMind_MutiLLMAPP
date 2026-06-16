@@ -607,7 +607,7 @@ export class LegalStreamController {
                     try {
                         const result = await this.documentsService.ensureDocumentText(docId, {
                             parseMode: sourceParseMode,
-                            maxWaitMs: 300_000,
+                            maxWaitMs: 1_800_000,
                             pollMs: 1_000,
                             cancelOnTimeout: isTranslationIntent
                         });
@@ -673,7 +673,7 @@ export class LegalStreamController {
                         try {
                             const result = await this.documentsService.ensureDocumentText(docId, {
                                 parseMode: sourceParseMode,
-                                maxWaitMs: 300_000,
+                                maxWaitMs: 1_800_000,
                                 pollMs: 1_000,
                                 cancelOnTimeout: isTranslationIntent
                             });
