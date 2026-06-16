@@ -985,7 +985,14 @@ export default function WorkbenchPage() {
     ? `${activeSessionId ?? state.sessionId ?? activeCaseId ?? "local"}:${currentCanvasKey}`
     : null;
   const canvasOverride = canvasStorageKey ? canvasContentOverrides[canvasStorageKey] : null;
-  const canvasPanelContent: CanvasContent = canvasOverride ?? baseCanvasContent ?? liveCanvasContent;
+  const canvasPanelContent: CanvasContent = useMemo(() => {
+    const base = canvasOverride ?? baseCanvasContent ?? liveCanvasContent;
+    if (!base || Object.keys(state.vfsFiles).length === 0) return base;
+    return {
+      ...base,
+      vfsFiles: { ...(base.vfsFiles || {}), ...state.vfsFiles }
+    };
+  }, [canvasOverride, baseCanvasContent, liveCanvasContent, state.vfsFiles]);
   const oaComplianceArtifact = extractOaComplianceArtifactFromVfs(
     canvasPanelContent.vfsFiles ?? state.vfsFiles,
     canvasPanelContent.intent ?? state.canvasIntent,

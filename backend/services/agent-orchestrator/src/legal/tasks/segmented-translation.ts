@@ -48,7 +48,21 @@ const DEFAULT_OUTPUT_TOKENS = Number(process.env.TRANSLATION_OUTPUT_TOKENS || 81
 const PAGE_BREAK_RE = /<§§FM_PAGE:(\d+)§§>/g;
 
 function normalizeText(text: string): string {
-    return text.replace(/\r\n/g, "\n").trim();
+    let t = text.replace(/\r\n/g, "\n").trim();
+    
+    // Heal language fences broken by page markers or OCR newlines
+    t = t.replace(/(```|~~~)([a-zA-Z]+)\s*(<§§FM_PAGE:\d+§§>)?\s*([a-zA-Z]+)(?=\s)/gi, (match, fence, p1, pm, p2) => {
+        const full = (p1 + p2).toLowerCase();
+        if (["mermaid", "markdown", "text", "html", "css", "javascript", "typescript", "json", "python", "java", "cpp", "c", "bash", "shell", "xml", "yaml", "sql"].includes(full)) {
+            return pm ? `${fence}${full}\n${pm}` : `${fence}${full}`;
+        }
+        return match;
+    });
+
+    // Heal hyphenated words split across page breaks
+    t = t.replace(/([a-zA-Z]+)-\s*(<§§FM_PAGE:\d+§§>)\s*([a-zA-Z]+)/gi, "$1$3\n\n$2\n");
+
+    return t;
 }
 
 function isHeading(line: string): { yes: boolean; level?: number } {

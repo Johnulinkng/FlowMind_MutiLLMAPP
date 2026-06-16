@@ -377,6 +377,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     const vfsDraftSegments = useMemo(() => parseDraftSegmentsFromVfs(vfsFiles?.["draft_segments.json"], orderedSegments), [vfsFiles, orderedSegments]);
 
     const effectiveDraftSegments = useMemo(() => {
+        if (vfsDraftSegments && (vfsDraftSegments as any).__qaStatus) {
+            return vfsDraftSegments;
+        }
         if (hasDraftSegmentsValue(draftSegments)) return draftSegments;
         return vfsDraftSegments;
     }, [draftSegments, vfsDraftSegments]);
