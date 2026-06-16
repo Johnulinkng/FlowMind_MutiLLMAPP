@@ -543,6 +543,8 @@ function comparableText(text: string): string {
 }
 
 function looksCopiedFromSource(source: string, target: string, targetLanguage: SupportedTranslationLanguage): boolean {
+    if (source.includes("PAGE_OCR_FAILED") || source.includes("[PAGE OCR FAILED]")) return false;
+
     const sourceLanguage = detectTextLanguage(source);
     if (sourceLanguage === targetLanguage) return false;
 

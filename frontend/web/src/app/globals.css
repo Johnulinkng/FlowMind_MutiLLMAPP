@@ -3055,6 +3055,15 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
     linear-gradient(180deg, rgba(255, 252, 247, 0.98) 0%, rgba(255, 248, 240, 0.96) 100%);
 }
 
+.translation-pane pre, 
+.translation-pane code,
+.translation-pane .markdown-body pre,
+.translation-pane .markdown-body code {
+  white-space: pre-wrap !important;
+  word-break: break-word !important;
+  overflow-wrap: anywhere !important;
+}
+
 .translation-pane-heading {
   display: flex;
   align-items: center;
