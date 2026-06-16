@@ -9,7 +9,7 @@ import { extractOaOptionsFromText, extractOaSelectedOptionFromText } from "@/lib
 import { preprocessMarkdownMath } from "@/lib/format";
 import type { ChatMsg } from "./chat-types";
 import { MarkdownCodeBlock } from "./markdown-code";
-import { BookOpen, Check, Loader2, X } from "lucide-react";
+import { BookOpen, Check, X } from "lucide-react";
 
 interface Suggestion { label: string; body: string; }
 
@@ -613,7 +613,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
 
   async function fetchDocumentTextForPreflight(
     docId: string,
-    onWaiting?: (attempt: number) => void
+    onWaiting?: () => void
   ): Promise<string> {
     for (let attempt = 0; attempt < TERMINOLOGY_PREFLIGHT_MAX_DOC_ATTEMPTS; attempt += 1) {
       try {
@@ -627,7 +627,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
       } catch {
         return "";
       }
-      onWaiting?.(attempt + 1);
+      onWaiting?.();
       await new Promise((resolve) => setTimeout(resolve, TERMINOLOGY_PREFLIGHT_RETRY_MS));
     }
     return "";
@@ -636,7 +636,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
   async function collectSourceTextForTerminologyPreflight(
     query: string,
     uploadedUrls: string[],
-    onWaitingForDocument?: (attempt: number, totalDocuments: number) => void
+    onWaitingForDocument?: (totalDocuments: number) => void
   ): Promise<string> {
     const parts: string[] = [];
     const inlineText = query.trim();
@@ -646,8 +646,8 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     for (const uri of documentUris) {
       const docId = docIdFromStorageUri(uri);
       if (!docId) continue;
-      const text = await fetchDocumentTextForPreflight(docId, (attempt) => {
-        onWaitingForDocument?.(attempt, documentUris.length);
+      const text = await fetchDocumentTextForPreflight(docId, () => {
+        onWaitingForDocument?.(documentUris.length);
       });
       if (text) parts.push(text);
     }
@@ -666,27 +666,21 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     setTerminologyPreflight({
       status: "checking",
       message: uploadedUrls.length > 0
-        ? "正在解析附件原文，请稍候。解析完成后会自动进入候选术语确认..."
+        ? "正在解析附件原文，请稍候。解析完成并识别到候选术语后会自动弹出确认窗口..."
         : "正在从原文中预抽候选术语...",
     });
-    const sourceText = await collectSourceTextForTerminologyPreflight(query, uploadedUrls, (attempt, totalDocuments) => {
-      const elapsedSeconds = Math.min(attempt * Math.round(TERMINOLOGY_PREFLIGHT_RETRY_MS / 1000), 60);
+    const sourceText = await collectSourceTextForTerminologyPreflight(query, uploadedUrls, (totalDocuments) => {
       setTerminologyPreflight({
         status: "checking",
         message: totalDocuments > 1
-          ? `正在解析 ${totalDocuments} 个附件原文，请稍候。已等待约 ${elapsedSeconds} 秒，解析完成后会自动进入候选术语确认...`
-          : `正在解析附件原文，请稍候。已等待约 ${elapsedSeconds} 秒，解析完成后会自动进入候选术语确认...`,
+          ? `正在解析 ${totalDocuments} 个附件原文，解析完成并识别到候选术语后会自动弹出确认窗口...`
+          : "正在解析附件原文，解析完成并识别到候选术语后会自动弹出确认窗口...",
       });
     });
     if (sourceText.trim().length < 80) {
-      setTerminologyPreflight({
-        status: "notice",
-        title: "未完成术语预检",
-        message: uploadedUrls.length > 0
-          ? "附件原文在等待后仍未解析完成，当前无法稳定抽取候选术语。你可以继续翻译，翻译过程中仍会使用已保存术语库。"
-          : "当前输入内容较短或没有检测到可抽取的原文，暂不生成候选术语。你可以继续翻译。",
-      });
-      return true;
+      setPendingPreflightSubmit(null);
+      setTerminologyPreflight({ status: "idle" });
+      return false;
     }
 
     try {
@@ -701,12 +695,9 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
         }),
       });
       if (!res.ok) {
-        setTerminologyPreflight({
-          status: "notice",
-          title: "术语预检失败",
-          message: "候选术语抽取接口暂时不可用。你可以继续翻译，后续仍可在译文画布中手动保存术语。",
-        });
-        return true;
+        setPendingPreflightSubmit(null);
+        setTerminologyPreflight({ status: "idle" });
+        return false;
       }
       const data = await res.json();
       const candidates = (Array.isArray(data?.terms) ? data.terms : [])
@@ -715,23 +706,17 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
         .slice(0, 20);
 
       if (candidates.length === 0) {
-        setTerminologyPreflight({
-          status: "notice",
-          title: "未发现候选术语",
-          message: "本次原文中没有识别到新的高置信候选术语，或相关术语已存在于术语库。你可以继续翻译。",
-        });
-        return true;
+        setPendingPreflightSubmit(null);
+        setTerminologyPreflight({ status: "idle" });
+        return false;
       }
 
       setTerminologyPreflight({ status: "review", candidates });
       return true;
     } catch {
-      setTerminologyPreflight({
-        status: "notice",
-        title: "术语预检异常",
-        message: "候选术语抽取过程中出现异常。你可以继续翻译，不会影响原有翻译流程。",
-      });
-      return true;
+      setPendingPreflightSubmit(null);
+      setTerminologyPreflight({ status: "idle" });
+      return false;
     }
   }
 
@@ -1207,6 +1192,19 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
               />
             )}
 
+            {!isStreaming && terminologyPreflight.status === "checking" && (
+              <div className="thinking-trace">
+                <div className="thinking-disclosure">
+                  <span className="thinking-dots inline" aria-hidden="true">
+                    <span className="dot" />
+                    <span className="dot" />
+                    <span className="dot" />
+                  </span>
+                  <span>{terminologyPreflight.message}</span>
+                </div>
+              </div>
+            )}
+
             {error && (
               <div className="thinking-trace">
                 <div style={{ padding: "12px 16px", borderRadius: "var(--r-sm)", background: "var(--red-soft)", border: "1px solid rgba(184,92,82,0.3)", color: "var(--red)", fontSize: "0.85rem" }}>
@@ -1404,7 +1402,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
         </div>
       </div>
 
-      {terminologyPreflight.status !== "idle" && (
+      {terminologyPreflight.status !== "idle" && terminologyPreflight.status !== "checking" && (
         <div className="terminology-preflight-overlay" role="dialog" aria-modal="true">
           <div className="terminology-preflight-modal">
             <div className="terminology-preflight-head">
@@ -1425,12 +1423,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
               )}
             </div>
 
-            {terminologyPreflight.status === "checking" ? (
-              <div className="terminology-preflight-loading">
-                <Loader2 size={20} className="spin" />
-                <span>{terminologyPreflight.message}</span>
-              </div>
-            ) : terminologyPreflight.status === "notice" ? (
+            {terminologyPreflight.status === "notice" ? (
               <>
                 <div className="terminology-preflight-notice">
                   <strong>{terminologyPreflight.title}</strong>
