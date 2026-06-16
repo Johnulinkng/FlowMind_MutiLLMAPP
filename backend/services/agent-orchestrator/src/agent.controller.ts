@@ -7,7 +7,7 @@ import { runLegalStream } from "./legal/stream/legal-stream";
 import { createBus, destroyBus } from "./legal/stream/agent-bus";
 import type { PromptContext } from "./legal/prompts";
 import { processDocumentExtraction, processMemoryAnalysis } from "./legal/tasks/information-extraction";
-import { extractTerminologyFromEdit } from "./legal/tasks/terminology-extraction";
+import { extractTerminologyFromEdit, extractTerminologyFromSource } from "./legal/tasks/terminology-extraction";
 import { classifyLegalIntent } from "./legal/planning/intent-classifier";
 import { generateSessionTitle } from "./legal/planning/session-title-generator";
 
@@ -77,6 +77,11 @@ export class AgentRuntimeController {
   @MessagePattern("agent.terminology.extract_edit")
   async extractTerminologyEdit(@Payload() payload: any) {
     return extractTerminologyFromEdit(payload);
+  }
+
+  @MessagePattern("agent.terminology.extract_source")
+  async extractTerminologySource(@Payload() payload: any) {
+    return extractTerminologyFromSource(payload);
   }
 
   @MessagePattern("agent.legal.intent")

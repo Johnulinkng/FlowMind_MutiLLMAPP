@@ -50,6 +50,13 @@ const ExtractEditTermSchema = z.object({
   })).max(20).optional()
 });
 
+const ExtractSourceTermSchema = z.object({
+  sourceText: z.string().min(20).max(80000),
+  sourceLanguage: z.enum(["zh", "en", "ja", "ko"]).optional(),
+  targetLanguage: z.enum(["zh", "en", "ja", "ko"]).optional(),
+  maxTerms: z.number().int().min(3).max(30).optional()
+});
+
 @Controller("api/v1/terminology")
 export class TermsController {
   constructor(
@@ -91,6 +98,24 @@ export class TermsController {
       if (!parsed.sourceParagraph.trim()) return { terms: [] };
 
       return this.agentClientService.extractTerminologyFromEdit(parsed);
+  }
+
+  @Post("extract-source")
+  async extractTermsFromSource(@Body() rawBody: unknown, @Req() request: FastifyRequest) {
+      const user = await this.authService.requireAuth(request);
+      const parsed = ExtractSourceTermSchema.parse(rawBody);
+      const existingTerms = await this.termsService.listTerms(user.orgId, user.id);
+
+      return this.agentClientService.extractTerminologyFromSource({
+          ...parsed,
+          existingTerminology: existingTerms.map((term) => ({
+              terms: term.terms,
+              zh: term.zh,
+              en: term.en,
+              ja: term.ja,
+              ko: term.ko,
+          })),
+      });
   }
 
   @Post("import")

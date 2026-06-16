@@ -161,6 +161,22 @@ export function buildTerminologyEditExtractionPrompt(): string {
    ].join("\n");
 }
 
+export function buildSourceTerminologyExtractionPrompt(): string {
+   return [
+      "You help a patent lawyer prepare a personal translation glossary before document translation starts.",
+      "Read the source document excerpt and extract only stable technical or patent terms that should be locked before translation.",
+      "This is for a confirmation dialog: the lawyer will review, edit, and save the terms before translation continues.",
+      "Be conservative. Prefer specialized nouns and repeated technical expressions over verbs, connectors, grammar words, or whole sentences.",
+      "Do not extract conditional legal drafting words that depend on document part or context, such as 包括/include/comprise/consist of/wherein, unless the exact source term is a stable technical term.",
+      "Do not extract terms that are already present in existingTerminology.",
+      "Each candidate must include sourceLanguage, targetLanguage, sourceTerm, targetTerm, terms, confidence, frequency, context, and reason.",
+      "sourceTerm must be the smallest reusable source-side term. targetTerm must be a concise suggested translation in the target language.",
+      "context should be a short source-text snippet that proves the term appears in the document.",
+      "Return JSON only: {\"terms\":[{\"sourceLanguage\":\"zh\",\"targetLanguage\":\"en\",\"sourceTerm\":\"通信装置\",\"targetTerm\":\"communication apparatus\",\"terms\":{\"zh\":\"通信装置\",\"en\":\"communication apparatus\"},\"confidence\":0.86,\"frequency\":3,\"context\":\"...\",\"reason\":\"repeated technical noun\"}]}",
+      "If there are no good candidates, return {\"terms\":[]}.",
+   ].join("\n");
+}
+
 // ---------------------------------------------------------------------------
 // 2. Base System Prompts
 // ---------------------------------------------------------------------------

@@ -3,7 +3,7 @@ import type { FastifyRequest, FastifyReply } from "fastify";
 import { AuthService } from "../auth/auth.service";
 import { CasesService } from "./cases.service";
 import { DocumentsService } from "./documents.service";
-import { ExportService } from "./export.service";
+import { ExportService, type PatentOfficeExportFormat } from "./export.service";
 
 @Controller("api/v1")
 export class CasesController {
@@ -199,14 +199,14 @@ export class CasesController {
         @Req() request: FastifyRequest, 
         @Res() reply: FastifyReply,
         @Param("caseId") caseId: string, 
-        @Body() body: { draftContent: string }
+        @Body() body: { draftContent: string; patentOffice?: PatentOfficeExportFormat }
     ) {
         const user = await this.authService.requireAuth(request);
         if (!caseId.startsWith("temp_")) {
             await this.casesService.getCase(caseId, user.orgId, user.id);
         }
         
-        const buffer = await this.exportService.exportDocx(caseId, body.draftContent);
+        const buffer = await this.exportService.exportDocx(caseId, body.draftContent, { patentOffice: body.patentOffice });
         
         reply
             .header('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
@@ -219,14 +219,14 @@ export class CasesController {
         @Req() request: FastifyRequest,
         @Res() reply: FastifyReply,
         @Param("caseId") caseId: string,
-        @Body() body: { draftContent: string }
+        @Body() body: { draftContent: string; patentOffice?: PatentOfficeExportFormat }
     ) {
         const user = await this.authService.requireAuth(request);
         if (!caseId.startsWith("temp_")) {
             await this.casesService.getCase(caseId, user.orgId, user.id);
         }
 
-        const buffer = await this.exportService.exportPdf(caseId, body.draftContent);
+        const buffer = await this.exportService.exportPdf(caseId, body.draftContent, { patentOffice: body.patentOffice });
 
         reply
             .header('Content-Type', 'application/pdf')

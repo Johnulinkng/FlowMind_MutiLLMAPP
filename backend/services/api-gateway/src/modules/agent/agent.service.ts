@@ -26,6 +26,20 @@ export interface TerminologyEditExtractionRequest {
   edits?: { before: string; after: string }[];
 }
 
+export interface SourceTerminologyExtractionRequest {
+  sourceText: string;
+  sourceLanguage?: "zh" | "en" | "ja" | "ko";
+  targetLanguage?: "zh" | "en" | "ja" | "ko";
+  existingTerminology?: Array<{
+    terms?: { zh?: string; en?: string; ja?: string; ko?: string };
+    zh?: string;
+    en?: string;
+    ja?: string;
+    ko?: string;
+  }>;
+  maxTerms?: number;
+}
+
 @Injectable()
 export class AgentClientService implements OnModuleDestroy {
   private readonly client: ClientProxy = ClientProxyFactory.create({
@@ -207,6 +221,17 @@ export class AgentClientService implements OnModuleDestroy {
       );
     } catch (err: any) {
       console.error("[AgentClientService] Terminology edit extraction failed:", err?.message || err);
+      return { terms: [] };
+    }
+  }
+
+  async extractTerminologyFromSource(payload: SourceTerminologyExtractionRequest): Promise<any> {
+    try {
+      return await firstValueFrom(
+        this.client.send("agent.terminology.extract_source", payload).pipe(timeout(25000))
+      );
+    } catch (err: any) {
+      console.error("[AgentClientService] Source terminology extraction failed:", err?.message || err);
       return { terms: [] };
     }
   }
