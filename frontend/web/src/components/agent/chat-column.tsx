@@ -638,13 +638,11 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
   ): Promise<string> {
     for (let attempt = 0; attempt < TERMINOLOGY_PREFLIGHT_MAX_DOC_ATTEMPTS; attempt += 1) {
       try {
-        // Must use default: a GET in default mode auto-triggers OCR
-        // (schedulePreviewTextWarmup) and works for scanned PDFs, whereas exact
-        // paged OCR is only kicked off later by the translation stream, so polling
-        // exact here (before onSubmit) would never resolve. Terms extracted from
-        // default OCR are still valid glossary entries applied during translation.
+        // Translation uses exact parsing for patent files, so terminology
+        // preflight should trigger and wait for the same exact text. This avoids
+        // waiting forever on PDF preview/default text, which may not run OCR.
         const res = await fetch(
-          `/api/v1/internal/documents/${encodeURIComponent(docId)}/text?parseMode=default`,
+          `/api/v1/internal/documents/${encodeURIComponent(docId)}/text?parseMode=exact`,
           { credentials: "include" }
         );
         const body = await res.json().catch(() => null) as { text?: string; ready?: boolean } | null;
