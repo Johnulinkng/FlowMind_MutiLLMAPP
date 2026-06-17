@@ -27,25 +27,107 @@ interface TermCandidate {
 }
 
 function cleanAndParseJson(raw: string): any {
-    let cleaned = raw.trim();
-    if (cleaned.startsWith("```")) {
-        cleaned = cleaned.replace(/^```[a-zA-Z]*\n/, "").replace(/\n```$/, "").trim();
-    }
+    if (!raw) return {};
+    let stripped = raw.replace(/```json/gi, "").replace(/```/g, "").trim();
+    const first = stripped.indexOf("{");
+    const last = stripped.lastIndexOf("}");
+    const candidate = first >= 0 && last > first ? stripped.slice(first, last + 1) : stripped;
+
     try {
-        return JSON.parse(cleaned);
+        return JSON.parse(candidate);
     } catch (e: any) {
-        const firstBrace = cleaned.indexOf("{");
-        const lastBrace = cleaned.lastIndexOf("}");
-        if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-            const inner = cleaned.substring(firstBrace, lastBrace + 1);
+        // Try to escape unescaped control characters and unescaped inner quotes
+        let escaped = "";
+        let inString = false;
+        let backslash = false;
+        for (let i = 0; i < candidate.length; i++) {
+            const ch = candidate[i]!;
+            if (backslash) {
+                escaped += ch;
+                backslash = false;
+                continue;
+            }
+            if (ch === "\\") {
+                escaped += ch;
+                backslash = true;
+                continue;
+            }
+            if (ch === "\"") {
+                if (inString) {
+                    // Look ahead
+                    let lookAhead = "";
+                    for (let j = i + 1; j < candidate.length; j++) {
+                        const nextCh = candidate[j]!;
+                        if (nextCh > " ") {
+                            lookAhead = nextCh;
+                            break;
+                        }
+                    }
+                    if (lookAhead && !["}", "]", ",", ":"].includes(lookAhead)) {
+                        escaped += "\\\"";
+                        continue;
+                    }
+                }
+                inString = !inString;
+                escaped += ch;
+                continue;
+            }
+            if (inString && ch < " ") {
+                if (ch === "\n") escaped += "\\n";
+                else if (ch === "\r") escaped += "\\r";
+                else if (ch === "\t") escaped += "\\t";
+                continue;
+            }
+            escaped += ch;
+        }
+
+        try {
+            return JSON.parse(escaped);
+        } catch (finalErr: any) {
+            let repaired = escaped;
+            if (inString) repaired += '"';
+            let openBraces = 0;
+            let openBrackets = 0;
+            let inStr = false;
+            let esc = false;
+            for (const c of repaired) {
+                if (esc) { esc = false; continue; }
+                if (c === '\\') { esc = true; continue; }
+                if (c === '"') { inStr = !inStr; continue; }
+                if (inStr) continue;
+                if (c === '{') openBraces++;
+                else if (c === '}') openBraces--;
+                else if (c === '[') openBrackets++;
+                else if (c === ']') openBrackets--;
+            }
+            for (let i = 0; i < openBrackets; i++) repaired += ']';
+            for (let i = 0; i < openBraces; i++) repaired += '}';
+
             try {
-                return JSON.parse(inner);
-            } catch (innerErr: any) {
-                throw new Error(`JSON parse failed: ${e.message}`);
+                return JSON.parse(repaired);
+            } catch (err) {
+                throw new Error(`JSON parse failed: ${finalErr.message}`);
             }
         }
-        throw e;
     }
+}
+
+async function runWithConcurrency<T>(
+    items: T[],
+    worker: (item: T) => Promise<void>,
+    concurrency: number
+): Promise<void> {
+    let index = 0;
+    const run = async () => {
+        while (index < items.length) {
+            const current = items[index];
+            index += 1;
+            if (typeof current === "undefined") continue;
+            await worker(current);
+        }
+    };
+    const slots = Array.from({ length: Math.max(1, concurrency) }, () => run());
+    await Promise.all(slots);
 }
 
 function extractCandidates(segments: Segment[]): TermCandidate[] {
@@ -310,11 +392,20 @@ async function runQAOnDocumentPaths(
         // Step 2: Sliding Window Consistency checks (Size 15, Overlap 3)
         const windowSize = 15;
         const overlap = 3;
+        const windowTasks: Array<{ start: number; win: Segment[] }> = [];
         for (let i = 0; i < sortedSegments.length; i += (windowSize - overlap)) {
             const win = sortedSegments.slice(i, i + windowSize);
             if (win.length === 0) break;
+            windowTasks.push({ start: i, win });
+            if (i + windowSize >= sortedSegments.length) {
+                break;
+            }
+        }
 
-            console.log(`[QA Agent] Scanning sliding window [${i} to ${i + win.length}]`);
+        const concurrencyLimit = Number(process.env.TRANSLATION_BATCH_CONCURRENCY || 5);
+        await runWithConcurrency(windowTasks, async (task) => {
+            const { start, win } = task;
+            console.log(`[QA Agent] Scanning sliding window [${start} to ${start + win.length}]`);
             const windowJson = JSON.stringify(win.map(s => ({
                 id: s.id,
                 source: s.source,
@@ -343,9 +434,7 @@ async function runQAOnDocumentPaths(
                 for (const fix of parsedResult.fixes) {
                     const seg = sortedSegments.find(s => s.id === fix.segmentId);
                     if (seg && !seg.userOverridden) {
-                        // Make sure target text actually has the 'before' text before applying
                         if (seg.target.includes(fix.before)) {
-                            const beforeTarget = seg.target;
                             seg.target = seg.target.replace(fix.before, fix.after);
                             seg.changes = seg.changes || [];
                             seg.changes.push({
@@ -380,11 +469,7 @@ async function runQAOnDocumentPaths(
                     }
                 }
             }
-
-            if (i + windowSize >= sortedSegments.length) {
-                break;
-            }
-        }
+        }, concurrencyLimit);
 
         // Set status of all processed segments to "reviewed"
         for (const seg of sortedSegments) {
