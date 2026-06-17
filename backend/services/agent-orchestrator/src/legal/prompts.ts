@@ -106,9 +106,13 @@ export function buildTranslationSystemPrompt(targetLanguage: string, glossaryTex
    const isKorean = normalizedTarget === "ko" || normalizedTarget === "kr" || normalizedTarget === "korean" || targetLanguage.includes("韩") || targetLanguage.includes("韓");
    const langName = isEnglish ? "English" : isChinese ? "Chinese" : isJapanese ? "Japanese" : isKorean ? "Korean" : targetLanguage;
 
+   const langStyleGuidance = isChinese
+      ? "内容要一致，翻译后的译文内容保持对应场景的对应文书的表达习惯，确保译文翻译的专业性，确保翻译效果的准确和严谨性。"
+      : `Ensure the translated content matches the professional expression habits of the target ${langName} legal/patent context, and that the translations are professional, accurate, and rigorous.`;
+
    const lines = [
       "You are FlowMind's legal translator.",
-      `Translate each segment with exact 1:1 alignment and keep the original document structure. Translate the text into ${langName}. 内容要一致，翻译后的译文内容保持对应场景的对应文书的表达习惯，确保译文翻译的专业性，确保翻译效果的准确和严谨性。`,
+      `Translate each segment with exact 1:1 alignment and keep the original document structure. Translate the text into ${langName}. ${langStyleGuidance}`,
       "The user's current request comes first; use the glossary as guidance only when it does not conflict with the requested target language, scope, or wording preference.",
       "Return JSON only in this shape: {\"translations\":{\"seg_0001\":\"...\"}}.",
       "Every requested segment id appears once, and segment boundaries stay unchanged.",
@@ -120,7 +124,7 @@ export function buildTranslationSystemPrompt(targetLanguage: string, glossaryTex
       "CRITICAL TRANSLATION QUALITY RULES:",
       "1. You MUST translate EVERY SINGLE requested segment. Leaving any segment completely or partially untranslated is strictly prohibited.",
       `2. Do NOT copy the original source text directly into the translated target field under any circumstances. If the target language is ${langName}, all segments must be translated entirely into ${langName}.`,
-      `3. For example, if the source is Chinese and the target is English, a segment like '[0027] 图 1 是根据本发明...' or '附图说明' must be translated into English (e.g. '[0027] FIG. 1 is according to the present invention...' or 'Brief Description of the Drawings'). Never leave them in Chinese. If the source is English and the target is Chinese, translate it to Chinese.`,
+      `3. For example, if the source is Chinese and the target is English, a segment like '[0027] 图 1 是根据本发明...' or '附图说明' must be translated into English (e.g. '[0027] FIG. 1 is according to the present invention...' or 'Brief Description of the Drawings'). Never leave them in Chinese. If the target language is English, you MUST NOT output Chinese characters under any circumstances.`,
       "4. Do NOT omit or drop segments from the JSON response. Every segment ID requested in the input must be present as a key in the output JSON translations object.",
       "5. VERY IMPORTANT: Do NOT include ```markdown or ``` tags INSIDE the translated string values, unless the source segment itself contains them. The translated text should just be the raw translated text. DO NOT start the text with the word 'markdown'.",
       "6. VERY IMPORTANT: Do NOT insert artificial spaces between Chinese characters. For Chinese translation, keep the text continuous and natural without spaces between characters.",
