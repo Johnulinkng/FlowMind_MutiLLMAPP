@@ -827,9 +827,11 @@ async function runTranslationFastPath(
         bus.emit_draft_snapshot(combinedDraft);
         bus.emit_status("translator", "done", "Translation complete");
         await emitTranslationSummary(threadId, userQuery, combinedSource, combinedDraft);
-        triggerTranslationQA(threadId, overallTargetLanguage).catch((err) => {
+        try {
+            await triggerTranslationQA(threadId, overallTargetLanguage);
+        } catch (err: any) {
             console.error(`[runTranslationFastPath] QA async trigger failed: ${err.message}`);
-        });
+        }
         return;
     }
 
@@ -837,9 +839,11 @@ async function runTranslationFastPath(
     bus.emit_vfs("translation_edits.json", "{}");
     bus.emit_status("translator", "done", "Translation complete");
     await emitTranslationSummary(threadId, userQuery, translatedDocs[0]!.text, translatedDocs[0]!.draft);
-    triggerTranslationQA(threadId, overallTargetLanguage).catch((err) => {
+    try {
+        await triggerTranslationQA(threadId, overallTargetLanguage);
+    } catch (err: any) {
         console.error(`[runTranslationFastPath] QA async trigger failed: ${err.message}`);
-    });
+    }
 }
 
 export async function runLegalStream(

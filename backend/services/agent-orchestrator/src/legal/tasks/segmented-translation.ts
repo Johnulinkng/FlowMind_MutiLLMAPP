@@ -474,35 +474,19 @@ function normalizeTargetLanguage(value: unknown): SupportedTranslationLanguage |
 function cleanTranslationOutput(text: string): string {
     let cleaned = text.trim();
     
-    // Strip leading markdown code block start ONLY IF it's markdown/text/empty.
-    // Do NOT strip mermaid or other specific code blocks the LLM might have purposefully generated.
-    cleaned = cleaned.replace(/^```+(?:markdown|md|text|txt|html|xml)?\s*?\n/i, "");
-    cleaned = cleaned.replace(/^```+\s*?\n/i, "");
-    
-    // Check if we still have a trailing markdown code block end
-    // But only strip trailing ``` if we stripped the leading one, OR if it's just a lone trailing ``` 
-    // Actually, to be safe, if the string starts with ```mermaid, we should NOT strip the trailing ```.
-    if (!cleaned.startsWith("```")) {
-        cleaned = cleaned.replace(/\n?```+\s*$/i, "");
+    if (cleaned.toLowerCase().startsWith("```mermaid")) {
+        return healSplitWords(cleaned).trim();
     }
     
-    // In case the LLM wrapped it multiple times, do it again
-    cleaned = cleaned.replace(/^```+(?:markdown|md|text|txt)?\s*?\n/i, "");
-    if (!cleaned.startsWith("```")) {
-        cleaned = cleaned.replace(/\n?```+\s*$/i, "");
-    }
+    cleaned = cleaned.replace(/^```+[a-zA-Z0-9_-]*[ \t]*\r?\n?/i, "");
+    cleaned = cleaned.replace(/\r?\n?```+[ \t]*$/i, "");
     
-    // Strip any residual leading "markdown" or "md" keyword if followed by newline/whitespace
-    cleaned = cleaned.replace(/^(?:markdown|md|text|txt|html|xml)\s+/i, "");
+    cleaned = cleaned.replace(/^```+[a-zA-Z0-9_-]*[ \t]*\r?\n?/i, "");
+    cleaned = cleaned.replace(/\r?\n?```+[ \t]*$/i, "");
     
-    // If it still has surrounding backticks (e.g. `text`)
-    if (cleaned.startsWith("`") && cleaned.endsWith("`") && cleaned.length >= 2) {
-        cleaned = cleaned.slice(1, -1).trim();
-    }
+    cleaned = cleaned.replace(/^(?:markdown|md|text|txt|html|xml|tex)[ \t]*\r?\n/i, "");
     
-    // Heal any splits in translated output
     cleaned = healSplitWords(cleaned);
-    
     return cleaned.trim();
 }
 
