@@ -19,7 +19,7 @@ import type { ParseErrorByMode, ParseMode, ParseStatus, ParseStatusByMode } from
 const DOCUMENT_READY_TIMEOUT_MS = 1_800_000;
 const DOCUMENT_READY_POLL_MS = 1_000;
 const PAGE_SEPARATOR_PREFIX = "<§§FM_PAGE";
-const EXACT_PAGED_OCR_CONCURRENCY = Number(process.env.EXACT_PAGED_OCR_CONCURRENCY || 3);
+const EXACT_PAGED_OCR_CONCURRENCY = Number(process.env.EXACT_PAGED_OCR_CONCURRENCY || 8);
 const EXACT_PAGE_FAILED_PLACEHOLDER = "[PAGE_OCR_FAILED]";
 
 async function retryWithBackoff<T>(
@@ -746,7 +746,7 @@ export class DocumentsService {
                             return await extractTextWithDocumentOcr(pagePdf, path.basename(pagePdf), undefined, {
                                 cancellationCheck: async () => this.isCancellationRequested(docId, parseMode)
                             });
-                        }, 4, 3000);
+                        }, 2, 1500);
                         const normalized = pageText.trim();
                         pageTexts[currentIndex] = `${PAGE_SEPARATOR_PREFIX}:${pageNo}§§>\n${normalized}`;
                     } catch (err: any) {
@@ -770,6 +770,12 @@ export class DocumentsService {
             // 1. Glue hyphenated words split across page breaks (e.g. infor-<§§FM_PAGE:75§§>\nmation -> information<§§FM_PAGE:75§§>\n)
             joinedText = joinedText.replace(
                 /([a-zA-Z]+)-\s*<§§FM_PAGE:(\d+)§§>\s*([a-zA-Z]+)/gi,
+                "$1$3\n\n<§§FM_PAGE:$2§§>\n"
+            );
+
+            // 1.5. Glue words split across page breaks without hyphens (e.g. tex<§§FM_PAGE:75§§>t -> text\n\n<§§FM_PAGE:75§§>\n)
+            joinedText = joinedText.replace(
+                /([a-zA-Z]+)\s*<§§FM_PAGE:(\d+)§§>\s*([a-zA-Z]+)/g,
                 "$1$3\n\n<§§FM_PAGE:$2§§>\n"
             );
 

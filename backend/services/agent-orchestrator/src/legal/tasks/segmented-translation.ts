@@ -42,7 +42,7 @@ interface SourceBlock {
 
 const DEFAULT_MAX_INPUT_TOKENS = Number(process.env.TRANSLATION_MAX_INPUT_TOKENS || 6000);
 const DEFAULT_RESERVED_OUTPUT_TOKENS = Number(process.env.TRANSLATION_RESERVED_OUTPUT_TOKENS || 2000);
-const DEFAULT_CONCURRENCY = Number(process.env.TRANSLATION_BATCH_CONCURRENCY || 3);
+const DEFAULT_CONCURRENCY = Number(process.env.TRANSLATION_BATCH_CONCURRENCY || 8);
 const DEFAULT_MAX_SEGMENTS_PER_BATCH = Number(process.env.TRANSLATION_MAX_SEGMENTS_PER_BATCH || 6);
 const DEFAULT_OUTPUT_TOKENS = Number(process.env.TRANSLATION_OUTPUT_TOKENS || 8192);
 const PAGE_BREAK_RE = /<§§FM_PAGE:(\d+)§§>/g;
@@ -121,8 +121,13 @@ function splitSourceBlocksByPageMarker(text: string): SourceBlock[] {
         if (chunk.startsWith("```") || chunk.startsWith("~~~")) {
             blocks.push({ text: chunk, pageNumber: currentPageNumber });
         } else {
-            for (const paragraph of chunk.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)) {
-                blocks.push({ text: paragraph, pageNumber: currentPageNumber });
+            const asciiDiagramPattern = /[┌─┐│└┘├┤┬┴┼]/;
+            if (asciiDiagramPattern.test(chunk)) {
+                blocks.push({ text: chunk, pageNumber: currentPageNumber });
+            } else {
+                for (const paragraph of chunk.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)) {
+                    blocks.push({ text: paragraph, pageNumber: currentPageNumber });
+                }
             }
         }
     };
@@ -228,16 +233,8 @@ export function buildSegments(sourceText: string): TranslationSegment[] {
         }
 
         const asciiDiagramPattern = /[┌─┐│└┘├┤┬┴┼]/;
-        const hasMultipleSpaces = / {3,}/;
-        const hasTab = /\t/;
-        const blockLines = blockText.split("\n");
-        const looksLikeDiagramOrTable = blockLines.length > 1 && blockLines.some(l => l.trim().length > 0 && (l.includes("   ") || l.includes("\t")));
-
-        if (
-            asciiDiagramPattern.test(blockText) ||
-            (hasMultipleSpaces.test(blockText) && looksLikeDiagramOrTable) ||
-            (hasTab.test(blockText) && looksLikeDiagramOrTable)
-        ) {
+        // Only wrap true ASCII flowcharts or styling definitions in code blocks
+        if (asciiDiagramPattern.test(blockText) || /^\s*style\s+[a-zA-Z0-9_-]+/m.test(blockText)) {
             segments.push(createSegment(`\`\`\`text\n${blockText}\n\`\`\``, order++, "paragraph", { pageNumber: block.pageNumber ?? undefined }));
             continue;
         }
@@ -478,10 +475,10 @@ function cleanTranslationOutput(text: string): string {
     let cleaned = text.trim();
     
     // 1. Remove leading markdown code block start (e.g. ```markdown, ```md, ```)
-    cleaned = cleaned.replace(/^```(?:markdown|md|text)?\r?\n/i, "");
+    cleaned = cleaned.replace(/^```+(?:markdown|md|text|txt)?[ \t]*\r?\n/i, "");
     
     // 2. Remove trailing markdown code block end (e.g. ```)
-    cleaned = cleaned.replace(/\r?\n```$/i, "");
+    cleaned = cleaned.replace(/\r?\n```+[ \t]*$/i, "");
     
     // 3. Remove leading "markdown" or "md" keyword if followed by newline/whitespace
     cleaned = cleaned.replace(/^(?:markdown|md)\s+/i, "");
@@ -494,12 +491,8 @@ function cleanTranslationOutput(text: string): string {
     }
     
     // 5. If it still starts with ``` or ` due to incomplete blocks, strip them safely
-    if (cleaned.startsWith("```")) {
-        cleaned = cleaned.replace(/^```(?:markdown|md|text)?\s*/i, "");
-    }
-    if (cleaned.endsWith("```")) {
-        cleaned = cleaned.replace(/\s*```$/g, "");
-    }
+    cleaned = cleaned.replace(/^```+(?:markdown|md|text|txt)?[ \t]*/i, "");
+    cleaned = cleaned.replace(/[ \t]*```+$/g, "");
     
     // Heal any splits in translated output
     cleaned = healSplitWords(cleaned);
