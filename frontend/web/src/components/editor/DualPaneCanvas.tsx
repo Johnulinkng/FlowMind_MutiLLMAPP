@@ -121,13 +121,24 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
   }, []);
 
   async function handleSave() {
+    // Flush any active edits to the segments array before saving to backend
+    let segmentsToSave = segments;
+    if (activeSegmentId) {
+      segmentsToSave = segments.map((s) =>
+        s.id === activeSegmentId ? { ...s, target: activeSegmentText, modified: true } : s
+      );
+      setSegments(segmentsToSave);
+      // Optional: exit edit mode on save
+      setActiveSegmentId(null);
+    }
+
     setSaveStatus("saving");
     try {
-      await fetch(`/api/v1/cases/${caseId}/translations`, {
+      const res = await fetch(`/api/v1/cases/${caseId}/translations`, {
         method: "PUT",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sections: segments }),
+        body: JSON.stringify({ sections: segmentsToSave }),
       });
       setSaveStatus("saved");
       setSegments(prev => prev.map(s => ({ ...s, modified: false })));
@@ -352,6 +363,9 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
                   <div
                     className={styles.blockContentReadonly}
                     onClick={() => {
+                      if (activeSegmentId && activeSegmentId !== seg.id) {
+                        handleUpdate(activeSegmentId, activeSegmentText);
+                      }
                       setActiveSegmentId(seg.id);
                       setActiveSegmentText(seg.target || "");
                     }}
