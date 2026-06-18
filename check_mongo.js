@@ -1,10 +1,10 @@
 db = db.getSiblingDB('flowmind_platform_test');
 
 print("=== TOKEN USAGE REPORT ===");
-print("Total records in usage collection: " + db.usage.countDocuments({}));
+print("Total records in usage_logs collection: " + db.usage_logs.countDocuments({}));
 
 var oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-var recent = db.usage.find({ createdAt: { $gte: oneDayAgo } }).sort({ createdAt: -1 }).toArray();
+var recent = db.usage_logs.find({ createdAt: { $gte: oneDayAgo } }).sort({ createdAt: -1 }).toArray();
 
 print("Usage records in last 24 hours: " + recent.length);
 
@@ -19,14 +19,14 @@ print("Total tokens used in last 24 hours: " + sumTokens);
 print("Total cost in last 24 hours: " + sumCost);
 
 print("\n=== TOP 10 LARGEST USAGE RECORDS IN LAST 24h ===");
-var topRecords = db.usage.find({ createdAt: { $gte: oneDayAgo } }).sort({ totalTokens: -1 }).limit(10).toArray();
+var topRecords = db.usage_logs.find({ createdAt: { $gte: oneDayAgo } }).sort({ totalTokens: -1 }).limit(10).toArray();
 for (var i = 0; i < topRecords.length; i++) {
   var r = topRecords[i];
   print((i+1) + ". User: " + r.userLabel + " | Model: " + r.modelId + " | Tokens: " + r.totalTokens + " | Cost: " + r.responseCost + " | Date: " + r.createdAt + " | Preview: " + String(r.promptPreview).slice(0, 80));
 }
 
 print("\n=== TOKENS BY MODEL (LAST 24h) ===");
-var modelGroups = db.usage.aggregate([
+var modelGroups = db.usage_logs.aggregate([
   { $match: { createdAt: { $gte: oneDayAgo } } },
   { $group: { _id: "$modelId", count: { $sum: 1 }, totalTokens: { $sum: "$totalTokens" }, totalCost: { $sum: "$responseCost" } } },
   { $sort: { totalTokens: -1 } }
@@ -34,7 +34,7 @@ var modelGroups = db.usage.aggregate([
 printjson(modelGroups);
 
 print("\n=== TOKENS BY USER (LAST 24h) ===");
-var userGroups = db.usage.aggregate([
+var userGroups = db.usage_logs.aggregate([
   { $match: { createdAt: { $gte: oneDayAgo } } },
   { $group: { _id: "$userLabel", count: { $sum: 1 }, totalTokens: { $sum: "$totalTokens" }, totalCost: { $sum: "$responseCost" } } },
   { $sort: { totalTokens: -1 } }
@@ -42,3 +42,4 @@ var userGroups = db.usage.aggregate([
 printjson(userGroups);
 
 quit();
+
