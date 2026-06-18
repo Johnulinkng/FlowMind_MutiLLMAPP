@@ -324,7 +324,7 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
                     }}
                     onBlur={(e) => {
                       handleUpdate(seg.id, e.target.value);
-                      setActiveSegmentId(null);
+                      // Removed setActiveSegmentId(null) to prevent IME/Grammarly from closing the editor when stealing focus
                     }}
                     onKeyDown={(e) => {
                       if (e.key === "Escape") {
