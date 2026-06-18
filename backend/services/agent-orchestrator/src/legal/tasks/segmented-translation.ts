@@ -474,25 +474,31 @@ function normalizeTargetLanguage(value: unknown): SupportedTranslationLanguage |
 function cleanTranslationOutput(text: string): string {
     let cleaned = text.trim();
     
-    // 1. Remove leading markdown code block start (e.g. ```markdown, ```md, ```)
-    cleaned = cleaned.replace(/^```+(?:markdown|md|text|txt)?[ \t]*\r?\n/i, "");
+    // Strip leading markdown code block start ONLY IF it's markdown/text/empty.
+    // Do NOT strip mermaid or other specific code blocks the LLM might have purposefully generated.
+    cleaned = cleaned.replace(/^```+(?:markdown|md|text|txt|html|xml)?\s*?\n/i, "");
+    cleaned = cleaned.replace(/^```+\s*?\n/i, "");
     
-    // 2. Remove trailing markdown code block end (e.g. ```)
-    cleaned = cleaned.replace(/\r?\n```+[ \t]*$/i, "");
-    
-    // 3. Remove leading "markdown" or "md" keyword if followed by newline/whitespace
-    cleaned = cleaned.replace(/^(?:markdown|md)\s+/i, "");
-    
-    // 4. Strip any residual surrounding backticks if they wrap the entire string (e.g. `text` or ```text```)
-    if (cleaned.startsWith("```") && cleaned.endsWith("```") && cleaned.length >= 6) {
-        cleaned = cleaned.slice(3, -3).trim();
-    } else if (cleaned.startsWith("`") && cleaned.endsWith("`") && cleaned.length >= 2) {
-        cleaned = cleaned.slice(1, -1).trim();
+    // Check if we still have a trailing markdown code block end
+    // But only strip trailing ``` if we stripped the leading one, OR if it's just a lone trailing ``` 
+    // Actually, to be safe, if the string starts with ```mermaid, we should NOT strip the trailing ```.
+    if (!cleaned.startsWith("```")) {
+        cleaned = cleaned.replace(/\n?```+\s*$/i, "");
     }
     
-    // 5. If it still starts with ``` or ` due to incomplete blocks, strip them safely
-    cleaned = cleaned.replace(/^```+(?:markdown|md|text|txt)?[ \t]*/i, "");
-    cleaned = cleaned.replace(/[ \t]*```+$/g, "");
+    // In case the LLM wrapped it multiple times, do it again
+    cleaned = cleaned.replace(/^```+(?:markdown|md|text|txt)?\s*?\n/i, "");
+    if (!cleaned.startsWith("```")) {
+        cleaned = cleaned.replace(/\n?```+\s*$/i, "");
+    }
+    
+    // Strip any residual leading "markdown" or "md" keyword if followed by newline/whitespace
+    cleaned = cleaned.replace(/^(?:markdown|md|text|txt|html|xml)\s+/i, "");
+    
+    // If it still has surrounding backticks (e.g. `text`)
+    if (cleaned.startsWith("`") && cleaned.endsWith("`") && cleaned.length >= 2) {
+        cleaned = cleaned.slice(1, -1).trim();
+    }
     
     // Heal any splits in translated output
     cleaned = healSplitWords(cleaned);

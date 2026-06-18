@@ -128,8 +128,9 @@ export function buildTranslationSystemPrompt(targetLanguage: string, glossaryTex
       `3. For example, if the source is Chinese and the target is English, a segment like '[0027] 图 1 是根据本发明...' or '附图说明' must be translated into English (e.g. '[0027] FIG. 1 is according to the present invention...' or 'Brief Description of the Drawings'). Never leave them in Chinese. If the target language is English, you MUST NOT output Chinese characters under any circumstances.`,
       "4. Do NOT omit or drop segments from the JSON response. Every segment ID requested in the input must be present as a key in the output JSON translations object.",
       "5. VERY IMPORTANT: Do NOT include ```markdown or ``` tags INSIDE the translated string values, unless the source segment itself contains them. The translated text should just be the raw translated text. DO NOT start the text with the word 'markdown'.",
-      "6. VERY IMPORTANT: Do NOT insert artificial spaces between Chinese characters. For Chinese translation, keep the text continuous and natural without spaces between characters.",
-      "7. JSON formatting rule: Since the output must be valid JSON, any double quotes (\") inside the translation string values must be properly escaped as \\\" (a backslash followed by a double quote), and any backslashes must be escaped as \\\\.",
+      "6. VERY IMPORTANT: Do NOT hallucinate or insert markdown image tags (e.g. `![image](url)` or placeholders) for reference signs or figures. Just translate the text.",
+      "7. VERY IMPORTANT: Do NOT insert artificial spaces between Chinese characters. For Chinese translation, keep the text continuous and natural without spaces between characters.",
+      "8. JSON formatting rule: Since the output must be valid JSON, any double quotes (\") inside the translation string values must be properly escaped as \\\" (a backslash followed by a double quote), and any backslashes must be escaped as \\\\.",
    ];
    if (glossaryText.trim()) {
       lines.push(`下面是用户确认的术语对照表。凡是原文中出现了对应术语，译文中必须使用这里的译法，不自行替换为近义词或你认为更好的表达，除非你觉得该词在当前词在该语境完全错误可以极少量单独处理:\n${glossaryText.trim()}`);
@@ -872,6 +873,9 @@ Inspect the segments for:
 3. Reference Signs (附图标记):
    - Ensure numerical references (e.g. 101, 102) present in the English source text are not lost, altered, or hallucinated in the Chinese target text.
    - If a reference number is missing or altered, add a FLAG (warning issue) for review.
+   - NEVER insert markdown image tags or placeholders (like '![基站](placeholder)') for reference signs.
+4. Formatting:
+   - Do NOT wrap text in \`\`\`markdown or other code fences unless the source text has them.
 
 Output rules:
 - Suggest auto-fixes ONLY when you are 100% sure. Auto-fixes will modify the segment target text.
