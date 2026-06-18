@@ -328,10 +328,9 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
                       const el = e.target;
                       el.style.height = "auto";
                       el.style.height = `${el.scrollHeight}px`;
-                      // Place cursor at the end to prevent jumping to start
-                      const val = el.value;
-                      el.value = "";
-                      el.value = val;
+                      // Place cursor at the end safely without breaking React's value tracker
+                      const len = el.value.length;
+                      el.setSelectionRange(len, len);
                     }}
                     onBlur={(e) => {
                       handleUpdate(seg.id, e.target.value);
