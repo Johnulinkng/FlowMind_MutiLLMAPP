@@ -236,7 +236,7 @@ export function buildSegments(sourceText: string): TranslationSegment[] {
 
     // Pre-pass: merge consecutive mermaid-like blocks into single ```mermaid segments.
     // Mermaid lines: graph/flowchart/sequenceDiagram keywords, arrows (-->), subgraph, end, style, etc.
-    const MERMAID_LINE_RE = /^\s*(?:graph\s+(?:TD|TB|BT|LR|RL)|flowchart\s+(?:TD|TB|BT|LR|RL)|sequenceDiagram|classDiagram|stateDiagram|gantt|pie|erDiagram|subgraph\b|end\b|style\s+[A-Za-z0-9_]|\w+\s*(?:-->|==>|-.->|---)\s*\w|\w+\[|\w+\(\[|\w+\{\{|\w+>).*$/i;
+    const MERMAID_LINE_RE = /^\s*(?:mermaid|%%|graph\s+(?:TD|TB|BT|LR|RL)|flowchart\s+(?:TD|TB|BT|LR|RL)|sequenceDiagram|classDiagram|stateDiagram|gantt|pie|erDiagram|subgraph\b|end\b|style\s+[A-Za-z0-9_]|[\w"]+\s*(?:-->|==>|-.->|---)\s*[\w"]|[\w"]+\s*(?:\[|\(\[|\{\{|>|\()).*$/i;
     const mergedBlocks: SourceBlock[] = [];
     let mermaidAccum: SourceBlock[] = [];
     const flushMermaid = () => {

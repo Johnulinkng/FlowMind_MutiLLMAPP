@@ -312,12 +312,15 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
                       e.target.style.height = "auto";
                       e.target.style.height = `${e.target.scrollHeight}px`;
                     }}
-                    ref={(el) => {
-                      if (el) {
-                        el.focus();
-                        el.style.height = "auto";
-                        el.style.height = `${el.scrollHeight}px`;
-                      }
+                    autoFocus
+                    onFocus={(e) => {
+                      const el = e.target;
+                      el.style.height = "auto";
+                      el.style.height = `${el.scrollHeight}px`;
+                      // Place cursor at the end to prevent jumping to start
+                      const val = el.value;
+                      el.value = "";
+                      el.value = val;
                     }}
                     onBlur={(e) => {
                       handleUpdate(seg.id, e.target.value);
