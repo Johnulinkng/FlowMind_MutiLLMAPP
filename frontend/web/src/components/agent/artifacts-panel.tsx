@@ -1200,6 +1200,10 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     }
 
     function startParagraphEdit(idx: number, para: string) {
+        // If we are already editing another paragraph, flush it before switching!
+        if (editingParagraph !== null && editingParagraph !== idx) {
+            finishParagraphEdit(editingParagraph, editingParagraphText);
+        }
         setEditingParagraphText(para);
         setEditStartSnapshots(prev => ({ ...prev, [idx]: para }));
         focusTranslationParagraph(idx);
@@ -2456,7 +2460,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         className={[
                                             "translation-paragraph-block",
                                             isGenerating ? "stream-para-fade" : "",
-                                            isActiveTranslation ? "active" : "",
+                        isActiveTranslation ? "active" : "",
                                             editingParagraph === idx ? "editing" : "",
                                             isEditedTranslation ? "edited" : "",
                                             hasSavedTerm ? "saved-term" : "",
@@ -2478,10 +2482,15 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                     className="translation-paragraph-textarea"
                                                     ref={(el) => {
                                                         if (!el) return;
-                                                        el.focus();
-                                                        autoSizeTranslationTextarea(el);
-                                                        el.selectionStart = el.value.length;
-                                                        el.selectionEnd = el.value.length;
+                                                        // Only focus and set cursor on mount, not every keystroke
+                                                        if (document.activeElement !== el) {
+                                                            el.focus();
+                                                            autoSizeTranslationTextarea(el);
+                                                            const len = el.value.length;
+                                                            el.setSelectionRange(len, len);
+                                                        } else {
+                                                            autoSizeTranslationTextarea(el);
+                                                        }
                                                     }}
                                                     value={editingParagraphText}
                                                     onChange={(e) => {
