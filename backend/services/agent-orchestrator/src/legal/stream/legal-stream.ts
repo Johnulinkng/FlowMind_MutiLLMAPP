@@ -741,9 +741,23 @@ async function runTranslationFastPath(
     const translatedDocs: Array<TranslationSource & { draft: string; draftSegmentsJson: string; segmentsJson: string }> = [];
 
     let overallTargetLanguage = normalizeTargetLanguage(promptContext?.translationTargetLanguage) || sources[0]?.targetLanguage;
-    if (!overallTargetLanguage) {
-        const hasChinese = sources.some(s => /[\u4e00-\u9fa5]/.test(s.text));
-        overallTargetLanguage = hasChinese ? "en" : "zh";
+    const hasChineseText = sources.some(s => /[\u4e00-\u9fa5]/.test(s.text));
+    const isBilingualRequested = /中英|英中|对齐|双语|bilingual/i.test(userQuery);
+
+    if (isBilingualRequested) {
+        overallTargetLanguage = hasChineseText ? "en" : "zh";
+    } else if (!overallTargetLanguage) {
+        overallTargetLanguage = hasChineseText ? "en" : "zh";
+    } else if (overallTargetLanguage === "zh" && hasChineseText) {
+        const strictTranslateToChinese = /翻译成?中文|译成?中文|转成?中文/i.test(userQuery);
+        if (!strictTranslateToChinese) {
+            overallTargetLanguage = "en";
+        }
+    } else if (overallTargetLanguage === "en" && !hasChineseText) {
+        const strictTranslateToEnglish = /翻译成?英文|译成?英文|转成?英文|translate to english/i.test(userQuery);
+        if (!strictTranslateToEnglish) {
+            overallTargetLanguage = "zh";
+        }
     }
 
     for (let index = 0; index < sources.length; index++) {

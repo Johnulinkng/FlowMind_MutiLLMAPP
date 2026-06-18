@@ -61,9 +61,25 @@ export const translate_document: Tool = {
         let targetLanguage = typeof args.__translationTargetLanguage === "string" && args.__translationTargetLanguage.trim()
             ? args.__translationTargetLanguage.trim()
             : "";
-        if (!targetLanguage) {
-            const hasChinese = /[\u4e00-\u9fa5]/.test(source);
-            targetLanguage = hasChinese ? "en" : "zh";
+        
+        const hasChineseText = /[\u4e00-\u9fa5]/.test(source);
+        const userQuery = typeof args.__currentUserQuery === "string" ? args.__currentUserQuery : "";
+        const isBilingualRequested = /中英|英中|对齐|双语|bilingual/i.test(userQuery);
+
+        if (isBilingualRequested) {
+            targetLanguage = hasChineseText ? "en" : "zh";
+        } else if (!targetLanguage) {
+            targetLanguage = hasChineseText ? "en" : "zh";
+        } else if (targetLanguage === "zh" && hasChineseText) {
+            const strictTranslateToChinese = /翻译成?中文|译成?中文|转成?中文/i.test(userQuery);
+            if (!strictTranslateToChinese) {
+                targetLanguage = "en";
+            }
+        } else if (targetLanguage === "en" && !hasChineseText) {
+            const strictTranslateToEnglish = /翻译成?英文|译成?英文|转成?英文|translate to english/i.test(userQuery);
+            if (!strictTranslateToEnglish) {
+                targetLanguage = "zh";
+            }
         }
 
         const result = await runSegmentedTranslation(source, __threadId, {
