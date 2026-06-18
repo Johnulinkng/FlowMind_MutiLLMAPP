@@ -41,5 +41,13 @@ var userGroups = db.usage_logs.aggregate([
 ]).toArray();
 printjson(userGroups);
 
+print("\n=== RECENT 10 DOCUMENTS UPLOADED ===");
+var recentDocs = db.documents.find({}).sort({ uploadedAt: -1 }).limit(10).toArray();
+for (var i = 0; i < recentDocs.length; i++) {
+  var d = recentDocs[i];
+  print((i+1) + ". Filename: " + d.filename + " | Size: " + d.sizeBytes + " bytes | UploadedAt: " + d.uploadedAt + " | Case ID: " + d.caseId);
+}
+
+
 quit();
 
