@@ -722,62 +722,6 @@ async function emitOaDraftSummary(
     }
 }
 
-function splitSourceByPageSize(source: TranslationSource, pageSize = 10): TranslationSource[] {
-    const text = source.text;
-    const pageBreakRegex = /<§§FM_PAGE:(\d+)§§>/g;
-    
-    // Find all page breaks and their indices
-    const pageBreaks: Array<{ pageNum: number; index: number; length: number }> = [];
-    let match: RegExpExecArray | null;
-    while ((match = pageBreakRegex.exec(text)) !== null) {
-        pageBreaks.push({
-            pageNum: parseInt(match[1]!, 10),
-            index: match.index,
-            length: match[0].length
-        });
-    }
-
-    // Sort page breaks by index just to be safe
-    pageBreaks.sort((a, b) => a.index - b.index);
-
-    if (pageBreaks.length <= pageSize) {
-        return [source];
-    }
-
-    console.log(`[TranslationSlicing] Slicing source ${source.title} (${pageBreaks.length} pages) into parts of ${pageSize} pages each.`);
-
-    const parts: TranslationSource[] = [];
-    const totalPages = pageBreaks.length;
-    let partNum = 1;
-
-    for (let i = 0; i < totalPages; i += pageSize) {
-        const startBreak = pageBreaks[i]!;
-        // For the first part, include any text before the first page break
-        const startIndex = (i === 0) ? 0 : startBreak.index;
-        
-        const nextChunkIndex = i + pageSize;
-        const endIndex = (nextChunkIndex < totalPages) ? pageBreaks[nextChunkIndex]!.index : text.length;
-        
-        const chunkText = text.substring(startIndex, endIndex).trim();
-        if (chunkText) {
-            const endBreakIndex = Math.min(nextChunkIndex - 1, totalPages - 1);
-            const endBreak = pageBreaks[endBreakIndex]!;
-            const startPageNum = startBreak.pageNum;
-            const endPageNum = endBreak.pageNum;
-            
-            parts.push({
-                ...source,
-                id: `${source.id}_part_${partNum}`,
-                title: `${source.title} (Part ${partNum}: Pages ${startPageNum}-${endPageNum})`,
-                text: chunkText,
-            });
-            partNum++;
-        }
-    }
-
-    return parts.length > 0 ? parts : [source];
-}
-
 async function runTranslationFastPath(
     threadId: string,
     userQuery: string,
@@ -786,16 +730,9 @@ async function runTranslationFastPath(
     const bus = getBus(threadId);
     if (!bus) throw new Error(`No AgentBus found for thread ${threadId}`);
 
-    const rawSources = await resolveTranslationSources(userQuery, promptContext);
-    if (rawSources.length === 0) {
+    const sources = await resolveTranslationSources(userQuery, promptContext);
+    if (sources.length === 0) {
         throw new Error("Translation source text is empty after document extraction.");
-    }
-
-    // Slice large documents into chunks of 10 pages to avoid timeouts and keep SSE active
-    const sources: TranslationSource[] = [];
-    for (const src of rawSources) {
-        const splitParts = splitSourceByPageSize(src, 10);
-        sources.push(...splitParts);
     }
 
     bus.emit_canvas_intent("translation");

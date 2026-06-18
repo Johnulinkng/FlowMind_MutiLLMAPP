@@ -130,27 +130,6 @@ async function runWithConcurrency<T>(
     await Promise.all(slots);
 }
 
-async function chatCompletionWithRetry(
-    model: string,
-    messages: LLMMessage[],
-    maxTokens: number,
-    temperature = 0,
-    options?: any,
-    maxRetries = 3
-): Promise<any> {
-    for (let attempt = 1; attempt <= maxRetries; attempt++) {
-        try {
-            return await chatCompletion(model, messages, undefined, maxTokens, temperature, options);
-        } catch (err: any) {
-            console.warn(`[QA Agent] LLM call failed (attempt ${attempt}/${maxRetries}): ${err.message || err}`);
-            if (attempt === maxRetries) {
-                throw err;
-            }
-            await new Promise((resolve) => setTimeout(resolve, 1500));
-        }
-    }
-}
-
 function extractCandidates(segments: Segment[]): TermCandidate[] {
     const wordMap = new Map<string, TermOccurrence[]>();
     const STOP_WORDS = new Set([
@@ -367,12 +346,13 @@ async function runQAOnDocumentPaths(
         if (candidates.length > 0) {
             console.log(`[QA Agent] Running Terminology Drift check on ${candidates.length} candidates`);
             const termPrompt = buildTranslationQATerminologyPrompt(JSON.stringify(candidates, null, 2));
-            const response = await chatCompletionWithRetry(
+            const response = await chatCompletion(
                 resolveModelByRole("review"),
                 [
                     { role: "system", content: "You are an expert Patent Translation Quality Assurance Agent." },
                     { role: "user", content: termPrompt }
                 ],
+                undefined,
                 4096,
                 0,
                 { responseFormat: { type: "json_object" } }
@@ -433,12 +413,13 @@ async function runQAOnDocumentPaths(
             })), null, 2);
 
             const windowPrompt = buildTranslationQASlidingWindowPrompt(windowJson);
-            const response = await chatCompletionWithRetry(
+            const response = await chatCompletion(
                 resolveModelByRole("review"),
                 [
                     { role: "system", content: "You are an expert Patent Translation Quality Assurance Agent." },
                     { role: "user", content: windowPrompt }
                 ],
+                undefined,
                 4096,
                 0,
                 { responseFormat: { type: "json_object" } }

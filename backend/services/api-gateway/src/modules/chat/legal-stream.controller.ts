@@ -955,7 +955,7 @@ export class LegalStreamController {
             // Estimate and record usage since agent orchestrator does not emit raw token usage
             const historyChars = structuredHistory.reduce((sum: number, m: any) => sum + (m.content?.length ?? 0), 0);
             const promptChars = (expandedQuery || "").length + historyChars;
-            const responseChars = cleanMessageContent(finalMsgToSave || "", 100000000).length;
+            const responseChars = (finalMsgToSave || "").length;
             const promptTokens = Math.ceil(promptChars * 0.75) || 10;
             const completionTokens = Math.ceil(responseChars * 0.75) || 10;
             
