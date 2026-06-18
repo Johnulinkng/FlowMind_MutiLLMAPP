@@ -77,6 +77,11 @@ function normalizeText(text: string): string {
         return match;
     });
 
+    // Heal words split by page breaks (e.g. en<§§FM_PAGE:4§§>d -> end <§§FM_PAGE:4§§>)
+    t = t.replace(/\b([a-zA-Z]+)\s*(<§§FM_PAGE:\d+§§>)\s*([a-zA-Z]+)\b/gi, (match, p1, pm, p2) => {
+        return `${p1}${p2} ${pm}`;
+    });
+
     // Heal hyphenated words split across page breaks
     t = t.replace(/([a-zA-Z]+)-\s*(<§§FM_PAGE:\d+§§>)\s*([a-zA-Z]+)/gi, "$1$3\n\n$2\n");
 
@@ -596,6 +601,9 @@ function normalizeCodeBlockTranslation(source: string, target: string): string {
 }
 
 function cleanTranslatedSegment(source: string, target: string): string {
+    if (source.includes("`") || source.includes("~")) {
+        return healSplitWords(target).trim();
+    }
     return fencedCodeMatch(source)
         ? normalizeCodeBlockTranslation(source, target)
         : cleanTranslationOutput(target);
