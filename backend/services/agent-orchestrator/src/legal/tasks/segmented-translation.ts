@@ -247,7 +247,7 @@ export function buildSegments(sourceText: string): TranslationSegment[] {
             }
         };
 
-        const lines = blockLines.map((l) => l.trim()).filter(Boolean);
+        const lines = blockText.split("\n").map((l) => l.trim()).filter(Boolean);
         if (lines.length === 0) continue;
 
         for (let i = 0; i < lines.length; i++) {
