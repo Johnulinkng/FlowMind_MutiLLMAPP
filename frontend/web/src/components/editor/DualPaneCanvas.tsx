@@ -14,7 +14,7 @@ import { MarkdownCodeBlock } from "@/components/agent/markdown-code";
 
 const generalSanitizeSchema = {
     ...defaultSchema,
-    tagNames: [...(defaultSchema.tagNames || []), "mark", "span", "font", "center"],
+    tagNames: [...(defaultSchema.tagNames || []), "mark", "span", "font", "center", "br", "hr"],
     attributes: {
         ...(defaultSchema.attributes || {}),
         center: [...(defaultSchema.attributes?.center || []), "style"],

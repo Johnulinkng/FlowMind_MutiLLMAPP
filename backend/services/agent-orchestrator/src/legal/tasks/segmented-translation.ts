@@ -55,6 +55,11 @@ function healSplitWords(text: string): string {
     t = t.replace(/(```+|~~~+)\s*mermai\s*d/gi, "$1mermaid");
     t = t.replace(/(```+|~~~+)\s*tex\s*t/gi, "$1text");
     
+    // Also heal bare "markdow\nn" / "mermai\nd" WITHOUT backtick prefix
+    // (LLM sometimes outputs just the keyword on a line)
+    t = t.replace(/^markdow\s*n\s*$/gim, "markdown");
+    t = t.replace(/^mermai\s*d\s*$/gim, "mermaid");
+    
     // Heal HTML align attribute like alig\nn="center" or alig\nn
     t = t.replace(/\balig\s*n\b/gi, "align");
     return t;
@@ -224,7 +229,36 @@ export function buildSegments(sourceText: string): TranslationSegment[] {
     const segments: TranslationSegment[] = [];
     let order = 0;
 
+    // Pre-pass: merge consecutive mermaid-like blocks into single ```mermaid segments.
+    // Mermaid lines: graph/flowchart/sequenceDiagram keywords, arrows (-->), subgraph, end, style, etc.
+    const MERMAID_LINE_RE = /^\s*(?:graph\s+(?:TD|TB|BT|LR|RL)|flowchart\s+(?:TD|TB|BT|LR|RL)|sequenceDiagram|classDiagram|stateDiagram|gantt|pie|erDiagram|subgraph\b|end\b|style\s+[A-Za-z0-9_]|\w+\s*(?:-->|==>|-.->|---)\s*\w|\w+\[|\w+\(\[|\w+\{\{|\w+>).*$/i;
+    const mergedBlocks: SourceBlock[] = [];
+    let mermaidAccum: SourceBlock[] = [];
+    const flushMermaid = () => {
+        if (mermaidAccum.length === 0) return;
+        // Only treat as mermaid if we have a graph/flowchart/sequence header in the group
+        const joined = mermaidAccum.map(b => b.text).join("\n");
+        const hasGraphHeader = /^\s*(?:graph\s+(?:TD|TB|BT|LR|RL)|flowchart\s+(?:TD|TB|BT|LR|RL)|sequenceDiagram|classDiagram|stateDiagram)/m.test(joined);
+        if (hasGraphHeader && mermaidAccum.length >= 2) {
+            mergedBlocks.push({ text: "```mermaid\n" + joined + "\n```", pageNumber: mermaidAccum[0]!.pageNumber });
+        } else {
+            mergedBlocks.push(...mermaidAccum);
+        }
+        mermaidAccum = [];
+    };
     for (const block of blocks) {
+        const lines = block.text.split("\n").map(l => l.trim()).filter(Boolean);
+        const isMermaidLike = lines.length > 0 && lines.every(l => MERMAID_LINE_RE.test(l));
+        if (isMermaidLike) {
+            mermaidAccum.push(block);
+        } else {
+            flushMermaid();
+            mergedBlocks.push(block);
+        }
+    }
+    flushMermaid();
+
+    for (const block of mergedBlocks) {
         let blockText = block.text;
 
         if (blockText.startsWith("```") || blockText.startsWith("~~~")) {
@@ -233,8 +267,8 @@ export function buildSegments(sourceText: string): TranslationSegment[] {
         }
 
         const asciiDiagramPattern = /[┌─┐│└┘├┤┬┴┼]/;
-        // Only wrap true ASCII flowcharts or styling definitions in code blocks
-        if (asciiDiagramPattern.test(blockText) || /^\s*style\s+[a-zA-Z0-9_-]+/m.test(blockText)) {
+        // Only wrap true ASCII flowcharts in code blocks — but NOT style lines (they may be mermaid)
+        if (asciiDiagramPattern.test(blockText)) {
             segments.push(createSegment(`\`\`\`text\n${blockText}\n\`\`\``, order++, "paragraph", { pageNumber: block.pageNumber ?? undefined }));
             continue;
         }
@@ -471,22 +505,54 @@ function normalizeTargetLanguage(value: unknown): SupportedTranslationLanguage |
     return undefined;
 }
 
+// Detect bare mermaid diagram text (no ``` fences) and wrap it.
+function wrapBareMermaid(text: string): string {
+    const trimmed = text.trim();
+    // Pattern 1: starts with "mermaid\ngraph TD" — strip the keyword and wrap
+    const mermaidKeywordRe = /^mermaid\s*\n(\s*(?:graph|flowchart|sequenceDiagram|classDiagram|stateDiagram|gantt|pie|erDiagram)\b[\s\S]*)$/i;
+    const kwMatch = trimmed.match(mermaidKeywordRe);
+    if (kwMatch) {
+        return "```mermaid\n" + kwMatch[1]!.trim() + "\n```";
+    }
+    // Pattern 2: starts directly with "graph TD" / "flowchart LR" etc
+    const directGraphRe = /^\s*(?:graph|flowchart)\s+(?:TD|TB|BT|LR|RL)\b/i;
+    const directDiagramRe = /^\s*(?:sequenceDiagram|classDiagram|stateDiagram|gantt|pie|erDiagram)\b/i;
+    if (directGraphRe.test(trimmed) || directDiagramRe.test(trimmed)) {
+        // Check it has diagram-like content (arrows, subgraph, style, brackets)
+        if (/(?:-->|==>|-.->|subgraph|\[[^\]]+\]|style\s+[A-Z])/i.test(trimmed)) {
+            return "```mermaid\n" + trimmed + "\n```";
+        }
+    }
+    return text;
+}
+
 function cleanTranslationOutput(text: string): string {
     let cleaned = text.trim();
     
+    // If it's already a proper ```mermaid block, preserve it
     if (cleaned.toLowerCase().startsWith("```mermaid")) {
         return healSplitWords(cleaned).trim();
     }
     
+    // Strip leading ```[language] (e.g. ```markdown, ```tex, ```)
     cleaned = cleaned.replace(/^```+[a-zA-Z0-9_-]*[ \t]*\r?\n?/i, "");
     cleaned = cleaned.replace(/\r?\n?```+[ \t]*$/i, "");
     
+    // In case the LLM wrapped it multiple times, do it again
     cleaned = cleaned.replace(/^```+[a-zA-Z0-9_-]*[ \t]*\r?\n?/i, "");
     cleaned = cleaned.replace(/\r?\n?```+[ \t]*$/i, "");
     
+    // Strip bare language keyword at start ("markdown\n...", "tex\n...", etc)
     cleaned = cleaned.replace(/^(?:markdown|md|text|txt|html|xml|tex)[ \t]*\r?\n/i, "");
+    // Also handle split keyword like "markdow\nn" -> already healed below
     
     cleaned = healSplitWords(cleaned);
+    // After healing, strip the keyword again in case it was healed from a split
+    cleaned = cleaned.replace(/^(?:markdown|md|text|txt|html|xml|tex)[ \t]*\r?\n/i, "");
+    
+    // Finally: detect bare mermaid diagrams and wrap them in fences
+    cleaned = wrapBareMermaid(cleaned);
+    
     return cleaned.trim();
 }
 

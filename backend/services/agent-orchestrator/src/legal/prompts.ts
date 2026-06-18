@@ -131,6 +131,8 @@ export function buildTranslationSystemPrompt(targetLanguage: string, glossaryTex
       "6. VERY IMPORTANT: Do NOT hallucinate or insert markdown image tags (e.g. `![image](url)` or placeholders) for reference signs or figures. Just translate the text.",
       "7. VERY IMPORTANT: Do NOT insert artificial spaces between Chinese characters. For Chinese translation, keep the text continuous and natural without spaces between characters.",
       "8. JSON formatting rule: Since the output must be valid JSON, any double quotes (\") inside the translation string values must be properly escaped as \\\" (a backslash followed by a double quote), and any backslashes must be escaped as \\\\.",
+      "9. Page header/footer segments (e.g. 'CN 105841687 A', '说明书第5/10页', 'Drawings of the Description', 'Page 2/3', patent publication numbers) should be translated accurately and concisely. Do NOT add random words, placeholders, or gibberish. Keep the page numbers and document identifiers exactly as they are. For example, '说明书附图 第2/3页' → 'Drawings of the Description Page 2/3'.",
+      "10. When you generate a mermaid diagram from figure descriptions, output it as a proper fenced code block: start with ```mermaid on its own line, then the diagram content, then ``` on its own line. Do NOT output bare 'mermaid' keyword followed by graph content without fences.",
    ];
    if (glossaryText.trim()) {
       lines.push(`下面是用户确认的术语对照表。凡是原文中出现了对应术语，译文中必须使用这里的译法，不自行替换为近义词或你认为更好的表达，除非你觉得该词在当前词在该语境完全错误可以极少量单独处理:\n${glossaryText.trim()}`);
