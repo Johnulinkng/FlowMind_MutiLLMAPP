@@ -1286,7 +1286,11 @@ export class DocumentsService {
         }
 
         if (parseMode === "default") {
-            this.schedulePreviewTextWarmup(doc);
+            if (this.canWarmupPreviewText(doc.filename)) {
+                this.schedulePreviewTextWarmup(doc);
+            } else if (modeStatus !== "processing") {
+                await this.queueDocumentProcessing(docId, parseMode);
+            }
         } else if (modeStatus !== "processing") {
             await this.queueDocumentProcessing(docId, parseMode);
         }

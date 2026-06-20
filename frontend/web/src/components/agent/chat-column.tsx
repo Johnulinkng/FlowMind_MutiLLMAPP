@@ -638,11 +638,10 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
   ): Promise<string> {
     for (let attempt = 0; attempt < TERMINOLOGY_PREFLIGHT_MAX_DOC_ATTEMPTS; attempt += 1) {
       try {
-        // Translation uses exact parsing for patent files, so terminology
-        // preflight should trigger and wait for the same exact text. This avoids
-        // waiting forever on PDF preview/default text, which may not run OCR.
+        // Terminology preflight uses default parsing mode to extract terms instantly
+        // for text and docx files, and run standard faster OCR for PDFs.
         const res = await fetch(
-          `/api/v1/internal/documents/${encodeURIComponent(docId)}/text?parseMode=exact`,
+          `/api/v1/internal/documents/${encodeURIComponent(docId)}/text?parseMode=default`,
           { credentials: "include" }
         );
         const body = await res.json().catch(() => null) as { text?: string; ready?: boolean } | null;
