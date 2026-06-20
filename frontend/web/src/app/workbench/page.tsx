@@ -988,9 +988,16 @@ export default function WorkbenchPage() {
   const canvasPanelContent: CanvasContent = useMemo(() => {
     const base = canvasOverride ?? baseCanvasContent ?? liveCanvasContent;
     if (!base || Object.keys(state.vfsFiles).length === 0) return base;
+
+    // If the user has made local edits (canvasOverride), those files must take precedence
+    // over the agent's live state to prevent edits (e.g. translation_edits.json) from being clobbered.
+    const mergedVfs = canvasOverride
+      ? { ...state.vfsFiles, ...(base.vfsFiles || {}) }
+      : { ...(base.vfsFiles || {}), ...state.vfsFiles };
+
     return {
       ...base,
-      vfsFiles: { ...(base.vfsFiles || {}), ...state.vfsFiles }
+      vfsFiles: mergedVfs
     };
   }, [canvasOverride, baseCanvasContent, liveCanvasContent, state.vfsFiles]);
   const oaComplianceArtifact = extractOaComplianceArtifactFromVfs(
