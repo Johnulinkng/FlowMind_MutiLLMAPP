@@ -2345,11 +2345,22 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         <div className="translation-pane-heading target" style={{ display: "flex", alignItems: "center", width: "100%", justifyContent: "flex-start", gap: "8px", marginBottom: "12px" }}>
                             {isExpanded && <span />}
                             译文 Translation
-                            {translationProgress && (
+                            {translationProgress && translationProgress.done > 0 && (
                                 <em>
                                     {translationProgress.done}/{translationProgress.total} ({translationProgress.percent}%)
                                 </em>
                             )}
+                        </div>
+                    )}
+                    {isTranslation && translationProgress && translationProgress.done === 0 && translationProgress.total > 0 && (
+                        <div className="segment-parsed-banner">
+                            <div className="banner-left">
+                                <div className="banner-icon">✓</div>
+                                <span className="banner-label">解析完成</span>
+                            </div>
+                            <div className="banner-right">
+                                翻译进度 0/{translationProgress.total}
+                            </div>
                         </div>
                     )}
                     {isTranslation && qaStats.status === "in_progress" && (

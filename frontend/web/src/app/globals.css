@@ -964,6 +964,195 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ===================================================================
+ * FILE PARSING PROGRESS INDICATOR (ThinkingTrace enhancement)
+ * =================================================================== */
+.parsing-progress-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border-radius: var(--r-md);
+  background: linear-gradient(135deg, rgba(30,58,138,0.06) 0%, rgba(59,130,246,0.03) 100%);
+  border: 1px solid rgba(30,58,138,0.10);
+  animation: parsing-card-in var(--t-mid) var(--ease-out) both;
+  max-width: 820px;
+  margin: 0 auto;
+  position: relative;
+  overflow: hidden;
+}
+
+@keyframes parsing-card-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.parsing-progress-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg,
+    transparent 0%,
+    rgba(59,130,246,0.04) 50%,
+    transparent 100%
+  );
+  animation: parsing-shimmer 2.4s ease-in-out infinite;
+}
+
+@keyframes parsing-shimmer {
+  0%   { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+
+.parsing-icon-wrap {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.parsing-icon-ring {
+  position: absolute;
+  inset: 0;
+  border: 2px solid rgba(30,58,138,0.12);
+  border-top-color: var(--brand);
+  border-radius: 50%;
+  animation: spin 1.2s linear infinite;
+}
+
+.parsing-icon-inner {
+  font-size: 0.85rem;
+  z-index: 1;
+}
+
+.parsing-text-col {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+  z-index: 1;
+}
+
+.parsing-label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--paper-ink-strong);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.parsing-sub {
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.parsing-elapsed {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+  color: var(--brand);
+  font-weight: 500;
+}
+
+.parsing-bar-track {
+  width: 100%;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(30,58,138,0.06);
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+.parsing-bar-fill {
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--brand) 0%, var(--brand-light) 100%);
+  animation: parsing-indeterminate 1.8s ease-in-out infinite;
+  width: 40%;
+}
+
+.parsing-bar-fill.determinate {
+  animation: none;
+  transition: width 0.4s ease;
+}
+
+@keyframes parsing-indeterminate {
+  0%   { transform: translateX(-100%); }
+  100% { transform: translateX(350%); }
+}
+
+/* Segment-parsed transition banner in canvas */
+.segment-parsed-banner {
+  margin: 0 0 12px 0;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(5,150,105,0.08) 0%, rgba(16,185,129,0.03) 100%);
+  border: 1px solid rgba(5, 150, 105, 0.15);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-shadow: 0 4px 12px rgba(5, 150, 105, 0.03);
+  backdrop-filter: blur(4px);
+  animation: banner-in var(--t-mid) var(--ease-out) both;
+}
+
+@keyframes banner-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.segment-parsed-banner .banner-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.segment-parsed-banner .banner-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(5, 150, 105, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.75rem;
+  color: #059669;
+}
+
+.segment-parsed-banner .banner-label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--paper-ink-strong);
+}
+
+.segment-parsed-banner .banner-right {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: #059669;
+  background: rgba(5, 150, 105, 0.08);
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Runlog file_parsing elapsed badge */
+.runlog-elapsed {
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--brand);
+  font-weight: 500;
+  opacity: 0.85;
+}
+
+/* ===================================================================
  * INPUT BAR
  * =================================================================== */
 .input-bar {

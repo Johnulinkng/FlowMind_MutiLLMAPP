@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import type { AgentStatusEvent, AgentStatus, ProcessingStageEvent, ToolEvent } from "@/hooks/useAgentStream";
 import { summarizeOaComplianceArtifact, type CanvasArtifact } from "@/lib/canvas-artifacts";
 
@@ -176,14 +177,23 @@ function buildTimelineItems(
   agentStatus: AgentStatus,
   oaComplianceArtifact?: CanvasArtifact | null,
   processingFallback = "",
+  now = Date.now(),
 ): TimelineItem[] {
-  const items: TimelineItem[] = processingEvents.map((stage) => ({
-    key: stage.stage,
-    label: STAGE_LABELS[stage.stage],
-    detail: describeStage(stage, statusEvents),
-    status: stage.status,
-    latency: toolLatencyForStage(stage.stage, toolEvents),
-  }));
+  const items: TimelineItem[] = processingEvents.map((stage) => {
+    let latency = toolLatencyForStage(stage.stage, toolEvents);
+    if (!latency && stage.status === "running" && stage.ts) {
+      const seconds = Math.floor((now - stage.ts) / 1000);
+      latency = seconds > 0 ? `${seconds}s` : "";
+    }
+
+    return {
+      key: stage.stage,
+      label: STAGE_LABELS[stage.stage],
+      detail: describeStage(stage, statusEvents),
+      status: stage.status,
+      latency,
+    };
+  });
 
   const complianceSummary = summarizeOaComplianceArtifact(oaComplianceArtifact, 120);
   if (oaComplianceArtifact && (complianceSummary || oaComplianceArtifact.progressLabel)) {
@@ -217,7 +227,17 @@ function buildTimelineItems(
 }
 
 export function RunLog({ statusEvents, toolEvents, processingEvents, agentStatus, isStreaming, oaComplianceArtifact, text }: RunLogProps) {
-  const timelineItems = buildTimelineItems(processingEvents, statusEvents, toolEvents, isStreaming, agentStatus, oaComplianceArtifact, text.processing);
+  const [now, setNow] = useState(Date.now());
+  
+  useEffect(() => {
+    let interval: NodeJS.Timeout;
+    if (isStreaming) {
+      interval = setInterval(() => setNow(Date.now()), 1000);
+    }
+    return () => clearInterval(interval);
+  }, [isStreaming]);
+
+  const timelineItems = buildTimelineItems(processingEvents, statusEvents, toolEvents, isStreaming, agentStatus, oaComplianceArtifact, text.processing, now);
 
   if (timelineItems.length === 0) {
     return <div className="runlog-empty">{text.empty}</div>;
@@ -230,7 +250,7 @@ export function RunLog({ statusEvents, toolEvents, processingEvents, agentStatus
           <div className="runlog-step-head">
             <span className={`runlog-dot${item.status === "running" ? " pulse" : ""}`} />
             <span className="runlog-label">{item.label}</span>
-            {item.latency && <span className="runlog-latency">{item.latency}</span>}
+            {item.latency && <span className={`runlog-latency${item.status === "running" ? " runlog-elapsed" : ""}`}>{item.latency}</span>}
             {item.status === "done" && <span className="runlog-check">&#10003;</span>}
             {item.status === "error" && <span className="runlog-err">&#10007;</span>}
           </div>

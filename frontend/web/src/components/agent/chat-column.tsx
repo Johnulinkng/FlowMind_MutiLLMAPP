@@ -1683,6 +1683,58 @@ function ThinkingTrace({ thought, agentStatus, currentStage, text }: {
     }
   }
 
+  const isParsing = currentStage?.stage === "file_parsing" && currentStage.status === "running";
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
+  useEffect(() => {
+    let interval: NodeJS.Timeout;
+    if (isParsing && currentStage?.ts) {
+      const initialElapsed = Math.floor((Date.now() - currentStage.ts) / 1000);
+      setElapsedSeconds(initialElapsed > 0 ? initialElapsed : 0);
+      
+      interval = setInterval(() => {
+        setElapsedSeconds(Math.floor((Date.now() - currentStage.ts!) / 1000));
+      }, 1000);
+    } else {
+      setElapsedSeconds(0);
+    }
+    return () => clearInterval(interval);
+  }, [isParsing, currentStage?.ts]);
+
+  if (isParsing) {
+    const done = typeof currentStage.done === "number" ? currentStage.done : 0;
+    const total = typeof currentStage.total === "number" ? currentStage.total : 0;
+    const progressText = total > 0 ? `(${Math.min(done, total)}/${total})` : "";
+    const percent = total > 0 ? Math.round((Math.min(done, total) / total) * 100) : 0;
+
+    return (
+      <div style={{ padding: "0 24px", marginBottom: "16px" }}>
+        <div className="parsing-progress-card">
+          <div className="parsing-icon-wrap">
+            <div className="parsing-icon-ring" />
+            <div className="parsing-icon-inner">📄</div>
+          </div>
+          <div className="parsing-text-col">
+            <div className="parsing-label">
+              正在解析附件原文 {progressText}
+            </div>
+            <div className="parsing-sub">
+              <span>OCR 深度识别与文本抽取中...</span>
+              <span>·</span>
+              <span>已用时 <span className="parsing-elapsed">{elapsedSeconds}</span>s</span>
+            </div>
+            <div className="parsing-bar-track">
+               <div 
+                 className={`parsing-bar-fill ${total > 0 ? "determinate" : ""}`} 
+                 style={total > 0 ? { width: `${percent}%` } : undefined} 
+               />
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="thinking-trace">
       <div className="thinking-disclosure">
