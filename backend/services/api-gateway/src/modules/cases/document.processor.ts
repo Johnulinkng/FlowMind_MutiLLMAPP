@@ -62,6 +62,7 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
     }
 
     async addEmbeddingJob(data: ProcessDocumentJob) {
+        await this.clearCancellation(data.docId, data.parseMode);
         const defaultDelay = 0;
         const configuredDelay = Number(process.env.DOCUMENT_PROCESSING_DELAY_MS ?? defaultDelay);
         const delay = Number.isFinite(configuredDelay) && configuredDelay > 0 ? configuredDelay : 0;
