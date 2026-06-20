@@ -709,10 +709,13 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     uploadedUrls: string[],
     requestId: number
   ): Promise<void> {
+    const isLargeFile = uploadedFiles.some(f => f.file.size > 2 * 1024 * 1024);
+    const largeFileHint = isLargeFile ? "上传的文件较大，所需时间较多，请耐心等待。" : "";
+
     setTerminologyPreflight({
       status: "checking",
       message: uploadedUrls.length > 0
-        ? "正在解析附件原文，请稍候。解析完成并识别到候选术语后会自动弹出确认窗口..."
+        ? `正在解析附件原文，解析完成并识别到候选术语后会自动弹出确认窗口。${largeFileHint}`
         : "正在从原文中预抽候选术语...",
     });
     const sourceText = await collectSourceTextForTerminologyPreflight(query, uploadedUrls, (totalDocuments) => {
@@ -720,8 +723,8 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
       setTerminologyPreflight({
         status: "checking",
         message: totalDocuments > 1
-          ? `正在解析 ${totalDocuments} 个附件原文，解析完成并识别到候选术语后会自动弹出确认窗口...`
-          : "正在解析附件原文，解析完成并识别到候选术语后会自动弹出确认窗口...",
+          ? `正在解析 ${totalDocuments} 个附件原文，解析完成并识别到候选术语后会自动弹出确认窗口。${largeFileHint}`
+          : `正在解析附件原文，解析完成并识别到候选术语后会自动弹出确认窗口。${largeFileHint}`,
       });
     });
     if (requestId !== terminologyPreflightRequestRef.current) return;
@@ -1233,16 +1236,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
             )}
 
             {terminologyPreflight.status === "checking" && (
-              <div className="thinking-trace">
-                <div className="thinking-disclosure">
-                  <span className="thinking-dots inline" aria-hidden="true">
-                    <span className="dot" />
-                    <span className="dot" />
-                    <span className="dot" />
-                  </span>
-                  <span>{terminologyPreflight.message}</span>
-                </div>
-              </div>
+              <PreflightCheckingTrace message={terminologyPreflight.message!} />
             )}
 
             {error && (
@@ -1744,6 +1738,42 @@ function ThinkingTrace({ thought, agentStatus, currentStage, text }: {
           <span className="dot" />
         </span>
         <span>{summaryLabel}</span>
+      </div>
+    </div>
+  );
+}
+
+function PreflightCheckingTrace({ message }: { message: string }) {
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
+  useEffect(() => {
+    const start = Date.now();
+    const interval = setInterval(() => {
+      setElapsedSeconds(Math.floor((Date.now() - start) / 1000));
+    }, 1000);
+    return () => clearInterval(interval);
+  }, []);
+
+  return (
+    <div style={{ padding: "0 24px", marginBottom: "16px" }}>
+      <div className="parsing-progress-card">
+        <div className="parsing-icon-wrap">
+          <div className="parsing-icon-ring" />
+          <div className="parsing-icon-inner">📄</div>
+        </div>
+        <div className="parsing-text-col">
+          <div className="parsing-label" style={{ whiteSpace: "normal", wordBreak: "break-all", lineHeight: 1.4 }}>
+            {message}
+          </div>
+          <div className="parsing-sub">
+            <span>正在提取原文候选术语...</span>
+            <span>·</span>
+            <span>已用时 <span className="parsing-elapsed">{elapsedSeconds}</span>s</span>
+          </div>
+          <div className="parsing-bar-track">
+             <div className="parsing-bar-fill" />
+          </div>
+        </div>
       </div>
     </div>
   );
