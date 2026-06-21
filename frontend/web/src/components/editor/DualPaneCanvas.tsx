@@ -11,6 +11,29 @@ import { usePaneScrollSync } from "@/hooks/usePaneScrollSync";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import { MarkdownCodeBlock } from "@/components/agent/markdown-code";
+import { useInView } from "react-intersection-observer";
+
+function LazyRow({ children, forceRender }: { children: React.ReactNode, forceRender?: boolean }) {
+  const { ref, inView, entry } = useInView({
+    rootMargin: "2000px 0px", // Load slightly ahead to prevent flickering
+  });
+  
+  const [height, setHeight] = useState<number | undefined>(undefined);
+
+  useEffect(() => {
+    if (!inView && !forceRender && entry?.target) {
+      setHeight(entry.target.getBoundingClientRect().height);
+    }
+  }, [inView, forceRender, entry]);
+
+  const shouldRender = inView || forceRender;
+
+  return (
+    <div ref={ref} style={{ minHeight: shouldRender ? undefined : (height || 60), height: shouldRender ? undefined : (height || 60) }}>
+      {shouldRender ? children : null}
+    </div>
+  );
+}
 
 const generalSanitizeSchema = {
     ...defaultSchema,
@@ -287,7 +310,9 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
               >
                 <div className={styles.blockId}>{seg.id}</div>
                 <div className={styles.blockContentReadonly}>
-                  {renderMarkdownWithHighlight(seg.source)}
+                  <LazyRow>
+                    {renderMarkdownWithHighlight(seg.source)}
+                  </LazyRow>
                 </div>
               </div>
             ))}
@@ -314,65 +339,67 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
                 onMouseLeave={() => setHoveredId(null)}
               >
                 <div className={styles.blockId}>{seg.id}</div>
-                {activeSegmentId === seg.id ? (
-                  <textarea
-                    className={`${styles.blockContentReadonly} translation-edit-surface`}
-                    value={activeSegmentText}
-                    onChange={(e) => {
-                      setActiveSegmentText(e.target.value);
-                      e.target.style.height = "auto";
-                      e.target.style.height = `${e.target.scrollHeight}px`;
-                    }}
-                    autoFocus
-                    onFocus={(e) => {
-                      const el = e.target;
-                      el.style.height = "auto";
-                      el.style.height = `${el.scrollHeight}px`;
-                      // Place cursor at the end safely without breaking React's value tracker
-                      const len = el.value.length;
-                      el.setSelectionRange(len, len);
-                    }}
-                    onBlur={(e) => {
-                      handleUpdate(seg.id, e.target.value);
-                      // Removed setActiveSegmentId(null) to prevent IME/Grammarly from closing the editor when stealing focus
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape") {
-                        e.currentTarget.blur();
-                      }
-                    }}
-                    style={{
-                      outline: "none",
-                      cursor: "text",
-                      width: "100%",
-                      fontFamily: "inherit",
-                      fontSize: "inherit",
-                      lineHeight: "inherit",
-                      resize: "none",
-                      border: "1px solid var(--border)",
-                      borderRadius: "4px",
-                      padding: "8px",
-                      background: "var(--bg-elevated)",
-                      overflowY: "hidden",
-                      boxSizing: "border-box",
-                      display: "block"
-                    }}
-                  />
-                ) : (
-                  <div
-                    className={styles.blockContentReadonly}
-                    onClick={() => {
-                      if (activeSegmentId && activeSegmentId !== seg.id) {
-                        handleUpdate(activeSegmentId, activeSegmentText);
-                      }
-                      setActiveSegmentId(seg.id);
-                      setActiveSegmentText(seg.target || "");
-                    }}
-                    style={{ cursor: "text" }}
-                  >
-                    {renderMarkdownWithHighlight(seg.target || "")}
-                  </div>
-                )}
+                <LazyRow forceRender={activeSegmentId === seg.id}>
+                  {activeSegmentId === seg.id ? (
+                    <textarea
+                      className={`${styles.blockContentReadonly} translation-edit-surface`}
+                      value={activeSegmentText}
+                      onChange={(e) => {
+                        setActiveSegmentText(e.target.value);
+                        e.target.style.height = "auto";
+                        e.target.style.height = `${e.target.scrollHeight}px`;
+                      }}
+                      autoFocus
+                      onFocus={(e) => {
+                        const el = e.target;
+                        el.style.height = "auto";
+                        el.style.height = `${el.scrollHeight}px`;
+                        // Place cursor at the end safely without breaking React's value tracker
+                        const len = el.value.length;
+                        el.setSelectionRange(len, len);
+                      }}
+                      onBlur={(e) => {
+                        handleUpdate(seg.id, e.target.value);
+                        // Removed setActiveSegmentId(null) to prevent IME/Grammarly from closing the editor when stealing focus
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          e.currentTarget.blur();
+                        }
+                      }}
+                      style={{
+                        outline: "none",
+                        cursor: "text",
+                        width: "100%",
+                        fontFamily: "inherit",
+                        fontSize: "inherit",
+                        lineHeight: "inherit",
+                        resize: "none",
+                        border: "1px solid var(--border)",
+                        borderRadius: "4px",
+                        padding: "8px",
+                        background: "var(--bg-elevated)",
+                        overflowY: "hidden",
+                        boxSizing: "border-box",
+                        display: "block"
+                      }}
+                    />
+                  ) : (
+                    <div
+                      className={styles.blockContentReadonly}
+                      onClick={() => {
+                        if (activeSegmentId && activeSegmentId !== seg.id) {
+                          handleUpdate(activeSegmentId, activeSegmentText);
+                        }
+                        setActiveSegmentId(seg.id);
+                        setActiveSegmentText(seg.target || "");
+                      }}
+                      style={{ cursor: "text" }}
+                    >
+                      {renderMarkdownWithHighlight(seg.target || "")}
+                    </div>
+                  )}
+                </LazyRow>
               </div>
             ))}
             <div className={styles.bottomPadding} />
