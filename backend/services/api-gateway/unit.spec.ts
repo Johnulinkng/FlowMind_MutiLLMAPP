@@ -371,7 +371,8 @@ test("DocumentsService.uploadDocumentBase64: duplicate without txt cache is pend
         cases: { findOne: async () => null },
         fileRegistry: {
             findOne: async () => ({ raw_hash: "hash", doc_id: "doc_dup" }),
-            insertOne: async () => ({})
+            insertOne: async () => ({}),
+            updateMany: async () => ({})
         },
         documents: {
             findOne: async ({ id, caseId }: any) => {

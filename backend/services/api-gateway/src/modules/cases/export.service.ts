@@ -7,6 +7,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { globalSubprocessLimiter } from "../../common/subprocess-limiter";
 
 type ExportLine = {
     text: string;
@@ -295,22 +296,24 @@ export class ExportService {
 
             for (const binary of LIBREOFFICE_BINARIES) {
                 try {
-                    await execFileAsync(binary, [
-                        "--headless",
-                        "--nologo",
-                        "--nofirststartwizard",
-                        "--nodefault",
-                        "--nolockcheck",
-                        `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
-                        "--convert-to",
-                        "pdf:writer_pdf_Export",
-                        "--outdir",
-                        tempDir,
-                        inputPath,
-                    ], {
-                        timeout: 120_000,
-                        windowsHide: true,
-                    });
+                    await globalSubprocessLimiter.run(binary, () =>
+                        execFileAsync(binary, [
+                            "--headless",
+                            "--nologo",
+                            "--nofirststartwizard",
+                            "--nodefault",
+                            "--nolockcheck",
+                            `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
+                            "--convert-to",
+                            "pdf:writer_pdf_Export",
+                            "--outdir",
+                            tempDir,
+                            inputPath,
+                        ], {
+                            timeout: 120_000,
+                            windowsHide: true,
+                        })
+                    );
 
                     const pdf = await fs.promises.readFile(outputPath);
                     if (pdf.length > 0) return pdf;

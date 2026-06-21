@@ -16,6 +16,7 @@ import { shouldQueueEmbeddingForUpload, type UploadIntent } from "./document-ind
 import { extractTextWithDocumentOcr, getDocumentOcrProvider } from "./ocr-provider";
 import { ParserRouter, type ParseStrategy } from "./parser-router";
 import type { ParseErrorByMode, ParseMode, ParseStatus, ParseStatusByMode } from "./parse-mode";
+import { globalSubprocessLimiter } from "../../common/subprocess-limiter";
 const DOCUMENT_READY_TIMEOUT_MS = 1_800_000;
 const DOCUMENT_READY_POLL_MS = 1_000;
 const PAGE_SEPARATOR_PREFIX = "<§§FM_PAGE";
@@ -650,7 +651,9 @@ export class DocumentsService {
 
     private async runCommand(command: string, args: string[], context: string): Promise<void> {
         try {
-            await execFileAsync(command, args, { windowsHide: true, maxBuffer: 10 * 1024 * 1024 });
+            await globalSubprocessLimiter.run(command, () =>
+                execFileAsync(command, args, { windowsHide: true, maxBuffer: 10 * 1024 * 1024 })
+            );
         } catch (err: any) {
             const stderr = String(err?.stderr || "").trim();
             const suffix = stderr ? `: ${stderr}` : "";

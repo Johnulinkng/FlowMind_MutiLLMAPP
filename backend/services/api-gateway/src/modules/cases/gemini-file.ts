@@ -6,6 +6,7 @@ import * as os from "node:os";
 import * as path from "path";
 import { promisify } from "node:util";
 import { DocumentProcessingCancelledError } from "./ark-file";
+import { globalSubprocessLimiter } from "../../common/subprocess-limiter";
 
 /** Model used for all Gemini File API operations */
 const DEFAULT_GEMINI_FILE_MODEL = "gemini-2.5-flash";
@@ -88,10 +89,12 @@ async function renderPdfFirstPageToPng(localPath: string): Promise<{ filePath: s
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "flowmind-gemini-inline-"));
     const outputPrefix = path.join(tempDir, "page");
     try {
-        await execFileAsync(
-            "pdftoppm",
-            ["-f", "1", "-l", "1", "-png", "-r", String(getInlinePdfDpi()), "-singlefile", localPath, outputPrefix],
-            { windowsHide: true, timeout: 45_000, maxBuffer: 10 * 1024 * 1024 }
+        await globalSubprocessLimiter.run("pdftoppm", () =>
+            execFileAsync(
+                "pdftoppm",
+                ["-f", "1", "-l", "1", "-png", "-r", String(getInlinePdfDpi()), "-singlefile", localPath, outputPrefix],
+                { windowsHide: true, timeout: 45_000, maxBuffer: 10 * 1024 * 1024 }
+            )
         );
         const filePath = `${outputPrefix}.png`;
         await fs.access(filePath);
