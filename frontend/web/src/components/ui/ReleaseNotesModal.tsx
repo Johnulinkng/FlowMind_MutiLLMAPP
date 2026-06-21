@@ -3,23 +3,23 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, Sparkles, Wrench, X } from "lucide-react";
 
-export const CURRENT_VERSION = "v1.1.3";
+export const CURRENT_VERSION = "v1.2.0";
 
 export const RELEASE_NOTES = [
     {
-        type: "feature",
-        title: "OA 答复流与画布联动",
-        description: "支持交互式 OA 答复策略卡片选择，并在开始起草时自动唤起双栏专利对照画布。"
+        type: "enhance",
+        title: "前端 UI 与交互体验优化",
+        description: "全面升级前端界面，优化了历史记录 Tab 切换时的加载骨架屏动画，新增拟物化毛玻璃按钮设计，并添加了多格式文档（DOCX/TXT等）的优雅降级预览组件。"
     },
     {
         type: "enhance",
-        title: "富文本与 HTML 样式支持",
-        description: "增强安全渲染，支持翻译文档中如居中对齐、文本高亮等 HTML 格式的正确解析。"
+        title: "大文件解析及渲染性能双重优化",
+        description: "后端全面接入 Gemini 2.5 Flash 极大提升了 OCR 解析速度并控制了进程并发解决服务器卡死问题。前端引入虚拟化按需加载（Lazy Rendering）机制，彻底杜绝了开启十万字级别超大文档画布时的浏览器冻结和内存爆满问题。"
     },
     {
-        type: "fix",
-        title: "段落编辑与格式保存",
-        description: "双击翻译段落改用高度自适应的源码输入框，彻底修复保存后 Markdown 格式失效及高度截断问题。"
+        type: "feature",
+        title: "翻译与质检引擎升级",
+        description: "推出独立的翻译质检智能体，支持在翻译任务开始前进行全局术语的前置确认。此外新增了针对多页大文档的分片切片翻译策略以及输出格式的一致性修复机制。"
     }
 ] as const;
 
