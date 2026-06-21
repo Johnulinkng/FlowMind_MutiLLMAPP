@@ -494,7 +494,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
 
         if (res.status === 202 || errorPayload?.code === "TEXT_NOT_READY" || successPayload?.ready === false) {
           setFilePreviewStatus("processing");
-          setFilePreview({ filename, text: "（文档处理中…）" });
+          setFilePreview({ filename, text: "（文档处理中…）", docId: docId!, type: 'text' });
           setFilePreviewLoading(false);
           if (attempt < FILE_PREVIEW_MAX_RETRIES) {
             clearFilePreviewTimer();
@@ -998,16 +998,28 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
         {sessionLoading && messages.length === 0 ? (
           <div className="chat-history-skeleton" aria-label="正在加载历史会话">
             {[
-              { side: "user", width: "42%" },
-              { side: "assistant", width: "68%" },
-              { side: "assistant", width: "55%" },
-              { side: "user", width: "34%" },
-              { side: "assistant", width: "72%" },
+              { side: "user" as const, lines: [{ w: "60%" }, { w: "42%" }] },
+              { side: "assistant" as const, lines: [{ w: "80%" }, { w: "68%" }, { w: "45%" }] },
+              { side: "user" as const, lines: [{ w: "34%" }] },
+              { side: "assistant" as const, lines: [{ w: "72%" }, { w: "55%" }] },
             ].map((row, i) => (
-              <div key={i} className={`chat-skeleton-row ${row.side}`}>
-                <div className="chat-skeleton-bubble" style={{ width: row.width, animationDelay: `${i * 0.12}s` }} />
+              <div key={i} className={`chat-skeleton-row ${row.side}`} style={{ animationDelay: `${i * 0.08}s` }}>
+                <div className="chat-skeleton-avatar" />
+                <div className="chat-skeleton-content">
+                  {row.lines.map((line, li) => (
+                    <div
+                      key={li}
+                      className="chat-skeleton-line"
+                      style={{ width: line.w, animationDelay: `${(i * 0.08) + (li * 0.06)}s` }}
+                    />
+                  ))}
+                </div>
               </div>
             ))}
+            <div className="chat-skeleton-loading-hint">
+              <span className="chat-skeleton-spinner" />
+              <span>加载历史记录中...</span>
+            </div>
           </div>
         ) : isEmpty ? (
           <EmptyState suggestions={suggestions} onSuggest={(q) => { setInput(q); textareaRef.current?.focus(); }} text={text} onFileDrop={(droppedFiles) => { handleFilesAdded(droppedFiles); }} onTranslationDrop={handleTranslationDrop} />
@@ -1045,20 +1057,30 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                         }
                       }}
                     >
+                      <div className="draft-ready-glow" />
                       <div className="draft-ready-icon">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                          <polyline points="14 2 14 8 20 8" />
+                          <line x1="16" y1="13" x2="8" y2="13" />
+                          <line x1="16" y1="17" x2="8" y2="17" />
+                        </svg>
                         <span className="draft-ready-check">
                           <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.4"><polyline points="20 6 9 17 4 12" /></svg>
                         </span>
                       </div>
                       <div className="draft-ready-copy">
                         <strong>{text.draftReady || "文档已生成"}</strong>
-                        <span>{onViewCanvas ? "打开画布查看与编辑" : "当前视图不支持画布预览。"}</span>
+                        <span>{onViewCanvas ? "点击查看并编辑画布内容" : "当前视图不支持画布预览。"}</span>
                       </div>
                       {onViewCanvas && (
-                        <span className="draft-ready-cta" aria-hidden="true">
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="9 18 15 12 9 6" /></svg>
-                        </span>
+                        <div className="draft-ready-cta-btn">
+                          <span>打开画布</span>
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                            <line x1="5" y1="12" x2="19" y2="12" />
+                            <polyline points="12 5 19 12 12 19" />
+                          </svg>
+                        </div>
                       )}
                     </div>
                   ) : (
@@ -1212,10 +1234,18 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                         );
                       })()}
                       {msg.canvasContent && onViewCanvas && (
-                        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 6, width: "100%" }}>
+                        <div style={{ display: "flex", justifyContent: "flex-start", marginTop: 8, width: "100%" }}>
                           <button className="canvas-open-btn" onClick={() => onViewCanvas(msg.id)}>
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
-                            {msg.canvasContent.title ? `查看 ${msg.canvasContent.title}` : "查看完整文档"}
+                            <span className="canvas-open-icon-wrap">
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                                <polyline points="14 2 14 8 20 8" />
+                              </svg>
+                            </span>
+                            <span className="canvas-open-label">{msg.canvasContent.title ? `查看 ${msg.canvasContent.title}` : "查看完整文档"}</span>
+                            <svg className="canvas-open-arrow" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                              <polyline points="9 18 15 12 9 6" />
+                            </svg>
                           </button>
                         </div>
                       )}
@@ -1544,42 +1574,68 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
       {/* File preview — covers only the chat column, not the canvas */}
       {filePreview && (
         <div
-          style={{
-            position: "absolute", inset: 0, zIndex: 200,
-            background: "rgba(10,10,15,0.65)", display: "flex", alignItems: "center", justifyContent: "center",
-            backdropFilter: "blur(4px)",
-          }}
+          className="file-preview-overlay"
           onClick={closeFilePreview}
         >
           <div
-            style={{
-              background: "var(--bg-elevated)", borderRadius: 12,
-              boxShadow: "0 16px 60px rgba(0,0,0,0.38), 0 2px 8px rgba(0,0,0,0.2)",
-              width: "min(680px, 92%)", maxHeight: "80%", display: "flex", flexDirection: "column",
-              border: "1px solid var(--border)",
-              overflow: "hidden",
-            }}
+            className="file-preview-modal"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
-            <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 18px", borderBottom: "1px solid var(--border)", flexShrink: 0, background: "var(--bg-base)" }}>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--brand)" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
-              <span style={{ flex: 1, fontWeight: 600, fontSize: "0.88rem", color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{filePreview.filename}</span>
-              <button onClick={closeFilePreview} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--ink-faint)", fontSize: "1.1rem", lineHeight: 1, padding: "2px 6px", borderRadius: 4, transition: "color 0.15s" }}>✕</button>
+            <div className="file-preview-header">
+              <div className="file-preview-header-left">
+                <span className="file-preview-type-badge">
+                  {(() => {
+                    const ext = filePreview.filename.split('.').pop()?.toUpperCase() || 'FILE';
+                    return ext;
+                  })()}
+                </span>
+                <span className="file-preview-filename">{filePreview.filename}</span>
+              </div>
+              <button className="file-preview-close" onClick={closeFilePreview} aria-label="关闭预览">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+              </button>
             </div>
+
+            {/* Status bar for processing */}
+            {filePreviewStatus === "processing" && (
+              <div className="file-preview-status-bar">
+                <span className="file-preview-status-spinner" />
+                <span>文档正在解析中，请稍候...</span>
+              </div>
+            )}
+
             {/* Content */}
-            <div style={{ overflowY: "auto", flex: 1, fontSize: "0.85rem", lineHeight: 1.9, color: "var(--ink)", display: "flex", flexDirection: "column" }}>
+            <div className="file-preview-content">
               {filePreviewLoading && filePreviewStatus !== "processing" ? (
-                <div style={{ color: "var(--ink-muted)", textAlign: "center", paddingTop: 32, fontSize: "0.82rem" }}><span className="spin">↻</span> 加载中...</div>
+                <div className="file-preview-loading">
+                  <div className="file-preview-loading-spinner" />
+                  <span>加载中...</span>
+                </div>
               ) : filePreview.type === 'pdf' ? (
                 <iframe src={`/api/v1/internal/documents/${filePreview.docId}/raw`} width="100%" height="100%" style={{ border: 'none', minHeight: '600px' }} title={filePreview.filename} />
               ) : filePreview.type === 'image' ? (
-                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '400px', padding: '20px' }}>
-                  <img src={`/api/v1/internal/documents/${filePreview.docId}/raw`} alt={filePreview.filename} style={{ maxWidth: '100%', maxHeight: '70vh', objectFit: 'contain' }} />
+                <div className="file-preview-image-wrap">
+                  <img src={`/api/v1/internal/documents/${filePreview.docId}/raw`} alt={filePreview.filename} />
                 </div>
               ) : (
-                <div className="doc-markdown" style={{ fontSize: "0.85rem", lineHeight: 1.9, padding: "20px 24px" }}>
-                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ code: MarkdownCodeBlock }}>{preprocessMarkdownMath(stripPageBreakMarkers(filePreview.text))}</ReactMarkdown>
+                <div className="file-preview-text-content">
+                  {filePreviewStatus === "failed" || filePreviewStatus === "load_error" ? (
+                    <div className="file-preview-error-state">
+                      <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                        <circle cx="12" cy="12" r="10" />
+                        <line x1="12" y1="8" x2="12" y2="12" />
+                        <line x1="12" y1="16" x2="12.01" y2="16" />
+                      </svg>
+                      <span>{filePreview.text || "文档处理失败"}</span>
+                    </div>
+                  ) : (
+                    <div className="doc-markdown file-preview-doc-body">
+                      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ code: MarkdownCodeBlock }}>{preprocessMarkdownMath(stripPageBreakMarkers(filePreview.text))}</ReactMarkdown>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
