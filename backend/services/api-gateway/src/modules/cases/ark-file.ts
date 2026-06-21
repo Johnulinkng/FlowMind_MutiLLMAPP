@@ -35,7 +35,7 @@ function getArkApiKey(): string {
 }
 
 function getArkBaseUrl(): string {
-    return DEFAULT_ARK_BASE_URL;
+    return process.env.ARK_BASE_URL || DEFAULT_ARK_BASE_URL;
 }
 
 function safeJson(raw: string): any {
@@ -261,7 +261,7 @@ export async function extractTextWithArk(
 ): Promise<string> {
     const apiKey = getArkApiKey();
     const baseUrl = getArkBaseUrl();
-    const model = DEFAULT_ARK_OCR_MODEL;
+    const model = process.env.ARK_OCR_MODEL || DEFAULT_ARK_OCR_MODEL;
     let fileId = "";
 
     try {

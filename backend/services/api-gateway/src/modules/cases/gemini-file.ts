@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { DocumentProcessingCancelledError } from "./ark-file";
 
 /** Model used for all Gemini File API operations */
-const DEFAULT_GEMINI_FILE_MODEL = "gemini-3.5-flash";
+const DEFAULT_GEMINI_FILE_MODEL = "gemini-2.5-flash";
 const execFileAsync = promisify(execFile);
 
 const MIME_MAP: Record<string, string> = {

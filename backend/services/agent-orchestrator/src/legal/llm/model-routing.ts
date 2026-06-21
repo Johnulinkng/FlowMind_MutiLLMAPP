@@ -15,7 +15,7 @@ const CORE_ROLE_MODEL_MAP: Record<LegalModelRole, string> = {
   sessionTitle: process.env.LEGAL_MODEL_SESSION_TITLE || process.env.LEGAL_MODEL_INTENT || "ds-v4-flash",
   research: process.env.LEGAL_MODEL_RESEARCH || "legal-research",
   drafting: process.env.LEGAL_MODEL_DRAFTING || "legal-drafting",
-  translation: process.env.LEGAL_MODEL_TRANSLATION || "claude-4.6-sonnet",
+  translation: process.env.LEGAL_MODEL_TRANSLATION || "ds-v4-flash",
   review: process.env.LEGAL_MODEL_REVIEW || "legal-review",
   unified: process.env.LEGAL_MODEL_UNIFIED || "ds-v4-flash",
   // Extraction must emit strict JSON; small fast models (e.g. ds-v4-flash) produce
