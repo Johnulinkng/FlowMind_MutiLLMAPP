@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const BASE_URL = 'http://47.237.195.61:4300';
+const BASE_URL = process.env.BASE_URL || 'http://47.237.195.61:4300';
 const TEST_USER = { identifier: 'admin@flowmind.love', password: 'admin123' };
 
 async function consumeStream(url, cookieHeader) {
@@ -133,10 +133,12 @@ async function runMultiTurnOaTest() {
   console.log('✅ Created session:', sessionId);
 
   // 4. Upload files
+  const isDocker = process.platform === 'linux';
+  const baseDir = isDocker ? '/workspace' : 'd:/FLOWMIND';
   const filesToUpload = [
-    { name: '2016111495806-第三次审查意见通知书.PDF', path: 'd:/FLOWMIND/2016111495806-第三次审查意见通知书.PDF' },
-    { name: '对比文件1.pdf', path: 'd:/FLOWMIND/对比文件1.pdf' },
-    { name: '申请公开.pdf', path: 'd:/FLOWMIND/申请公开.pdf' }
+    { name: '2016111495806-第三次审查意见通知书.PDF', path: `${baseDir}/2016111495806-第三次审查意见通知书.PDF` },
+    { name: '对比文件1.pdf', path: `${baseDir}/对比文件1.pdf` },
+    { name: '申请公开.pdf', path: `${baseDir}/申请公开.pdf` }
   ];
 
   const docIds = [];
