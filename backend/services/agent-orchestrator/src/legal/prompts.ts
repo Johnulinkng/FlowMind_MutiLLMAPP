@@ -910,3 +910,65 @@ Do not include any markdown format tags or other explanation outside the JSON.
 
 Segments data:
 ${windowJson}`;
+
+export function buildMapStagePrompt(chunkText: string, queries: string[]): string {
+    return `You are a legal research assistant. Read this patent/OA document segment and extract key elements matching these queries: ${queries.join(", ")}. 
+Focus on:
+1. Main rejection clauses and page/paragraph numbers.
+2. Core precedent cases referenced.
+3. Technical comparison features and prior art disclosures.
+Keep it extremely concise. Document chunk:
+"""
+${chunkText}
+"""`;
+}
+
+export function buildReduceStagePrompt(extractedFacts: string[]): string {
+    return `You are a senior patent attorney. Review and synthesize the following extracted chunk facts into a single, unified global evidence map under 3000 words.
+Organize the output into these fields:
+- Major Rejection Clauses & Page/Paragraph Numbers
+- Core Precedent Cases
+- Prior Art Comparison Features
+Chunk facts:
+"""
+${extractedFacts.join("\n\n---\n\n")}
+"""`;
+}
+
+export function buildOATextIncrementalArgumentPrompt(existingOpinion: string, existingClaims: string, userQuery: string): string {
+    return `You are a senior patent attorney reviewing an existing draft of the Opinion Statement (意见陈述书).
+Your task is to edit the existing Opinion Statement based on the user's latest request.
+
+Existing Opinion Statement:
+"""
+${existingOpinion}
+"""
+
+Existing Claims:
+"""
+${existingClaims}
+"""
+
+User request: "${userQuery}"
+
+Please apply the changes directly. Output the updated Opinion Statement in full. Keep the unchanged sections exactly as they were. Do not output code blocks, JSON, or explanations.`;
+}
+
+export function buildOATextIncrementalClaimsPrompt(existingOpinion: string, existingClaims: string, userQuery: string): string {
+    return `You are a senior patent attorney reviewing the Claims Amendment (权利要求修改稿).
+Your task is to edit the Claims Amendment based on the updated Opinion Statement and the user's request.
+
+Existing Claims:
+"""
+${existingClaims}
+"""
+
+Updated Opinion Statement:
+"""
+${existingOpinion}
+"""
+
+User request: "${userQuery}"
+
+Please apply the changes directly. Output the updated claims text in full. If no claims changes are needed, output "NO_CLAIM_AMENDMENT". Keep the unchanged sections exactly as they were. Do not output code blocks, JSON, or explanations.`;
+}

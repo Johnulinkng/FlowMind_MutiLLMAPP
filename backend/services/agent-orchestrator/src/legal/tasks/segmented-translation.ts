@@ -228,7 +228,13 @@ export function buildSegments(sourceText: string): TranslationSegment[] {
     // 1. Isolate prefix: Ensure a newline before any opening or closing fence
     text = text.replace(/([^\n])(\s*```)/g, "$1\n$2");
     // 2. Isolate suffix: Ensure a newline after any fence (language identifier) and following text
-    text = text.replace(/(```[a-zA-Z]*)[ \t]*([^\n])/g, "$1\n$2");
+    text = text.replace(/(```[a-zA-Z]+)\b[ \t]*([^\n])|(```)[ \t]+([^\n])/g, (match, p1, p2, p3, p4) => {
+        if (p1) {
+            return `${p1}\n${p2}`;
+        } else {
+            return `${p3}\n${p4}`;
+        }
+    });
 
     const blocks = splitSourceBlocksByPageMarker(text);
     const segments: TranslationSegment[] = [];

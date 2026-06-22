@@ -8,7 +8,7 @@ import { chatCompletion, chatCompletionStream } from "../llm/client";
 import { triggerTranslationQA } from "../tasks/translation-qa";
 
 // Tools
-import { search_laws, search_cases, search_patents, write_file, write_canvas_artifacts, read_file, write_todos, translate_document, draft_oa_reply, fetch_prior_art, propose_oa_strategies } from "../tools";
+import { search_laws, search_cases, search_patents, write_file, write_canvas_artifacts, read_file, write_todos, translate_document, draft_oa_reply, fetch_prior_art, propose_oa_strategies, read_document_section, read_canvas_draft } from "../tools";
 import { TodoListMiddleware, FilesystemMiddleware } from "../middleware";
 
 let didLogModelRouting = false;
@@ -564,7 +564,7 @@ async function runOaStrategyFastPath(threadId: string, userQuery: string, prompt
 
 async function generateOaDraftInstruction(userQuery: string, promptContext?: PromptContext): Promise<{ strategyInstruction: string; caseNotes?: string }> {
     const documentContext = await resolveOaDocumentContext(promptContext);
-    const messages = [
+    const messages: any[] = [
         {
             role: "system" as const,
             content: [
@@ -572,18 +572,27 @@ async function generateOaDraftInstruction(userQuery: string, promptContext?: Pro
                 "Return JSON only: {\"strategyInstruction\":\"...\",\"caseNotes\":\"...\"}.",
                 "If the user did not choose a strategy, choose a balanced argument plus narrow-amendment route unless the OA context clearly supports pure argument."
             ].join("\n")
-        },
-        {
-            role: "user" as const,
-            content: [
-                "Latest user request:",
-                userQuery,
-                "",
-                "OA context:",
-                documentContext.text || "(No extracted document context available.)"
-            ].join("\n")
         }
     ];
+
+    const structuredHistory = promptContext?.structuredHistory ?? [];
+    for (const h of structuredHistory) {
+        messages.push({
+            role: h.role === "assistant" ? "assistant" : "user",
+            content: h.content ?? "",
+        });
+    }
+
+    messages.push({
+        role: "user" as const,
+        content: [
+            "Latest user request:",
+            userQuery,
+            "",
+            "OA context:",
+            documentContext.text || "(No extracted document context available.)"
+        ].join("\n")
+    });
 
     try {
         const response = await chatCompletion(
@@ -860,6 +869,21 @@ async function runTranslationFastPath(
     }
 }
 
+function isFollowUpQuery(promptContext?: PromptContext, query?: string): boolean {
+    const hasDraft = Boolean(
+        promptContext?.previousVfsFiles?.["opinion_response.txt"] ||
+        promptContext?.previousVfsFiles?.["draft.txt"]
+    );
+    if (!hasDraft) return false;
+
+    // Check for explicit restart signals
+    const lowerQuery = String(query || "").toLowerCase().trim();
+    const restartSignals = ["重新生成", "全部重写", "重新起草", "重新写", "重写"];
+    const isRestart = restartSignals.some(signal => lowerQuery.includes(signal));
+    
+    return !isRestart;
+}
+
 export async function runLegalStream(
     threadId: string,
     userQuery: string,
@@ -880,7 +904,7 @@ export async function runLegalStream(
 
     try {
         await globalVFS.runWithThread(threadId, async () => {
-            const allTools = [search_laws, search_cases, search_patents, write_file, write_canvas_artifacts, read_file, write_todos, translate_document, draft_oa_reply, fetch_prior_art, propose_oa_strategies];
+            const allTools = [search_laws, search_cases, search_patents, write_file, write_canvas_artifacts, read_file, write_todos, translate_document, draft_oa_reply, fetch_prior_art, propose_oa_strategies, read_document_section, read_canvas_draft];
             const middlewares = [new TodoListMiddleware(), new FilesystemMiddleware()];
 
             const agent = new DeepAgent("assistant", middlewares, allTools);
@@ -902,8 +926,12 @@ export async function runLegalStream(
             }
 
             if (promptContext?.classifiedIntent === "patent_oa_draft") {
-                await runOaDraftFastPath(threadId, userQuery, promptContext);
-                return;
+                if (isFollowUpQuery(promptContext, userQuery)) {
+                    console.log(`[runLegalStream] Redirecting follow-up OA query to DeepAgent.run: ${userQuery}`);
+                } else {
+                    await runOaDraftFastPath(threadId, userQuery, promptContext);
+                    return;
+                }
             }
 
             const prompt = buildUnifiedAgentPrompt(promptContext);

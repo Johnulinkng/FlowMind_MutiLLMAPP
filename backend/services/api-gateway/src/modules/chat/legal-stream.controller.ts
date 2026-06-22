@@ -721,12 +721,12 @@ export class LegalStreamController {
             // Re-hydrate documents from previous turns: scan history for storage:// URIs
             // that were uploaded in earlier messages. The DB only stores normalizedQuery
             // (with storage:// URIs, not the actual text), so we need to re-fetch.
-            const historyDocRegex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
             const hydratedDocIds = new Set<string>(attachmentDocIds);
             const historicDocIdsToFetch: string[] = [];
             const shouldHydrateHistoricDocs = !isTranslationIntent;
             if (shouldHydrateHistoricDocs) {
                 for (const msg of rawMsgs) {
+                    const historyDocRegex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
                     let m: RegExpExecArray | null;
                     while ((m = historyDocRegex.exec(msg.content)) !== null) {
                         const historicDocId = m[2];
@@ -800,7 +800,8 @@ export class LegalStreamController {
 
             // Build clean history: strip storage:// URI attachment blocks and drafted contents from messages
             // so they don't pollute the trimmed history (document content lives in <documents> slot)
-            const structuredHistory = rawMsgs.map(m => ({
+            // Note: rawMsgs has the current query as its last element (just saved to DB), so we slice(0, -1) to exclude it.
+            const structuredHistory = rawMsgs.slice(0, -1).map(m => ({
                 role: m.role,
                 content: cleanMessageContent(m.content)
             })).filter(m => m.content.length > 0);

@@ -7,6 +7,10 @@ import {
     buildOATextFinalQualityExpansionPrompt,
     buildOATextFinalQualityInstructions,
     buildOATextFinalOpinionPrompt,
+    buildMapStagePrompt,
+    buildReduceStagePrompt,
+    buildOATextIncrementalArgumentPrompt,
+    buildOATextIncrementalClaimsPrompt,
 } from "../prompts";
 import { chatCompletion, chatCompletionStream, type LLMMessage } from "../llm/client";
 import { resolveModelByRole } from "../llm/model-routing";
@@ -289,102 +293,87 @@ export function classifyBlock(header: string, content: string): { role: DocBlock
     return { role: "other", tier: 4 };
 }
 
-export async function retrieveSpecChunksUsingStage0Queries(
-    specText: string,
+export async function runMapReduceContextExtraction(
+    docText: string,
     queries: string[],
     sessionId: string,
-    maxChars = 50_000
+    maxChars = 60000
 ): Promise<string> {
-    if (!specText.trim() || queries.length === 0) return "";
+    if (!docText.trim() || queries.length === 0) return "";
     
-    const tempCollectionName = `temp_oa_${sessionId.replace(/[^a-zA-Z0-9_]/g, "_").toLowerCase()}`;
-    
-    try {
-        await qdrant.deleteCollection(tempCollectionName);
-    } catch (e) {}
-    
-    try {
-        await ensureVectorCollection(tempCollectionName);
-    } catch (err) {
-        console.warn(`[draft_oa_reply] Failed to create temp collection:`, err);
-        return clipText(specText, maxChars);
+    // 1. Chunk document context into ~10,000-character blocks
+    const chunks: string[] = [];
+    const chunkSize = 10000;
+    const overlap = 1000;
+    let start = 0;
+    while (start < docText.length) {
+        let end = Math.min(start + chunkSize, docText.length);
+        if (end < docText.length) {
+            const nextNewline = docText.indexOf("\n", end - 100);
+            if (nextNewline !== -1 && nextNewline < end + 100) {
+                end = nextNewline + 1;
+            }
+        }
+        const chunk = docText.slice(start, end).trim();
+        if (chunk) chunks.push(chunk);
+        start += chunkSize - overlap;
     }
 
+    const mapModel = resolveModelByRole("intent") || "gemini/gemini-3.5-flash"; // Lightweight model
+    const cap = 5; // Concurrency cap
+
+    const validMapped: string[] = [];
+
+    // Run Map phase in parallel batches of size cap to avoid rate limits
+    for (let i = 0; i < chunks.length; i += cap) {
+        const batch = chunks.slice(i, i + cap);
+        const mapPromises = batch.map(async (chunk, batchIdx) => {
+            const prompt = buildMapStagePrompt(chunk, queries);
+            try {
+                const res = await chatCompletion(
+                    mapModel,
+                    [
+                        { role: "system", content: "You extract key legal facts, technical features, rejection clauses, precedents, and disclosures." },
+                        { role: "user", content: prompt }
+                    ],
+                    undefined,
+                    1024
+                );
+                return res.choices?.[0]?.message?.content || "";
+            } catch (err: any) {
+                console.warn(`[Map-Reduce] Map chunk ${i + batchIdx} failed: ${err.message}`);
+                return "";
+            }
+        });
+
+        const batchResults = await Promise.allSettled(mapPromises);
+        for (const r of batchResults) {
+            if (r.status === "fulfilled" && r.value) {
+                validMapped.push(r.value);
+            }
+        }
+    }
+
+    if (validMapped.length === 0) return "";
+
+    // 3. Reduce stage using main model
+    const reducePrompt = buildReduceStagePrompt(validMapped);
     try {
-        const chunks: string[] = [];
-        const chunkSize = 1200;
-        const overlap = 200;
-        let start = 0;
-        while (start < specText.length) {
-            let end = Math.min(start + chunkSize, specText.length);
-            if (end < specText.length) {
-                const nextNewline = specText.indexOf("\n", end - 100);
-                if (nextNewline !== -1 && nextNewline < end + 100) {
-                    end = nextNewline + 1;
-                }
-            }
-            const chunk = specText.slice(start, end).trim();
-            if (chunk) chunks.push(chunk);
-            start += chunkSize - overlap;
-        }
-
-        const points: any[] = [];
-        for (let i = 0; i < chunks.length; i++) {
-            const chunk = chunks[i]!;
-            try {
-                const vector = await getEmbedding(chunk);
-                points.push({
-                    id: i,
-                    vector,
-                    payload: { text: chunk }
-                });
-            } catch (err) {
-                console.warn(`[draft_oa_reply] Temp embedding error at chunk ${i}:`, err);
-            }
-        }
-
-        if (points.length > 0) {
-            try {
-                await qdrant.upsert(tempCollectionName, { points });
-            } catch (err) {
-                console.warn(`[draft_oa_reply] Temp upsert failed:`, err);
-                return clipText(specText, maxChars);
-            }
-        } else {
-            return "";
-        }
-
-        const retrievedSet = new Set<string>();
-        const limitPerQuery = Math.max(3, Math.ceil(8 / queries.length));
-        
-        for (const query of queries) {
-            try {
-                const vector = await getEmbedding(query);
-                const results = await qdrant.search(tempCollectionName, {
-                    vector,
-                    limit: limitPerQuery,
-                    with_payload: true
-                });
-                for (const r of results) {
-                    const text = r.payload?.text;
-                    if (typeof text === "string" && text.trim()) {
-                        retrievedSet.add(text.trim());
-                    }
-                }
-            } catch (err) {
-                console.warn(`[draft_oa_reply] Temp search failed query=${query}:`, err);
-            }
-        }
-
-        const joined = Array.from(retrievedSet).join("\n\n---\n\n");
-        return clipText(joined, maxChars);
-    } finally {
-        try {
-            await qdrant.deleteCollection(tempCollectionName);
-            console.log(`[draft_oa_reply] Cleaned up temporary collection: ${tempCollectionName}`);
-        } catch (e) {
-            console.warn(`[draft_oa_reply] Failed to clean up temporary collection ${tempCollectionName}:`, e);
-        }
+        const mainModel = resolveModelByRole("unified");
+        const res = await chatCompletion(
+            mainModel,
+            [
+                { role: "system", content: "You synthesize multiple chunk summaries into a single global legal evidence map." },
+                { role: "user", content: reducePrompt }
+            ],
+            undefined,
+            4096
+        );
+        const reduced = res.choices?.[0]?.message?.content || "";
+        return clipText(reduced, maxChars);
+    } catch (err: any) {
+        console.warn(`[Map-Reduce] Reduce failed: ${err.message}`);
+        return clipText(validMapped.join("\n\n"), maxChars);
     }
 }
 
@@ -1508,12 +1497,12 @@ export const draft_oa_reply = {
                     let specContext = tier2Spec.join("\n\n");
                     const specTokens = estimateTokenCount(specContext);
                     if (specTokens > 100_000) {
-                        specContext = await retrieveSpecChunksUsingStage0Queries(specContext, queries, currentSessionId, 50_000);
+                        specContext = await runMapReduceContextExtraction(specContext, queries, currentSessionId, 50_000);
                     }
 
                     // Retrieve relevant chunks from Tier 3 Prior Art and Tier 4 Others
                     const secondaryText = [...tier3PriorArt, ...tier4Other].join("\n\n");
-                    const retrievedSecondary = await retrieveSpecChunksUsingStage0Queries(secondaryText, queries, currentSessionId, 45_000);
+                    const retrievedSecondary = await runMapReduceContextExtraction(secondaryText, queries, currentSessionId, 45_000);
 
                     // Assemble the condensed context using prioritized budget allocation
                     downstreamOriginalEvidenceContext = {
@@ -1577,13 +1566,19 @@ export const draft_oa_reply = {
                 ),
             ]);
 
+            const existingOpinion = globalVFS.read("opinion_response.txt") || "";
+            const existingClaims = globalVFS.read("claims_amendment.txt") || "";
+            const isIncrementalEdit = Boolean(existingOpinion);
+
             bus?.emit_status("drafter", "working", "正在起草 OA 争辩理由...");
             const argumentText = await runTextStage(
                 "argument_draft",
-                combinePromptParts(
-                    buildOATextArgumentDraftPrompt(),
-                    buildOATextArgumentQualityInstructions()
-                ),
+                isIncrementalEdit
+                    ? buildOATextIncrementalArgumentPrompt(existingOpinion, existingClaims, strategyInstruction)
+                    : combinePromptParts(
+                        buildOATextArgumentDraftPrompt(),
+                        buildOATextArgumentQualityInstructions()
+                    ),
                 {
                     ...payloadBase,
                     originalEvidenceContext: downstreamOriginalEvidenceContext.argument_draft,
@@ -1620,7 +1615,9 @@ export const draft_oa_reply = {
             bus?.emit_status("drafter", "working", "正在核查权利要求修改方案...");
             const claimAmendmentText = await runTextStage(
                 "claim_amendment",
-                buildOATextClaimAmendmentPrompt(),
+                isIncrementalEdit
+                    ? buildOATextIncrementalClaimsPrompt(existingOpinion, existingClaims, strategyInstruction)
+                    : buildOATextClaimAmendmentPrompt(),
                 {
                     ...payloadBase,
                     originalEvidenceContext: downstreamOriginalEvidenceContext.claim_amendment,
@@ -1659,29 +1656,38 @@ export const draft_oa_reply = {
             let finalOpinionText = "";
             let finalPackageFallbackReason = "";
             let finalQualityReview: OaFinalOpinionQualityReview | null = null;
-            try {
-                finalOpinionText = await runTextStage(
-                    "final_opinion",
-                    combinePromptParts(
-                        buildOATextFinalOpinionPrompt(),
-                        buildOATextFinalQualityInstructions()
-                    ),
-                    {
-                        ...payloadBase,
-                        originalEvidenceContext: downstreamOriginalEvidenceContext.final_opinion,
-                        argumentDraft,
-                        amendmentPlan,
-                    },
-                    getTextStageMaxTokens("final_opinion")
-                );
-                integrationComplete = true;
-                globalVFS.write("oa_final_opinion.md", finalOpinionText);
-            } catch (err: any) {
-                finalPackageFallbackReason = err?.message || String(err);
-                console.warn(
-                    `[draft_oa_reply] stage=final_opinion failed; keeping stage text canvas: ${finalPackageFallbackReason}`
-                );
+            
+            if (isIncrementalEdit) {
+                // Skip Stage 3 in incremental_edit mode to avoid overwriting unmodified sections with stylistic changes.
+                // (Trade-off: final polish quality may vary per section.)
+                console.log(`[draft_oa_reply] Skipping Stage 3 integration & Quality Expansion due to Incremental Edit Mode.`);
                 finalOpinionText = argumentText;
+                integrationComplete = true;
+            } else {
+                try {
+                    finalOpinionText = await runTextStage(
+                        "final_opinion",
+                        combinePromptParts(
+                            buildOATextFinalOpinionPrompt(),
+                            buildOATextFinalQualityInstructions()
+                        ),
+                        {
+                            ...payloadBase,
+                            originalEvidenceContext: downstreamOriginalEvidenceContext.final_opinion,
+                            argumentDraft,
+                            amendmentPlan,
+                        },
+                        getTextStageMaxTokens("final_opinion")
+                    );
+                    integrationComplete = true;
+                    globalVFS.write("oa_final_opinion.md", finalOpinionText);
+                } catch (err: any) {
+                    finalPackageFallbackReason = err?.message || String(err);
+                    console.warn(
+                        `[draft_oa_reply] stage=final_opinion failed; keeping stage text canvas: ${finalPackageFallbackReason}`
+                    );
+                    finalOpinionText = argumentText;
+                }
             }
 
             if (integrationComplete && finalOpinionText) {

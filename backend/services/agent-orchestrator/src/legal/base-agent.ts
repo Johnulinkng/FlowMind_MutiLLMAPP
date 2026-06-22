@@ -104,33 +104,57 @@ export class DeepAgent {
         const MAX_DOC_CONTEXT_CHARS = 300_000;
         let docBlocks = [...(opts.promptContext?.inlineDocumentBlocks ?? [])];
         const hasDocuments = docBlocks.length > 0;
+        const prevFiles = opts.promptContext?.previousVfsFiles;
+        const hasPrevFiles = prevFiles && Object.keys(prevFiles).length > 0;
 
-        // Safety: cap total document content to prevent context overflow
-        if (hasDocuments) {
-            const totalDocChars = docBlocks.reduce((sum, b) => sum + b.length, 0);
-            if (totalDocChars > MAX_DOC_CONTEXT_CHARS) {
-                console.warn(`[DeepAgent] Document content ${totalDocChars} chars exceeds ${MAX_DOC_CONTEXT_CHARS} limit. Trimming proportionally.`);
-                const ratio = MAX_DOC_CONTEXT_CHARS / totalDocChars;
-                docBlocks = docBlocks.map(block => {
-                    const maxLen = Math.floor(block.length * ratio);
-                    if (block.length <= maxLen) return block;
-                    return block.substring(0, maxLen) + "\n\n...(文档内容过长，已截取前部分)...";
-                });
+        if (hasDocuments || hasPrevFiles) {
+            const userContentParts: string[] = [];
+            if (hasDocuments) {
+                const totalDocChars = docBlocks.reduce((sum, b) => sum + b.length, 0);
+                if (totalDocChars > MAX_DOC_CONTEXT_CHARS) {
+                    console.warn(`[DeepAgent] Document content ${totalDocChars} chars exceeds ${MAX_DOC_CONTEXT_CHARS} limit. Trimming proportionally.`);
+                    const ratio = MAX_DOC_CONTEXT_CHARS / totalDocChars;
+                    docBlocks = docBlocks.map(block => {
+                        const maxLen = Math.floor(block.length * ratio);
+                        if (block.length <= maxLen) return block;
+                        return block.substring(0, maxLen) + "\n\n...(文档内容过长，已截取前部分)...";
+                    });
+                }
+                userContentParts.push(`<documents>\n${docBlocks.join("\n\n")}\n</documents>`);
+            } else {
+                userContentParts.push(`<documents>\n(No new documents attached. Please check the existing canvas drafts below.)\n</documents>`);
             }
 
-            const docContent = `<documents>\n${docBlocks.join("\n\n")}\n</documents>`;
             messages.push({
                 role: "user",
-                content: docContent,
+                content: userContentParts.join("\n\n"),
                 cache_control: { type: "ephemeral" },
             });
+
             // Virtual confirmation turn — keeps user/assistant alternation correct
+            let confirmationContent = "已读取全部文件，随时可以开始分析。";
+            if (hasPrevFiles) {
+                const artifactsBlock: string[] = [];
+                if (prevFiles["opinion_response.txt"]) {
+                    artifactsBlock.push(`<opinion_response>\n${prevFiles["opinion_response.txt"]}\n</opinion_response>`);
+                }
+                if (prevFiles["claims_amendment.txt"]) {
+                    artifactsBlock.push(`<claims_amendment>\n${prevFiles["claims_amendment.txt"]}\n</claims_amendment>`);
+                }
+                if (prevFiles["draft.txt"]) {
+                    artifactsBlock.push(`<draft_response>\n${prevFiles["draft.txt"]}\n</draft_response>`);
+                }
+                if (artifactsBlock.length > 0) {
+                    confirmationContent += `\n\n同时，已加载上一轮生成的画布草稿如下：\n<canvas_artifacts>\n${artifactsBlock.join("\n\n")}\n</canvas_artifacts>`;
+                }
+            }
+
             messages.push({
                 role: "assistant",
-                content: "已读取全部文件，随时可以开始分析。",
+                content: confirmationContent,
             });
 
-            console.log(`[DeepAgent] Document slot: ${docBlocks.length} blocks, ${docContent.length} chars`);
+            console.log(`[DeepAgent] Document slot: ${docBlocks.length} blocks, prevVfsCount=${Object.keys(prevFiles || {}).length}`);
         }
 
         // --- Trimmed conversation history ---
@@ -185,6 +209,12 @@ export class DeepAgent {
             } else if (t.name === "read_file") {
                 properties.path = { type: "string", description: "Virtual workspace file path, such as facts.txt or draft.txt." };
                 required.push("path");
+            } else if (t.name === "read_document_section") {
+                properties.query = { type: "string", description: "Search query or keyword to find within the documents." };
+                properties.docId = { type: "string", description: "Optional document ID or filename to restrict search." };
+                required.push("query");
+            } else if (t.name === "read_canvas_draft") {
+                // No properties needed
             } else if (t.name === "write_file") {
                 properties.path = { type: "string", description: "File path in the virtual filesystem." };
                 properties.content = { type: "string", description: "File content to write." };

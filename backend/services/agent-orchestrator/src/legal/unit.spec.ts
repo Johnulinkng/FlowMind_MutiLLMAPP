@@ -1046,54 +1046,52 @@ test("draft_oa_reply: Situation B and duplicate claims tab test", async (t) => {
         assert.strictEqual(bCount, 24_532);
     });
 
-    await t.test("retrieveSpecChunksUsingStage0Queries cleans up collection even on search failure", async () => {
+    await t.test("runMapReduceContextExtraction runs map-reduce parallel stages and returns reduced text", async () => {
         const originalFetch = globalThis.fetch;
-        globalThis.fetch = (async (url: any) => {
-            if (String(url).endsWith("/v1/embeddings")) {
+        const chatCompletionCalls: any[] = [];
+        
+        globalThis.fetch = (async (url: any, init: any) => {
+            const urlStr = String(url);
+            if (urlStr.includes("/chat/completions")) {
+                const body = JSON.parse(init.body);
+                chatCompletionCalls.push({
+                    model: body.model,
+                    messages: body.messages
+                });
+                
+                let content = "";
+                // check if the model is one of our resolved models
+                if (body.model === "ds-v4-flash" || body.model === "gemini/gemini-3.5-flash") {
+                    content = `Extracted key facts from chunk: ${body.messages[1].content.slice(0, 10)}`;
+                } else {
+                    content = "Reduced final evidence map summarizing all chunks.";
+                }
+                
                 return new Response(JSON.stringify({
-                    data: [{ embedding: Array(1536).fill(0.1) }]
+                    choices: [{
+                        message: { content },
+                        finish_reason: "stop"
+                    }]
                 }), { status: 200 });
             }
             return new Response(JSON.stringify({}), { status: 200 });
         }) as any;
 
-        const originalDelete = qdrant.deleteCollection;
-        const originalGet = qdrant.getCollection;
-        const originalUpsert = qdrant.upsert;
-        const originalSearch = qdrant.search;
-
-        let deleteCount = 0;
-        qdrant.deleteCollection = async (name: any) => {
-            deleteCount++;
-            return { status: "ok" } as any;
-        };
-        qdrant.getCollection = async (name: any) => {
-            return {
-                config: { params: { vectors: { size: 1536 } } },
-                points_count: 0
-            } as any;
-        };
-        qdrant.upsert = async (name: any, data: any) => {
-            return { status: "ok" } as any;
-        };
-        qdrant.search = async (name: any, data: any) => {
-            throw new Error("Simulated Qdrant search error");
-        };
-
-        const { retrieveSpecChunksUsingStage0Queries } = await import("./tools/draft_oa_reply");
+        const { runMapReduceContextExtraction } = await import("./tools/draft_oa_reply");
         try {
-            await retrieveSpecChunksUsingStage0Queries("This is dummy spec text", ["key"], "test_sess_cleanup", 100);
-        } catch (e) {
-            // Expected search failure
+            // Document long enough to produce multiple chunks (e.g. 15,000 characters)
+            const docText = "A".repeat(15000);
+            const queries = ["test query"];
+            const result = await runMapReduceContextExtraction(docText, queries, "test_session_id", 1000);
+            
+            assert.strictEqual(result, "Reduced final evidence map summarizing all chunks.");
+            // 15,000 characters with 10,000 size and 1,000 overlap splits into 2 chunks
+            assert.strictEqual(chatCompletionCalls.length, 3); // 2 maps + 1 reduce
+            assert.ok(chatCompletionCalls[0].model.includes("flash"));
+            assert.ok(chatCompletionCalls[1].model.includes("flash"));
         } finally {
             globalThis.fetch = originalFetch;
-            qdrant.deleteCollection = originalDelete;
-            qdrant.getCollection = originalGet;
-            qdrant.upsert = originalUpsert;
-            qdrant.search = originalSearch;
         }
-
-        assert.ok(deleteCount >= 2);
     });
 
     await t.test("end-to-end Situation B flow routing test", async () => {
