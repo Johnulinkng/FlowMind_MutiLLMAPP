@@ -689,7 +689,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
       body: JSON.stringify({
         sourceText,
         targetLanguage,
-        maxTerms: 12,
+        maxTerms: 50,
       }),
     });
     if (!res.ok) return [];
@@ -697,7 +697,7 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     return (Array.isArray(data?.terms) ? data.terms : [])
       .map((term: any, index: number) => normalizeSourceTermCandidate(term, index))
       .filter((term: SourceTermCandidate | null): term is SourceTermCandidate => Boolean(term))
-      .slice(0, 12);
+      .slice(0, 50);
   }
 
   // Block translation until the source document is parsed and terminology

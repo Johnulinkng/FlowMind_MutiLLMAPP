@@ -493,7 +493,7 @@ export async function extractTerminologyFromSource(
     const sourceText = truncate(payload.sourceText, 12000);
     const sourceLanguage = normalizeLanguage(payload.sourceLanguage) ?? detectTextLanguage(sourceText);
     const targetLanguage = normalizeLanguage(payload.targetLanguage) ?? (sourceLanguage === "zh" ? "en" : "zh");
-    const maxTerms = Math.max(3, Math.min(30, Number(payload.maxTerms) || 20));
+    const maxTerms = Math.max(3, Math.min(50, Number(payload.maxTerms) || 20));
     const existingPairs = existingTermPairs(payload.existingTerminology);
 
     if (!sourceText.trim()) {

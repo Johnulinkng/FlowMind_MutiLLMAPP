@@ -54,7 +54,7 @@ const ExtractSourceTermSchema = z.object({
   sourceText: z.string().min(1).max(80000),
   sourceLanguage: z.enum(["zh", "en", "ja", "ko"]).optional(),
   targetLanguage: z.enum(["zh", "en", "ja", "ko"]).optional(),
-  maxTerms: z.number().int().min(3).max(30).optional()
+  maxTerms: z.number().int().min(3).max(50).optional()
 });
 
 @Controller("api/v1/terminology")
