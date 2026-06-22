@@ -1179,4 +1179,119 @@ test("draft_oa_reply: Situation B and duplicate claims tab test", async (t) => {
             qdrant.search = originalSearch;
         }
     });
+
+    await t.test("isIncrementalEdit mode triggers correctly based on existing VFS files", async () => {
+        const { draft_oa_reply, globalVFS } = await import("./tools/draft_oa_reply");
+
+        const originalFetch = globalThis.fetch;
+        let systemPrompts: string[] = [];
+        globalThis.fetch = (async (url: any, init: any) => {
+            const urlStr = String(url);
+            if (urlStr.endsWith("/v1/embeddings")) {
+                return new Response(JSON.stringify({
+                    data: [{ embedding: Array(1536).fill(0.1) }]
+                }), { status: 200 });
+            }
+            if (urlStr.includes("/chat/completions")) {
+                const body = JSON.parse(init.body);
+                systemPrompts.push(body.messages[0].content);
+                return new Response(JSON.stringify({
+                    choices: [{
+                        message: { content: "### 争辩理由\n\n【事实对照】测试" },
+                        finish_reason: "stop"
+                    }]
+                }), { status: 200 });
+            }
+            return new Response(JSON.stringify({}), { status: 200 });
+        }) as any;
+
+        await globalVFS.runWithThread("test_incremental_mode", async () => {
+            // opinion_response.txt is empty initially -> not incremental
+            globalVFS.write("opinion_response.txt", "");
+
+            try {
+                // First run - not incremental
+                await draft_oa_reply.execute({
+                    strategyInstruction: "测试策略",
+                    __threadId: "test_incremental_mode",
+                    __documentContext: "doc content"
+                });
+                assert.ok(systemPrompts.some(p => p.includes("你是资深专利代理师") || p.includes("意见陈述书")));
+
+                // Set opinion_response.txt -> should trigger incremental edit prompts
+                (globalVFS as any).someUniqueMarker = "hello from test";
+                globalVFS.write("opinion_response.txt", "existing draft opinion");
+                console.log("[DEBUG TEST] BEFORE RUN 2: threadId =", (globalVFS as any).currentThreadId(), "opinion_response =", globalVFS.read("opinion_response.txt"), "marker =", (globalVFS as any).someUniqueMarker);
+                systemPrompts.length = 0;
+                
+                await draft_oa_reply.execute({
+                    strategyInstruction: "测试修改",
+                    __threadId: "test_incremental_mode",
+                    __documentContext: "doc content"
+                });
+                console.log("[DEBUG TEST] AFTER RUN 2: systemPrompts =", systemPrompts);
+                assert.ok(systemPrompts.some(p => p.includes("Existing Opinion Statement") || p.includes("Opinion Statement")));
+            } finally {
+                globalThis.fetch = originalFetch;
+                globalVFS.write("opinion_response.txt", "");
+                globalVFS.write("claims_amendment.txt", "");
+            }
+        });
+    });
+});
+
+test("isFollowUpQuery and VFS/Restart overrides", async (t) => {
+    const { isFollowUpQuery } = await import("./stream/legal-stream");
+
+    await t.test("returns false when no previous VFS files exist", () => {
+        assert.strictEqual(isFollowUpQuery({ previousVfsFiles: {} }, "继续起草"), false);
+    });
+
+    await t.test("returns true when opinion_response.txt exists and user query is follow-up", () => {
+        assert.strictEqual(
+            isFollowUpQuery({ previousVfsFiles: { "opinion_response.txt": "some draft text" } }, "修改第一句"),
+            true
+        );
+    });
+
+    await t.test("returns false when restart signal is matched", () => {
+        assert.strictEqual(
+            isFollowUpQuery({ previousVfsFiles: { "opinion_response.txt": "some draft text" } }, "重新生成"),
+            false
+        );
+        assert.strictEqual(
+            isFollowUpQuery({ previousVfsFiles: { "draft.txt": "some draft text" } }, "全部重写"),
+            false
+        );
+    });
+});
+
+test("VFS and cyclic reading tools integration", async (t) => {
+    const { read_canvas_draft } = await import("./tools/read_canvas_draft");
+    const { read_document_section } = await import("./tools/read_document_section");
+    const { globalVFS } = await import("./tools/draft_oa_reply");
+
+    await t.test("read_canvas_draft reads VFS state", async () => {
+        globalVFS.write("opinion_response.txt", "Test Opinion");
+        globalVFS.write("claims_amendment.txt", "Test Claims");
+
+        const result = await read_canvas_draft.execute({});
+        assert.strictEqual(result.opinionResponse, "Test Opinion");
+        assert.strictEqual(result.claimsAmendment, "Test Claims");
+
+        globalVFS.write("opinion_response.txt", "");
+        globalVFS.write("claims_amendment.txt", "");
+    });
+
+    await t.test("read_document_section extracts matched section", async () => {
+        const docText = "[附件文档: doc1.pdf]\nThis is some keyword content of doc1.\n[附件文档: doc2.pdf]\nSome other content here.";
+        const result = await read_document_section.execute({
+            query: "keyword",
+            docId: "doc1.pdf",
+            __documentContext: docText
+        });
+        assert.ok(Array.isArray(result.matchedSections));
+        assert.ok(result.matchedSections[0].includes("doc1"));
+        assert.ok(result.matchedSections[0].includes("keyword"));
+    });
 });

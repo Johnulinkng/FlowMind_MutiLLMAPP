@@ -562,7 +562,7 @@ async function runOaStrategyFastPath(threadId: string, userQuery: string, prompt
     bus?.emit_status("assistant", "done", "OA strategy cards ready");
 }
 
-async function generateOaDraftInstruction(userQuery: string, promptContext?: PromptContext): Promise<{ strategyInstruction: string; caseNotes?: string }> {
+async function generateOaDraftInstruction(userQuery: string, structuredHistory?: any[], promptContext?: PromptContext): Promise<{ strategyInstruction: string; caseNotes?: string }> {
     const documentContext = await resolveOaDocumentContext(promptContext);
     const messages: any[] = [
         {
@@ -575,8 +575,8 @@ async function generateOaDraftInstruction(userQuery: string, promptContext?: Pro
         }
     ];
 
-    const structuredHistory = promptContext?.structuredHistory ?? [];
-    for (const h of structuredHistory) {
+    const history = structuredHistory ?? promptContext?.structuredHistory ?? [];
+    for (const h of history) {
         messages.push({
             role: h.role === "assistant" ? "assistant" : "user",
             content: h.content ?? "",
@@ -625,7 +625,7 @@ async function runOaDraftFastPath(threadId: string, userQuery: string, promptCon
     bus?.emit_status("drafter", "working", "正在准备 OA 正式答复文件...");
 
     const documentContext = await resolveOaDocumentContext(promptContext);
-    const instruction = await generateOaDraftInstruction(userQuery, promptContext);
+    const instruction = await generateOaDraftInstruction(userQuery, promptContext?.structuredHistory, promptContext);
     const result = await draft_oa_reply.execute({
         strategyInstruction: instruction.strategyInstruction,
         caseNotes: instruction.caseNotes,
@@ -869,7 +869,7 @@ async function runTranslationFastPath(
     }
 }
 
-function isFollowUpQuery(promptContext?: PromptContext, query?: string): boolean {
+export function isFollowUpQuery(promptContext?: PromptContext, query?: string): boolean {
     const hasDraft = Boolean(
         promptContext?.previousVfsFiles?.["opinion_response.txt"] ||
         promptContext?.previousVfsFiles?.["draft.txt"]

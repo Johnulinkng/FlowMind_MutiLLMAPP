@@ -1404,6 +1404,8 @@ export const draft_oa_reply = {
         }
 
         try {
+            const existingOpinion = globalVFS.read("opinion_response.txt") || "";
+            const existingClaims = globalVFS.read("claims_amendment.txt") || "";
             const bus = typeof args.__threadId === "string" ? getBus(args.__threadId) : null;
             const attachmentDocIds = Array.isArray(args.__attachmentDocIds)
                 ? args.__attachmentDocIds.filter((id: any): id is string => typeof id === "string" && id.length > 0)
@@ -1568,8 +1570,6 @@ export const draft_oa_reply = {
                 ),
             ]);
 
-            const existingOpinion = globalVFS.read("opinion_response.txt") || "";
-            const existingClaims = globalVFS.read("claims_amendment.txt") || "";
             const isIncrementalEdit = Boolean(existingOpinion);
 
             bus?.emit_status("drafter", "working", "正在起草 OA 争辩理由...");
@@ -1798,3 +1798,5 @@ export const draft_oa_reply = {
         }
     },
 };
+
+export { globalVFS };
