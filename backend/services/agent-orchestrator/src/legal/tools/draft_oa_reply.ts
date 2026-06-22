@@ -339,7 +339,8 @@ export async function runMapReduceContextExtraction(
                     undefined,
                     1024
                 );
-                return res.choices?.[0]?.message?.content || "";
+                const content = res.choices?.[0]?.message?.content;
+                return typeof content === "string" ? content : "";
             } catch (err: any) {
                 console.warn(`[Map-Reduce] Map chunk ${i + batchIdx} failed: ${err.message}`);
                 return "";
@@ -369,7 +370,8 @@ export async function runMapReduceContextExtraction(
             undefined,
             4096
         );
-        const reduced = res.choices?.[0]?.message?.content || "";
+        const content = res.choices?.[0]?.message?.content;
+        const reduced = typeof content === "string" ? content : "";
         return clipText(reduced, maxChars);
     } catch (err: any) {
         console.warn(`[Map-Reduce] Reduce failed: ${err.message}`);
