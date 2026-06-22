@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const BASE_URL = 'http://localhost:3000'; // frontend gateway統一接入, caddy proxy to api-gateway
+const BASE_URL = 'http://47.237.195.61:4300';
 const TEST_USER = { identifier: 'admin@flowmind.love', password: 'admin123' };
 
 async function consumeStream(url, cookieHeader) {
