@@ -1,5 +1,7 @@
 const fs = require('fs');
 const path = require('path');
+const assert = require('assert');
+
 
 const BASE_URL = process.env.BASE_URL || 'http://47.237.195.61:4300';
 const TEST_USER = { identifier: 'admin@flowmind.love', password: 'admin123' };
