@@ -77,6 +77,21 @@ function hasUsableOaDraft(vfsFiles: Record<string, string>): boolean {
     }
 }
 
+function isFollowUpQuery(previousVfsFiles?: Record<string, string>, query?: string): boolean {
+    const hasDraft = Boolean(
+        previousVfsFiles?.["opinion_response.txt"] ||
+        previousVfsFiles?.["draft.txt"]
+    );
+    if (!hasDraft) return false;
+
+    // Check for explicit restart signals
+    const lowerQuery = String(query || "").toLowerCase().trim();
+    const restartSignals = ["重新生成", "全部重写", "重新起草", "重新写", "重写"];
+    const isRestart = restartSignals.some(signal => lowerQuery.includes(signal));
+    
+    return !isRestart;
+}
+
 function buildFallbackSessionTitle(query: string): string {
     const cleaned = query
         .trim()
@@ -455,6 +470,34 @@ export class LegalStreamController {
 
             let classifierAttachmentDocIds: string[] = [];
 
+            // Extract previousVfsFiles early to determine if this is a follow-up query
+            let previousVfsFiles: Record<string, string> = {};
+            for (let i = rawMsgs.length - 1; i >= 0; i--) {
+                const msg = rawMsgs[i];
+                if (msg.role === "assistant" && msg?.content?.includes("__VFS_FILES__:")) {
+                    const lines = msg.content.split(/\r?\n/);
+                    for (const line of lines) {
+                        if (line.startsWith("__VFS_FILES__:")) {
+                            const encodedVfs = line.slice("__VFS_FILES__:".length).trim();
+                            try {
+                                const decoded = JSON.parse(Buffer.from(encodedVfs, "base64").toString("utf8"));
+                                if (decoded && typeof decoded === "object" && !Array.isArray(decoded)) {
+                                    previousVfsFiles = decoded;
+                                }
+                            } catch (e) {
+                                console.warn("[LegalStream] Failed to decode previous VFS files", e);
+                            }
+                            break;
+                        }
+                    }
+                    if (Object.keys(previousVfsFiles).length > 0) {
+                        break;
+                    }
+                }
+            }
+
+            const isFollowUp = isFollowUpQuery(previousVfsFiles, normalizedQuery);
+
             try {
                 if (shouldEmitStages) {
                     emitProcessingStage("intent_classifying", "running");
@@ -498,6 +541,12 @@ export class LegalStreamController {
                 const intent = await this.agentClientService.classifyLegalIntent(classifierQuery);
                 isTranslationIntent = Boolean(intent?.isTranslation || intent?.intent === "translation");
                 classifiedIntent = normalizeLegalStreamIntent(intent?.intent, isTranslationIntent);
+
+                if (isFollowUp && !isTranslationIntent) {
+                    classifiedIntent = "patent_oa_draft";
+                    console.log(`[LegalStream] Override intent to patent_oa_draft due to isFollowUp=true`);
+                }
+
                 translationTargetLanguage = intent?.targetLanguage || null;
                 translationSourceScope = intent?.sourceScope === "attached_files" || intent?.sourceScope === "inline_text"
                     ? intent.sourceScope
@@ -829,31 +878,6 @@ export class LegalStreamController {
                     return pairs ? `- ${pairs}${meta ? ` (${meta})` : ""}` : "";
                 }).filter(Boolean).join("\n")
                 : "";
-
-            let previousVfsFiles: Record<string, string> = {};
-            for (let i = rawMsgs.length - 1; i >= 0; i--) {
-                const msg = rawMsgs[i];
-                if (msg.role === "assistant" && msg?.content?.includes("__VFS_FILES__:")) {
-                    const lines = msg.content.split(/\r?\n/);
-                    for (const line of lines) {
-                        if (line.startsWith("__VFS_FILES__:")) {
-                            const encodedVfs = line.slice("__VFS_FILES__:".length).trim();
-                            try {
-                                const decoded = JSON.parse(Buffer.from(encodedVfs, "base64").toString("utf8"));
-                                if (decoded && typeof decoded === "object" && !Array.isArray(decoded)) {
-                                    previousVfsFiles = decoded;
-                                }
-                            } catch (e) {
-                                console.warn("[LegalStream] Failed to decode previous VFS files", e);
-                            }
-                            break;
-                        }
-                    }
-                    if (Object.keys(previousVfsFiles).length > 0) {
-                        break;
-                    }
-                }
-            }
 
             const promptContext: Record<string, any> = {
                 structuredHistory,
