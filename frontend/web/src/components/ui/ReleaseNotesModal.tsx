@@ -3,23 +3,28 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, Sparkles, Wrench, X } from "lucide-react";
 
-export const CURRENT_VERSION = "v1.2.0";
+export const CURRENT_VERSION = "v1.3.0";
 
 export const RELEASE_NOTES = [
     {
-        type: "enhance",
-        title: "前端 UI 与交互体验优化",
-        description: "全面升级前端界面，优化了历史记录 Tab 切换时的加载骨架屏动画，新增拟物化毛玻璃按钮设计，并添加了多格式文档（DOCX/TXT等）的优雅降级预览组件。"
+        type: "fix",
+        title: "大模型核心意图与上下文识别修复",
+        description: "修复了 RegExp 正则状态残留导致的文件读取错位与跨会话上下文串流问题（彻底杜绝了翻译无关小文件时出现幻觉的错误）；解决了中文文件名导致附件提取失败的问题。"
     },
     {
         type: "enhance",
-        title: "大文件解析及渲染性能双重优化",
-        description: "后端全面接入 Gemini 2.5 Flash 极大提升了 OCR 解析速度并控制了进程并发解决服务器卡死问题。前端引入虚拟化按需加载（Lazy Rendering）机制，彻底杜绝了开启十万字级别超大文档画布时的浏览器冻结和内存爆满问题。"
+        title: "专利 OA 答复策略优化",
+        description: "升级了 OA 答复智能体策略引擎。大模型现将优先推荐“依据说明书增加执行主体”或“限定被曲解技术名词”等精细化修改方案，不再机械建议合并不相关的从属权利要求，极大程度上还原申请的真实保护意图。"
+    },
+    {
+        type: "enhance",
+        title: "UI/UX 细节体验与性能改善",
+        description: "用更为丝滑的 Loader2 动画替换了原本的“翻译中”文字；优化了 Canvas 字数统计逻辑（智能剔除 Base64 图片和链接字符）；同时修复了术语确认弹窗在长内容下的滚动漂移问题；将术语提炼数量上限扩容至 50 个。"
     },
     {
         type: "feature",
-        title: "翻译与质检引擎升级",
-        description: "推出独立的翻译质检智能体，支持在翻译任务开始前进行全局术语的前置确认。此外新增了针对多页大文档的分片切片翻译策略以及输出格式的一致性修复机制。"
+        title: "智能历史文件兜底 (Historical Fallback)",
+        description: "引入多轮对话历史溯源机制。在后续对话中，即便未重复挂载文件，系统也将精准追溯近期沟通材料并继承上下文语境，进一步实现沉浸式的高效对话。"
     }
 ] as const;
 
