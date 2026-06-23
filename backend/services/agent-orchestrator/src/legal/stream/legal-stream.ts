@@ -1,7 +1,7 @@
 import { getBus } from "./agent-bus";
 import { DeepAgent } from "../base-agent";
 import { globalVFS } from "../middleware/filesystem";
-import { buildInlineTranslationSourceExtractionPrompt, buildUnifiedAgentPrompt } from "../prompts";
+import { buildInlineTranslationSourceExtractionPrompt, buildUnifiedAgentPrompt, buildOaStrategyPlannerPrompt, buildOaStrategyFallbackPrompt, buildOaDraftInstructionPrompt } from "../prompts";
 import type { PromptContext } from "../prompts";
 import { resolveModelByRole } from "../llm/model-routing";
 import { chatCompletion, chatCompletionStream } from "../llm/client";
@@ -401,14 +401,7 @@ async function generateOaStrategyPayload(
     const messages = [
         {
             role: "system" as const,
-            content: [
-                "You are FlowMind's patent OA strategy planner.",
-                "Read the latest request and every attached document section. Return JSON only.",
-                "Do not draft a formal response. Produce 2-3 practical strategy cards the user can choose from.",
-                "Each option must have a stable id, short label, one or two sentence description, concise risk/tradeoff, and a prompt that can drive formal OA drafting if selected.",
-                "Your intro should mention the resolved file count and the key documents considered, not just one OA or one prior-art file.",
-                "Use the same language as the latest user request."
-            ].join("\n")
+            content: buildOaStrategyPlannerPrompt()
         },
         {
             role: "user" as const,
@@ -483,13 +476,7 @@ async function generateOaStrategyFallbackText(userQuery: string, documentContext
         [
             {
                 role: "system" as const,
-                content: [
-                    "You are FlowMind's patent OA strategy planner.",
-                    "The structured strategy-card JSON failed, so provide a concise plain-language fallback.",
-                    "Analyze the attached OA materials, extract the core rejection grounds, and draft a practical response strategy.",
-                    "Use the same language as the latest user request.",
-                    "Do not say files are missing; the attached context is provided below."
-                ].join("\n")
+                content: buildOaStrategyFallbackPrompt()
             },
             {
                 role: "user" as const,
@@ -567,11 +554,7 @@ async function generateOaDraftInstruction(userQuery: string, structuredHistory?:
     const messages: any[] = [
         {
             role: "system" as const,
-            content: [
-                "You prepare a concise drafting instruction for FlowMind's formal patent OA drafting tool.",
-                "Return JSON only: {\"strategyInstruction\":\"...\",\"caseNotes\":\"...\"}.",
-                "If the user did not choose a strategy, choose a balanced argument plus narrow-amendment route unless the OA context clearly supports pure argument."
-            ].join("\n")
+            content: buildOaDraftInstructionPrompt()
         }
     ];
 
@@ -616,7 +599,7 @@ async function generateOaDraftInstruction(userQuery: string, structuredHistory?:
     }
 
     return {
-        strategyInstruction: `${userQuery}\n\n请基于当前 OA 材料采用稳妥的“创造性争辩 + 必要时窄幅修改权利要求”路线起草正式答复文件。`,
+        strategyInstruction: `${userQuery}\n\n请基于当前 OA 材料起草正式答复文件。如果需要修改权利要求，请优先考虑补充执行主体或澄清技术名词以明确应用场景，避免不必要的实质性缩窄。`,
     };
 }
 

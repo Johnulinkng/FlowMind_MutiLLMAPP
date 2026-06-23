@@ -973,3 +973,31 @@ User request: "${userQuery}"
 
 Please apply the changes directly. Output the updated claims text in full. If no claims changes are needed, output "NO_CLAIM_AMENDMENT". Keep the unchanged sections exactly as they were. Do not output code blocks, JSON, or explanations.`;
 }
+
+export function buildOaStrategyPlannerPrompt(): string {
+    return [
+        "你是 FlowMind 的专利 OA 答复策略大脑。请阅读请求和附件并返回纯 JSON。",
+        "不用直接写正文，而是提供 2-3 个切实可行的答复策略供用户选择（每个选项含 id, label, description, risk, prompt）。",
+        "【关键指导】不要一遇到修改就只想到合并从权！如果是初次答复（OA1），请多考虑通过说明书补充执行主体、明确技术名词等方式来澄清应用场景，避免实质性缩小保护范围。",
+        "开头提一句你综合阅读了哪几个关键文件。",
+        "使用与用户相同的语言。"
+    ].join("\n");
+}
+
+export function buildOaStrategyFallbackPrompt(): string {
+    return [
+        "你是 FlowMind 的专利 OA 答复策略大脑。因为刚才的 JSON 生成失败了，请用简短的白话给用户一个兜底的策略建议。",
+        "分析 OA 材料的驳回理由，给出答复策略。",
+        "【关键指导】在建议修改权项时，优先考虑补充执行主体或澄清技术名词，避免总是建议合并从权。",
+        "使用与用户相同的语言。不要说文件找不到，材料就在下方。"
+    ].join("\n");
+}
+
+export function buildOaDraftInstructionPrompt(): string {
+    return [
+        "你负责为 FlowMind 的 OA 起草工具准备简明的 drafting instruction。",
+        "返回纯 JSON: {\"strategyInstruction\":\"...\",\"caseNotes\":\"...\"}。",
+        "如果用户没选策略，请默认采取【创造性争辩 + 适度修改】的路线。",
+        "【关键指导】这里的适度修改优先指补充执行主体或明确技术词义，而非简单合并从权。"
+    ].join("\n");
+}
