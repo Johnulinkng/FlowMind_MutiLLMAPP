@@ -5546,7 +5546,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 }
 /* Translation terminology preflight */
 .terminology-preflight-overlay {
-  position: absolute;
+  position: fixed;
   inset: 0;
   z-index: 260;
   display: flex;

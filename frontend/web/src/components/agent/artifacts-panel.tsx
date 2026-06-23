@@ -12,7 +12,7 @@ import { getVisibleCanvasArtifacts, isOaDraftingIntent, parseCanvasArtifacts, re
 import { cleanTranslationText, normalizeSpacing } from "@/lib/translation-text";
 import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
 import { derivePageBreaksFromSegments, parsePageBreakAnnotatedText, stripPageBreakMarkers, type ParsedPageBreak } from "@/lib/page-breaks";
-import { BookOpen, Check, ChevronDown, ChevronUp, Download, EyeOff, FileText, MessageSquare, Pencil, Star, X } from "lucide-react";
+import { BookOpen, Check, ChevronDown, ChevronUp, Download, EyeOff, FileText, Loader2, MessageSquare, Pencil, Star, X } from "lucide-react";
 import { usePaneScrollSync } from "@/hooks/usePaneScrollSync";
 
 const riskSanitizeSchema = {
@@ -228,7 +228,9 @@ type ParagraphTermSuggestion = {
 
 function countReadableChars(text: string): number {
     if (!text) return 0;
-    const withoutCodeFences = text.replace(/```[\s\S]*?```/g, " ");
+    const withoutImages = text.replace(/!\[.*?\]\(.*?\)/g, "");
+    const withoutLinks = withoutImages.replace(/\[([^\]]+)\]\(.*?\)/g, "$1");
+    const withoutCodeFences = withoutLinks.replace(/```[\s\S]*?```/g, " ");
     const withoutTags = withoutCodeFences.replace(/<[^>]+>/g, " ");
     const withoutMarkdownSyntax = withoutTags.replace(/[#>*_`~\[\]()[\]{}|\\]/g, "");
     return Array.from(withoutMarkdownSyntax.replace(/\s+/g, "")).length;
@@ -2247,7 +2249,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     ) : (
                         <div style={{ padding: "40px 0", textAlign: "center", color: "var(--ink-faint)", fontSize: "0.85rem" }}>
                             {isGenerating ? (
-                                <span><span className="spin">↻</span> 正在撰写{oaActiveDoc === "opinion" ? "意见陈述书" : "权利要求修改稿"}...</span>
+                                <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><Loader2 size={14} className="spin" /> 正在撰写{oaActiveDoc === "opinion" ? "意见陈述书" : "权利要求修改稿"}...</span>
                             ) : "该文档尚未生成，请先在对话中选择答复策略。"}
                         </div>
                     )}
@@ -2587,7 +2589,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     ) : (
                         <div style={{ padding: "24px 0", color: "var(--ink-faint)", fontSize: "0.82rem", fontStyle: "italic" }}>
                             {isGenerating ? (
-                                <span><span className="spin">↻</span> 翻译中...</span>
+                                <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><Loader2 size={14} className="spin" /> 翻译中...</span>
                             ) : "（尚无译文）"}
                         </div>
                     )}
@@ -2618,7 +2620,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 {renderDraftContent(isTranslation ? displayParagraphs.join("\n\n") : (draft || editedDraft))}
                 {isGenerating && (
                     <div className="doc-generating-overlay">
-                        <span className="spin" style={{ fontSize: "0.85rem" }}>↻</span>
+                        <Loader2 size={14} className="spin" />
                         Translating...
                     </div>
                 )}
@@ -2807,7 +2809,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     <div className="doc-preview" style={editorMode !== "preview" ? { padding: 0, height: "100%", display: "flex", flexDirection: "column" } : undefined}>
                         {isGenerating && (
                             <div className="doc-generating-overlay">
-                                <span className="spin" style={{ fontSize: "0.85rem" }}>↻</span>
+                                <Loader2 size={14} className="spin" />
                                 Drafting...
                             </div>
                         )}
