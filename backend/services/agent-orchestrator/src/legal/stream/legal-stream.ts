@@ -190,7 +190,7 @@ export async function fetchSourcesFromDocuments(promptContext?: PromptContext): 
     for (let index = 0; index < docIds.length; index++) {
         const docId = docIds[index]!;
         const parseMode = parseModeByDocId[docId] || promptContext?.documentParseMode || "exact";
-        const allowDefaultFallback = promptContext?.classifiedIntent !== "translation";
+        const allowDefaultFallback = true; // Always allow fallback so small/unsupported docs can still be translated
         const source = await fetchDocumentSource(apiGatewayUrl, docId, parseMode, allowDefaultFallback);
         if (source) sources.push({ ...source, id: safeTranslationId(source.id, `document_${index + 1}`), targetLanguage });
     }
