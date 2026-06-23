@@ -635,6 +635,7 @@ async function runOaDraftFastPath(threadId: string, userQuery: string, promptCon
         instruction.strategyInstruction,
         instruction.caseNotes
     );
+    bus?.emit_status("assistant", "done", "OA draft complete");
 }
 
 async function emitTranslationSummary(threadId: string, userQuery: string, sourceText: string, draftText: string) {
