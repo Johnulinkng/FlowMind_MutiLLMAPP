@@ -77,20 +77,6 @@ function hasUsableOaDraft(vfsFiles: Record<string, string>): boolean {
     }
 }
 
-function isFollowUpQuery(previousVfsFiles?: Record<string, string>, query?: string): boolean {
-    const hasDraft = Boolean(
-        previousVfsFiles?.["opinion_response.txt"] ||
-        previousVfsFiles?.["draft.txt"]
-    );
-    if (!hasDraft) return false;
-
-    // Check for explicit restart signals
-    const lowerQuery = String(query || "").toLowerCase().trim();
-    const restartSignals = ["重新生成", "全部重写", "重新起草", "重新写", "重写"];
-    const isRestart = restartSignals.some(signal => lowerQuery.includes(signal));
-    
-    return !isRestart;
-}
 
 function buildFallbackSessionTitle(query: string): string {
     const cleaned = query
@@ -470,33 +456,25 @@ export class LegalStreamController {
 
             let classifierAttachmentDocIds: string[] = [];
 
-            // Extract previousVfsFiles early to determine if this is a follow-up query
+            // Extract previousVfsFiles early to determine current document states
             let previousVfsFiles: Record<string, string> = {};
             for (let i = rawMsgs.length - 1; i >= 0; i--) {
                 const msg = rawMsgs[i];
-                if (msg.role === "assistant" && msg?.content?.includes("__VFS_FILES__:")) {
+                if (msg.role === "assistant" && msg.content && msg.content.includes("__VFS_FILES__: ")) {
                     const lines = msg.content.split(/\r?\n/);
-                    for (const line of lines) {
-                        if (line.startsWith("__VFS_FILES__:")) {
-                            const encodedVfs = line.slice("__VFS_FILES__:".length).trim();
-                            try {
-                                const decoded = JSON.parse(Buffer.from(encodedVfs, "base64").toString("utf8"));
-                                if (decoded && typeof decoded === "object" && !Array.isArray(decoded)) {
-                                    previousVfsFiles = decoded;
-                                }
-                            } catch (e) {
-                                console.warn("[LegalStream] Failed to decode previous VFS files", e);
-                            }
+                    const vfsLine = lines.find((l: string) => l.startsWith("__VFS_FILES__: "));
+                    if (vfsLine) {
+                        try {
+                            const vfsStr = vfsLine.replace("__VFS_FILES__: ", "").trim();
+                            const vfsData = JSON.parse(Buffer.from(vfsStr, "base64").toString("utf8"));
+                            previousVfsFiles = vfsData;
                             break;
+                        } catch (e) {
+                            // ignore parsing error
                         }
-                    }
-                    if (Object.keys(previousVfsFiles).length > 0) {
-                        break;
                     }
                 }
             }
-
-            const isFollowUp = isFollowUpQuery(previousVfsFiles, normalizedQuery);
 
             try {
                 if (shouldEmitStages) {
@@ -517,6 +495,13 @@ export class LegalStreamController {
                     }
                 }
                 let classifierQuery = normalizedQuery;
+
+                // Provide recent context to LLM so it can accurately classify follow-ups (e.g., "重写", "改成正式语气")
+                const recentHistoryContext = rawMsgs
+                    .slice(Math.max(0, rawMsgs.length - 4), rawMsgs.length - 1)
+                    .map(m => `${m.role === 'user' ? 'User' : 'Assistant'}: ${stripAttachmentReferencesForIntent(m.content || '')}`)
+                    .join("\n\n");
+
                 if (classifierAttachmentDocIds.length > 0) {
                     const attachmentNames: string[] = [];
                     for (const docId of classifierAttachmentDocIds) {
@@ -538,14 +523,17 @@ export class LegalStreamController {
                         attachmentNames.map((name, index) => `${index + 1}. ${name}`).join("\n")
                     ].join("\n");
                 }
+
+                if (recentHistoryContext.trim()) {
+                    classifierQuery = `[Recent Conversation Context]\n${recentHistoryContext.trim()}\n\n[Latest Query]\n${classifierQuery}`;
+                }
+
                 const intent = await this.agentClientService.classifyLegalIntent(classifierQuery);
                 isTranslationIntent = Boolean(intent?.isTranslation || intent?.intent === "translation");
                 classifiedIntent = normalizeLegalStreamIntent(intent?.intent, isTranslationIntent);
 
-                if (isFollowUp && !isTranslationIntent) {
-                    classifiedIntent = "patent_oa_draft";
-                    console.log(`[LegalStream] Override intent to patent_oa_draft due to isFollowUp=true`);
-                }
+                // Note: Hardcoded isFollowUpQuery rule has been completely removed to ensure
+                // that the system respects LLM autonomous intent routing.
 
                 translationTargetLanguage = intent?.targetLanguage || null;
                 translationSourceScope = intent?.sourceScope === "attached_files" || intent?.sourceScope === "inline_text"

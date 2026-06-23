@@ -820,12 +820,12 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
     const query = input.trim();
     setInput("");
 
-    let queryWithContext = query;
+    let queryWithContext = query || text.filesAttached;
     let usedCaseId: string | undefined;
     const uploadedUrls = uploadedFiles.map(f => f.uri).filter(Boolean) as string[];
     if (uploadedFiles.length > 0) {
       if (uploadedUrls.length > 0) {
-          queryWithContext = `${query}\n\n${text.attachedDocuments}\n${uploadedUrls.join("\n")}`;
+          queryWithContext = `${query || text.filesAttached}\n\n${text.attachedDocuments}\n${uploadedUrls.join("\n")}`;
           usedCaseId = caseIdFromStorageUri(uploadedUrls[0]);
           setMessages(prev => prev.map(m => m.id === userMsg.id ? { ...m, storageUris: uploadedUrls } : m));
       }
