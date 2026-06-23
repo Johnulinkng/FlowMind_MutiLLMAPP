@@ -103,7 +103,7 @@ function sanitizeSessionTitle(rawTitle: string, fallbackTitle: string): string {
 function extractStorageDocIds(text: string): string[] {
     const ids: string[] = [];
     const seen = new Set<string>();
-    const regex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
+    const regex = /storage:\/\/([^\s/]+)\/([^\s]+)/g;
     let match: RegExpExecArray | null;
     while ((match = regex.exec(text)) !== null) {
         const docId = match[2];
@@ -358,7 +358,7 @@ export class LegalStreamController {
         let isTranslationIntent = false;
         let translationTargetLanguage: string | null = null;
         let translationSourceScope: "attached_files" | "inline_text" | "none" = "none";
-        const docRegex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
+        const docRegex = /storage:\/\/([^\s/]+)\/([^\s]+)/g;
         let match;
         const imageBase64Uris: string[] = [];
         const geminiFileRefs: GeminiFileRef[] = [];
@@ -763,7 +763,7 @@ export class LegalStreamController {
             const shouldHydrateHistoricDocs = !isTranslationIntent;
             if (shouldHydrateHistoricDocs) {
                 for (const msg of rawMsgs) {
-                    const historyDocRegex = /storage:\/\/([^\s/]+)\/([\.\w:-]+)/g;
+                    const historyDocRegex = /storage:\/\/([^\s/]+)\/([^\s]+)/g;
                     let m: RegExpExecArray | null;
                     while ((m = historyDocRegex.exec(msg.content)) !== null) {
                         const historicDocId = m[2];
