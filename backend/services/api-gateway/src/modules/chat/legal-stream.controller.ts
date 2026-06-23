@@ -199,9 +199,23 @@ export class LegalStreamController {
         let isNewSession = false;
         let fallbackSessionTitle = "新对话";
 
+        try {
+            // Auto-create case and session if missing before flushing headers
+            if (!currentSessionId) {
+                isNewSession = true;
+                const rawTitle = buildFallbackSessionTitle(normalizedQuery);
+                const caseTitle = rawTitle || "新案件";
+                const targetCaseId = caseId ?? (await this.casesService.createCase(user.orgId, user.id, caseTitle)).id;
+                fallbackSessionTitle = rawTitle || "新对话";
+                currentSessionId = (await this.casesService.createSession(targetCaseId, user.id, fallbackSessionTitle, threadId)).id;
+            }
+        } catch (err: any) {
+            return reply.status(500).send({ error: "Failed to initialize session: " + err.message });
+        }
+
         // ---------------------------------------------------------------
         // CRITICAL: Flush SSE 200 + headers IMMEDIATELY — before any
-        // async work (MongoDB, intent classification, doc processing).
+        // async work (intent classification, doc processing).
         // Without this, the browser's fetch() blocks waiting for HTTP 200
         // and may time out or get killed by proxies.
         // ---------------------------------------------------------------
@@ -315,16 +329,6 @@ export class LegalStreamController {
         }
 
         try {
-            // Auto-create case and session if missing, so chat can proceed simply
-            if (!currentSessionId) {
-                isNewSession = true;
-                const rawTitle = buildFallbackSessionTitle(normalizedQuery);
-                const caseTitle = rawTitle || "新案件";
-                const targetCaseId = caseId ?? (await this.casesService.createCase(user.orgId, user.id, caseTitle)).id;
-                fallbackSessionTitle = rawTitle || "新对话";
-                currentSessionId = (await this.casesService.createSession(targetCaseId, user.id, fallbackSessionTitle, threadId)).id;
-            }
-
             // Always save user's current query
             await this.casesService.saveMessage(currentSessionId, "user", normalizedQuery);
 
@@ -345,11 +349,6 @@ export class LegalStreamController {
             write({ type: "done", data: {} });
             reply.raw.end();
             return;
-        }
-
-        // Emit the session creation early as a stream fallback in case reverse proxies strip custom headers
-        if (!sessionId && currentSessionId) {
-            write({ type: "session_created", data: { sessionId: currentSessionId } });
         }
 
         let expandedQuery = normalizedQuery;
