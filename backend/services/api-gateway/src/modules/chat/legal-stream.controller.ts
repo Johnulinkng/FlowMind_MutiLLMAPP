@@ -357,8 +357,6 @@ export class LegalStreamController {
         let isTranslationIntent = false;
         let translationTargetLanguage: string | null = null;
         let translationSourceScope: "attached_files" | "inline_text" | "none" = "none";
-        const docRegex = /storage:\/\/([^\s/]+)\/([^\s]+)/g;
-        let match;
         const imageBase64Uris: string[] = [];
         const geminiFileRefs: GeminiFileRef[] = [];
         const textDocBlocks: string[] = [];
@@ -589,9 +587,8 @@ export class LegalStreamController {
                 }
             });
 
-            while ((match = docRegex.exec(query.trim())) !== null) {
-                const docId = match[2];
-                if (!docId) continue;
+            const extractedIds = extractStorageDocIds(query);
+            for (const docId of extractedIds) {
                 if (!attachmentDocIds.includes(docId)) {
                     attachmentDocIds.push(docId);
                 }
