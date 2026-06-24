@@ -531,6 +531,7 @@ export default function WorkbenchPage() {
   const [cases, setCases] = useState<Case[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [isSessionLoading, setIsSessionLoading] = useState(false);
+  const [isSidebarLoading, setIsSidebarLoading] = useState(true);
   const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
   const [activeCaseDetail, setActiveCaseDetail] = useState<Case | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMsg[]>([]);
@@ -617,6 +618,8 @@ export default function WorkbenchPage() {
         if (caseRes.ok) setCases(await caseRes.json() as Case[]);
       } catch {
         // non-blocking
+      } finally {
+        setIsSidebarLoading(false);
       }
     })();
   }, [authReady]);
@@ -1315,7 +1318,13 @@ export default function WorkbenchPage() {
 
           {sidebarView === "sessions" && (
             <div className="sidebar-history">
-              {sessionGroups.length === 0 ? (
+              {isSidebarLoading ? (
+                <div style={{ padding: "12px", display: "flex", flexDirection: "column", gap: "12px" }}>
+                  {[...Array(4)].map((_, i) => (
+                    <div key={i} style={{ height: "36px", background: "var(--paper-line)", borderRadius: "6px", animation: "pulse 1.5s infinite ease-in-out", opacity: 0.5 }} />
+                  ))}
+                </div>
+              ) : sessionGroups.length === 0 ? (
                 <div className="history-empty">{text.noSessions}</div>
               ) : (
                 sessionGroups.map((group) => (

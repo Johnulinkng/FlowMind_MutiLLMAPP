@@ -649,11 +649,9 @@ async function emitTranslationSummary(threadId: string, userQuery: string, sourc
                 {
                     role: "system",
                     content: `You are FlowMind, a professional patent translation assistant. Write a short, premium, natural Chinese response to the user.
-                    Inform them that:
-                    1. The translation has been successfully prepared and loaded into the canvas.
-                    2. A professional patent translation QA (quality control) agent is now starting in the background to analyze the draft. It will automatically scan for claim term compliance (e.g. comprising vs consisting of), cross-reference consistency (e.g. mapping "a processor" -> "the processor" to "所述处理器"), and drawing tag mappings.
-                    3. Once the QA completes, the text will be automatically annotated and highlighted (green for auto-fixes, yellow for items requiring manual review) in the canvas.
-                    Keep the tone professional, encouraging, and natural. Keep it to 2-3 sentences.`,
+                    Inform them that the translation has been successfully prepared and loaded into the canvas. 
+                    Also mention that a background QA agent is now scanning for terminology compliance, which will highlight items in the canvas shortly.
+                    Keep the tone professional, encouraging, and natural. Keep it to 1-2 sentences max. Do NOT mention specific examples.`,
                 },
                 {
                     role: "user",
@@ -690,11 +688,9 @@ async function emitOaDraftSummary(
                 {
                     role: "system",
                     content: `You are FlowMind, a professional patent drafting assistant. Write a short, premium, natural Chinese response to the user.
-                    Inform them that:
-                    1. The formal OA response documents (including the Opinion Statement / 意见陈述书 and Claim Amendments / 权利要求修改) have been successfully generated and loaded into the canvas.
-                    2. Briefly summarize the key argument/amendment route taken (based on the strategy instruction and case notes provided).
-                    3. Advise them to focus their review on the key arguments and claim amendments in the canvas.
-                    Keep the tone professional, encouraging, and natural. Keep it to 2-3 sentences.`,
+                    Inform them that the formal OA response documents (Opinion Statement and Claim Amendments) have been successfully generated and loaded into the canvas.
+                    Briefly and naturally summarize the key argument/amendment route taken.
+                    Keep the tone professional, encouraging, and natural. Keep it to 1-2 sentences max.`,
                 },
                 {
                     role: "user",

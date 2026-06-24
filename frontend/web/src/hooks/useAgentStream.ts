@@ -315,7 +315,7 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
                 status,
                 ...(typeof event.data?.done === "number" ? { done: event.data.done } : {}),
                 ...(typeof event.data?.total === "number" ? { total: event.data.total } : {}),
-                ts: typeof event.data?.ts === "number" ? event.data.ts : Date.now(),
+                ts: prev.processingEvents.find(e => e.stage === stage)?.ts || Date.now(),
             };
             return {
                 ...prev,
@@ -349,7 +349,7 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
                     const nextStage: ProcessingStageEvent = {
                         stage: fallbackStage,
                         status: ev.status === "running" ? "running" : ev.status === "success" ? "done" : "error",
-                        ts: typeof ev.ts === "number" ? ev.ts : Date.now(),
+                        ts: prev.processingEvents.find(e => e.stage === fallbackStage)?.ts || Date.now(),
                     };
                     return {
                         ...prev,
