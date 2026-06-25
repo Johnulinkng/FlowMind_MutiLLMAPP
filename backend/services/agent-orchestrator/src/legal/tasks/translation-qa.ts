@@ -361,6 +361,8 @@ async function runQAOnDocumentPaths(
         // Filter and sort
         const sortedSegments = segments.slice().sort((a, b) => a.order - b.order);
 
+        // --- QA Agent Checks Disabled by User Request ---
+        /* 
         // Step 1: Candidate Terminology Drift
         const candidates = extractCandidates(sortedSegments);
         let terminologyIssues: any[] = [];
@@ -489,6 +491,8 @@ async function runQAOnDocumentPaths(
                 }
             }
         }, concurrencyLimit);
+        */
+        // --- End of Disabled QA Agent Checks ---
 
         // Set status of all processed segments to "reviewed"
         for (const seg of sortedSegments) {
