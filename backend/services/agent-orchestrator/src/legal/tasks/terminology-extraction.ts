@@ -511,7 +511,8 @@ export async function extractTerminologyFromSource(
                     content: JSON.stringify({
                         sourceLanguage,
                         targetLanguage,
-                        existingTerminology: payload.existingTerminology ?? [],
+                        // DO NOT pass existingTerminology to the LLM to avoid massive context explosion (>5000 items).
+                        // Duplicates are already filtered out efficiently via existingPairs in normalizeSourceCandidate post-extraction.
                         maxTerms,
                         sourceText,
                     }),

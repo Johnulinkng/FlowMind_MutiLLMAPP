@@ -176,7 +176,6 @@ export function buildSourceTerminologyExtractionPrompt(): string {
       "This is for a confirmation dialog: the lawyer will review, edit, and save the terms before translation continues.",
       "Be conservative. Prefer specialized nouns and repeated technical expressions over verbs, connectors, grammar words, or whole sentences.",
       "Do not extract conditional legal drafting words that depend on document part or context, such as 包括/include/comprise/consist of/wherein, unless the exact source term is a stable technical term.",
-      "Do not extract terms that are already present in existingTerminology.",
       "Each candidate must include sourceLanguage, targetLanguage, sourceTerm, targetTerm, terms, confidence, frequency, context, and reason.",
       "sourceTerm must be the smallest reusable source-side term. targetTerm must be a concise suggested translation in the target language.",
       "context should be a short source-text snippet that proves the term appears in the document.",
