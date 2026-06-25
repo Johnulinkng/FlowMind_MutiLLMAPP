@@ -32,25 +32,7 @@ export const translate_document: Tool = {
             return { error: "threadId is required for streaming segmented translation." };
         }
 
-        if (__parseMode !== "exact") {
-            const reason = `TRANSLATION_BLOCKED_BY_INTENT: parseMode=${String(__parseMode || "unknown")}, intent=${String(__intent || "unknown")}`;
-            bus?.emit_translation_failed(reason, []);
-            bus?.emit("event", {
-                type: "agent_status",
-                data: {
-                    agent: "assistant",
-                    status: "error",
-                    code: "TRANSLATION_BLOCKED_BY_INTENT",
-                    message: "Translation is blocked because intent did not route to exact parse mode.",
-                    ts: Date.now(),
-                },
-            });
-            return {
-                error: "Translation is blocked by intent policy (parseMode must be exact).",
-                code: "TRANSLATION_BLOCKED_BY_INTENT",
-                fatal: true,
-            };
-        }
+
 
         const source = await waitForSourceText();
         if (!source || source.trim().length === 0) {
