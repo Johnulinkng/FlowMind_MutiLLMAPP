@@ -3,28 +3,28 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, Sparkles, Wrench, X } from "lucide-react";
 
-export const CURRENT_VERSION = "v1.3.0";
+export const CURRENT_VERSION = "v1.3.1";
 
 export const RELEASE_NOTES = [
     {
-        type: "fix",
-        title: "大模型核心意图与上下文识别修复",
-        description: "修复了 RegExp 正则状态残留导致的文件读取错位与跨会话上下文串流问题（彻底杜绝了翻译无关小文件时出现幻觉的错误）；解决了中文文件名导致附件提取失败的问题。"
-    },
-    {
         type: "enhance",
-        title: "专利 OA 答复策略优化",
-        description: "升级了 OA 答复智能体策略引擎。大模型现将优先推荐“依据说明书增加执行主体”或“限定被曲解技术名词”等精细化修改方案，不再机械建议合并不相关的从属权利要求，极大程度上还原申请的真实保护意图。"
-    },
-    {
-        type: "enhance",
-        title: "UI/UX 细节体验与性能改善",
-        description: "用更为丝滑的 Loader2 动画替换了原本的“翻译中”文字；优化了 Canvas 字数统计逻辑（智能剔除 Base64 图片和链接字符）；同时修复了术语确认弹窗在长内容下的滚动漂移问题；将术语提炼数量上限扩容至 50 个。"
+        title: "大模型与核心解析引擎升级",
+        description: "解决了跨会话上下文串流与中文文件名导致的解析失败问题；升级专利 OA 答复策略引擎，优先推荐更符合保护意图的精细化修改方案。"
     },
     {
         type: "feature",
-        title: "智能历史文件兜底 (Historical Fallback)",
-        description: "引入多轮对话历史溯源机制。在后续对话中，即便未重复挂载文件，系统也将精准追溯近期沟通材料并继承上下文语境，进一步实现沉浸式的高效对话。"
+        title: "性能飙升：极速高效的翻译工作流",
+        description: "移除了长文档耗时的后置质检扫描，同时大幅削减了术语提炼模块的无用上下文负载，当前翻译速度和画布渲染效率获得显著提升！"
+    },
+    {
+        type: "enhance",
+        title: "交互视觉与文件预览优化",
+        description: "美化了画布中的段落分页分割线；针对 Office (DOCX) 等大文件新增了优雅的纯文本后备预览模式；重构了字数统计逻辑，现可精确区分并统计中英字词。"
+    },
+    {
+        type: "fix",
+        title: "提升基础文本的系统鲁棒性",
+        description: "全面移除了纯文本（.txt）解析时的硬规则拦截逻辑，意图下发将直接由 LLM 自主规划接管，系统对各类文本的兼容性更强。"
     }
 ] as const;
 
