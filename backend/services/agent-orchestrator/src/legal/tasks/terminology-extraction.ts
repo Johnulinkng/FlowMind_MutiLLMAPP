@@ -501,7 +501,18 @@ export async function extractTerminologyFromSource(
     }
 
     try {
-        console.log(`[SourceTerminologyExtraction] Calling LLM with model: ${resolveModelByRole("extraction")}`);
+        const relevantExistingTerminology = (payload.existingTerminology ?? []).filter((term) => {
+            const zh = String(term.terms?.zh ?? term.zh ?? "").trim();
+            const en = String(term.terms?.en ?? term.en ?? "").trim();
+            const ja = String(term.terms?.ja ?? term.ja ?? "").trim();
+            const ko = String(term.terms?.ko ?? term.ko ?? "").trim();
+            return (zh && sourceText.includes(zh)) || 
+                   (en && sourceText.includes(en)) || 
+                   (ja && sourceText.includes(ja)) || 
+                   (ko && sourceText.includes(ko));
+        });
+
+        console.log(`[SourceTerminologyExtraction] Calling LLM with model: ${resolveModelByRole("extraction")}. Filtered existing terms: ${relevantExistingTerminology.length}/${(payload.existingTerminology ?? []).length}`);
         const response = await chatCompletion(
             resolveModelByRole("extraction"),
             [
@@ -511,8 +522,7 @@ export async function extractTerminologyFromSource(
                     content: JSON.stringify({
                         sourceLanguage,
                         targetLanguage,
-                        // DO NOT pass existingTerminology to the LLM to avoid massive context explosion (>5000 items).
-                        // Duplicates are already filtered out efficiently via existingPairs in normalizeSourceCandidate post-extraction.
+                        existingTerminology: relevantExistingTerminology,
                         maxTerms,
                         sourceText,
                     }),
