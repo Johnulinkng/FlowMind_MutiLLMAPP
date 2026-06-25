@@ -1544,20 +1544,21 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         return (
             <div
                 style={{
-                    margin: "16px 0 18px",
-                    padding: "10px 14px",
-                    borderRadius: "10px",
-                    border: "1px solid rgba(180, 140, 80, 0.28)",
-                    background: "linear-gradient(180deg, #fdf7ea 0%, #f7efe0 100%)",
-                    color: "var(--ink-muted)",
-                    fontSize: "0.76rem",
-                    fontWeight: 700,
-                    letterSpacing: "0.06em",
+                    display: "flex",
+                    alignItems: "center",
+                    margin: "32px 0",
+                    color: "var(--ink-faint, rgba(0,0,0,0.3))",
+                    fontSize: "0.7rem",
+                    fontWeight: 500,
+                    letterSpacing: "0.1em",
                     textTransform: "uppercase",
-                    boxShadow: "0 1px 0 rgba(120, 90, 40, 0.06)",
                 }}
             >
-                {pageNumber ? `Page ${pageNumber}` : "Page Break"}
+                <div style={{ flex: 1, height: "1px", background: "var(--border-subtle, rgba(0,0,0,0.06))" }} />
+                <span style={{ padding: "0 16px" }}>
+                    {pageNumber ? `PAGE ${pageNumber}` : "PAGE BREAK"}
+                </span>
+                <div style={{ flex: 1, height: "1px", background: "var(--border-subtle, rgba(0,0,0,0.06))" }} />
             </div>
         );
     }
