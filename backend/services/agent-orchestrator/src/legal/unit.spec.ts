@@ -431,7 +431,7 @@ test("translation document source fetching does not downgrade exact parse mode",
         (globalThis as any).fetch = originalFetch;
     });
 
-    await t.test("blocks exact-to-default fallback for translation", async () => {
+    await t.test("allows exact-to-default fallback for translation", async () => {
         const urls: string[] = [];
         (globalThis as any).fetch = async (url: unknown) => {
             urls.push(String(url));
@@ -450,8 +450,9 @@ test("translation document source fetching does not downgrade exact parse mode",
         } as any);
 
         assert.deepStrictEqual(sources, []);
-        assert.strictEqual(urls.length, 1);
+        assert.strictEqual(urls.length, 2);
         assert.ok(urls[0]?.includes("parseMode=exact"));
+        assert.ok(urls[1]?.includes("parseMode=default"));
     });
 
     await t.test("keeps default fallback outside translation", async () => {
@@ -1294,4 +1295,150 @@ test("VFS and cyclic reading tools integration", async (t) => {
         assert.ok(result.matchedSections[0].includes("doc1"));
         assert.ok(result.matchedSections[0].includes("keyword"));
     });
+});
+
+test("OA Strategy Payload: Planner prompt routing based on step 2 analysis", async (t) => {
+    const originalFetch = globalThis.fetch;
+    const originalLitellm = process.env.LITELLM_PROXY_BASE_URL;
+    const originalKey = process.env.LITELLM_MASTER_KEY;
+
+    process.env.LITELLM_PROXY_BASE_URL = "https://litellm.test";
+    process.env.LITELLM_MASTER_KEY = "test_key";
+    
+    const { generateOaStrategyPayload } = await import("./stream/legal-stream");
+
+    await t.test("hasSupport=true, oaRound=1 → WithClarification", async () => {
+        let callCount = 0;
+        let plannerSystemPrompt = "";
+
+        globalThis.fetch = (async (url: any, opts: any) => {
+            callCount++;
+            if (callCount === 1) {
+                return new Response(
+                    JSON.stringify({
+                        id: "resp_step2",
+                        choices: [{
+                            message: {
+                                role: "assistant",
+                                content: JSON.stringify({
+                                    oa_round: 1,
+                                    context_truncated: false,
+                                    mischaracterized_terms: ["测试名词"],
+                                    missing_subject: true,
+                                    spec_support: ["[0038]"]
+                                })
+                            },
+                            finish_reason: "stop"
+                        }]
+                    }),
+                    { status: 200 }
+                );
+            } else {
+                const body = JSON.parse(opts.body);
+                plannerSystemPrompt = body.messages.find((m: any) => m.role === "system")?.content || "";
+                return new Response(
+                    JSON.stringify({
+                        id: "resp_step3",
+                        choices: [{
+                            message: {
+                                role: "assistant",
+                                content: JSON.stringify({
+                                    intro: "intro",
+                                    question: "question",
+                                    options: [
+                                        { id: "opt1", label: "L1", description: "D1", risk: "R1", prompt: "P1" },
+                                        { id: "opt2", label: "L2", description: "D2", risk: "R2", prompt: "P2" }
+                                    ]
+                                })
+                            },
+                            finish_reason: "stop"
+                        }]
+                    }),
+                    { status: 200 }
+                );
+            }
+        }) as any;
+
+        const result = await generateOaStrategyPayload("user query", undefined, {
+            text: "doc context",
+            sourceCount: 1,
+            titles: ["doc.pdf"],
+            totalChars: 100,
+            truncated: false
+        });
+
+        assert.ok(result !== null);
+        assert.strictEqual(callCount, 2);
+        assert.ok(plannerSystemPrompt.includes("澄清式修改（Clarification Amendment）"), "Should use WithClarification prompt");
+    });
+
+    await t.test("oaRound=3 → WithoutClarification，无论 hasSupport", async () => {
+        let callCount = 0;
+        let plannerSystemPrompt = "";
+
+        globalThis.fetch = (async (url: any, opts: any) => {
+            callCount++;
+            if (callCount === 1) {
+                return new Response(
+                    JSON.stringify({
+                        id: "resp_step2",
+                        choices: [{
+                            message: {
+                                role: "assistant",
+                                content: JSON.stringify({
+                                    oa_round: 3,
+                                    context_truncated: false,
+                                    mischaracterized_terms: ["测试名词"],
+                                    missing_subject: true,
+                                    spec_support: ["[0038]"]
+                                })
+                            },
+                            finish_reason: "stop"
+                        }]
+                    }),
+                    { status: 200 }
+                );
+            } else {
+                const body = JSON.parse(opts.body);
+                plannerSystemPrompt = body.messages.find((m: any) => m.role === "system")?.content || "";
+                return new Response(
+                    JSON.stringify({
+                        id: "resp_step3",
+                        choices: [{
+                            message: {
+                                role: "assistant",
+                                content: JSON.stringify({
+                                    intro: "intro",
+                                    question: "question",
+                                    options: [
+                                        { id: "opt1", label: "L1", description: "D1", risk: "R1", prompt: "P1" },
+                                        { id: "opt2", label: "L2", description: "D2", risk: "R2", prompt: "P2" }
+                                    ]
+                                })
+                            },
+                            finish_reason: "stop"
+                        }]
+                    }),
+                    { status: 200 }
+                );
+            }
+        }) as any;
+
+        const result = await generateOaStrategyPayload("user query", undefined, {
+            text: "doc context",
+            sourceCount: 1,
+            titles: ["doc.pdf"],
+            totalChars: 100,
+            truncated: false
+        });
+
+        assert.ok(result !== null);
+        assert.strictEqual(callCount, 2);
+        assert.ok(!plannerSystemPrompt.includes("【必须】输出包含“澄清式修改（Clarification Amendment）”"), "Should NOT use WithClarification prompt");
+        assert.ok(plannerSystemPrompt.includes("绝对不要输出“澄清式修改”"), "Should use WithoutClarification prompt");
+    });
+
+    globalThis.fetch = originalFetch;
+    process.env.LITELLM_PROXY_BASE_URL = originalLitellm;
+    process.env.LITELLM_MASTER_KEY = originalKey;
 });

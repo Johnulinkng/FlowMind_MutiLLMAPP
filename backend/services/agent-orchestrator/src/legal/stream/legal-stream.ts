@@ -1,7 +1,7 @@
 import { getBus } from "./agent-bus";
 import { DeepAgent } from "../base-agent";
 import { globalVFS } from "../middleware/filesystem";
-import { buildInlineTranslationSourceExtractionPrompt, buildUnifiedAgentPrompt, buildOaStrategyPlannerPrompt, buildOaStrategyFallbackPrompt, buildOaDraftInstructionPrompt } from "../prompts";
+import { buildInlineTranslationSourceExtractionPrompt, buildUnifiedAgentPrompt, buildOaAnalysisPrompt, buildOaStrategyPlannerWithClarification, buildOaStrategyPlannerWithoutClarification, buildOaStrategyFallbackPrompt, buildOaDraftInstructionPrompt } from "../prompts";
 import type { PromptContext } from "../prompts";
 import { resolveModelByRole } from "../llm/model-routing";
 import { chatCompletion, chatCompletionStream } from "../llm/client";
@@ -390,7 +390,7 @@ async function resolveOaDocumentContext(promptContext?: PromptContext): Promise<
     return buildPrebuiltOaDocumentContext(promptContext) ?? context;
 }
 
-async function generateOaStrategyPayload(
+export async function generateOaStrategyPayload(
     userQuery: string,
     promptContext?: PromptContext,
     resolvedContext?: OaDocumentContext
@@ -398,10 +398,66 @@ async function generateOaStrategyPayload(
     const documentContext = resolvedContext ?? await resolveOaDocumentContext(promptContext);
     if (!documentContext.text) return null;
 
+    // ==========================================
+    // Step 2: 执行结构化分析 ( CoT 推理步骤 )
+    // ==========================================
+    let analysis: any = null;
+    try {
+        const analysisResponse = await chatCompletion(
+            resolveModelByRole("review"),
+            [
+                {
+                    role: "system" as const,
+                    content: buildOaAnalysisPrompt(documentContext.truncated)
+                },
+                {
+                    role: "user" as const,
+                    content: `OA context:\n${documentContext.text}`
+                }
+            ],
+            undefined,
+            4096,
+            0,
+            { responseFormat: { type: "json_object" } }
+        );
+
+        const rawAnalysis = analysisResponse.choices?.[0]?.message?.content || "";
+        analysis = parseJsonObject(rawAnalysis);
+    } catch (e: any) {
+        // 降级异常 1：Step 2 解析完全失败时，构建 dummy analysis 兜底，防止策略链路崩溃
+        console.warn(`[OAContext] Step 2 JSON analysis failed: ${e?.message || e}`);
+        analysis = {
+            oa_round: 1,
+            context_truncated: documentContext.truncated,
+            mischaracterized_terms: [],
+            missing_subject: false,
+            spec_support: [],
+            caseNotes: `前置分析失败，转为无澄清策略。大模型分析原始建议：${e?.message || "JSON 解析错误"}`
+        };
+    }
+
+    // 输出结构化分析结果日志以供审计排查
+    console.log(
+        `[OAContext] Analysis Summary: round=${analysis.oa_round}, truncated=${analysis.context_truncated}, spec_support_count=${analysis.spec_support?.length ?? 0}`
+    );
+
+    // ==========================================
+    // 代码级条件判断：根据 Step 2 结果决定 Planner Prompt 路径
+    // ==========================================
+    const hasSupport = Array.isArray(analysis.spec_support) && analysis.spec_support.length > 0;
+    const oaRound = typeof analysis.oa_round === "number" ? analysis.oa_round : 1;
+
+    const plannerPrompt = (hasSupport && oaRound <= 2)
+        ? buildOaStrategyPlannerWithClarification(JSON.stringify(analysis, null, 2))
+        : buildOaStrategyPlannerWithoutClarification(JSON.stringify(analysis, null, 2));
+
+    // ==========================================
+    // Step 3: 基于 Step 2 结果生成 2-3 个策略卡片
+    // ==========================================
     const messages = [
         {
             role: "system" as const,
-            content: buildOaStrategyPlannerPrompt()
+            content: plannerPrompt
         },
         {
             role: "user" as const,
@@ -418,56 +474,63 @@ async function generateOaStrategyPayload(
         }
     ];
 
-    const response = await chatCompletion(
-        resolveModelByRole("review"),
-        messages,
-        undefined,
-        4096,
-        0,
-        {
-            responseFormat: {
-                type: "json_schema",
-                json_schema: {
-                    name: "oa_strategy_payload",
-                    strict: true,
-                    schema: {
-                        type: "object",
-                        additionalProperties: false,
-                        properties: {
-                            intro: { type: "string" },
-                            question: { type: "string" },
-                            options: {
-                                type: "array",
-                                minItems: 2,
-                                maxItems: 3,
-                                items: {
-                                    type: "object",
-                                    additionalProperties: false,
-                                    properties: {
-                                        id: { type: "string" },
-                                        label: { type: "string" },
-                                        description: { type: "string" },
-                                        risk: { type: "string" },
-                                        prompt: { type: "string" },
+    try {
+        const response = await chatCompletion(
+            resolveModelByRole("review"),
+            messages,
+            undefined,
+            4096,
+            0,
+            {
+                responseFormat: {
+                    type: "json_schema",
+                    json_schema: {
+                        name: "oa_strategy_payload",
+                        strict: true,
+                        schema: {
+                            type: "object",
+                            additionalProperties: false,
+                            properties: {
+                                intro: { type: "string" },
+                                question: { type: "string" },
+                                options: {
+                                    type: "array",
+                                    minItems: 2,
+                                    maxItems: 3,
+                                    items: {
+                                        type: "object",
+                                        additionalProperties: false,
+                                        properties: {
+                                            id: { type: "string" },
+                                            label: { type: "string" },
+                                            description: { type: "string" },
+                                            risk: { type: "string" },
+                                            prompt: { type: "string" },
+                                        },
+                                        required: ["id", "label", "description", "risk", "prompt"],
                                     },
-                                    required: ["id", "label", "description", "risk", "prompt"],
                                 },
                             },
+                            required: ["intro", "question", "options"],
                         },
-                        required: ["intro", "question", "options"],
                     },
                 },
-            },
-        }
-    );
+            }
+        );
 
-    const rawContent = response.choices?.[0]?.message?.content || "";
-    const parsed = parseJsonObject(rawContent);
-    const payload = normalizeOaStrategyPayload(parsed);
-    if (!payload) {
-        console.warn(`[OAContext] strategy JSON normalization failed raw=${String(rawContent).slice(0, 800)}`);
+        const rawContent = response.choices?.[0]?.message?.content || "";
+        const parsed = parseJsonObject(rawContent);
+        const payload = normalizeOaStrategyPayload(parsed);
+        if (!payload) {
+            throw new Error("Strategy payload is empty or invalid after normalization.");
+        }
+        return payload;
+    } catch (err: any) {
+        // 降级异常 2：Step 3 最终卡片卡死或 JSON 格式损坏
+        console.error(`[OAContext] Step 3 strategy planner failed: ${err?.message || err}`);
+        // 返回 null。这将在 runOaStrategyFastPath 里自动触发 generateOaStrategyFallbackText 纯文字输出建议。
+        return null;
     }
-    return payload;
 }
 
 async function generateOaStrategyFallbackText(userQuery: string, documentContext: OaDocumentContext): Promise<string> {
