@@ -232,8 +232,17 @@ function countReadableChars(text: string): number {
     const withoutLinks = withoutImages.replace(/\[([^\]]+)\]\(.*?\)/g, "$1");
     const withoutCodeFences = withoutLinks.replace(/```[\s\S]*?```/g, " ");
     const withoutTags = withoutCodeFences.replace(/<[^>]+>/g, " ");
-    const withoutMarkdownSyntax = withoutTags.replace(/[#>*_`~\[\]()[\]{}|\\]/g, "");
-    return Array.from(withoutMarkdownSyntax.replace(/\s+/g, "")).length;
+    const cleanText = withoutTags.replace(/[#>*_`~\[\]()[\]{}|\\]/g, "");
+    
+    // Count CJK characters (each counts as 1 word)
+    const cjkMatches = cleanText.match(/[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/g);
+    const cjkCount = cjkMatches ? cjkMatches.length : 0;
+    
+    // Count Latin/Western words (consecutive letters/numbers count as 1 word)
+    const latinMatches = cleanText.match(/[a-zA-Z0-9]+/g);
+    const latinCount = latinMatches ? latinMatches.length : 0;
+    
+    return cjkCount + latinCount;
 }
 
 export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose, vfsFiles, onDiscuss, onTranslationDraftChange }: ArtifactsPanelProps) {

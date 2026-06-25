@@ -1630,18 +1630,32 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
                   <img src={`/api/v1/internal/documents/${filePreview.docId}/raw`} alt={filePreview.filename} />
                 </div>
               ) : filePreview.type === 'office' ? (
-                <div style={{ textAlign: "center", padding: "60px 20px" }}>
-                  <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ color: "var(--ink-muted)", marginBottom: 16 }}>
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /><polyline points="10 9 9 9 8 9" />
-                  </svg>
-                  <p style={{ fontSize: "1rem", color: "var(--ink)", marginBottom: 8 }}>暂不支持此格式的在线预览</p>
-                  <p style={{ fontSize: "0.85rem", color: "var(--ink-muted)", marginBottom: 24, maxWidth: "400px", margin: "0 auto 24px" }}>
-                    受限于浏览器格式支持，大体积 DOC/DOCX 等 Office 文件在浏览器中无法完美展现排版。请下载原文件以获得最佳阅读体验。
-                  </p>
-                  <a href={`/api/v1/internal/documents/${filePreview.docId}/raw`} target="_blank" download={filePreview.filename} style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "10px 20px", background: "var(--brand)", color: "#fff", borderRadius: 6, textDecoration: "none", fontWeight: 500 }}>
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
-                    下载原生文档
-                  </a>
+                <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+                  <div style={{ padding: "16px 20px", background: "var(--bg-faint, #f9fafb)", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center", justifyContent: "space-between", flexShrink: 0 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ color: "var(--brand)" }}>
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /><polyline points="10 9 9 9 8 9" />
+                      </svg>
+                      <div>
+                        <div style={{ fontSize: "0.95rem", fontWeight: 500, color: "var(--ink)" }}>Office 文档 - 纯文本预览模式</div>
+                        <div style={{ fontSize: "0.8rem", color: "var(--ink-muted)" }}>受限于浏览器，无法展现完整排版。请下载原件查看。</div>
+                      </div>
+                    </div>
+                    <a href={`/api/v1/internal/documents/${filePreview.docId}/raw`} target="_blank" download={filePreview.filename} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 14px", background: "var(--brand)", color: "#fff", borderRadius: 6, textDecoration: "none", fontWeight: 500, fontSize: "0.85rem", whiteSpace: "nowrap" }}>
+                      下载原件
+                    </a>
+                  </div>
+                  <div className="file-preview-text-content" style={{ flex: 1, overflowY: "auto", padding: "24px" }}>
+                    {filePreviewStatus === "failed" || filePreviewStatus === "load_error" ? (
+                      <div className="file-preview-error-state">
+                        <span>{filePreview.text || "文档处理失败"}</span>
+                      </div>
+                    ) : (
+                      <div className="doc-markdown file-preview-doc-body">
+                        <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ code: MarkdownCodeBlock }}>{preprocessMarkdownMath(stripPageBreakMarkers(filePreview.text || ""))}</ReactMarkdown>
+                      </div>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <div className="file-preview-text-content">
