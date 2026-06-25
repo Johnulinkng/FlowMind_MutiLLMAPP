@@ -313,7 +313,7 @@ async function runQAOnDocumentPaths(
     }
 
     // Set status to in_progress and write immediately so frontend can show "质检进行中..."
-    draftSegmentsData.__qaStatus = { status: "in_progress", ts: Date.now() };
+    // draftSegmentsData.__qaStatus = { status: "in_progress", ts: Date.now() };
     globalVFS.write(draftSegmentsPath, JSON.stringify(draftSegmentsData, null, 2));
     bus?.emit_vfs(draftSegmentsPath, JSON.stringify(draftSegmentsData, null, 2));
     await saveVfsToDatabase(threadId);
@@ -512,7 +512,7 @@ async function runQAOnDocumentPaths(
         }
 
         // Add final status metadata
-        nextDraftSegments.__qaStatus = { status: "complete", ts: Date.now() };
+        // nextDraftSegments.__qaStatus = { status: "complete", ts: Date.now() };
 
         // Save back to VFS
         globalVFS.write(draftSegmentsPath, JSON.stringify(nextDraftSegments, null, 2));
@@ -528,7 +528,7 @@ async function runQAOnDocumentPaths(
     } catch (err: any) {
         console.error(`[QA Agent] QA execution failed for ${draftSegmentsPath}: ${err.message}`);
         // Fallback error status in VFS
-        draftSegmentsData.__qaStatus = { status: "failed", error: err.message, ts: Date.now() };
+        // draftSegmentsData.__qaStatus = { status: "failed", error: err.message, ts: Date.now() };
         globalVFS.write(draftSegmentsPath, JSON.stringify(draftSegmentsData, null, 2));
         bus?.emit_vfs(draftSegmentsPath, JSON.stringify(draftSegmentsData, null, 2));
     }
