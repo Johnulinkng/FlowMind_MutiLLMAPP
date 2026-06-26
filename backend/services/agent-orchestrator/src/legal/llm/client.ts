@@ -1,3 +1,11 @@
+import { Agent, setGlobalDispatcher } from "undici";
+
+const globalDispatcher = new Agent({
+    headersTimeout: 600_000,
+    bodyTimeout: 600_000,
+});
+setGlobalDispatcher(globalDispatcher);
+
 /**
  * LLM Client - wraps the LiteLLM proxy for OpenAI-compatible chat completions.
  * All agent calls go through this client so we have a single audit point.
@@ -148,8 +156,9 @@ export async function chatCompletion(
             method: "POST",
             headers,
             body: JSON.stringify(body),
-            signal: AbortSignal.timeout(600_000)
-        });
+            signal: AbortSignal.timeout(600_000),
+            dispatcher: globalDispatcher,
+        } as RequestInit);
     } catch (e: any) {
         throw e;
     }
@@ -221,8 +230,9 @@ export async function chatCompletionStream(
             method: "POST",
             headers,
             body: JSON.stringify(body),
-            signal: AbortSignal.timeout(600_000)
-        });
+            signal: AbortSignal.timeout(600_000),
+            dispatcher: globalDispatcher,
+        } as RequestInit);
     } catch (e: any) {
         throw e;
     }
@@ -436,8 +446,9 @@ async function handleGeminiNativeStream(
     const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-    });
+        body: JSON.stringify(payload),
+        dispatcher: globalDispatcher,
+    } as RequestInit);
 
     if (!res.ok) {
         throw new Error(`Gemini Native Error ${res.status}: ${await res.text()}`);

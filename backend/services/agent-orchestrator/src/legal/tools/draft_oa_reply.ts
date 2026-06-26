@@ -850,18 +850,18 @@ async function runJsonStage(stageName: string, systemPrompt: string, payload: Re
     return parsed;
 }
 
-async function runTextStage(stageName: "argument_draft" | "claim_amendment" | "final_opinion", systemPrompt: string, payload: Record<string, any>, maxTokens = 16384): Promise<string> {
+async function runTextStage(stageName: "argument_draft" | "claim_amendment" | "final_opinion", systemPrompt: string, payload: Record<string, any>, maxTokens = 16384, onChunk?: (text: string) => void): Promise<string> {
     const messages: LLMMessage[] = [
         { role: "system", content: systemPrompt },
         { role: "user", content: JSON.stringify(payload, null, 2), cache_control: { type: "ephemeral" } },
     ];
 
     const model = resolveModelByRole("drafting");
-    console.log(`[draft_oa_reply] stage=${stageName} start model=${model} maxTokens=${maxTokens} mode=text`);
+    console.log(`[draft_oa_reply] stage=${stageName} start model=${model} maxTokens=${maxTokens} mode=text (streaming)`);
 
     const response = await withStageTimeout(
         stageName,
-        chatCompletion(model, messages, undefined, maxTokens, 0)
+        chatCompletionStream(model, messages, undefined, maxTokens, onChunk, 0)
     );
 
     const finishReason = String(response.choices[0]?.finish_reason || "unknown");
@@ -882,6 +882,7 @@ async function runFinalOpinionQualityExpansion(
     amendmentPlan: any,
     initialFinalOpinionText: string,
     qualityReview: OaFinalOpinionQualityReview,
+    onChunk?: (text: string) => void
 ): Promise<string> {
     return runTextStage(
         "final_opinion",
@@ -896,7 +897,8 @@ async function runFinalOpinionQualityExpansion(
             targetFinalOpinionChars: FINAL_OPINION_EXPANSION_TARGET_CHARS,
             qualityReview,
         },
-        getTextStageMaxTokens("final_opinion")
+        getTextStageMaxTokens("final_opinion"),
+        onChunk
     );
 }
 
@@ -1571,7 +1573,8 @@ export const draft_oa_reply = {
                     ...payloadBase,
                     originalEvidenceContext: downstreamOriginalEvidenceContext.argument_draft,
                 },
-                getTextStageMaxTokens("argument_draft")
+                getTextStageMaxTokens("argument_draft"),
+                (text: string) => bus?.emit_content_chunk(text)
             );
             const argumentDraft = buildArgumentDraftFromText(argumentText);
             if (!argumentDraft) {
@@ -1611,7 +1614,8 @@ export const draft_oa_reply = {
                     originalEvidenceContext: downstreamOriginalEvidenceContext.claim_amendment,
                     argumentDraft,
                 },
-                getTextStageMaxTokens("claim_amendment")
+                getTextStageMaxTokens("claim_amendment"),
+                (text: string) => bus?.emit_content_chunk(text)
             );
             const amendmentPlan = buildClaimAmendmentFromText(claimAmendmentText);
             globalVFS.write("oa_claim_amendment.md", claimAmendmentText);
@@ -1665,7 +1669,8 @@ export const draft_oa_reply = {
                             argumentDraft,
                             amendmentPlan,
                         },
-                        getTextStageMaxTokens("final_opinion")
+                        getTextStageMaxTokens("final_opinion"),
+                        (text: string) => bus?.emit_content_chunk(text)
                     );
                     integrationComplete = true;
                     globalVFS.write("oa_final_opinion.md", finalOpinionText);
@@ -1703,7 +1708,8 @@ export const draft_oa_reply = {
                                 argumentDraft,
                                 amendmentPlan,
                                 finalOpinionText,
-                                finalQualityReview
+                                finalQualityReview,
+                                (text: string) => bus?.emit_content_chunk(text)
                             );
                             const expandedQualityReview = assessFinalOpinionQuality(expandedFinalOpinionText, argumentDraft, amendmentPlan);
                             const adopted =
