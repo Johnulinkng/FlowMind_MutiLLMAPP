@@ -2044,6 +2044,26 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
     /** Render OA dual-document view with tabs */
     function renderOaView() {
+        if (isGenerating && draft && draft.length > 0) {
+            return (
+                <div style={{ display: "flex", flexDirection: "column", flex: 1, overflow: "hidden", padding: "24px 20px" }}>
+                    <div style={{ marginBottom: 16, color: "var(--brand)", fontSize: "0.85rem", fontWeight: 500, display: "flex", alignItems: "center", gap: 6 }}>
+                        <Loader2 size={14} className="spin" />
+                        正在撰写答复逻辑，请稍候...
+                    </div>
+                    <div className="doc-markdown" style={{ flex: 1, overflowY: "auto" }}>
+                        <ReactMarkdown
+                            remarkPlugins={[remarkGfm]}
+                            rehypePlugins={[rehypeRaw, [rehypeSanitize, generalSanitizeSchema]]}
+                            components={{ code: MarkdownCodeBlock }}
+                        >
+                            {draft}
+                        </ReactMarkdown>
+                    </div>
+                </div>
+            );
+        }
+
         // If there are dynamic canvas artifacts, render them as tabs
         if (canvasArtifacts.length > 0) {
             const docText = activeArtifact?.content || "";

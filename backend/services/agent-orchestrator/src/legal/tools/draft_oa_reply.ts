@@ -1561,6 +1561,7 @@ export const draft_oa_reply = {
             const isIncrementalEdit = Boolean(existingOpinion);
 
             bus?.emit_status("drafter", "working", "正在起草 OA 争辩理由...");
+            bus?.emit_draft_snapshot("");
             const argumentText = await runTextStage(
                 "argument_draft",
                 isIncrementalEdit
@@ -1574,7 +1575,7 @@ export const draft_oa_reply = {
                     originalEvidenceContext: downstreamOriginalEvidenceContext.argument_draft,
                 },
                 getTextStageMaxTokens("argument_draft"),
-                (text: string) => bus?.emit_content_chunk(text)
+                (text: string) => bus?.emit_chunk(text)
             );
             const argumentDraft = buildArgumentDraftFromText(argumentText);
             if (!argumentDraft) {
@@ -1604,6 +1605,7 @@ export const draft_oa_reply = {
             ]);
 
             bus?.emit_status("drafter", "working", "正在核查权利要求修改方案...");
+            bus?.emit_draft_snapshot("");
             const claimAmendmentText = await runTextStage(
                 "claim_amendment",
                 isIncrementalEdit
@@ -1615,7 +1617,7 @@ export const draft_oa_reply = {
                     argumentDraft,
                 },
                 getTextStageMaxTokens("claim_amendment"),
-                (text: string) => bus?.emit_content_chunk(text)
+                (text: string) => bus?.emit_chunk(text)
             );
             const amendmentPlan = buildClaimAmendmentFromText(claimAmendmentText);
             globalVFS.write("oa_claim_amendment.md", claimAmendmentText);
@@ -1657,6 +1659,7 @@ export const draft_oa_reply = {
                 integrationComplete = true;
             } else {
                 try {
+                    bus?.emit_draft_snapshot("");
                     finalOpinionText = await runTextStage(
                         "final_opinion",
                         combinePromptParts(
@@ -1670,7 +1673,7 @@ export const draft_oa_reply = {
                             amendmentPlan,
                         },
                         getTextStageMaxTokens("final_opinion"),
-                        (text: string) => bus?.emit_content_chunk(text)
+                        (text: string) => bus?.emit_chunk(text)
                     );
                     integrationComplete = true;
                     globalVFS.write("oa_final_opinion.md", finalOpinionText);
@@ -1709,7 +1712,7 @@ export const draft_oa_reply = {
                                 amendmentPlan,
                                 finalOpinionText,
                                 finalQualityReview,
-                                (text: string) => bus?.emit_content_chunk(text)
+                                (text: string) => bus?.emit_chunk(text)
                             );
                             const expandedQualityReview = assessFinalOpinionQuality(expandedFinalOpinionText, argumentDraft, amendmentPlan);
                             const adopted =
