@@ -423,6 +423,9 @@ export async function generateOaStrategyPayload(
 
         const rawAnalysis = analysisResponse.choices?.[0]?.message?.content || "";
         analysis = parseJsonObject(rawAnalysis);
+        if (!analysis) {
+            throw new Error(`Failed to parse analysis JSON from response: ${rawAnalysis}`);
+        }
     } catch (e: any) {
         // 降级异常 1：Step 2 解析完全失败时，构建 dummy analysis 兜底，防止策略链路崩溃
         console.warn(`[OAContext] Step 2 JSON analysis failed: ${e?.message || e}`);
