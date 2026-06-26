@@ -574,7 +574,7 @@ export class LegalStreamController {
                 write({ type: "done", data: {} });
                 return;
             }
-            parseMode = isTranslationIntent ? "exact" : "default";
+            parseMode = (isTranslationIntent || classifiedIntent === "patent_oa_strategy" || classifiedIntent === "patent_oa_draft") ? "exact" : "default";
 
             // Emit parse mode decision so frontend can deterministically know the chat path.
             write({
