@@ -86,13 +86,7 @@ function termKey(language: SupportedTranslationLanguage, term: string): string {
     return `${language}:${String(term || "").trim().toLowerCase().replace(/\s+/g, " ")}`;
 }
 
-function parseJsonObject(raw: string): any {
-    const stripped = raw.replace(/```json/gi, "").replace(/```/g, "").trim();
-    const first = stripped.indexOf("{");
-    const last = stripped.lastIndexOf("}");
-    const candidate = first >= 0 && last > first ? stripped.slice(first, last + 1) : stripped;
-    return JSON.parse(candidate);
-}
+import { parseJsonObject } from "../utils/json";
 
 // Salvage complete term objects from possibly-truncated/malformed JSON. Small or
 // rate-limited models often cut off mid-array, which makes JSON.parse fail and

@@ -24,20 +24,7 @@ type TranslationSource = {
     targetLanguage?: TranslationTargetLanguage;
 };
 
-function parseJsonObject(raw: unknown): any {
-    if (typeof raw !== "string") return null;
-    try {
-        return JSON.parse(raw);
-    } catch {
-        const match = raw.match(/\{[\s\S]*\}/);
-        if (!match) return null;
-        try {
-            return JSON.parse(match[0]);
-        } catch {
-            return null;
-        }
-    }
-}
+import { parseJsonObject } from "../utils/json";
 
 export function normalizeTargetLanguage(value: unknown): TranslationTargetLanguage | undefined {
     if (typeof value !== "string") return undefined;

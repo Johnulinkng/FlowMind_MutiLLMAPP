@@ -101,21 +101,7 @@ function cleanJsonText(raw: string): string {
         .trim();
 }
 
-function parseJsonObject(raw: string): any {
-    const cleaned = cleanJsonText(raw);
-    try {
-        return JSON.parse(cleaned);
-    } catch {
-        const start = cleaned.indexOf("{");
-        const end = cleaned.lastIndexOf("}");
-        if (start === -1 || end <= start) return null;
-        try {
-            return JSON.parse(cleaned.slice(start, end + 1));
-        } catch {
-            return null;
-        }
-    }
-}
+import { parseJsonObject } from "../utils/json";
 
 function stripOaOptionsBlocks(text: string): string {
     return text.replace(OA_OPTIONS_BLOCK_PATTERN, "").trim();
