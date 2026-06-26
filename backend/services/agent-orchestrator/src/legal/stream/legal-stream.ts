@@ -525,7 +525,7 @@ export async function generateOaStrategyPayload(
         const parsed = parseJsonObject(rawContent);
         const payload = normalizeOaStrategyPayload(parsed);
         if (!payload) {
-            throw new Error("Strategy payload is empty or invalid after normalization.");
+            throw new Error(`Strategy payload is empty or invalid after normalization. Raw response: ${rawContent}`);
         }
         return payload;
     } catch (err: any) {
