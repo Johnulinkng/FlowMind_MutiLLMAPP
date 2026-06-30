@@ -964,6 +964,390 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ===================================================================
+ * EXECUTION TRACE (Manus-style collapsible task list)
+ * =================================================================== */
+.exec-trace-wrapper {
+  max-width: 820px;
+  margin: 4px auto 8px;
+  padding: 0 24px;
+  animation: exec-trace-in 0.24s var(--ease-out) both;
+}
+
+@keyframes exec-trace-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.exec-trace-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  background: rgba(200,147,108,0.06);
+  border: 1px solid rgba(200,147,108,0.14);
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.15s;
+}
+
+.exec-trace-wrapper.done .exec-trace-header {
+  background: rgba(5,150,105,0.05);
+  border-color: rgba(5,150,105,0.14);
+}
+
+.exec-trace-wrapper.error .exec-trace-header {
+  background: rgba(184,92,82,0.05);
+  border-color: rgba(184,92,82,0.14);
+}
+
+.exec-trace-header:hover {
+  background: rgba(200,147,108,0.1);
+}
+
+.exec-trace-wrapper.done .exec-trace-header:hover {
+  background: rgba(5,150,105,0.08);
+}
+
+.exec-trace-status-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.exec-trace-summary-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  letter-spacing: 0.01em;
+}
+
+.exec-trace-wrapper.done .exec-trace-summary-label {
+  color: #059669;
+}
+
+.exec-trace-wrapper.error .exec-trace-summary-label {
+  color: #b45c52;
+}
+
+.exec-trace-done-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #059669;
+  color: #fff;
+  font-size: 0.65rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.exec-trace-error-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #b45c52;
+  color: #fff;
+  font-size: 0.65rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.exec-trace-spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(200,147,108,0.2);
+  border-top-color: var(--brand);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+  flex-shrink: 0;
+}
+
+.exec-trace-toggle {
+  font-size: 0.65rem;
+  color: var(--ink-faint);
+  opacity: 0.8;
+}
+
+.exec-trace-body {
+  margin-top: 6px;
+  padding: 6px 12px;
+  border-radius: 0 0 var(--r-md) var(--r-md);
+  border: 1px solid rgba(200,147,108,0.1);
+  border-top: none;
+  background: rgba(255,253,248,0.8);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.exec-trace-step {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0;
+  border-bottom: 1px solid rgba(0,0,0,0.04);
+  animation: step-in 0.18s var(--ease-out) both;
+}
+
+@keyframes step-in {
+  from { opacity: 0; transform: translateX(-4px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+
+.exec-trace-step:last-child {
+  border-bottom: none;
+}
+
+.exec-trace-step.done .exec-step-label { color: var(--ink-faint); }
+.exec-trace-step.running .exec-step-label { color: var(--ink); font-weight: 500; }
+.exec-trace-step.error .exec-step-label { color: #b45c52; }
+
+.exec-step-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.exec-step-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  transition: background 0.2s;
+}
+
+.exec-step-dot.done { background: #059669; }
+.exec-step-dot.running {
+  background: var(--brand);
+  animation: dot-pulse 1.2s ease-in-out infinite;
+}
+.exec-step-dot.error { background: #b45c52; }
+
+@keyframes dot-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.5; transform: scale(0.7); }
+}
+
+.exec-step-label {
+  font-size: 0.78rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.exec-step-latency {
+  font-size: 0.7rem;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+  background: rgba(0,0,0,0.04);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.exec-step-latency.elapsed {
+  color: var(--brand);
+  background: rgba(200,147,108,0.1);
+  animation: tick-pulse 1s ease-in-out infinite;
+}
+
+@keyframes tick-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+
+.exec-step-check {
+  font-size: 0.68rem;
+  color: #059669;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.exec-step-err {
+  font-size: 0.68rem;
+  color: #b45c52;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.exec-step-expand {
+  font-size: 0.6rem;
+  color: var(--ink-faint);
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.exec-step-detail {
+  font-size: 0.7rem;
+  color: var(--ink-faint);
+  padding-left: 15px;
+  line-height: 1.5;
+}
+
+.exec-step-elapsed {
+  font-size: 0.7rem;
+  color: var(--brand);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.exec-step-tools {
+  margin-left: 14px;
+  margin-top: 4px;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  background: rgba(0,0,0,0.02);
+  border: 1px solid rgba(0,0,0,0.04);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.exec-tool-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+}
+
+.exec-tool-row.running { color: var(--ink); }
+.exec-tool-row.error { color: #b45c52; }
+
+.exec-tool-icon {
+  font-size: 0.78rem;
+  flex-shrink: 0;
+}
+
+.exec-tool-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.exec-tool-latency {
+  font-size: 0.66rem;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.exec-tool-check {
+  font-size: 0.66rem;
+  color: #059669;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.exec-tool-spinner {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid rgba(200,147,108,0.2);
+  border-top-color: var(--brand);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+  flex-shrink: 0;
+}
+
+/* File parsing inline progress within exec-trace */
+.exec-parse-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+}
+
+.exec-parse-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.exec-parse-progress-text {
+  font-variant-numeric: tabular-nums;
+  color: var(--brand);
+  font-weight: 500;
+}
+
+.exec-parse-bar-track {
+  width: 100%;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(200,147,108,0.1);
+  overflow: hidden;
+}
+
+.exec-parse-bar-fill {
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--brand) 0%, #e0b080 100%);
+  animation: parsing-indeterminate 1.8s ease-in-out infinite;
+  width: 40%;
+}
+
+.exec-parse-bar-fill.determinate {
+  animation: none;
+  transition: width 0.4s ease;
+}
+
+.exec-parse-hint {
+  font-size: 0.66rem;
+  color: var(--ink-faint);
+  font-style: italic;
+}
+
+/* ===================================================================
+ * CANVAS SKELETON SCREEN (shown while deferred content loads)
+ * =================================================================== */
+.canvas-skeleton-body {
+  padding: 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: canvas-skel-in 0.2s ease both;
+}
+
+@keyframes canvas-skel-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+.canvas-skeleton-toolbar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.canvas-skel-pill {
+  height: 24px;
+  border-radius: var(--r-sm);
+  background: var(--bg-elevated);
+  animation: skel-shimmer 1.6s ease-in-out infinite;
+}
+
+.canvas-skel-line {
+  height: 11px;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  animation: skel-shimmer 1.6s ease-in-out infinite;
+}
+
+@keyframes skel-shimmer {
+  0%, 100% { opacity: 0.6; }
+  50% { opacity: 1; }
+}
+
+
+
+/* ===================================================================
  * FILE PARSING PROGRESS INDICATOR (ThinkingTrace enhancement)
  * =================================================================== */
 .parsing-progress-card {

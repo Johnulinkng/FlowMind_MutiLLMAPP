@@ -109,6 +109,8 @@ type ChatColumnText = {
 interface ChatColumnProps {
   statusEvents: AgentStatusEvent[];
   toolEvents: ToolEvent[];
+  /** All processing stage events for Execution Trace rendering */
+  processingEvents?: ProcessingStageEvent[];
   isStreaming: boolean;
   agentStatus: AgentStatus;
   draft: string;
@@ -373,7 +375,7 @@ function findSelectedOaOptionIdInMessages(messages: ChatMsg[], question: string,
   return null;
 }
 
-export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus, draft, directReply, visibleReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, oaOptionsLoading, currentStage, sessionLoading, text }: ChatColumnProps) {
+export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], isStreaming, agentStatus, draft, directReply, visibleReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, oaOptionsLoading, currentStage, sessionLoading, text }: ChatColumnProps) {
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
@@ -1265,10 +1267,13 @@ export function ChatColumn({ statusEvents, toolEvents, isStreaming, agentStatus,
             ))}
 
             {isStreaming && (
-              <ThinkingTrace
-                thought={thought ? { ...thought, tools: toolEvents } : undefined}
+              <ExecutionTrace
+                processingEvents={processingEvents}
+                toolEvents={toolEvents}
                 agentStatus={agentStatus}
                 currentStage={currentStage}
+                isStreaming={isStreaming}
+                thought={thought ? { ...thought, tools: toolEvents } : undefined}
                 text={text}
               />
             )}
@@ -1731,106 +1736,259 @@ function EmptyState({ suggestions, onSuggest, text, onFileDrop, onTranslationDro
   );
 }
 
-function ThinkingTrace({ thought, agentStatus, currentStage, text }: {
-  thought?: AgentThought;
+// ─── Execution Trace (Manus-style collapsible task list) ──────────────────────
+
+const STAGE_LABELS_MAP: Record<string, string> = {
+  intent_classifying: "意图识别",
+  file_parsing: "文件读取",
+  business_processing: "业务处理",
+  translation: "文档翻译",
+  oa_planning: "OA 答复生成",
+  reply_generation: "回复整理",
+};
+
+const TOOL_ICONS: Record<string, string> = {
+  translate_document: "📄",
+  draft_oa_reply: "✍️",
+  search_legal_knowledge: "🔍",
+  read_file: "📖",
+  write_file: "💾",
+  explore_files: "🗂️",
+};
+
+function getToolIcon(toolName: string): string {
+  return TOOL_ICONS[toolName] ?? "⚙️";
+}
+
+function getToolLabel(toolName: string, query?: string): string {
+  const labels: Record<string, string> = {
+    translate_document: "翻译文档",
+    draft_oa_reply: "起草 OA 答复",
+    search_legal_knowledge: query ? `检索：${query.slice(0, 40)}` : "检索法律知识库",
+    read_file: query ? `读取文件 ${query.slice(0, 30)}` : "读取文件",
+    write_file: query ? `写入文件 ${query.slice(0, 30)}` : "写入文件",
+    explore_files: "浏览文件目录",
+  };
+  return labels[toolName] ?? toolName;
+}
+
+function formatLatencyMs(ms?: number): string {
+  if (!ms) return "";
+  if (ms < 1000) return `${ms}ms`;
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
+type ExecTraceProps = {
+  processingEvents: ProcessingStageEvent[];
+  toolEvents: ToolEvent[];
   agentStatus: AgentStatus;
   currentStage?: ProcessingStageEvent | null;
+  isStreaming: boolean;
+  thought?: AgentThought;
   text: ChatColumnText;
-}) {
-  const tools = thought?.tools ?? [];
-  const steps = thought?.steps ?? [];
-  const hasTranslationActivity = tools.some((t) => t.tool_name === "translate_document");
-  const hasCompletedStep = steps.some((s) => s.state === "done");
+};
 
-  let summaryLabel = hasCompletedStep || agentStatus === "assistant" || agentStatus === "drafter" || hasTranslationActivity
-    ? text.progressOrganizing
-    : text.progressWorking;
-
-  if (currentStage) {
-    if (currentStage.status === "error") {
-      summaryLabel = text.progressFailed;
-    } else if (currentStage.stage === "intent_classifying") {
-      summaryLabel = text.progressIntentClassifying;
-    } else if (currentStage.stage === "file_parsing") {
-      const done = typeof currentStage.done === "number" ? currentStage.done : undefined;
-      const total = typeof currentStage.total === "number" ? currentStage.total : undefined;
-      summaryLabel =
-        typeof done === "number" && typeof total === "number" && total > 0
-          ? `${text.progressFileParsing} (${Math.min(done, total)}/${total})`
-          : text.progressFileParsing;
-    } else if (currentStage.stage === "translation") {
-      summaryLabel = text.progressTranslation;
-    } else if (currentStage.stage === "oa_planning") {
-      summaryLabel = "OA 答复生成中...";
-    } else if (currentStage.stage === "reply_generation") {
-      summaryLabel = text.progressReplyGeneration;
-    } else if (currentStage.stage === "business_processing") {
-      summaryLabel = text.progressBusinessProcessing;
-    }
-  }
-
-  const isParsing = currentStage?.stage === "file_parsing" && currentStage.status === "running";
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+function ExecutionTrace({ processingEvents, toolEvents, agentStatus, currentStage, isStreaming, thought }: ExecTraceProps) {
+  const [collapsed, setCollapsed] = useState(false);
+  const [expandedStages, setExpandedStages] = useState<Set<string>>(new Set());
+  const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
-    let interval: NodeJS.Timeout;
-    if (isParsing && currentStage?.ts) {
-      const initialElapsed = Math.floor((Date.now() - currentStage.ts) / 1000);
-      setElapsedSeconds(initialElapsed > 0 ? initialElapsed : 0);
-      
-      interval = setInterval(() => {
-        setElapsedSeconds(Math.floor((Date.now() - currentStage.ts!) / 1000));
-      }, 1000);
-    } else {
-      setElapsedSeconds(0);
-    }
-    return () => clearInterval(interval);
-  }, [isParsing, currentStage?.ts]);
+    if (!isStreaming) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [isStreaming]);
 
-  if (isParsing) {
-    const done = typeof currentStage.done === "number" ? currentStage.done : 0;
-    const total = typeof currentStage.total === "number" ? currentStage.total : 0;
-    const progressText = total > 0 ? `(${Math.min(done, total)}/${total})` : "";
+  const toggleStage = (stage: string) => {
+    setExpandedStages(prev => {
+      const next = new Set(prev);
+      if (next.has(stage)) next.delete(stage);
+      else next.add(stage);
+      return next;
+    });
+  };
+
+  // Build stage items from processingEvents, fall back to ThinkingTrace style if empty
+  const hasStages = processingEvents.length > 0;
+
+  // Parse file stage details for inline progress
+  const fileParsingStage = processingEvents.find(e => e.stage === "file_parsing");
+  const isParsing = currentStage?.stage === "file_parsing" && currentStage.status === "running";
+
+  // Tools per stage
+  function toolsForStage(stage: string): ToolEvent[] {
+    const stageToolMap: Record<string, string[]> = {
+      translation: ["translate_document"],
+      oa_planning: ["draft_oa_reply"],
+      business_processing: ["search_legal_knowledge"],
+    };
+    const names = stageToolMap[stage];
+    if (!names) return [];
+    return toolEvents.filter(t => names.includes(t.tool_name));
+  }
+
+  function getStageLatency(stage: ProcessingStageEvent): string {
+    if (stage.status === "running" && stage.ts) {
+      const secs = Math.floor((now - stage.ts) / 1000);
+      return secs > 0 ? `${secs}s` : "";
+    }
+    // look up from toolEvents
+    const toolName = stage.stage === "translation" ? "translate_document"
+      : stage.stage === "oa_planning" ? "draft_oa_reply" : "";
+    if (toolName) {
+      const ev = [...toolEvents].reverse().find(t => t.tool_name === toolName && t.status === "success" && t.latency_ms);
+      if (ev?.latency_ms) return formatLatencyMs(ev.latency_ms);
+    }
+    return "";
+  }
+
+  function getStageDetail(stage: ProcessingStageEvent): string {
+    if (stage.stage === "file_parsing") {
+      const done = typeof stage.done === "number" ? stage.done : undefined;
+      const total = typeof stage.total === "number" ? stage.total : undefined;
+      if (typeof done === "number" && typeof total === "number" && total > 0) {
+        return stage.status === "done" ? `已读取 ${Math.min(done, total)}/${total} 个附件` : `正在读取 ${Math.min(done, total)}/${total} 个附件`;
+      }
+      return stage.status === "done" ? "附件文本已准备" : "OCR 识别与文本抽取中";
+    }
+    if (stage.stage === "intent_classifying") return stage.status === "done" ? "已确认任务类型和处理路径" : "正在判断任务类型";
+    if (stage.stage === "translation") return stage.status === "done" ? "译文已生成" : "正在生成译文";
+    if (stage.stage === "oa_planning") return stage.status === "done" ? "已完成法律推理与答复方案" : "正在进行法律推理与策略规划";
+    if (stage.stage === "business_processing") return stage.status === "done" ? "案件上下文已整理" : "正在整理案件上下文";
+    if (stage.stage === "reply_generation") return stage.status === "done" ? "回复已整理" : "正在整理回复";
+    return "";
+  }
+
+  // Fallback when no structured processingEvents (just show animated dots)
+  if (!hasStages) {
+    return (
+      <div className="exec-trace-wrapper">
+        <div className="exec-trace-header" onClick={() => setCollapsed(c => !c)}>
+          <div className="exec-trace-status-row">
+            <span className="exec-trace-spinner" aria-hidden="true" />
+            <span className="exec-trace-summary-label">
+              {agentStatus === "researcher" ? "资料检索中" : "处理中"}
+            </span>
+          </div>
+          <span className="exec-trace-toggle">{collapsed ? "▸" : "▾"}</span>
+        </div>
+        {!collapsed && (
+          <div className="exec-trace-body">
+            <div className="exec-trace-step running">
+              <span className="exec-step-dot running" />
+              <span className="exec-step-label">准备中...</span>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const allDone = processingEvents.every(e => e.status === "done");
+  const hasError = processingEvents.some(e => e.status === "error");
+  const activeStageName = currentStage?.status === "running" ? (STAGE_LABELS_MAP[currentStage.stage] ?? "处理中") : null;
+
+  // File parsing inline progress bar
+  if (isParsing && fileParsingStage) {
+    const done = typeof currentStage!.done === "number" ? currentStage!.done : 0;
+    const total = typeof currentStage!.total === "number" ? currentStage!.total : 0;
     const percent = total > 0 ? Math.round((Math.min(done, total) / total) * 100) : 0;
+    const elapsed = currentStage!.ts ? Math.floor((now - currentStage!.ts) / 1000) : 0;
 
     return (
-      <div style={{ padding: "0 24px", marginBottom: "16px" }}>
-        <div className="parsing-progress-card">
-          <div className="parsing-icon-wrap">
-            <div className="parsing-icon-ring" />
-            <div className="parsing-icon-inner">📄</div>
+      <div className="exec-trace-wrapper">
+        <div className="exec-trace-header" onClick={() => setCollapsed(c => !c)}>
+          <div className="exec-trace-status-row">
+            <span className="exec-trace-spinner" aria-hidden="true" />
+            <span className="exec-trace-summary-label">文件解析中 {total > 0 ? `(${Math.min(done, total)}/${total})` : ""}</span>
           </div>
-          <div className="parsing-text-col">
-            <div className="parsing-label">
-              正在解析附件原文 {progressText}
-            </div>
-            <div className="parsing-sub">
-              <span>OCR 深度识别与文本抽取中...</span>
-              <span>·</span>
-              <span>已用时 <span className="parsing-elapsed">{elapsedSeconds}</span>s</span>
-            </div>
-            <div className="parsing-bar-track">
-               <div 
-                 className={`parsing-bar-fill ${total > 0 ? "determinate" : ""}`} 
-                 style={total > 0 ? { width: `${percent}%` } : undefined} 
-               />
-            </div>
-          </div>
+          <span className="exec-trace-toggle">{collapsed ? "▸" : "▾"}</span>
         </div>
+        {!collapsed && (
+          <div className="exec-trace-body">
+            {processingEvents.filter(e => e.stage !== "file_parsing" || e.status === "done").map(stage => (
+              <div key={stage.stage} className={`exec-trace-step ${stage.status}`}>
+                <span className={`exec-step-dot ${stage.status}`} />
+                <span className="exec-step-label">{STAGE_LABELS_MAP[stage.stage] ?? stage.stage}</span>
+                {stage.status === "done" && <span className="exec-step-check">✓</span>}
+              </div>
+            ))}
+            <div className="exec-trace-step running">
+              <div className="exec-parse-progress">
+                <div className="exec-parse-row">
+                  <span className="exec-step-dot running" />
+                  <span className="exec-step-label">文件读取 <span className="exec-parse-progress-text">{total > 0 ? `${Math.min(done, total)}/${total}` : ""}</span></span>
+                  <span className="exec-step-elapsed">{elapsed > 0 ? `${elapsed}s` : ""}</span>
+                </div>
+                <div className="exec-parse-bar-track">
+                  <div className={`exec-parse-bar-fill ${total > 0 ? "determinate" : ""}`} style={total > 0 ? { width: `${percent}%` } : undefined} />
+                </div>
+                <div className="exec-parse-hint">OCR 深度识别与文本抽取中...</div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
 
   return (
-    <div className="thinking-trace">
-      <div className="thinking-disclosure">
-        <span className="thinking-dots inline" aria-hidden="true">
-          <span className="dot" />
-          <span className="dot" />
-          <span className="dot" />
-        </span>
-        <span>{summaryLabel}</span>
+    <div className={`exec-trace-wrapper ${allDone ? "done" : hasError ? "error" : "running"}`}>
+      <div className="exec-trace-header" onClick={() => setCollapsed(c => !c)}>
+        <div className="exec-trace-status-row">
+          {allDone ? (
+            <span className="exec-trace-done-icon">✓</span>
+          ) : hasError ? (
+            <span className="exec-trace-error-icon">✕</span>
+          ) : (
+            <span className="exec-trace-spinner" aria-hidden="true" />
+          )}
+          <span className="exec-trace-summary-label">
+            {allDone ? "已完成全部处理步骤" : hasError ? "处理过程中出现异常" : (activeStageName ? `${activeStageName}...` : "处理中")}
+          </span>
+        </div>
+        <span className="exec-trace-toggle">{collapsed ? "▸" : "▾"}</span>
       </div>
+
+      {!collapsed && (
+        <div className="exec-trace-body">
+          {processingEvents.map(stage => {
+            const stageLabel = STAGE_LABELS_MAP[stage.stage] ?? stage.stage;
+            const stageDetail = getStageDetail(stage);
+            const stageLatency = getStageLatency(stage);
+            const stageTools = toolsForStage(stage.stage);
+            const isExpanded = expandedStages.has(stage.stage);
+            const hasTools = stageTools.length > 0;
+
+            return (
+              <div key={stage.stage} className={`exec-trace-step ${stage.status}`}>
+                <div className="exec-step-main" onClick={() => hasTools && toggleStage(stage.stage)} style={{ cursor: hasTools ? "pointer" : "default" }}>
+                  <span className={`exec-step-dot ${stage.status}`} />
+                  <span className="exec-step-label">{stageLabel}</span>
+                  {stageLatency && <span className={`exec-step-latency ${stage.status === "running" ? "elapsed" : ""}`}>{stageLatency}</span>}
+                  {stage.status === "done" && <span className="exec-step-check">✓</span>}
+                  {stage.status === "error" && <span className="exec-step-err">✕</span>}
+                  {hasTools && <span className="exec-step-expand">{isExpanded ? "▴" : "▾"}</span>}
+                </div>
+                {stageDetail && <div className="exec-step-detail">{stageDetail}</div>}
+                {hasTools && isExpanded && (
+                  <div className="exec-step-tools">
+                    {stageTools.map((tool, i) => (
+                      <div key={`${tool.tool_name}-${i}`} className={`exec-tool-row ${tool.status}`}>
+                        <span className="exec-tool-icon">{getToolIcon(tool.tool_name)}</span>
+                        <span className="exec-tool-label">{getToolLabel(tool.tool_name, tool.query)}</span>
+                        {tool.latency_ms && <span className="exec-tool-latency">{formatLatencyMs(tool.latency_ms)}</span>}
+                        {tool.status === "success" && <span className="exec-tool-check">✓</span>}
+                        {tool.status === "running" && <span className="exec-tool-spinner" />}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

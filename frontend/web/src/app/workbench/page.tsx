@@ -1462,6 +1462,7 @@ export default function WorkbenchPage() {
                     <ChatColumn
                       statusEvents={state.statusEvents}
                       toolEvents={state.toolEvents}
+                      processingEvents={state.processingEvents}
                       isStreaming={state.isStreaming}
                       agentStatus={state.agentStatus}
                       draft={effectiveDraft}

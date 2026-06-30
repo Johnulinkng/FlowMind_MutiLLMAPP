@@ -254,6 +254,21 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     const [isExpanded, setIsExpanded] = useState(false);
     const previewRef = useRef<HTMLDivElement>(null);
 
+    // Canvas freeze fix: defer heavy content rendering by 2 animation frames
+    // so the browser can complete the initial layout/paint before committing
+    // the large DOM tree. Shows a shimmer skeleton in the meantime.
+    const [isContentReady, setIsContentReady] = useState(false);
+    useEffect(() => {
+        setIsContentReady(false);
+        const id1 = requestAnimationFrame(() => {
+            const id2 = requestAnimationFrame(() => {
+                setIsContentReady(true);
+            });
+            return () => cancelAnimationFrame(id2);
+        });
+        return () => cancelAnimationFrame(id1);
+    }, []);
+
     // OA dual-tab state — for switching between opinion_response.txt and claims_amendment.txt
     const [oaActiveDoc, setOaActiveDoc] = useState<"opinion" | "claims">("opinion");
     const [activeArtifactId, setActiveArtifactId] = useState<string | null>(null);
@@ -2832,7 +2847,18 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
             {/* Body */}
             <div className="artifacts-body" ref={previewRef}>
-                {activeTab === "document" ? (
+                {!isContentReady ? (
+                    <div className="canvas-skeleton-body" aria-label="加载中">
+                        <div className="canvas-skeleton-toolbar">
+                            <div className="canvas-skel-pill" style={{ width: "80px" }} />
+                            <div className="canvas-skel-pill" style={{ width: "60px" }} />
+                            <div className="canvas-skel-pill" style={{ width: "100px" }} />
+                        </div>
+                        {[90, 75, 85, 60, 70, 50, 80, 65].map((w, i) => (
+                            <div key={i} className="canvas-skel-line" style={{ width: `${w}%`, animationDelay: `${i * 0.1}s` }} />
+                        ))}
+                    </div>
+                ) : activeTab === "document" ? (
                     (isTranslation || isOaDrafting || hasCanvasArtifacts) ? (
                         renderContent()
                     ) : (
