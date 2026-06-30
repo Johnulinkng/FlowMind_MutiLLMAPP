@@ -1456,7 +1456,7 @@ export default function WorkbenchPage() {
             </div>
 
             <div className="content-pane">
-              <PanelGroup orientation="horizontal">
+              <PanelGroup direction="horizontal">
                 <Panel defaultSize={showCanvas ? 50 : 100} minSize={20}>
                   <div ref={chatColumnRef} style={{ height: "100%", display: "flex", flexDirection: "column", overflow: "hidden" }}>
                     <ChatColumn
