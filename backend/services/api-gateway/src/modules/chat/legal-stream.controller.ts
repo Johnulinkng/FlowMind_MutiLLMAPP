@@ -156,6 +156,9 @@ export class LegalStreamController {
     private activeStreams = new Map<string, {
         promise: Promise<void>;
         bus: any;
+        userId: string;
+        sessionId?: string;
+        isCancelled?: boolean;
     }>();
     constructor(
         private readonly authService: AuthService,
@@ -177,15 +180,10 @@ export class LegalStreamController {
     ) {
         const user = await this.authService.requireUser(request);
 
-        if (!query?.trim()) {
-            return reply.status(400).send({ error: "Query parameter 'q' is required." });
-        }
-
+        let currentSessionId = sessionId;
         let threadId = `thread_${crypto.randomUUID().replace(/-/g, "")}`;
         const startMs = Date.now();
 
-        const normalizedQuery = query.trim();
-        let currentSessionId = sessionId;
         if (currentSessionId) {
             try {
                 const session = await this.casesService.getSession(currentSessionId, user.id);
@@ -196,6 +194,22 @@ export class LegalStreamController {
                 // Ignore and use generated threadId
             }
         }
+
+        const active = this.activeStreams.get(threadId);
+
+        if (!active && !query?.trim()) {
+            return reply.status(400).send({ error: "Query parameter 'q' is required for new requests." });
+        }
+
+        if (!active) {
+            // Check concurrency limit for new tasks using DB Slots
+            const acquired = await this.casesService.acquireSlot(user.id, threadId);
+            if (!acquired) {
+                return reply.status(429).send({ error: "已达到最大任务并发上限 (3个)。您可以先等待旧对话完成，或者点击旧对话的“取消”按钮停止它。" });
+            }
+        }
+
+        const normalizedQuery = (query || "").trim();
         let isNewSession = false;
         let fallbackSessionTitle = "新对话";
 
@@ -229,7 +243,6 @@ export class LegalStreamController {
         reply.raw.flushHeaders?.();
 
         // Check if there is already an active stream for this thread
-        const active = this.activeStreams.get(threadId);
         if (active) {
             console.log(`[LegalStream] Re-attaching client to existing stream for thread=${threadId}`);
             const { bus, promise } = active;
@@ -251,6 +264,13 @@ export class LegalStreamController {
                 writeReattached(event);
             };
             bus.on("event", onEvent);
+
+            request.raw.on("close", () => {
+                bus.off("event", onEvent);
+                if (bus.listenerCount("event") === 0) {
+                    destroyBus(threadId);
+                }
+            });
 
             const localHeartbeat = setInterval(() => {
                 try {
@@ -274,6 +294,14 @@ export class LegalStreamController {
         }
 
         const bus = createBus(threadId);
+        
+        request.raw.on("close", () => {
+            // Main connection close handler
+            bus.off("event", onEvent);
+            if (bus.listenerCount("event") === 0) {
+                destroyBus(threadId);
+            }
+        });
 
         const write = (event: { type: string; data: any }) => {
             bus.emit("event", event);
@@ -958,7 +986,12 @@ export class LegalStreamController {
             }
 
             if (finalMsgToSave) {
-                await this.casesService.saveMessage(currentSessionId, "assistant", finalMsgToSave.trim());
+                const streamInfo = this.activeStreams.get(threadId);
+                if (streamInfo && !streamInfo.isCancelled) {
+                    const processingEvents = bus.eventCache.filter(e => e.type === "agent_status");
+                    const toolEvents = bus.eventCache.filter(e => e.type === "tool_execution");
+                    await this.casesService.saveMessage(currentSessionId, "assistant", finalMsgToSave.trim(), { processingEvents, toolEvents });
+                }
             }
 
             // Estimate and record usage since agent orchestrator does not emit raw token usage
@@ -1027,11 +1060,71 @@ export class LegalStreamController {
         }
         })();
 
-        this.activeStreams.set(threadId, { promise: runPromise, bus });
+        const slotHeartbeat = setInterval(() => {
+            this.casesService.updateSlotHeartbeat(user.id, threadId).catch(() => {});
+        }, 30_000);
+
+        this.activeStreams.set(threadId, { promise: runPromise, bus, userId: user.id, sessionId: currentSessionId, isCancelled: false });
         try {
             await runPromise;
         } finally {
+            clearInterval(slotHeartbeat);
+            await this.casesService.releaseSlot(user.id, threadId);
             this.activeStreams.delete(threadId);
         }
+    }
+
+    @Get("sessions/active")
+    async getActiveSessions(@Req() request: FastifyRequest) {
+        const user = await this.authService.requireUser(request);
+        const activeSessionIds: string[] = [];
+        for (const stream of this.activeStreams.values()) {
+            if (stream.userId === user.id && !stream.isCancelled && stream.sessionId) {
+                activeSessionIds.push(stream.sessionId);
+            }
+        }
+        return { activeSessionIds };
+    }
+
+    @Post("sessions/:sessionId/cancel")
+    async cancelSession(@Req() request: FastifyRequest, @Param("sessionId") sessionId: string) {
+        const user = await this.authService.requireUser(request);
+        
+        // Find the active stream for this session
+        let targetThreadId: string | null = null;
+        for (const [threadId, stream] of this.activeStreams.entries()) {
+            if (stream.userId === user.id && stream.sessionId === sessionId && !stream.isCancelled) {
+                targetThreadId = threadId;
+                break;
+            }
+        }
+
+        if (targetThreadId) {
+            const stream = this.activeStreams.get(targetThreadId);
+            if (stream) {
+                stream.isCancelled = true;
+                
+                // Archiving current event cache as a canceled message trace in DB immediately
+                const processingEvents = stream.bus.eventCache.filter((e: any) => e.type === "agent_status");
+                const toolEvents = stream.bus.eventCache.filter((e: any) => e.type === "tool_execution");
+                
+                await this.casesService.saveMessage(sessionId, "assistant", "⚠️ 任务已手动取消", {
+                    processingEvents,
+                    toolEvents
+                }).catch(() => {});
+
+                // Release DB Slot!
+                await this.casesService.releaseSlot(user.id, targetThreadId);
+                
+                destroyBus(targetThreadId);
+                this.activeStreams.delete(targetThreadId);
+            }
+        }
+
+        // Generate a new threadId for the session so future queries run in a clean sandbox
+        const newThreadId = `thread_${crypto.randomUUID().replace(/-/g, "")}`;
+        await this.casesService.updateSessionThreadId(sessionId, newThreadId);
+
+        return { success: true };
     }
 }

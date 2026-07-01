@@ -1260,6 +1260,16 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
                           </button>
                         </div>
                       )}
+                      {msg.role === "assistant" && msg.metadata && (msg.metadata.processingEvents?.length > 0 || msg.metadata.toolEvents?.length > 0) && (
+                        <ExecutionTrace
+                          processingEvents={msg.metadata.processingEvents || []}
+                          toolEvents={msg.metadata.toolEvents || []}
+                          agentStatus="done"
+                          isStreaming={false}
+                          thought={thought}
+                          text={text}
+                        />
+                      )}
                     </div>
                   )}
                 </div>

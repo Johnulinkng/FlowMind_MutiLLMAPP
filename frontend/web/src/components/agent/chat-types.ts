@@ -17,4 +17,8 @@ export type ChatMsg = {
   storageUris?: string[];
   persistedMessageId?: string;
   canvasContent?: CanvasContent;
+  metadata?: {
+    processingEvents?: any[];
+    toolEvents?: any[];
+  };
 };

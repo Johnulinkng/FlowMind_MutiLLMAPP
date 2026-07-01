@@ -7,10 +7,14 @@ import { EventEmitter } from "node:events";
  */
 export class AgentBus extends EventEmitter {
     public readonly eventCache: any[] = [];
+    private eventCounter = 0;
 
     constructor(public readonly threadId: string) {
         super();
         this.on("event", (event) => {
+            if (!event.id) {
+                event.id = `${this.threadId}_${this.eventCounter++}`;
+            }
             this.eventCache.push(event);
         });
     }

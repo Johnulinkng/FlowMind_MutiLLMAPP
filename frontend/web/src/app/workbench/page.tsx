@@ -718,40 +718,6 @@ export default function WorkbenchPage() {
       const res = await fetch(`/api/v1/sessions/${sessionId}/messages`, { credentials: "include" });
       if (res.ok) {
         const data: SessionMessagePayload[] = await res.json();
-        const documentTextCache = new Map<string, Promise<string>>();
-        const getDocumentText = (docId: string, parseMode: "default" | "exact" = "default") => {
-          const cacheKey = `${docId}:${parseMode}`;
-          if (!documentTextCache.has(cacheKey)) {
-            documentTextCache.set(
-              cacheKey,
-              fetch(`/api/v1/internal/documents/${encodeURIComponent(docId)}/text?parseMode=${parseMode}`, { credentials: "include" })
-                .then(async (response) => {
-                  if (!response.ok) return "";
-                  const payload = await response.json() as { text?: string };
-                  return normalizeCanvasText(payload.text ?? "");
-                })
-                .catch(() => ""),
-            );
-          }
-          return documentTextCache.get(cacheKey)!;
-        };
-
-        // Warm the document-text cache up front: the hydration loop below
-        // awaits sequentially, so without this each canvas message would
-        // fetch its source document one after another.
-        {
-          let lastUser: SessionMessagePayload | undefined;
-          for (const m of data) {
-            if (m.role === "user") { lastUser = m; continue; }
-            if (m.role !== "assistant" || !m.content?.includes("__DRAFT_READY__")) continue;
-            if (m.content.includes("__VFS_FILES__:")) continue; // source embedded — no fetch needed
-            const embeddedDocId = m.content.match(/__DOC_ID__:([^\n]+)/)?.[1]?.trim();
-            const attachmentDocId = normalizeStoredAttachments(lastUser?.attachments)[0]?.docId ?? null;
-            const docId = embeddedDocId || attachmentDocId || extractStorageDocId(lastUser?.content ?? "");
-            if (docId) void getDocumentText(docId);
-          }
-        }
-
         const hydratedMessages: ChatMsg[] = [];
         for (let i = 0; i < data.length; i++) {
           const m = data[i]!;
@@ -817,7 +783,7 @@ export default function WorkbenchPage() {
             const normalizedIntent = normalizeCanvasIntent(canvasIntent);
             const draft = selectCanvasDraftFromVfs(embeddedVfsFiles, normalizedIntent, fallbackDraft);
             const docId = embeddedDocId ?? fallbackDocIdFromAttachment ?? extractStorageDocId(previousUserText);
-            const sourceDocText = embeddedVfsFiles["source.txt"] || (docId ? await getDocumentText(docId) : "");
+            const sourceDocText = embeddedVfsFiles["source.txt"] || (docId ? `__LAZY_DOC__:${docId}` : "");
             const translationCanvases = normalizedIntent === "translation"
               ? buildTranslationCanvasContents(embeddedVfsFiles, normalizedIntent)
               : [];
@@ -1007,6 +973,38 @@ export default function WorkbenchPage() {
     canvasPanelContent.vfsFiles ?? state.vfsFiles,
     canvasPanelContent.intent ?? state.canvasIntent,
   );
+
+  // Lazy loading of source document texts for opened canvas artifacts
+  const [fetchingLazyDocs, setFetchingLazyDocs] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    if (showCanvas && baseCanvasContent?.sourceDocText?.startsWith("__LAZY_DOC__:")) {
+      const docId = baseCanvasContent.sourceDocText.slice(13);
+      if (fetchingLazyDocs.has(docId)) return;
+      
+      setFetchingLazyDocs(prev => new Set(prev).add(docId));
+      fetch(`/api/v1/internal/documents/${encodeURIComponent(docId)}/text?parseMode=default`, { credentials: "include" })
+        .then(async (response) => {
+          if (!response.ok) return "";
+          const payload = await response.json() as { text?: string };
+          return normalizeCanvasText(payload.text ?? "");
+        })
+        .then(text => {
+          setChatMessages(prev => prev.map(m => {
+            if (m.canvasContent?.sourceDocText === baseCanvasContent.sourceDocText) {
+              return { ...m, canvasContent: { ...m.canvasContent, sourceDocText: text } };
+            }
+            return m;
+          }));
+        })
+        .finally(() => {
+          setFetchingLazyDocs(prev => {
+            const next = new Set(prev);
+            next.delete(docId);
+            return next;
+          });
+        });
+    }
+  }, [showCanvas, baseCanvasContent, fetchingLazyDocs]);
 
   // Poll active session messages/VFS when QA is in progress in the background
   useEffect(() => {

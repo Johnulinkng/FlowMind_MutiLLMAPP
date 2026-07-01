@@ -55,6 +55,7 @@ export interface ProcessingStageEvent {
 }
 
 export interface ToolEvent {
+    id?: string;
     tool_name: string;
     status: "running" | "success" | "error";
     query?: string;
@@ -63,6 +64,7 @@ export interface ToolEvent {
 }
 
 export interface AgentStatusEvent {
+    id?: string;
     agent: string;
     status: string;
     message: string;
@@ -75,6 +77,7 @@ export interface VfsFile {
 }
 
 export interface AgentStreamState {
+    concurrencyLimitExceeded?: boolean;
     agentStatus: AgentStatus;
     statusEvents: AgentStatusEvent[];
     toolEvents: ToolEvent[];
@@ -224,6 +227,11 @@ export function useAgentStream() {
                     return;
                 }
 
+                if (response.status === 429) {
+                    setState(prev => ({ ...prev, concurrencyLimitExceeded: true, error: "已达到最大任务并发上限 (3个)。您可以先等待旧对话完成，或者点击旧对话的“取消”按钮停止它。", isStreaming: false, agentStatus: "error" }));
+                    return;
+                }
+
                 if (!response.ok || !response.body) {
                     const text = await response.text().catch(() => "");
                     throw new Error(`Stream failed: ${response.status}${text ? ` — ${text}` : ""}`);
@@ -304,7 +312,7 @@ export function useAgentStream() {
     return { state, run, abort, reset };
 }
 
-function applyEvent(prev: AgentStreamState, event: { type: string; data: any }): AgentStreamState {
+function applyEvent(prev: AgentStreamState, event: { type: string; data: any; id?: string }): AgentStreamState {
     switch (event.type) {
         case "processing_stage": {
             const stage = toProcessingStageCode(event.data?.stage);
@@ -325,14 +333,14 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
             };
         }
         case "agent_status": {
-            const ev: AgentStatusEvent = event.data;
+            const ev: AgentStatusEvent = { ...event.data, id: event.id };
             const agentStatus: AgentStatus =
                 ev.status === "error" ? "error" :
                     (ev.agent as AgentStatus) ?? prev.agentStatus;
             return {
                 ...prev,
                 agentStatus,
-                statusEvents: [...prev.statusEvents, ev],
+                statusEvents: upsertById(prev.statusEvents, ev, event.id),
             };
         }
         case "session_created": {
@@ -342,7 +350,7 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
             };
         }
         case "tool_execution": {
-            const ev: ToolEvent = event.data;
+            const ev: ToolEvent = { ...event.data, id: event.id };
             if (!prev.hasStructuredProcessingStage) {
                 const fallbackStage = stageFromToolName(ev.tool_name);
                 if (fallbackStage) {
@@ -353,13 +361,13 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any }):
                     };
                     return {
                         ...prev,
-                        toolEvents: [...prev.toolEvents, ev],
+                        toolEvents: upsertById(prev.toolEvents, ev, event.id),
                         currentStage: nextStage,
                         processingEvents: upsertProcessingEvent(prev.processingEvents, nextStage),
                     };
                 }
             }
-            return { ...prev, toolEvents: [...prev.toolEvents, ev] };
+            return { ...prev, toolEvents: upsertById(prev.toolEvents, ev, event.id) };
         }
         case "vfs_update": {
             return {
@@ -576,4 +584,14 @@ function stageFromCanvasIntent(intent: string): ProcessingStageCode | null {
     if (normalized.includes("translat")) return "translation";
     if (normalized.includes("oa")) return "oa_planning";
     return null;
+}
+
+function upsertById<T extends { id?: string }>(arr: T[], item: T, eventId?: string): T[] {
+    // If no ID is provided, just append (fallback)
+    if (!eventId) return [...arr, item];
+    const index = arr.findIndex(e => e.id === eventId);
+    if (index < 0) return [...arr, item];
+    const newArr = [...arr];
+    newArr[index] = item;
+    return newArr;
 }

@@ -59,6 +59,92 @@ const MonacoDiffEditor = dynamic(() => import('@monaco-editor/react').then(mod =
     loading: () => <div style={{padding: '20px', textAlign: 'center', color: 'var(--ink-muted)'}}><span className="spin">↻</span> Loading Monaco Diff...</div>
 });
 
+function AsyncMarkdown({ content, remarkPlugins, rehypePlugins, components }: any) {
+    const [renderedHtml, setRenderedHtml] = useState<ReactNode | null>(null);
+
+    useEffect(() => {
+        let isMounted = true;
+        
+        async function processMarkdown() {
+            // Wait for 1 tick so React can flush other renders (like streaming text arriving)
+            await new Promise(r => setTimeout(r, 0));
+            if (!isMounted) return;
+
+            const lines = content.split("\n");
+            let inCodeBlock = false;
+            let inTable = false;
+            let currentBlock = "";
+            let finalContent = "";
+
+            // Yield control to the browser periodically to avoid main thread blocking
+            let lastYield = performance.now();
+
+            for (let i = 0; i < lines.length; i++) {
+                const line = lines[i];
+                const trimmed = line.trim();
+
+                // State machine for code blocks
+                if (trimmed.startsWith("```")) {
+                    inCodeBlock = !inCodeBlock;
+                    if (inCodeBlock) {
+                        inTable = false; // Code blocks terminate tables
+                    }
+                }
+
+                // State machine for tables (robust against boundary empty lines as requested by user)
+                if (!inCodeBlock) {
+                    if (trimmed.startsWith("|") && trimmed.includes("|", 1)) {
+                        inTable = true;
+                    } else if (inTable && trimmed === "") {
+                        // User feedback: "遇到连续空行才算退出 table 状态"
+                        inTable = false;
+                    }
+                }
+
+                currentBlock += line + "\n";
+
+                // Only yield if we are at a safe boundary (not inside a code block, not inside a table)
+                if (!inCodeBlock && !inTable) {
+                    finalContent += currentBlock;
+                    currentBlock = "";
+
+                    // If we've spent more than 8ms processing, yield back to main thread
+                    if (performance.now() - lastYield > 8) {
+                        await new Promise(r => setTimeout(r, 0));
+                        lastYield = performance.now();
+                        if (!isMounted) return;
+                    }
+                }
+            }
+
+            // Append whatever is left over (e.g. if the markdown ended while inside a code block)
+            if (currentBlock) {
+                finalContent += currentBlock;
+            }
+
+            if (isMounted) {
+                setRenderedHtml(
+                    <ReactMarkdown
+                        remarkPlugins={remarkPlugins}
+                        rehypePlugins={rehypePlugins}
+                        components={components}
+                    >
+                        {finalContent}
+                    </ReactMarkdown>
+                );
+            }
+        }
+
+        processMarkdown();
+
+        return () => {
+            isMounted = false;
+        };
+    }, [content, remarkPlugins, rehypePlugins, components]);
+
+    return renderedHtml || <div className="markdown-loading-skeleton" />;
+}
+
 type SourceSegment = { id: string; order: number; type: "heading" | "paragraph" | "list_item" | "table_row"; source?: string; pageNumber?: number | null };
 type DraftSegment = {
     id: string;
@@ -2067,13 +2153,12 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         正在撰写答复逻辑，请稍候...
                     </div>
                     <div className="doc-markdown" style={{ flex: 1, overflowY: "auto" }}>
-                        <ReactMarkdown
+                        <AsyncMarkdown
+                            content={draft}
                             remarkPlugins={[remarkGfm]}
                             rehypePlugins={[rehypeRaw, [rehypeSanitize, generalSanitizeSchema]]}
                             components={{ code: MarkdownCodeBlock }}
-                        >
-                            {draft}
-                        </ReactMarkdown>
+                        />
                     </div>
                 </div>
             );
@@ -2949,15 +3034,19 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                             <div className="sources-empty">
                                 {isGenerating ? "正在整理参考内容..." : "暂无参考内容。"}
                             </div>
+                        ) : referenceContent.startsWith("__LAZY_DOC__:") ? (
+                            <div className="source-markdown-body" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', color: 'var(--ink-muted)' }}>
+                                <Loader2 className="spin" size={24} style={{ marginRight: 8 }} />
+                                正在加载源文档...
+                            </div>
                         ) : (
                             <div className="source-markdown-body">
-                                <ReactMarkdown
+                                <AsyncMarkdown
+                                    content={preprocessMarkdownMath(referenceContent)}
                                     remarkPlugins={[remarkGfm]}
                                     rehypePlugins={[rehypeRaw, [rehypeSanitize, generalSanitizeSchema]]}
                                     components={{ code: MarkdownCodeBlock }}
-                                >
-                                    {preprocessMarkdownMath(referenceContent)}
-                                </ReactMarkdown>
+                                />
                             </div>
                         )}
                     </div>

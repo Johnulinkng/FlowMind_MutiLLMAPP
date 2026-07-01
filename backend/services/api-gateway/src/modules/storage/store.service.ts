@@ -81,6 +81,10 @@ export interface StoredMessage {
   role: "user" | "assistant" | "system" | "tool";
   content: string;
   createdAt: string;
+  metadata?: {
+    processingEvents?: any[];
+    toolEvents?: any[];
+  };
 }
 
 export interface StoredUserPreference {
@@ -135,6 +139,13 @@ export interface StoredTranslation {
   version: number;
 }
 
+export interface StoredUserSlot {
+  userId: string;
+  slotIndex: number;
+  activeThreadId: string | null;
+  updatedAt: string;
+}
+
 export interface StoredTerm {
   id: string;
   orgId: string;
@@ -185,6 +196,7 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
   public translations!: Collection<StoredTranslation>;
   public terms!: Collection<StoredTerm>;
   public fileRegistry!: Collection<StoredFileRegistry>;
+  public userSlots!: Collection<StoredUserSlot>;
 
   async onModuleInit() {
     this.client = new MongoClient(env.MONGODB_URI, {
@@ -208,6 +220,7 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
     this.translations = db.collection<StoredTranslation>("translations");
     this.terms = db.collection<StoredTerm>("terms");
     this.fileRegistry = db.collection<StoredFileRegistry>("file_registry");
+    this.userSlots = db.collection<StoredUserSlot>("user_slots");
 
     await this.normalizeLegacyUserIdentifiers();
     await Promise.all([
@@ -244,6 +257,8 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
       this.terms.createIndex({ id: 1 }, { unique: true }),
       this.terms.createIndex({ orgId: 1, userId: 1, zh: 1, en: 1 }),
       this.terms.createIndex({ orgId: 1, userId: 1, "terms.zh": 1, "terms.en": 1, "terms.ja": 1, "terms.ko": 1 }),
+      this.userSlots.createIndex({ userId: 1, slotIndex: 1 }, { unique: true }),
+      this.userSlots.createIndex({ activeThreadId: 1 }),
 
       this.fileRegistry.createIndex({ raw_hash: 1 }, { unique: true }),
       this.fileRegistry.createIndex({ doc_id: 1 })
