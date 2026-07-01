@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { cloneElement, isValidElement, useState, useEffect, useRef, useMemo, type ReactNode } from "react";
 import dynamic from "next/dynamic";
@@ -87,12 +87,12 @@ const generalSanitizeSchema = {
 
 const MonacoEditor = dynamic(() => import('@monaco-editor/react').then(mod => mod.Editor), {
     ssr: false,
-    loading: () => <div style={{padding: '20px', textAlign: 'center', color: 'var(--ink-muted)'}}><span className="spin">�?/span> Loading Monaco...</div>
+    loading: () => <div style={{padding: '20px', textAlign: 'center', color: 'var(--ink-muted)'}}><span className="spin">&#9881;</span> Loading Monaco...</div>
 });
 
 const MonacoDiffEditor = dynamic(() => import('@monaco-editor/react').then(mod => mod.DiffEditor), {
     ssr: false,
-    loading: () => <div style={{padding: '20px', textAlign: 'center', color: 'var(--ink-muted)'}}><span className="spin">�?/span> Loading Monaco Diff...</div>
+    loading: () => <div style={{padding: '20px', textAlign: 'center', color: 'var(--ink-muted)'}}><span className="spin">&#9881;</span> Loading Monaco Diff...</div>
 });
 
 function AsyncMarkdown({ content, remarkPlugins, rehypePlugins, components }: any) {
