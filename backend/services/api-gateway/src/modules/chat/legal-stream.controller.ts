@@ -1,5 +1,5 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { Controller, Get, Query, Req, Res } from "@nestjs/common";
+import { Controller, Get, Post, Param, Query, Req, Res } from "@nestjs/common";
 import * as crypto from "node:crypto";
 import * as path from "node:path";
 
