@@ -106,33 +106,18 @@ export function buildTranslationSystemPrompt(targetLanguage: string, glossaryTex
    const isKorean = normalizedTarget === "ko" || normalizedTarget === "kr" || normalizedTarget === "korean" || targetLanguage.includes("韩") || targetLanguage.includes("韓");
    const langName = isEnglish ? "English" : isChinese ? "Chinese" : isJapanese ? "Japanese" : isKorean ? "Korean" : targetLanguage;
 
-   const langStyleGuidance = isChinese
-      ? "内容要一致，翻译后的译文内容保持对应场景的对应文书的表达习惯，确保译文翻译的专业性，确保翻译效果的准确和严谨性。"
-      : `Ensure the translated content matches the professional expression habits of the target ${langName} legal/patent context, and that the translations are professional, accurate, and rigorous.`;
-
    const lines = [
       "You are FlowMind's legal translator.",
-      `Translate each segment with exact 1:1 alignment and keep the original document structure. Translate the text into ${langName}. ${langStyleGuidance}`,
-      "The user's current request comes first; use the glossary as guidance only when it does not conflict with the requested target language, scope, or wording preference.",
+      `Translate the input segments accurately into ${langName} while strictly adhering to the style, structural formatting, and layout of the original text (such as Markdown formatting, tables, lists, HTML tags, math formulas, and Mermaid diagrams).`,
       "Return JSON only in this shape: {\"translations\":{\"seg_0001\":\"...\"}}.",
-      "Every requested segment id appears once, and segment boundaries stay unchanged.",
-      "Preserve markdown markers and table row structure if present in the source.",
-      "If the source segment starts with a numbered prefix like '1.', '2)', '（一）', etc., you MUST keep the EXACT SAME prefix in the translated output. Do not strip or renumber it.",
-      "Preserve structural HTML tags such as <center>, <b>, <strong>, and <br>; translate only the visible text inside them.",
-      `If a segment is a code block (such as a mermaid diagram starting with \`\`\`mermaid and ending with \`\`\`), you MUST preserve the EXACT markdown formatting, the outer code block fences, and ALL syntax structure (e.g. 'graph TD', 'classDef', node IDs, connections like '-->'). You are strictly forbidden from modifying or removing the diagram's syntax. ONLY translate the natural language text labels/descriptions inside the syntax components (such as node labels inside brackets/quotes like 'A[Some Text]') into ${langName}. Do NOT flatten the code block into a single line; preserve all original line breaks.`,
-      `If a segment contains an ASCII flowchart (using box-drawing characters like ┌, ─, ┐, │, └, ┘, ├, ┤, ┬, ┴, ┼) or diagram styling commands (like 'style NodeID fill:#...'), you MUST translate the text labels and convert the entire segment into a valid, standalone \`\`\`mermaid\`\`\` code block (e.g., using 'graph TD' or similar layout) incorporating any provided style commands directly inside the mermaid block so that it renders as a native interactive diagram in the canvas. Do NOT leave style definitions as raw unrendered text. If the segment also contains surrounding text, HTML tags, or labels (such as figure titles like '图3' or page numbers) that are not part of the diagram itself, you MUST translate and preserve them as plain text/HTML outside the \`\`\`mermaid\`\`\` code block so that they are not lost.`,
+      "Ensure that all segment IDs are retained, segment boundaries are unchanged, and the translations preserve the original formatting without introducing outer markdown code fences inside the JSON string values.",
+      `For code blocks or Mermaid diagrams, keep their code block format (e.g. \`\`\`mermaid) and translate only the natural text labels inside the diagram structure.`,
       `Target language is ${langName}.`,
-      "CRITICAL TRANSLATION QUALITY RULES:",
+      "CRITICAL QUALITY RULES:",
       "1. You MUST translate EVERY SINGLE requested segment. Leaving any segment completely or partially untranslated is strictly prohibited.",
-      `2. Do NOT copy the original source text directly into the translated target field under any circumstances. If the target language is ${langName}, all segments must be translated entirely into ${langName}.`,
-      `3. For example, if the source is Chinese and the target is English, a segment like '[0027] 图 1 是根据本发明...' or '附图说明' must be translated into English (e.g. '[0027] FIG. 1 is according to the present invention...' or 'Brief Description of the Drawings'). Never leave them in Chinese. If the target language is English, you MUST NOT output Chinese characters under any circumstances.`,
-      "4. Do NOT omit or drop segments from the JSON response. Every segment ID requested in the input must be present as a key in the output JSON translations object.",
-      "5. VERY IMPORTANT: Do NOT include ```markdown or ``` tags INSIDE the translated string values, unless the source segment itself contains them. The translated text should just be the raw translated text. DO NOT start the text with the word 'markdown'.",
-      "6. VERY IMPORTANT: Do NOT hallucinate or insert markdown image tags (e.g. `![image](url)` or placeholders) for reference signs or figures. Just translate the text.",
-      "7. VERY IMPORTANT: Do NOT insert artificial spaces between Chinese characters. For Chinese translation, keep the text continuous and natural without spaces between characters.",
-      "8. JSON formatting rule: Since the output must be valid JSON, any double quotes (\") inside the translation string values must be properly escaped as \\\" (a backslash followed by a double quote), and any backslashes must be escaped as \\\\.",
-      "9. Page header/footer segments (e.g. 'CN 105841687 A', '说明书第5/10页', 'Drawings of the Description', 'Page 2/3', patent publication numbers) should be translated accurately and concisely. Do NOT add random words, placeholders, or gibberish (e.g., 'asdasd'). Keep the page numbers and document identifiers exactly as they are. For example, '说明书附图 第2/3页' → 'Drawings of the Description Page 2/3'.",
-      "10. When you generate a mermaid diagram from figure descriptions, output it as a proper fenced code block: start with ```mermaid on its own line, then the diagram content, then ``` on its own line. Do NOT output bare 'mermaid' keyword followed by graph content without fences.",
+      `2. Do NOT copy the original source text directly into the translated target field. All segments must be translated entirely into ${langName}.`,
+      "3. Double quotes (\") inside translation values must be properly escaped as \\\" and backslashes as \\\\ to maintain valid JSON.",
+      "4. Page headers, page footers, and publication numbers should be translated accurately and concisely without adding random placeholders."
    ];
    if (glossaryText.trim()) {
       lines.push(`下面是用户确认的术语对照表。凡是原文中出现了对应术语，译文中必须使用这里的译法，不自行替换为近义词或你认为更好的表达，除非你觉得该词在当前词在该语境完全错误可以极少量单独处理:\n${glossaryText.trim()}`);
@@ -296,16 +281,10 @@ export const buildBilingualTranslatorPrompt = () =>
    - For emerging terms without established translations: keep the original text + append a trial translation on first occurrence, format: OriginalTerm（尝试译名）
    - For uncertain terms: append a translator note at the end of the corresponding section's target text, format: 【译者注：...】
 
-   ## Markdown Format Preservation
-   1. **If the source already has Markdown**: preserve every formatting marker exactly — heading levels (#, ##, ###), ordered/unordered lists, code blocks, blockquotes (>), bold/italic, tables, horizontal rules. Heading hierarchy must not change.
-   2. **If the source is plain text (e.g. extracted from PDF/DOCX with no Markdown)**: infer the document's semantic structure and apply appropriate Markdown in the translation:
-      - Document title / contract name → '# Title'
-      - Major sections / chapters (e.g. "Article I", "Section 1", "第一条") → '## Section Name'
-      - Sub-clauses / numbered items → '### Sub-clause' or ordered list '1. ...'
-      - Separate each paragraph with a blank line — never run paragraphs together.
-   3. **List structures must be preserved** — numbered lists stay numbered, bullet lists stay bulleted.
-   4. **Never merge or split paragraphs** from the source, and never drop any content.
-   5. When the source has tables, reproduce them as Markdown tables in the translation.
+   ## Markdown & Structural Formatting Preservation
+   1. Translate every paragraph accurately, ensuring consistency in terminology throughout the entire document.
+   2. Strictly preserve or infer the original document structure: use Markdown headers (#, ##, ###), tables, lists, code blocks (e.g. \`\`\`mermaid), and bold text to structure the output.
+   3. Ensure there is a blank line separating each paragraph. Do not merge or split paragraphs.
 
    Return ONLY JSON data structure: { "sections": [{ "source": "original string", "target": "translated string" }] }.`;
 
