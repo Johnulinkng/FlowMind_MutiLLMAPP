@@ -1801,11 +1801,11 @@ type ExecTraceProps = {
 function ExecutionTrace({ processingEvents, toolEvents, agentStatus, currentStage, isStreaming, thought }: ExecTraceProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [expandedStages, setExpandedStages] = useState<Set<string>>(new Set());
-  const [now, setNow] = useState(Date.now());
+  const [tick, setTick] = useState(0);
 
   useEffect(() => {
     if (!isStreaming) return;
-    const id = setInterval(() => setNow(Date.now()), 1000);
+    const id = setInterval(() => setTick(t => t + 1), 1000);
     return () => clearInterval(id);
   }, [isStreaming]);
 
@@ -1818,14 +1818,18 @@ function ExecutionTrace({ processingEvents, toolEvents, agentStatus, currentStag
     });
   };
 
-  // Build stage items from processingEvents, fall back to ThinkingTrace style if empty
   const hasStages = processingEvents.length > 0;
 
-  // Parse file stage details for inline progress
-  const fileParsingStage = processingEvents.find(e => e.stage === "file_parsing");
-  const isParsing = currentStage?.stage === "file_parsing" && currentStage.status === "running";
+  // Stage icons
+  const STAGE_ICONS: Record<string, string> = {
+    intent_classifying: "🧠",
+    file_parsing: "📄",
+    business_processing: "⚙️",
+    translation: "🌐",
+    oa_planning: "✍️",
+    reply_generation: "💬",
+  };
 
-  // Tools per stage
   function toolsForStage(stage: string): ToolEvent[] {
     const stageToolMap: Record<string, string[]> = {
       translation: ["translate_document"],
@@ -1837,12 +1841,12 @@ function ExecutionTrace({ processingEvents, toolEvents, agentStatus, currentStag
     return toolEvents.filter(t => names.includes(t.tool_name));
   }
 
-  function getStageLatency(stage: ProcessingStageEvent): string {
+  function getStageElapsed(stage: ProcessingStageEvent): string {
     if (stage.status === "running" && stage.ts) {
-      const secs = Math.floor((now - stage.ts) / 1000);
+      // anchor to stage.ts so timer doesn't reset on re-render
+      const secs = Math.floor((Date.now() - stage.ts) / 1000);
       return secs > 0 ? `${secs}s` : "";
     }
-    // look up from toolEvents
     const toolName = stage.stage === "translation" ? "translate_document"
       : stage.stage === "oa_planning" ? "draft_oa_reply" : "";
     if (toolName) {
@@ -1869,134 +1873,128 @@ function ExecutionTrace({ processingEvents, toolEvents, agentStatus, currentStag
     return "";
   }
 
-  // Fallback when no structured processingEvents (just show animated dots)
-  if (!hasStages) {
-    return (
-      <div className="exec-trace-wrapper">
-        <div className="exec-trace-header" onClick={() => setCollapsed(c => !c)}>
-          <div className="exec-trace-status-row">
-            <span className="exec-trace-spinner" aria-hidden="true" />
-            <span className="exec-trace-summary-label">
-              {agentStatus === "researcher" ? "资料检索中" : "处理中"}
-            </span>
-          </div>
-          <span className="exec-trace-toggle">{collapsed ? "▸" : "▾"}</span>
-        </div>
-        {!collapsed && (
-          <div className="exec-trace-body">
-            <div className="exec-trace-step running">
-              <span className="exec-step-dot running" />
-              <span className="exec-step-label">准备中...</span>
-            </div>
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  const allDone = processingEvents.every(e => e.status === "done");
+  const allDone = hasStages && processingEvents.every(e => e.status === "done");
   const hasError = processingEvents.some(e => e.status === "error");
-  const activeStageName = currentStage?.status === "running" ? (STAGE_LABELS_MAP[currentStage.stage] ?? "处理中") : null;
+  const activeStage = processingEvents.find(e => e.status === "running");
+  const activeStageName = activeStage ? (STAGE_LABELS_MAP[activeStage.stage] ?? "处理中") : null;
 
-  // File parsing inline progress bar
-  if (isParsing && fileParsingStage) {
-    const done = typeof currentStage!.done === "number" ? currentStage!.done : 0;
-    const total = typeof currentStage!.total === "number" ? currentStage!.total : 0;
-    const percent = total > 0 ? Math.round((Math.min(done, total) / total) * 100) : 0;
-    const elapsed = currentStage!.ts ? Math.floor((now - currentStage!.ts) / 1000) : 0;
-
-    return (
-      <div className="exec-trace-wrapper">
-        <div className="exec-trace-header" onClick={() => setCollapsed(c => !c)}>
-          <div className="exec-trace-status-row">
-            <span className="exec-trace-spinner" aria-hidden="true" />
-            <span className="exec-trace-summary-label">文件解析中 {total > 0 ? `(${Math.min(done, total)}/${total})` : ""}</span>
-          </div>
-          <span className="exec-trace-toggle">{collapsed ? "▸" : "▾"}</span>
-        </div>
-        {!collapsed && (
-          <div className="exec-trace-body">
-            {processingEvents.filter(e => e.stage !== "file_parsing" || e.status === "done").map(stage => (
-              <div key={stage.stage} className={`exec-trace-step ${stage.status}`}>
-                <span className={`exec-step-dot ${stage.status}`} />
-                <span className="exec-step-label">{STAGE_LABELS_MAP[stage.stage] ?? stage.stage}</span>
-                {stage.status === "done" && <span className="exec-step-check">✓</span>}
-              </div>
-            ))}
-            <div className="exec-trace-step running">
-              <div className="exec-parse-progress">
-                <div className="exec-parse-row">
-                  <span className="exec-step-dot running" />
-                  <span className="exec-step-label">文件读取 <span className="exec-parse-progress-text">{total > 0 ? `${Math.min(done, total)}/${total}` : ""}</span></span>
-                  <span className="exec-step-elapsed">{elapsed > 0 ? `${elapsed}s` : ""}</span>
-                </div>
-                <div className="exec-parse-bar-track">
-                  <div className={`exec-parse-bar-fill ${total > 0 ? "determinate" : ""}`} style={total > 0 ? { width: `${percent}%` } : undefined} />
-                </div>
-                <div className="exec-parse-hint">OCR 深度识别与文本抽取中...</div>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-    );
-  }
+  const headerLabel = allDone
+    ? "全部步骤已完成"
+    : hasError ? "处理过程中出现异常"
+    : hasStages
+      ? (activeStageName ? activeStageName : "处理中")
+      : (agentStatus === "researcher" ? "资料检索中" : "初始化中");
 
   return (
-    <div className={`exec-trace-wrapper ${allDone ? "done" : hasError ? "error" : "running"}`}>
-      <div className="exec-trace-header" onClick={() => setCollapsed(c => !c)}>
-        <div className="exec-trace-status-row">
+    <div className={`exec-trace-card ${allDone ? "done" : hasError ? "error" : "running"}`}>
+      {/* Header */}
+      <div className="exec-trace-card-header" onClick={() => setCollapsed(c => !c)}>
+        <div className="exec-trace-card-status">
           {allDone ? (
-            <span className="exec-trace-done-icon">✓</span>
+            <span className="exec-badge done">✓</span>
           ) : hasError ? (
-            <span className="exec-trace-error-icon">✕</span>
+            <span className="exec-badge error">✕</span>
           ) : (
-            <span className="exec-trace-spinner" aria-hidden="true" />
+            <span className="exec-badge-spinner" />
           )}
-          <span className="exec-trace-summary-label">
-            {allDone ? "已完成全部处理步骤" : hasError ? "处理过程中出现异常" : (activeStageName ? `${activeStageName}...` : "处理中")}
-          </span>
+          <span className="exec-header-label">{headerLabel}</span>
+          {!allDone && isStreaming && activeStage && activeStage.ts && (
+            <span className="exec-header-elapsed">
+              {Math.max(0, Math.floor((Date.now() - activeStage.ts) / 1000))}s
+            </span>
+          )}
         </div>
-        <span className="exec-trace-toggle">{collapsed ? "▸" : "▾"}</span>
+        <span className="exec-collapse-btn">{collapsed ? "▸" : "▾"}</span>
       </div>
 
+      {/* Body */}
       {!collapsed && (
-        <div className="exec-trace-body">
-          {processingEvents.map(stage => {
-            const stageLabel = STAGE_LABELS_MAP[stage.stage] ?? stage.stage;
-            const stageDetail = getStageDetail(stage);
-            const stageLatency = getStageLatency(stage);
-            const stageTools = toolsForStage(stage.stage);
-            const isExpanded = expandedStages.has(stage.stage);
-            const hasTools = stageTools.length > 0;
+        <div className="exec-trace-card-body">
+          {!hasStages ? (
+            <div className="exec-stage-row running">
+              <span className="exec-stage-icon">⏳</span>
+              <span className="exec-stage-label">准备处理请求...</span>
+              <span className="exec-dot-anim"><span /><span /><span /></span>
+            </div>
+          ) : (
+            processingEvents.map(stage => {
+              const icon = STAGE_ICONS[stage.stage] ?? "⚡";
+              const label = STAGE_LABELS_MAP[stage.stage] ?? stage.stage;
+              const detail = getStageDetail(stage);
+              const elapsed = getStageElapsed(stage);
+              const tools = toolsForStage(stage.stage);
+              const isExpanded = expandedStages.has(stage.stage);
 
-            return (
-              <div key={stage.stage} className={`exec-trace-step ${stage.status}`}>
-                <div className="exec-step-main" onClick={() => hasTools && toggleStage(stage.stage)} style={{ cursor: hasTools ? "pointer" : "default" }}>
-                  <span className={`exec-step-dot ${stage.status}`} />
-                  <span className="exec-step-label">{stageLabel}</span>
-                  {stageLatency && <span className={`exec-step-latency ${stage.status === "running" ? "elapsed" : ""}`}>{stageLatency}</span>}
-                  {stage.status === "done" && <span className="exec-step-check">✓</span>}
-                  {stage.status === "error" && <span className="exec-step-err">✕</span>}
-                  {hasTools && <span className="exec-step-expand">{isExpanded ? "▴" : "▾"}</span>}
-                </div>
-                {stageDetail && <div className="exec-step-detail">{stageDetail}</div>}
-                {hasTools && isExpanded && (
-                  <div className="exec-step-tools">
-                    {stageTools.map((tool, i) => (
-                      <div key={`${tool.tool_name}-${i}`} className={`exec-tool-row ${tool.status}`}>
-                        <span className="exec-tool-icon">{getToolIcon(tool.tool_name)}</span>
-                        <span className="exec-tool-label">{getToolLabel(tool.tool_name, tool.query)}</span>
-                        {tool.latency_ms && <span className="exec-tool-latency">{formatLatencyMs(tool.latency_ms)}</span>}
-                        {tool.status === "success" && <span className="exec-tool-check">✓</span>}
-                        {tool.status === "running" && <span className="exec-tool-spinner" />}
+              // File parsing special: progress bar
+              if (stage.stage === "file_parsing" && stage.status === "running") {
+                const done = typeof stage.done === "number" ? stage.done : 0;
+                const total = typeof stage.total === "number" ? stage.total : 0;
+                const pct = total > 0 ? Math.round((Math.min(done, total) / total) * 100) : 0;
+                return (
+                  <div key={stage.stage} className="exec-stage-row running">
+                    <span className="exec-stage-icon">{icon}</span>
+                    <div className="exec-stage-content">
+                      <div className="exec-stage-top">
+                        <span className="exec-stage-label">{label}</span>
+                        {elapsed && <span className="exec-stage-elapsed">{elapsed}</span>}
                       </div>
-                    ))}
+                      <div className="exec-file-progress">
+                        <div className="exec-file-bar-track">
+                          <div
+                            className={`exec-file-bar-fill ${total > 0 ? "det" : ""}`}
+                            style={total > 0 ? { width: `${pct}%` } : undefined}
+                          />
+                        </div>
+                        {total > 0 && <span className="exec-file-count">{Math.min(done, total)}/{total}</span>}
+                      </div>
+                    </div>
                   </div>
-                )}
-              </div>
-            );
-          })}
+                );
+              }
+
+              return (
+                <div key={stage.stage} className={`exec-stage-row ${stage.status}`}>
+                  <span className="exec-stage-icon">{icon}</span>
+                  <div className="exec-stage-content">
+                    <div
+                      className="exec-stage-top"
+                      onClick={() => tools.length > 0 && toggleStage(stage.stage)}
+                      style={{ cursor: tools.length > 0 ? "pointer" : "default" }}
+                    >
+                      <span className="exec-stage-label">{label}</span>
+                      <div className="exec-stage-meta">
+                        {elapsed && (
+                          <span className={`exec-stage-time ${stage.status === "running" ? "live" : ""}`}>
+                            {elapsed}
+                          </span>
+                        )}
+                        {stage.status === "done" && <span className="exec-stage-check">✓</span>}
+                        {stage.status === "error" && <span className="exec-stage-err">✕</span>}
+                        {stage.status === "running" && <span className="exec-stage-spinner" />}
+                        {tools.length > 0 && (
+                          <span className="exec-expand-arrow">{isExpanded ? "▴" : "▾"}</span>
+                        )}
+                      </div>
+                    </div>
+                    {detail && <div className="exec-stage-detail">{detail}</div>}
+                    {tools.length > 0 && isExpanded && (
+                      <div className="exec-tools-list">
+                        {tools.map((tool, i) => (
+                          <div key={`${tool.tool_name}-${i}`} className={`exec-tool-item ${tool.status}`}>
+                            <span className="exec-tool-icon-sm">{getToolIcon(tool.tool_name)}</span>
+                            <span className="exec-tool-name">{getToolLabel(tool.tool_name, tool.query)}</span>
+                            {tool.latency_ms && <span className="exec-tool-time">{formatLatencyMs(tool.latency_ms)}</span>}
+                            {tool.status === "success" && <span className="exec-tool-ok">✓</span>}
+                            {tool.status === "running" && <span className="exec-tool-spin" />}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
         </div>
       )}
     </div>

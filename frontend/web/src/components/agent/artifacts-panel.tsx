@@ -11,7 +11,7 @@ import { MarkdownCodeBlock } from "./markdown-code";
 import { getVisibleCanvasArtifacts, isOaDraftingIntent, parseCanvasArtifacts, resolveOaDualDocsFromVfs } from "@/lib/canvas-artifacts";
 import { cleanTranslationText, normalizeSpacing } from "@/lib/translation-text";
 import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
-import { derivePageBreaksFromSegments, parsePageBreakAnnotatedText, stripPageBreakMarkers, splitParagraphs, type ParsedPageBreak } from "@/lib/page-breaks";
+import { derivePageBreaksFromSegments, parsePageBreakAnnotatedText, stripPageBreakMarkers, type ParsedPageBreak } from "@/lib/page-breaks";
 import { BookOpen, Check, ChevronDown, ChevronUp, Download, EyeOff, FileText, Loader2, MessageSquare, Pencil, Star, X } from "lucide-react";
 import { usePaneScrollSync } from "@/hooks/usePaneScrollSync";
 
@@ -26,6 +26,42 @@ const riskSanitizeSchema = {
         ],
     },
 } as unknown as Parameters<typeof rehypeSanitize>[0];
+
+// Inline splitParagraphs to break potential circular bundle chain (avoids TDZ errors)
+function splitParagraphsSafe(text: string): string[] {
+  const result: string[] = [];
+  let inFence = false;
+  let fenceMark = "";
+  let buffer: string[] = [];
+  for (const line of text.split("\n")) {
+    const fenceMatch = line.match(/^(`{3,}|~{3,})/);
+    if (!inFence && fenceMatch) {
+      inFence = true;
+      fenceMark = fenceMatch[1];
+      buffer.push(line);
+    } else if (inFence && line.startsWith(fenceMark)) {
+      inFence = false;
+      buffer.push(line);
+      const chunk = buffer.join("\n").trim();
+      if (chunk) result.push(chunk);
+      buffer = [];
+      fenceMark = "";
+    } else if (inFence) {
+      buffer.push(line);
+    } else if (line.trim() === "") {
+      const chunk = buffer.join("\n").trim();
+      if (chunk) result.push(chunk);
+      buffer = [];
+    } else {
+      buffer.push(line);
+    }
+  }
+  if (buffer.length > 0) {
+    const chunk = buffer.join("\n").trim();
+    if (chunk) result.push(chunk);
+  }
+  return result;
+}
 
 const generalSanitizeSchema = {
     ...defaultSchema,
@@ -51,12 +87,12 @@ const generalSanitizeSchema = {
 
 const MonacoEditor = dynamic(() => import('@monaco-editor/react').then(mod => mod.Editor), {
     ssr: false,
-    loading: () => <div style={{padding: '20px', textAlign: 'center', color: 'var(--ink-muted)'}}><span className="spin">↻</span> Loading Monaco...</div>
+    loading: () => <div style={{padding: '20px', textAlign: 'center', color: 'var(--ink-muted)'}}><span className="spin">�?/span> Loading Monaco...</div>
 });
 
 const MonacoDiffEditor = dynamic(() => import('@monaco-editor/react').then(mod => mod.DiffEditor), {
     ssr: false,
-    loading: () => <div style={{padding: '20px', textAlign: 'center', color: 'var(--ink-muted)'}}><span className="spin">↻</span> Loading Monaco Diff...</div>
+    loading: () => <div style={{padding: '20px', textAlign: 'center', color: 'var(--ink-muted)'}}><span className="spin">�?/span> Loading Monaco Diff...</div>
 });
 
 function AsyncMarkdown({ content, remarkPlugins, rehypePlugins, components }: any) {
@@ -95,7 +131,7 @@ function AsyncMarkdown({ content, remarkPlugins, rehypePlugins, components }: an
                     if (trimmed.startsWith("|") && trimmed.includes("|", 1)) {
                         inTable = true;
                     } else if (inTable && trimmed === "") {
-                        // User feedback: "遇到连续空行才算退出 table 状态"
+                        // User feedback: "遇到连续空行才算退�?table 状�?
                         inTable = false;
                     }
                 }
@@ -246,12 +282,12 @@ interface ArtifactsPanelProps {
     caseId?: string | null;
     draft: string;
     sources: string;
-    /** Source document text — populated for translation so left pane shows original */
+    /** Source document text �?populated for translation so left pane shows original */
     sourceDocText?: string;
     isGenerating: boolean;
     /** Sync height from chat column so canvas matches chat area height */
     syncHeight?: number;
-    /** Intent signal from backend — "translation" triggers dual-pane view */
+    /** Intent signal from backend �?"translation" triggers dual-pane view */
     canvasIntent?: string | null;
     /** Structured source segments emitted by backend segmented translation pipeline */
     segments?: SourceSegment[];
@@ -259,11 +295,11 @@ interface ArtifactsPanelProps {
     draftSegments?: DraftSegments;
     /** Translation progress for segmented pipeline */
     translationProgress?: { done: number; total: number; percent: number } | null;
-    /** Close handler — allows user to dismiss the canvas */
+    /** Close handler �?allows user to dismiss the canvas */
     onClose?: () => void;
-    /** All VFS files — used for OA dual-document tabs (opinion_response.txt / claims_amendment.txt) */
+    /** All VFS files �?used for OA dual-document tabs (opinion_response.txt / claims_amendment.txt) */
     vfsFiles?: Record<string, string>;
-    /** Callback when user clicks "Discuss" on a paragraph — sends text to chat input */
+    /** Callback when user clicks "Discuss" on a paragraph �?sends text to chat input */
     onDiscuss?: (paragraphText: string) => void;
     onTranslationDraftChange?: (patch: TranslationDraftPatch) => void;
 }
@@ -354,7 +390,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         return () => cancelAnimationFrame(id1);
     }, []);
 
-    // OA dual-tab state — for switching between opinion_response.txt and claims_amendment.txt
+    // OA dual-tab state �?for switching between opinion_response.txt and claims_amendment.txt
     const [oaActiveDoc, setOaActiveDoc] = useState<"opinion" | "claims">("opinion");
     const [activeArtifactId, setActiveArtifactId] = useState<string | null>(null);
     // Paragraph click action bar state
@@ -364,7 +400,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     const sourcePaneRef = useRef<HTMLDivElement>(null);
     const transPaneRef = useRef<HTMLDivElement>(null);
 
-    // Translation dual-pane state — chunked by paragraphs
+    // Translation dual-pane state �?chunked by paragraphs
     const [translatedParas, setTranslatedParas] = useState<string[]>([]);
     const [translatedBreaks, setTranslatedBreaks] = useState<ParsedPageBreak[]>([]);
     
@@ -528,9 +564,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     const segmentedMode = isTranslation && orderedSegments.length > 0;
 
     // Translation pane data:
-    //   LEFT  pane = sourceDocText  (original document text, fetched from API gateway → VFS source.txt)
-    //   RIGHT pane = draft          (translation output written by LLM to draft.txt — should be pure target language)
-    // No fallback parsing — each column has a single source of truth.
+    //   LEFT  pane = sourceDocText  (original document text, fetched from API gateway �?VFS source.txt)
+    //   RIGHT pane = draft          (translation output written by LLM to draft.txt �?should be pure target language)
+    // No fallback parsing �?each column has a single source of truth.
 
     function sameStringArray(a: string[], b: string[]): boolean {
         if (a === b) return true;
@@ -1006,7 +1042,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         const text = String(value || "").trim();
         if (!/[\u3400-\u9fff]/.test(text)) return false;
         if (text.length === 0 || text.length > 16) return false;
-        return !/[。！？!?；;\n\r]/.test(text);
+        return !/[。！�??�?\n\r]/.test(text);
     }
 
     function looksEnglishTerm(value: string): boolean {
@@ -1024,7 +1060,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
     function isReusableTermForLanguage(value: string, language: LanguageCode): boolean {
         const text = String(value || "").trim();
-        if (!text || text.length > 120 || /[。！？!?；;\n\r]/.test(text)) return false;
+        if (!text || text.length > 120 || /[。！�??�?\n\r]/.test(text)) return false;
         if (language === "zh") return isReusableChineseTerm(text);
         if (language === "en") return looksEnglishTerm(text);
         if (language === "ja") return /[\u3040-\u30ff\u3400-\u9fff]/.test(text) && text.length <= 60;
@@ -1056,7 +1092,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
     function splitParallelTermParts(value: string): string[] {
         return String(value || "")
-            .split(/[,\uFF0C、/|()（）\[\]【】]+/g)
+            .split(/[,\uFF0C�?|()（）\[\]【】]+/g)
             .map((part) => part.trim())
             .filter(Boolean);
     }
@@ -1109,7 +1145,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 after,
                 before,
                 existingTerm ? 0.96 : 0.78,
-                existingTerm ? "已按现有术语库匹配原文术语。" : "已按原文/译文并列位置匹配。"
+                existingTerm ? "已按现有术语库匹配原文术语�? : "已按原文/译文并列位置匹配�?
             ));
         }
 
@@ -1542,7 +1578,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             return (
                 <div className="term-applied-badge">
                     <Check size={12} />
-                    <span>{saved.length} 个词库词已自动应用</span>
+                    <span>{saved.length} 个词库词已自动应�?/span>
                 </div>
             );
         }
@@ -1554,9 +1590,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 : suggestion.error
                     ? "术语提取失败"
                     : saved.length > 0
-                        ? `✓ ${saved.length} 个术语已保存`
+                        ? `�?${saved.length} 个术语已保存`
                         : suggestion.diffs?.length
-                            ? `已检查 ${diffCount} 处修改`
+                            ? `已检�?${diffCount} 处修改`
                             : "";
         if (!badgeLabel) return null;
 
@@ -1567,7 +1603,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     className={`term-suggestion-badge${saved.length > 0 && pending.length === 0 ? " saved" : ""}`}
                     onClick={() => setOpenSuggestionIndex(prev => prev === idx ? null : idx)}
                 >
-                    <span className="term-badge-sparkle">✦</span>
+                    <span className="term-badge-sparkle">�?/span>
                     {badgeLabel}
                     {isOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
                 </button>
@@ -1575,32 +1611,32 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 {isOpen && (
                     <div className="term-suggestion-popover">
                         {suggestion.error && <div className="term-suggestion-error">{suggestion.error}</div>}
-                        {suggestion.loading && <div className="term-suggestion-empty">正在从修改中提取可复用表达...</div>}
+                        {suggestion.loading && <div className="term-suggestion-empty">正在从修改中提取可复用表�?..</div>}
                         {!suggestion.loading && allCandidates.length === 0 && (
-                            <div className="term-suggestion-empty">{suggestion.diffs && suggestion.diffs.length > 0 ? "检测到修改内容，但未能匹配到原文对应术语。" : "这次修改更像语气或格式调整，暂未生成词库项。"}</div>
+                            <div className="term-suggestion-empty">{suggestion.diffs && suggestion.diffs.length > 0 ? "检测到修改内容，但未能匹配到原文对应术语�? : "这次修改更像语气或格式调整，暂未生成词库项�?}</div>
                         )}
                         {allCandidates.map(candidate => (
                             <div key={candidate.id} className={`term-flow-card ${candidate.status}`}>
                                 <div className="term-flow-row">
                                     <span className="term-flow-chip zh">{candidate.sourceTerm}</span>
-                                    <span className="term-flow-arrow">→</span>
+                                    <span className="term-flow-arrow">�?/span>
                                     <span className="term-flow-chip old">{candidate.previousTarget || candidate.previousEn || candidate.targetTerm}</span>
                                     {(candidate.previousTarget || candidate.previousEn) && (
                                         <>
-                                            <span className="term-flow-arrow">→</span>
+                                            <span className="term-flow-arrow">�?/span>
                                             <span className="term-flow-chip new">{candidate.targetTerm}</span>
                                         </>
                                     )}
                                 </div>
                                 <div className="term-candidate-actions">
                                     {candidate.status === "saved" ? (
-                                        <span className="term-saved-label"><Check size={12} /> 已保存</span>
+                                        <span className="term-saved-label"><Check size={12} /> 已保�?/span>
                                     ) : candidate.status === "skipped" ? (
-                                        <span className="term-skipped-label">已跳过</span>
+                                        <span className="term-skipped-label">已跳�?/span>
                                     ) : (
                                         <>
                                             <button type="button" className="term-action-save" onClick={() => void saveCandidatesForParagraph(idx, [candidate.id])}>
-                                                <Check size={12} /> 保存到词库
+                                                <Check size={12} /> 保存到词�?
                                             </button>
                                             <button type="button" className="term-action-edit" onClick={() => {
                                                 setOpenSuggestionIndex(null);
@@ -1619,7 +1655,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         ))}
                         {pending.length > 1 && (
                             <button className="term-save-all-popover" type="button" onClick={() => void saveCandidatesForParagraph(idx)}>
-                                全部保存到词库
+                                全部保存到词�?
                             </button>
                         )}
                     </div>
@@ -1857,7 +1893,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         }
     }, [activeTransIndex, displayParagraphs.length]);
 
-    // Handle text selection in translation area → show floating menu
+    // Handle text selection in translation area �?show floating menu
     function handleTranslationMouseUp(e: React.MouseEvent) {
         const selection = window.getSelection();
         const text = selection?.toString().trim() ?? "";
@@ -1891,7 +1927,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         }
     }
 
-    // Streaming layout measurement via pretext — no DOM reflow
+    // Streaming layout measurement via pretext �?no DOM reflow
     const [panelWidth, setPanelWidth] = useState(420);
     const { measureBlock, getHeight } = useStreamingLayout({
         font: "14px Inter, system-ui, sans-serif",
@@ -2104,9 +2140,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 </ReactMarkdown>
                 {riskCounts.danger + riskCounts.warn > 0 && (
                     <div className="risk-stats-bar">
-                        {riskCounts.danger > 0 && <span className="risk-stat danger">🔴 {riskCounts.danger} 高风险</span>}
-                        {riskCounts.warn > 0 && <span className="risk-stat warn">🟡 {riskCounts.warn} 待确认</span>}
-                        {riskCounts.safe > 0 && <span className="risk-stat safe">🟢 {riskCounts.safe} 已支撑</span>}
+                        {riskCounts.danger > 0 && <span className="risk-stat danger">🔴 {riskCounts.danger} 高风�?/span>}
+                        {riskCounts.warn > 0 && <span className="risk-stat warn">🟡 {riskCounts.warn} 待确�?/span>}
+                        {riskCounts.safe > 0 && <span className="risk-stat safe">🟢 {riskCounts.safe} 已支�?/span>}
                     </div>
                 )}
             </div>
@@ -2120,8 +2156,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     <span />
                 </div>
                 <div className="oa-progress-copy">
-                    <strong>{label || "正在生成该文档..."}</strong>
-                    <span>生成完成后会自动填入当前 tab，不需要刷新页面。</span>
+                    <strong>{label || "正在生成该文�?.."}</strong>
+                    <span>生成完成后会自动填入当前 tab，不需要刷新页面�?/span>
                 </div>
                 <div className="oa-progress-skeleton" aria-hidden="true">
                     {[88, 72, 94, 58, 80].map((width, idx) => (
@@ -2136,7 +2172,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         if (!isGenerating) return null;
         return (
             <div className="oa-progress-footer">
-                <span className="spin">↻</span>
+                <span className="spin">�?/span>
                 <span>{label || "仍在继续生成后续交付内容..."}</span>
             </div>
         );
@@ -2149,7 +2185,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 <div style={{ display: "flex", flexDirection: "column", flex: 1, overflow: "hidden", padding: "24px 20px" }}>
                     <div style={{ marginBottom: 16, color: "var(--brand)", fontSize: "0.85rem", fontWeight: 500, display: "flex", alignItems: "center", gap: 6 }}>
                         <Loader2 size={14} className="spin" />
-                        正在撰写答复逻辑，请稍候...
+                        正在撰写答复逻辑，请稍�?..
                     </div>
                     <div className="doc-markdown" style={{ flex: 1, overflowY: "auto" }}>
                         <AsyncMarkdown
@@ -2166,7 +2202,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         // If there are dynamic canvas artifacts, render them as tabs
         if (canvasArtifacts.length > 0) {
             const docText = activeArtifact?.content || "";
-            const paragraphs = splitParagraphs(docText).filter(Boolean);
+            const paragraphs = splitParagraphsSafe(docText).filter(Boolean);
             const kindLower = (activeArtifact?.kind || "").toLowerCase();
             const titleLower = (activeArtifact?.title || "").toLowerCase();
             const isClaimsTab = kindLower.includes("claim") || titleLower.includes("权利要求");
@@ -2236,7 +2272,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                 )}
 
                                                 {isStarred && (
-                                                    <span className="para-star-indicator" title="已标记星号">
+                                                    <span className="para-star-indicator" title="已标记星�?>
                                                         <Star size={13} fill="currentColor" />
                                                     </span>
                                                 )}
@@ -2247,7 +2283,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                         <button
                                                             className="para-action-btn"
                                                             onClick={() => onDiscuss?.(para)}
-                                                            title="围绕这一段继续探讨"
+                                                            title="围绕这一段继续探�?
                                                         >
                                                             <MessageSquare size={13} />
                                                             探讨
@@ -2258,7 +2294,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                             title={isStarred ? "取消星标" : "标记星号"}
                                                         >
                                                             <Star size={13} fill={isStarred ? "currentColor" : "none"} />
-                                                            {isStarred ? "已星标" : "星标"}
+                                                            {isStarred ? "已星�? : "星标"}
                                                         </button>
                                                     </div>
                                                 )}
@@ -2273,7 +2309,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                 ? renderOaProgressPlaceholder(activeArtifact?.progressLabel)
                                 : (
                                     <div style={{ padding: "40px 0", textAlign: "center", color: "var(--ink-faint)", fontSize: "0.85rem" }}>
-                                        该文档为空。
+                                        该文档为空�?
                                     </div>
                                 )
                         )}
@@ -2284,7 +2320,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
         // Fallback to legacy VFS explicit OA docs (if no dynamic artifacts array)
         const docText = currentOaDoc;
-        const paragraphs = splitParagraphs(docText).filter(Boolean);
+        const paragraphs = splitParagraphsSafe(docText).filter(Boolean);
         const isClaimsTab = oaActiveDoc === "claims";
 
         return (
@@ -2296,7 +2332,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         onClick={() => setOaActiveDoc("opinion")}
                     >
                         <FileText size={14} />
-                        意见陈述书
+                        意见陈述�?
                         {opinionDoc && <span className="oa-tab-dot" />}
                     </button>
                     <button
@@ -2304,7 +2340,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         onClick={() => setOaActiveDoc("claims")}
                     >
                         <Pencil size={14} />
-                        权利要求修改稿
+                        权利要求修改�?
                         {claimsDoc && <span className="oa-tab-dot" />}
                     </button>
                 </div>
@@ -2344,7 +2380,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                             )}
 
                                             {isStarred && (
-                                                    <span className="para-star-indicator" title="已标记星号">
+                                                    <span className="para-star-indicator" title="已标记星�?>
                                                         <Star size={13} fill="currentColor" />
                                                     </span>
                                             )}
@@ -2355,7 +2391,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                     <button
                                                         className="para-action-btn"
                                                         onClick={() => onDiscuss?.(para)}
-                                                        title="围绕这一段继续探讨"
+                                                        title="围绕这一段继续探�?
                                                     >
                                                         <MessageSquare size={13} />
                                                         探讨
@@ -2366,7 +2402,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                         title={isStarred ? "取消星标" : "标记星号"}
                                                     >
                                                         <Star size={13} fill={isStarred ? "currentColor" : "none"} />
-                                                        {isStarred ? "已星标" : "星标"}
+                                                        {isStarred ? "已星�? : "星标"}
                                                     </button>
                                                 </div>
                                             )}
@@ -2378,8 +2414,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     ) : (
                         <div style={{ padding: "40px 0", textAlign: "center", color: "var(--ink-faint)", fontSize: "0.85rem" }}>
                             {isGenerating ? (
-                                <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><Loader2 size={14} className="spin" /> 正在撰写{oaActiveDoc === "opinion" ? "意见陈述书" : "权利要求修改稿"}...</span>
-                            ) : "该文档尚未生成，请先在对话中选择答复策略。"}
+                                <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><Loader2 size={14} className="spin" /> 正在撰写{oaActiveDoc === "opinion" ? "意见陈述�? : "权利要求修改�?}...</span>
+                            ) : "该文档尚未生成，请先在对话中选择答复策略�?}
                         </div>
                     )}
                 </div>
@@ -2486,7 +2522,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     {isTranslation && translationProgress && translationProgress.done === 0 && translationProgress.total > 0 && (
                         <div className="segment-parsed-banner">
                             <div className="banner-left">
-                                <div className="banner-icon">✓</div>
+                                <div className="banner-icon">�?/div>
                                 <span className="banner-label">解析完成</span>
                             </div>
                             <div className="banner-right">
@@ -2508,8 +2544,8 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                             backdropFilter: "blur(4px)"
                         }}>
                             <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                                <span className="spin" style={{ color: "#3b82f6", display: "inline-block" }}>↻</span>
-                                <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--paper-ink-strong)" }}>专利译文智能质检中...</span>
+                                <span className="spin" style={{ color: "#3b82f6", display: "inline-block" }}>�?/span>
+                                <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--paper-ink-strong)" }}>专利译文智能质检�?..</span>
                             </div>
                             <span style={{ fontSize: "0.72rem", color: "var(--paper-ink-muted)" }}>正在交叉校验指代一致性与术语漂移</span>
                         </div>
@@ -2529,7 +2565,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         }}>
                             <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                                 <span style={{ color: "#ef4444", fontSize: "1rem" }}>⚠️</span>
-                                <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--paper-ink-strong)" }}>智能质检未完成</span>
+                                <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--paper-ink-strong)" }}>智能质检未完�?/span>
                             </div>
                             <span style={{ fontSize: "0.72rem", color: "var(--paper-ink-muted)" }}>质检分析执行时遇到了异常错误</span>
                         </div>
@@ -2548,7 +2584,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                             backdropFilter: "blur(4px)"
                         }}>
                             <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                                <span style={{ color: "#10b981", fontSize: "1rem" }}>✓</span>
+                                <span style={{ color: "#10b981", fontSize: "1rem" }}>�?/span>
                                 <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--paper-ink-strong)" }}>智能质检完成</span>
                             </div>
                             <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
@@ -2560,7 +2596,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                     padding: "2px 6px",
                                     borderRadius: "4px"
                                 }}>
-                                    自动修正 {qaStats.autoFixes} 处
+                                    自动修正 {qaStats.autoFixes} �?
                                 </span>
                                 <span style={{
                                     fontSize: "0.72rem",
@@ -2570,7 +2606,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                     padding: "2px 6px",
                                     borderRadius: "4px"
                                 }}>
-                                    待确认 {qaStats.reviewIssues} 处
+                                    待确�?{qaStats.reviewIssues} �?
                                 </span>
                             </div>
                         </div>
@@ -2650,7 +2686,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                 />
                                                 <div className="translation-edit-hint" aria-hidden="true">
                                                     <span>正在编辑</span>
-                                                    <em>失焦保存 · Esc 退出</em>
+                                                    <em>失焦保存 · Esc 退�?/em>
                                                 </div>
                                             </>
                                          ) : (
@@ -2677,7 +2713,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                         gap: "4px",
                                                         textAlign: "left"
                                                     }}>
-                                                        <div style={{ fontWeight: 600 }}>✓ 质检已自动修正：</div>
+                                                        <div style={{ fontWeight: 600 }}>�?质检已自动修正：</div>
                                                         {draftSeg.changes.map((change, cIdx) => (
                                                             <div key={cIdx} style={{ paddingLeft: "8px", borderLeft: "2px solid rgba(16, 185, 129, 0.3)" }}>
                                                                 <span style={{ textDecoration: "line-through", color: "#ef4444", marginRight: "6px" }}>{change.before}</span>
@@ -2701,7 +2737,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                         gap: "4px",
                                                         textAlign: "left"
                                                     }}>
-                                                        <div style={{ fontWeight: 600 }}>⚠ 质检待确认问题：</div>
+                                                        <div style={{ fontWeight: 600 }}>�?质检待确认问题：</div>
                                                         {draftSeg.reviewIssues.map((issue, iIdx) => (
                                                             <div key={iIdx} style={{ paddingLeft: "8px", borderLeft: "2px solid rgba(245, 158, 11, 0.3)" }}>
                                                                 <span>{issue.message}</span>
@@ -2718,7 +2754,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     ) : (
                         <div style={{ padding: "24px 0", color: "var(--ink-faint)", fontSize: "0.82rem", fontStyle: "italic" }}>
                             {isGenerating ? (
-                                <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><Loader2 size={14} className="spin" /> 翻译中...</span>
+                                <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><Loader2 size={14} className="spin" /> 翻译�?..</span>
                             ) : "（尚无译文）"}
                         </div>
                     )}
@@ -2741,7 +2777,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         if (hasCanvasArtifacts) {
             // Generic canvas artifacts (write_canvas_artifacts with a non-OA
             // intent, e.g. contract drafts / legal opinions) reuse the tabbed
-            // artifacts view — without it they would render an empty draft.
+            // artifacts view �?without it they would render an empty draft.
             return renderOaView();
         }
         return (
@@ -2761,13 +2797,13 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         onMouseDown={e => e.preventDefault()}
                     >
                         {selectionMenu.saved ? (
-                            <span className="tsm-saved">✓ 已存入知识库</span>
+                            <span className="tsm-saved">�?已存入知识库</span>
                         ) : (
                             <button className="tsm-btn" onClick={saveTermToKB} disabled={selectionMenu.saving}>
-                                {selectionMenu.saving ? "保存中..." : "📚 存入知识库"}
+                                {selectionMenu.saving ? "保存�?.." : "📚 存入知识�?}
                             </button>
                         )}
-                        <button className="tsm-close" onClick={() => setSelectionMenu(null)}>✕</button>
+                        <button className="tsm-close" onClick={() => setSelectionMenu(null)}>�?/button>
                     </div>
                 )}
             </div>
@@ -2797,7 +2833,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         <polyline points="14 2 14 8 20 8" />
                     </svg>
                 </div>
-                <span className="art-name">{isOaDrafting ? "OA 答复工作台" : isTranslation ? "译文对比" : "文档与草稿"}</span>
+                <span className="art-name">{isOaDrafting ? "OA 答复工作�? : isTranslation ? "译文对比" : "文档与草�?}</span>
                 <span className={`art-indicator${isGenerating ? " live" : ""}`} title={isGenerating ? "Generating" : "Ready"} />
 
                 <div className="artifacts-tabs">
@@ -2805,7 +2841,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         {isTranslation ? "译文内容" : "文档明细"}
                     </button>
                     <button className={`art-tab${activeTab === "sources" ? " active" : ""}`} onClick={() => setActiveTab("sources")}>
-                        {isTranslation ? "原文内容" : "参考内容"} {sourceBlocks.length > 0 && `(${sourceBlocks.length})`}
+                        {isTranslation ? "原文内容" : "参考内�?} {sourceBlocks.length > 0 && `(${sourceBlocks.length})`}
                     </button>
                 </div>
                 
@@ -2815,7 +2851,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 <button
                     className={`art-expand-btn${translationCompareReady ? " translation-compare-ready" : ""}${isExpanded ? " active" : ""}`}
                     onClick={() => {
-                        // Compare mode lives in the document (译文) tab — switch
+                        // Compare mode lives in the document (译文) tab �?switch
                         // back automatically so expanding from the source tab
                         // opens the dual-pane view instead of zooming the source.
                         if (isTranslation && !isExpanded) setActiveTab("document");
@@ -2825,7 +2861,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     aria-label={isExpanded ? "Restore panel" : "Expand to full screen"}
                 >
                     {isExpanded ? (
-                        /* Collapse icon — two arrows pointing inward */
+                        /* Collapse icon �?two arrows pointing inward */
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                             <polyline points="4 14 10 14 10 20" />
                             <polyline points="20 10 14 10 14 4" />
@@ -2835,7 +2871,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     ) : translationCompareReady ? (
                         <BookOpen size={14} />
                     ) : (
-                        /* Expand icon — two arrows pointing outward */
+                        /* Expand icon �?two arrows pointing outward */
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                             <polyline points="15 3 21 3 21 9" />
                             <polyline points="9 21 3 21 3 15" />
@@ -2844,7 +2880,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         </svg>
                     )}
                     {isTranslation
-                        ? (isExpanded ? "退出对照" : "对照模式")
+                        ? (isExpanded ? "退出对�? : "对照模式")
                         : (isExpanded ? "收起" : "展开")}
                 </button>
 
@@ -2884,13 +2920,13 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                     e.preventDefault();
                                     setExportFormatMenuOpen(false);
                                     void exportDraftFile("docx");
-                                }}>导出为 Word</button>
+                                }}>导出�?Word</button>
                                 
                                 <button className="dropdown-item" onMouseDown={(e) => {
                                     e.preventDefault();
                                     setExportFormatMenuOpen(false);
                                     void exportDraftFile("pdf");
-                                }}>导出为 PDF</button>
+                                }}>导出�?PDF</button>
                                 <div style={{ height: 1, background: "var(--border)", margin: "4px 2px" }} />
                                 <div style={{ padding: "4px 8px", fontSize: "0.72rem", color: "var(--ink-muted)", fontWeight: 600 }}>
                                     专利局格式导出
@@ -2920,10 +2956,10 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                             className={`art-tool-btn${pendingSuggestionCount() > 0 ? " art-tool-btn-accent" : ""}`}
                             disabled={pendingSuggestionCount() === 0 || bulkSavingTerms}
                             onClick={() => void saveAllSuggestedTerms()}
-                            title="保存所有检测到的术语修改"
+                            title="保存所有检测到的术语修�?
                         >
                             <BookOpen size={12} style={{ marginRight: 6 }} />
-                            {bulkSavingTerms ? "保存中..." : `保存术语${pendingSuggestionCount() > 0 ? ` (${pendingSuggestionCount()})` : ""}`}
+                            {bulkSavingTerms ? "保存�?.." : `保存术语${pendingSuggestionCount() > 0 ? ` (${pendingSuggestionCount()})` : ""}`}
                         </button>
                     )}
                 </div>
@@ -2932,7 +2968,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             {/* Body */}
             <div className="artifacts-body" ref={previewRef}>
                 {!isContentReady ? (
-                    <div className="canvas-skeleton-body" aria-label="加载中">
+                    <div className="canvas-skeleton-body" aria-label="加载�?>
                         <div className="canvas-skeleton-toolbar">
                             <div className="canvas-skel-pill" style={{ width: "80px" }} />
                             <div className="canvas-skel-pill" style={{ width: "60px" }} />
@@ -3031,12 +3067,12 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     <div className="sources-body">
                         {!referenceContent ? (
                             <div className="sources-empty">
-                                {isGenerating ? "正在整理参考内容..." : "暂无参考内容。"}
+                                {isGenerating ? "正在整理参考内�?.." : "暂无参考内容�?}
                             </div>
                         ) : referenceContent.startsWith("__LAZY_DOC__:") ? (
                             <div className="source-markdown-body" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', color: 'var(--ink-muted)' }}>
                                 <Loader2 className="spin" size={24} style={{ marginRight: 8 }} />
-                                正在加载源文档...
+                                正在加载源文�?..
                             </div>
                         ) : (
                             <div className="source-markdown-body">
@@ -3061,7 +3097,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 <div style={{ display: "flex", gap: "16px" }}>
                     <span className={isTranslation && terminologyCount > 0 ? "term-status-active" : ""}>
                         {isTranslation && terminologyCount > 0 && <BookOpen size={11} style={{ marginRight: 4, verticalAlign: "-1px" }} />}
-                        术语库: <strong style={{ color: isTranslation && terminologyCount > 0 ? "#6d28d9" : "var(--ink-muted)" }}>{terminologyCount}</strong> 条{isTranslation && terminologyCount > 0 && " 已启用"}
+                        术语�? <strong style={{ color: isTranslation && terminologyCount > 0 ? "#6d28d9" : "var(--ink-muted)" }}>{terminologyCount}</strong> 条{isTranslation && terminologyCount > 0 && " 已启�?}
                     </span>
                 </div>
                 <span>{`${statusBarCharCount} 字`}</span>
@@ -3076,3 +3112,4 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         </aside>
     );
 }
+
