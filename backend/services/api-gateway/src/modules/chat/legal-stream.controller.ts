@@ -155,6 +155,7 @@ function cleanMessageContent(content: string, maxDraftChars = 1000): string {
 export class LegalStreamController {
     private activeStreams = new Map<string, {
         promise: Promise<void>;
+        unsubscribe: () => void;
         bus: any;
         userId: string;
         sessionId?: string;
@@ -201,10 +202,26 @@ export class LegalStreamController {
             return reply.status(400).send({ error: "Query parameter 'q' is required for new requests." });
         }
 
+        let slotIndex = -1;
         if (!active) {
-            // Check concurrency limit for new tasks using DB Slots
-            const acquired = await this.casesService.acquireSlot(user.id, threadId);
-            if (!acquired) {
+            // Check concurrency limit for new tasks using MongoDB atomic insert
+            let success = false;
+            for (let i = 1; i <= 3; i++) {
+                try {
+                    await this.storeService.activeStreams.insertOne({
+                        userId: user.id,
+                        slotIndex: i,
+                        threadId,
+                        updatedAt: new Date().toISOString()
+                    });
+                    success = true;
+                    slotIndex = i;
+                    break;
+                } catch (e: any) {
+                    if (e.code !== 11000) throw e; // 11000 is DuplicateKeyError
+                }
+            }
+            if (!success) {
                 return reply.status(429).send({ error: "已达到最大任务并发上限 (3个)。您可以先等待旧对话完成，或者点击旧对话的“取消”按钮停止它。" });
             }
         }
@@ -946,7 +963,12 @@ export class LegalStreamController {
             // Document processing done — keep the heartbeat running during LLM execution
             // to prevent Caddy/NAT from dropping the connection during long generation pauses.
 
-            await this.agentClientService.streamLegalRequest(threadId, expandedQuery, promptContext, bus);
+            const agentRes = this.agentClientService.streamLegalRequest(threadId, expandedQuery, promptContext, bus);
+            const streamInfo = this.activeStreams.get(threadId);
+            if (streamInfo) {
+                streamInfo.unsubscribe = agentRes.unsubscribe;
+            }
+            await agentRes.promise;
 
             // Persist the agent's finalized answer back into MongoDB
             let finalMsgToSave = finalReplyBuffer.trim();
@@ -987,10 +1009,10 @@ export class LegalStreamController {
 
             if (finalMsgToSave) {
                 const streamInfo = this.activeStreams.get(threadId);
-                if (streamInfo && !streamInfo.isCancelled) {
+                if (!streamInfo?.isCancelled) {
                     const processingEvents = bus.eventCache.filter(e => e.type === "agent_status");
                     const toolEvents = bus.eventCache.filter(e => e.type === "tool_execution");
-                    await this.casesService.saveMessage(currentSessionId, "assistant", finalMsgToSave.trim(), { processingEvents, toolEvents });
+                    await this.casesService.saveMessage(currentSessionId, "assistant", finalMsgToSave.trim(), { processingEvents, toolEvents }, threadId);
                 }
             }
 
@@ -1060,17 +1082,26 @@ export class LegalStreamController {
         }
         })();
 
-        const slotHeartbeat = setInterval(() => {
-            this.casesService.updateSlotHeartbeat(user.id, threadId).catch(() => {});
-        }, 30_000);
+        this.activeStreams.set(threadId, { promise: runPromise, unsubscribe: () => {}, bus, userId: user.id, sessionId: currentSessionId, isCancelled: false });
+        
+        let dbHeartbeat: NodeJS.Timeout | null = null;
+        if (slotIndex !== -1) {
+            dbHeartbeat = setInterval(() => {
+                this.storeService.activeStreams.updateOne(
+                    { threadId },
+                    { $set: { updatedAt: new Date().toISOString() } }
+                ).catch(() => {});
+            }, 30000);
+        }
 
-        this.activeStreams.set(threadId, { promise: runPromise, bus, userId: user.id, sessionId: currentSessionId, isCancelled: false });
         try {
             await runPromise;
         } finally {
-            clearInterval(slotHeartbeat);
-            await this.casesService.releaseSlot(user.id, threadId);
+            if (dbHeartbeat) clearInterval(dbHeartbeat);
             this.activeStreams.delete(threadId);
+            if (slotIndex !== -1) {
+                this.storeService.activeStreams.deleteOne({ threadId }).catch(() => {});
+            }
         }
     }
 
@@ -1104,20 +1135,23 @@ export class LegalStreamController {
             if (stream) {
                 stream.isCancelled = true;
                 
-                // Archiving current event cache as a canceled message trace in DB immediately
+                // Save the trace metadata immediately before switching the session's active thread ID
                 const processingEvents = stream.bus.eventCache.filter((e: any) => e.type === "agent_status");
                 const toolEvents = stream.bus.eventCache.filter((e: any) => e.type === "tool_execution");
-                
-                await this.casesService.saveMessage(sessionId, "assistant", "⚠️ 任务已手动取消", {
+                this.casesService.saveMessage(sessionId, "assistant", "已取消", {
                     processingEvents,
-                    toolEvents
-                }).catch(() => {});
+                    toolEvents,
+                    isCancelled: true // This grants physical read access even if threadId mismatch
+                }, targetThreadId).catch(() => {});
 
-                // Release DB Slot!
-                await this.casesService.releaseSlot(user.id, targetThreadId);
-                
+                // Stop downstream processing
+                stream.unsubscribe();
+
+                // Destroy bus so no further events are sent to connected clients
                 destroyBus(targetThreadId);
+                // Evict from activeStreams so slot is freed immediately
                 this.activeStreams.delete(targetThreadId);
+                this.storeService.activeStreams.deleteOne({ threadId: targetThreadId }).catch(() => {});
             }
         }
 

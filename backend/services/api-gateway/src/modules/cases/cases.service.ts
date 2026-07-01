@@ -145,14 +145,15 @@ export class CasesService {
 
     // --- Messages ---
 
-    async saveMessage(sessionId: string, role: "user" | "assistant" | "system" | "tool", content: string, metadata?: { processingEvents?: any[], toolEvents?: any[] }) {
+    async saveMessage(sessionId: string, role: string, content: string, metadata?: any, threadId?: string) {
         const msg: StoredMessage = {
             id: this.createId("msg"),
             sessionId,
-            role,
+            role: role as "user" | "assistant" | "system" | "tool",
             content,
             createdAt: new Date().toISOString(),
-            ...(metadata ? { metadata } : {})
+            ...(metadata ? { metadata } : {}),
+            ...(threadId ? { threadId } : {})
         };
         await this.store.messages.insertOne(msg);
 
@@ -173,7 +174,17 @@ export class CasesService {
     }
 
     async getMessages(sessionId: string) {
-        return this.store.messages.find({ sessionId }).sort({ createdAt: 1 }).toArray();
+        const messages = await this.store.messages.find({ sessionId }).sort({ createdAt: 1 }).toArray();
+        const session = await this.store.sessions.findOne({ id: sessionId });
+        const activeThreadId = session?.threadId;
+
+        // Filter out phantom messages written by cancelled background agent loops.
+        // We only return messages that have no threadId (legacy), match the active thread, or are marked as cancelled traces.
+        return messages.filter(msg => 
+            !msg.threadId || 
+            msg.threadId === activeThreadId || 
+            msg.metadata?.isCancelled === true
+        );
     }
 
     async updateCanvasMessage(
@@ -254,55 +265,6 @@ export class CasesService {
             { lawyerId },
             { $set: { preferences, lastUpdated: now }, $setOnInsert: { id: this.createId("pref") } },
             { upsert: true }
-        );
-    }
-
-    // --- Distributed Concurrency Slots Locking ---
-
-    async acquireSlot(userId: string, threadId: string): Promise<boolean> {
-        const slotsCol = this.store.userSlots;
-        
-        // 1. Initialize slots if they don't exist
-        const slotsCount = await slotsCol.countDocuments({ userId });
-        if (slotsCount === 0) {
-            try {
-                await slotsCol.insertMany([
-                    { userId, slotIndex: 0, activeThreadId: null, updatedAt: new Date().toISOString() },
-                    { userId, slotIndex: 1, activeThreadId: null, updatedAt: new Date().toISOString() },
-                    { userId, slotIndex: 2, activeThreadId: null, updatedAt: new Date().toISOString() },
-                ]);
-            } catch (err) {
-                // Ignore duplicate key error in case of concurrent initialization
-            }
-        }
-        
-        // 2. Reclaim expired slots (> 4 hours)
-        const fourHoursAgo = new Date(Date.now() - 4 * 60 * 60 * 1000).toISOString();
-        await slotsCol.updateMany(
-            { userId, activeThreadId: { $ne: null }, updatedAt: { $lt: fourHoursAgo } },
-            { $set: { activeThreadId: null, updatedAt: new Date().toISOString() } }
-        );
-        
-        // 3. Atomically acquire one free slot
-        const result = await slotsCol.updateOne(
-            { userId, activeThreadId: null },
-            { $set: { activeThreadId: threadId, updatedAt: new Date().toISOString() } }
-        );
-        
-        return result.modifiedCount > 0;
-    }
-
-    async releaseSlot(userId: string, threadId: string) {
-        await this.store.userSlots.updateOne(
-            { userId, activeThreadId: threadId },
-            { $set: { activeThreadId: null, updatedAt: new Date().toISOString() } }
-        );
-    }
-
-    async updateSlotHeartbeat(userId: string, threadId: string) {
-        await this.store.userSlots.updateOne(
-            { userId, activeThreadId: threadId },
-            { $set: { updatedAt: new Date().toISOString() } }
         );
     }
 }

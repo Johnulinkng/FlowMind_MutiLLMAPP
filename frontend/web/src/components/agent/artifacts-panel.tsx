@@ -85,9 +85,8 @@ function AsyncMarkdown({ content, remarkPlugins, rehypePlugins, components }: an
 
                 // State machine for code blocks
                 if (trimmed.startsWith("```")) {
-                    inCodeBlock = !inCodeBlock;
-                    if (inCodeBlock) {
-                        inTable = false; // Code blocks terminate tables
+                    if (!inTable) {
+                        inCodeBlock = !inCodeBlock;
                     }
                 }
 

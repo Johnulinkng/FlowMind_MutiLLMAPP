@@ -119,13 +119,14 @@ export class AgentClientService implements OnModuleDestroy {
     }
   }
 
-  streamLegalRequest(threadId: string, userQuery: string, promptContext: any, bus: any): Promise<void> {
-    return new Promise((resolve, reject) => {
+  streamLegalRequest(threadId: string, userQuery: string, promptContext: any, bus: any): { promise: Promise<void>, unsubscribe: () => void } {
+    let sub: any = null;
+    const promise = new Promise<void>((resolve, reject) => {
       console.log(`[AgentClient] Sending agent.legal.stream for thread=${threadId}, query length=${userQuery?.length ?? 0}`);
       const obs = this.client.send("agent.legal.stream", { threadId, userQuery, promptContext });
       let eventCount = 0;
       
-      obs.subscribe({
+      sub = obs.subscribe({
         next: (event: any) => {
           eventCount++;
           if (eventCount <= 3 || event.type === "done" || event.type === "agent_status") {
@@ -148,6 +149,7 @@ export class AgentClientService implements OnModuleDestroy {
         }
       });
     });
+    return { promise, unsubscribe: () => { if (sub) sub.unsubscribe(); } };
   }
 
   async extractDocumentIntelligence(type: string, text: string): Promise<any> {
