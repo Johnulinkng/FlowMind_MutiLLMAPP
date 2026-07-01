@@ -634,7 +634,7 @@ export default function WorkbenchPage() {
         handleSelectSession(activeSess.id);
       }
     }
-  }, [isSidebarLoading, sessions, activeSessionId, handleSelectSession]);
+  }, [isSidebarLoading, sessions, activeSessionId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!authReady || !activeSessionId) return;
@@ -1064,7 +1064,7 @@ export default function WorkbenchPage() {
     return () => {
       clearInterval(intervalId);
     };
-  }, [activeSessionId, state.isStreaming, canvasPanelContent?.draftSegments?.__qaStatus?.status, handleSelectSession]);
+  }, [activeSessionId, state.isStreaming, canvasPanelContent?.draftSegments?.__qaStatus?.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleTranslationDraftChange = useCallback((patch: TranslationCanvasPatch) => {
     if (!currentCanvasKey || !canvasStorageKey) return;
