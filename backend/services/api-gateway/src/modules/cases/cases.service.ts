@@ -116,11 +116,23 @@ export class CasesService {
     }
 
     async listSessions(caseId: string, lawyerId: string) {
-        return this.store.sessions.find({ caseId, lawyerId }).sort({ updatedAt: -1 }).toArray();
+        const sessions = await this.store.sessions.find({ caseId, lawyerId }).sort({ updatedAt: -1 }).toArray();
+        const activeStreams = await this.store.activeStreams.find({ userId: lawyerId }).toArray();
+        const activeThreadIds = new Set(activeStreams.map(s => s.threadId));
+        return sessions.map(s => ({
+            ...s,
+            isActive: s.threadId ? activeThreadIds.has(s.threadId) : false
+        }));
     }
 
     async listAllSessions(lawyerId: string) {
-        return this.store.sessions.find({ lawyerId }).sort({ updatedAt: -1 }).toArray();
+        const sessions = await this.store.sessions.find({ lawyerId }).sort({ updatedAt: -1 }).toArray();
+        const activeStreams = await this.store.activeStreams.find({ userId: lawyerId }).toArray();
+        const activeThreadIds = new Set(activeStreams.map(s => s.threadId));
+        return sessions.map(s => ({
+            ...s,
+            isActive: s.threadId ? activeThreadIds.has(s.threadId) : false
+        }));
     }
 
     async getSession(id: string, lawyerId: string) {

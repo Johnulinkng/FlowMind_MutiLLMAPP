@@ -11,7 +11,7 @@ import { MarkdownCodeBlock } from "./markdown-code";
 import { getVisibleCanvasArtifacts, isOaDraftingIntent, parseCanvasArtifacts, resolveOaDualDocsFromVfs } from "@/lib/canvas-artifacts";
 import { cleanTranslationText, normalizeSpacing } from "@/lib/translation-text";
 import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
-import { derivePageBreaksFromSegments, parsePageBreakAnnotatedText, stripPageBreakMarkers, type ParsedPageBreak } from "@/lib/page-breaks";
+import { derivePageBreaksFromSegments, parsePageBreakAnnotatedText, stripPageBreakMarkers, splitParagraphs, type ParsedPageBreak } from "@/lib/page-breaks";
 import { BookOpen, Check, ChevronDown, ChevronUp, Download, EyeOff, FileText, Loader2, MessageSquare, Pencil, Star, X } from "lucide-react";
 import { usePaneScrollSync } from "@/hooks/usePaneScrollSync";
 
@@ -2166,7 +2166,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         // If there are dynamic canvas artifacts, render them as tabs
         if (canvasArtifacts.length > 0) {
             const docText = activeArtifact?.content || "";
-            const paragraphs = docText.split(/\n{2,}/).filter(Boolean);
+            const paragraphs = splitParagraphs(docText).filter(Boolean);
             const kindLower = (activeArtifact?.kind || "").toLowerCase();
             const titleLower = (activeArtifact?.title || "").toLowerCase();
             const isClaimsTab = kindLower.includes("claim") || titleLower.includes("权利要求");
@@ -2284,7 +2284,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
         // Fallback to legacy VFS explicit OA docs (if no dynamic artifacts array)
         const docText = currentOaDoc;
-        const paragraphs = docText.split(/\n{2,}/).filter(Boolean);
+        const paragraphs = splitParagraphs(docText).filter(Boolean);
         const isClaimsTab = oaActiveDoc === "claims";
 
         return (

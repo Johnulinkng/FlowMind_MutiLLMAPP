@@ -15,7 +15,7 @@ const LEGACY_PAGE_BREAK_RE = /-{2,}\s*FLOWMIND_PAGE_BREAK\s*-{2,}(?:\s*\[Page\s*
 const NEW_PAGE_BREAK_STRIP_RE = /<§§FM_PAGE:\d+§§>/gi;
 const LEGACY_PAGE_BREAK_STRIP_RE = /-{2,}\s*FLOWMIND_PAGE_BREAK\s*-{2,}(?:\s*\[Page\s*\d+\])?/gi;
 
-function splitParagraphs(text: string): string[] {
+export function splitParagraphs(text: string): string[] {
   // Fenced code blocks (```mermaid etc.) may contain blank lines — keep each
   // fence as one atomic paragraph instead of splitting it apart.
   const paragraphs: string[] = [];

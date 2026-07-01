@@ -49,6 +49,7 @@ interface Session {
   caseId?: string;
   title: string;
   updatedAt: string;
+  isActive?: boolean;
 }
 
 interface Case {
@@ -74,6 +75,7 @@ type SessionMessagePayload = {
   role: string;
   content: string;
   attachments?: StoredMessageAttachment[];
+  metadata?: any;
 };
 
 const ATTACHMENT_BLOCK_REGEX = /(?:^|\n\n)\[(?:Attached documents|附加文档)\]:[\s\S]*/m;
@@ -624,6 +626,16 @@ export default function WorkbenchPage() {
     })();
   }, [authReady]);
 
+  // Auto-select active session on initial load
+  useEffect(() => {
+    if (!isSidebarLoading && sessions.length > 0 && !activeSessionId) {
+      const activeSess = sessions.find(s => s.isActive);
+      if (activeSess) {
+        handleSelectSession(activeSess.id);
+      }
+    }
+  }, [isSidebarLoading, sessions, activeSessionId, handleSelectSession]);
+
   useEffect(() => {
     if (!authReady || !activeSessionId) return;
     if (state.isStreaming || state.agentStatus !== "done") return;
@@ -833,6 +845,7 @@ export default function WorkbenchPage() {
             persistedMessageId: m.id,
             files: messageAttachments.length > 0 ? messageAttachments.map(toAttachmentFilename) : undefined,
             storageUris: messageAttachments.length > 0 ? messageAttachments.map((attachment) => attachment.uri) : undefined,
+            metadata: m.metadata,
           });
         }
 
@@ -844,8 +857,12 @@ export default function WorkbenchPage() {
       // non-blocking
     } finally {
       setIsSessionLoading(false);
+      
+      if (selectedSession?.isActive) {
+        void run("", sessionId, selectedSession.caseId);
+      }
     }
-  }, [collapseCanvas, abort, reset, sessions, attachmentOnlyPlaceholder]);
+  }, [collapseCanvas, abort, reset, sessions, attachmentOnlyPlaceholder, run]);
 
   const handleNewCase = useCallback(async () => {
     try {
