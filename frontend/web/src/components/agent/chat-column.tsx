@@ -1799,12 +1799,15 @@ type ExecTraceProps = {
 };
 
 function ExecutionTrace({ processingEvents, toolEvents, agentStatus, currentStage, isStreaming, thought }: ExecTraceProps) {
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(!isStreaming);
   const [expandedStages, setExpandedStages] = useState<Set<string>>(new Set());
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
-    if (!isStreaming) return;
+    if (!isStreaming) {
+      setCollapsed(true);
+      return;
+    }
     const id = setInterval(() => setTick(t => t + 1), 1000);
     return () => clearInterval(id);
   }, [isStreaming]);
@@ -2002,34 +2005,43 @@ function ExecutionTrace({ processingEvents, toolEvents, agentStatus, currentStag
 }
 
 function PreflightCheckingTrace({ message }: { message: string }) {
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [startTs] = useState(() => Date.now());
+  const [elapsed, setElapsed] = useState(0);
 
   useEffect(() => {
-    const start = Date.now();
-    const interval = setInterval(() => {
-      setElapsedSeconds(Math.floor((Date.now() - start) / 1000));
+    const id = setInterval(() => {
+      setElapsed(Math.floor((Date.now() - startTs) / 1000));
     }, 1000);
-    return () => clearInterval(interval);
-  }, []);
+    return () => clearInterval(id);
+  }, [startTs]);
 
   return (
-    <div style={{ padding: "0 24px", marginBottom: "16px" }}>
-      <div className="parsing-progress-card">
-        <div className="parsing-icon-wrap">
-          <div className="parsing-icon-ring" />
-          <div className="parsing-icon-inner">📄</div>
+    <div className="exec-trace-card running">
+      <div className="exec-trace-card-header">
+        <div className="exec-trace-card-status">
+          <span className="exec-badge-spinner" />
+          <span className="exec-header-label">文档解析与术语抽取</span>
+          <span className="exec-header-elapsed">{elapsed}s</span>
         </div>
-        <div className="parsing-text-col">
-          <div className="parsing-label" style={{ whiteSpace: "normal", wordBreak: "break-all", lineHeight: 1.4 }}>
-            {message}
-          </div>
-          <div className="parsing-sub">
-            <span>正在提取原文候选术语...</span>
-            <span>·</span>
-            <span>已用时 <span className="parsing-elapsed">{elapsedSeconds}</span>s</span>
-          </div>
-          <div className="parsing-bar-track">
-             <div className="parsing-bar-fill" />
+        <span className="exec-collapse-btn">▾</span>
+      </div>
+      <div className="exec-trace-card-body">
+        <div className="exec-stage-row running">
+          <span className="exec-stage-icon">📄</span>
+          <div className="exec-stage-content">
+            <div className="exec-stage-top">
+              <span className="exec-stage-label">正在提取原文候选术语...</span>
+              <div className="exec-stage-meta">
+                <span className="exec-stage-time live">{elapsed}s</span>
+                <span className="exec-stage-spinner" />
+              </div>
+            </div>
+            <div className="exec-stage-detail" style={{ marginTop: 2 }}>{message}</div>
+            <div className="exec-file-progress" style={{ marginTop: 6 }}>
+              <div className="exec-file-bar-track">
+                <div className="exec-file-bar-fill" />
+              </div>
+            </div>
           </div>
         </div>
       </div>
