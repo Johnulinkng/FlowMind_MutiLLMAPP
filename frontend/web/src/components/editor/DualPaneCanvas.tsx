@@ -190,6 +190,7 @@ function TiptapEditor({
         onHover: onHoverTerm,
       })
     ],
+    content: initialContent,
     onUpdate: ({ editor }) => {
       onChange(editor.storage.markdown.getMarkdown());
     },
@@ -204,14 +205,13 @@ function TiptapEditor({
     }
   });
 
-  // Auto focus, set content explicitly to force markdown parsing, and move cursor to end
+  // Auto focus and move cursor to end
   useEffect(() => {
     if (editor && !isReady) {
-      editor.commands.setContent(initialContent, false);
       editor.commands.focus('end');
       setIsReady(true);
     }
-  }, [editor, isReady, initialContent]);
+  }, [editor, isReady]);
 
   if (!editor) {
     return null;

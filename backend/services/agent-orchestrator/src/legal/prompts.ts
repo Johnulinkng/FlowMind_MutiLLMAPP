@@ -162,10 +162,10 @@ export function buildSourceTerminologyExtractionPrompt(): string {
       "Be conservative. Prefer specialized nouns and repeated technical expressions over verbs, connectors, grammar words, or whole sentences.",
       "Do not extract conditional legal drafting words that depend on document part or context, such as 包括/include/comprise/consist of/wherein, unless the exact source term is a stable technical term.",
       "Do not extract terms that are already present in existingTerminology.",
-      "Each candidate must include sourceLanguage, targetLanguage, sourceTerm, targetTerm, terms, confidence, frequency, context, and reason.",
+      "Keep the output extremely simple to optimize response speed.",
+      "Each candidate only needs to contain: sourceLanguage, targetLanguage, sourceTerm, targetTerm.",
       "sourceTerm must be the smallest reusable source-side term. targetTerm must be a concise suggested translation in the target language.",
-      "context should be a short source-text snippet that proves the term appears in the document.",
-      "Return JSON only: {\"terms\":[{\"sourceLanguage\":\"zh\",\"targetLanguage\":\"en\",\"sourceTerm\":\"通信装置\",\"targetTerm\":\"communication apparatus\",\"terms\":{\"zh\":\"通信装置\",\"en\":\"communication apparatus\"},\"confidence\":0.86,\"frequency\":3,\"context\":\"...\",\"reason\":\"repeated technical noun\"}]}",
+      "Return JSON only: {\"terms\":[{\"sourceLanguage\":\"zh\",\"targetLanguage\":\"en\",\"sourceTerm\":\"通信装置\",\"targetTerm\":\"communication apparatus\"}]}",
       "If there are no good candidates, return {\"terms\":[]}.",
    ].join("\n");
 }

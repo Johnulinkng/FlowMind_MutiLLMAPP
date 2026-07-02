@@ -214,9 +214,11 @@ function detectTargetLanguageFromQuery(query: string): LanguageCode | undefined 
 }
 
 function looksLikeTranslationRequest(query: string, hasAttachments: boolean): boolean {
-  const clean = query.trim();
-  if (hasAttachments && /翻译|译文|translate|translation|日文|日语|韩文|韩语|英文|中文/i.test(clean)) return true;
-  return clean.length > 120 && /翻译|translate|translation/i.test(clean);
+  const clean = query.trim().toLowerCase();
+  // Must contain translation-related action verbs/nouns, not just languages
+  const hasTranslateKeywords = /翻译|译成|译为|译自|翻一下|translate|translation|trans/i.test(clean);
+  if (hasAttachments && hasTranslateKeywords) return true;
+  return clean.length > 120 && hasTranslateKeywords;
 }
 
 function normalizeLanguage(value: unknown, fallback: LanguageCode): LanguageCode {
