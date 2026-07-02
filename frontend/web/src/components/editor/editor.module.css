@@ -302,3 +302,66 @@
   font-size: 0.82rem;
   color: var(--ink);
 }
+
+/* Tiptap Toolbar */
+.editorToolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm) var(--r-sm) 0 0;
+  border-bottom: none;
+}
+
+.toolbarBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r-sm);
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  transition: all var(--t-fast);
+}
+
+.toolbarBtn:hover {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+
+.toolbarBtnActive {
+  background: var(--bg-elevated-2);
+  color: var(--brand);
+}
+
+.toolbarDivider {
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+  margin: 0 4px;
+}
+
+.editableAreaWrapper {
+  border: 1px solid var(--border);
+  border-radius: 0 0 var(--r-sm) var(--r-sm);
+  padding: 8px 12px;
+  background: var(--bg-elevated);
+}
+
+.editableAreaWrapper :global(.ProseMirror) {
+  outline: none;
+  min-height: 40px;
+}
+
+.editableAreaWrapper :global(.ProseMirror p.is-editor-empty:first-child::before) {
+  color: var(--ink-faint);
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}

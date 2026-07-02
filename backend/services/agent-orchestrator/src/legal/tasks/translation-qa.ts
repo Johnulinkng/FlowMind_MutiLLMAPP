@@ -2,7 +2,6 @@ import { globalVFS } from "../middleware/filesystem";
 import { getBus } from "../stream/agent-bus";
 import { chatCompletion, type LLMMessage } from "../llm/client";
 import { resolveModelByRole } from "../llm/model-routing";
-import { buildTranslationQATerminologyPrompt, buildTranslationQASlidingWindowPrompt } from "../prompts";
 
 interface Segment {
     id: string;

@@ -808,92 +808,92 @@ Return only JSON in this exact shape: {"title":"..."}.
 - 注意不要超过6个词
 - 一个简单的标题直观易懂保持文本为中文`;
 
-export const buildTranslationQATerminologyPrompt = (candidatesJson: string) =>
-   `You are an expert Patent Translation Quality Assurance Agent.
-Your task is to analyze candidate terminology drift entries and verify if they constitute undesirable translation inconsistencies.
+// export const buildTranslationQATerminologyPrompt = (candidatesJson: string) =>
+//    `You are an expert Patent Translation Quality Assurance Agent.
+// Your task is to analyze candidate terminology drift entries and verify if they constitute undesirable translation inconsistencies.
 
-Input format:
-A JSON array of candidate terms. Each candidate has a 'term' (the English word), and 'translations' (a list of Chinese translation variations found across different segments). For each translation variation, there are 'segments' showing which segments used this translation, along with their source and target text.
+// Input format:
+// A JSON array of candidate terms. Each candidate has a 'term' (the English word), and 'translations' (a list of Chinese translation variations found across different segments). For each translation variation, there are 'segments' showing which segments used this translation, along with their source and target text.
 
-Analyze the candidates. Determine if the different translations for the same English term represent:
-1. Inconsistent translation of the same technical term (Terminology Drift) - e.g. 'housing' translated as both '外壳' and '机壳' in similar contexts.
-2. Legitimate variations due to context, grammar, or part of speech - e.g. 'base' translated as '底座' (noun) and '基于' (verb/preposition).
+// Analyze the candidates. Determine if the different translations for the same English term represent:
+// 1. Inconsistent translation of the same technical term (Terminology Drift) - e.g. 'housing' translated as both '外壳' and '机壳' in similar contexts.
+// 2. Legitimate variations due to context, grammar, or part of speech - e.g. 'base' translated as '底座' (noun) and '基于' (verb/preposition).
 
-If it is indeed an undesirable Terminology Drift, output a warning message suggesting the user unify the terminology. Do not make auto-fixes for terminology drift; only flag them.
+// If it is indeed an undesirable Terminology Drift, output a warning message suggesting the user unify the terminology. Do not make auto-fixes for terminology drift; only flag them.
 
-Return ONLY a JSON object in this exact shape:
-{
-  "issues": [
-    {
-      "type": "terminology_drift",
-      "severity": "warn",
-      "message": "术语 'housing' 在第3段翻译为 '外壳'，而在第17段被翻译为 '机壳'，建议统一为 '外壳' 或 '机壳'。",
-      "conflictSegments": ["seg_0003", "seg_0017"]
-    }
-  ]
-}
+// Return ONLY a JSON object in this exact shape:
+// {
+//   "issues": [
+//     {
+//       "type": "terminology_drift",
+//       "severity": "warn",
+//       "message": "术语 'housing' 在第3段翻译为 '外壳'，而在第17段被翻译为 '机壳'，建议统一为 '外壳' 或 '机壳'。",
+//       "conflictSegments": ["seg_0003", "seg_0017"]
+//     }
+//   ]
+// }
 
-If no undesirable drift is found, return {"issues": []}.
-Do not include any markdown format tags or other explanation outside the JSON.
+// If no undesirable drift is found, return {"issues": []}.
+// Do not include any markdown format tags or other explanation outside the JSON.
 
-Candidate terms data:
-${candidatesJson}`;
+// Candidate terms data:
+// ${candidatesJson}`;
 
-export const buildTranslationQASlidingWindowPrompt = (windowJson: string) =>
-   `You are an expert Patent Translation Quality Assurance Agent.
-Your task is to check a local block of patent segments (source and target translation pairs) for consistency, patent claim transitions, referential pointers, and reference signs.
+// export const buildTranslationQASlidingWindowPrompt = (windowJson: string) =>
+//    `You are an expert Patent Translation Quality Assurance Agent.
+// Your task is to check a local block of patent segments (source and target translation pairs) for consistency, patent claim transitions, referential pointers, and reference signs.
 
-Inspect the segments for:
-1. Referential Pointer/Drift (指代一致性):
-   - In patent claims: When a noun is first introduced, it is typically 'a [noun]' or 'an [noun]'.
-   - Subsequent references in the claim use 'the [noun]' or 'said [noun]'.
-   - The first introduction in Chinese should be '一个[名词]' or '[名词]'. Subsequent references MUST be translated as '所述[名词]' or '该[名词]'.
-   - If a subsequent reference ('the/said [noun]') is translated as '一个[名词]' (repeat introduction), this is an error.
-   - Suggest an AUTO-FIX to change '一个[名词]' to '所述[名词]' in target text.
-2. Claim Transition Terms (权利要求过渡词):
-   - English patent claims use 'comprising' (open-ended). This MUST be translated as '包括' or '包含' (open-ended), NEVER '由……组成' (closed-ended) or similar closed-ended terms.
-   - Suggest an AUTO-FIX if comprising is wrongly translated as closed-ended.
-3. Reference Signs (附图标记):
-   - Ensure numerical references (e.g. 101, 102) present in the English source text are not lost, altered, or hallucinated in the Chinese target text.
-   - If a reference number is missing or altered, add a FLAG (warning issue) for review.
-   - NEVER insert markdown image tags or placeholders (like '![基站](placeholder)') for reference signs.
-4. Formatting:
-   - Do NOT wrap text in \`\`\`markdown or other code fences unless the source text has them.
+// Inspect the segments for:
+// 1. Referential Pointer/Drift (指代一致性):
+//    - In patent claims: When a noun is first introduced, it is typically 'a [noun]' or 'an [noun]'.
+//    - Subsequent references in the claim use 'the [noun]' or 'said [noun]'.
+//    - The first introduction in Chinese should be '一个[名词]' or '[名词]'. Subsequent references MUST be translated as '所述[名词]' or '该[名词]'.
+//    - If a subsequent reference ('the/said [noun]') is translated as '一个[名词]' (repeat introduction), this is an error.
+//    - Suggest an AUTO-FIX to change '一个[名词]' to '所述[名词]' in target text.
+// 2. Claim Transition Terms (权利要求过渡词):
+//    - English patent claims use 'comprising' (open-ended). This MUST be translated as '包括' or '包含' (open-ended), NEVER '由……组成' (closed-ended) or similar closed-ended terms.
+//    - Suggest an AUTO-FIX if comprising is wrongly translated as closed-ended.
+// 3. Reference Signs (附图标记):
+//    - Ensure numerical references (e.g. 101, 102) present in the English source text are not lost, altered, or hallucinated in the Chinese target text.
+//    - If a reference number is missing or altered, add a FLAG (warning issue) for review.
+//    - NEVER insert markdown image tags or placeholders (like '![基站](placeholder)') for reference signs.
+// 4. Formatting:
+//    - Do NOT wrap text in \`\`\`markdown or other code fences unless the source text has them.
 
-Output rules:
-- Suggest auto-fixes ONLY when you are 100% sure. Auto-fixes will modify the segment target text.
-- If unsure, or if it is a reference sign warning, flag it as a warning issue under 'issues'.
+// Output rules:
+// - Suggest auto-fixes ONLY when you are 100% sure. Auto-fixes will modify the segment target text.
+// - If unsure, or if it is a reference sign warning, flag it as a warning issue under 'issues'.
 
-Return ONLY a JSON object in this exact shape:
-{
-  "fixes": [
-    {
-      "segmentId": "seg_xxxx",
-      "type": "referential_drift",
-      "before": "一个处理器101连接...",
-      "after": "所述处理器101连接...",
-      "reason": "权利要求后续指代应使用'所述处理器'而非'一个处理器'"
-    }
-  ],
-  "issues": [
-    {
-      "segmentId": "seg_yyyy",
-      "type": "reference_number_mismatch",
-      "severity": "warn",
-      "message": "原文中含有附图标记 '102'，但在译文中被遗漏或更改，请核实。",
-      "conflictSegments": ["seg_yyyy"]
-    }
-  ]
-}
+// Return ONLY a JSON object in this exact shape:
+// {
+//   "fixes": [
+//     {
+//       "segmentId": "seg_xxxx",
+//       "type": "referential_drift",
+//       "before": "一个处理器101连接...",
+//       "after": "所述处理器101连接...",
+//       "reason": "权利要求后续指代应使用'所述处理器'而非'一个处理器'"
+//     }
+//   ],
+//   "issues": [
+//     {
+//       "segmentId": "seg_yyyy",
+//       "type": "reference_number_mismatch",
+//       "severity": "warn",
+//       "message": "原文中含有附图标记 '102'，但在译文中被遗漏或更改，请核实。",
+//       "conflictSegments": ["seg_yyyy"]
+//     }
+//   ]
+// }
 
-If no issues/fixes are found, return {"fixes": [], "issues": []}.
-Do not include any markdown format tags or other explanation outside the JSON.
+// If no issues/fixes are found, return {"fixes": [], "issues": []}.
+// Do not include any markdown format tags or other explanation outside the JSON.
 
-Segments data:
-${windowJson}`;
+// Segments data:
+// ${windowJson}`;
 
 export function buildMapStagePrompt(chunkText: string, queries: string[]): string {
-    return `You are a legal research assistant. Read this patent/OA document segment and extract key elements matching these queries: ${queries.join(", ")}. 
+   return `You are a legal research assistant. Read this patent/OA document segment and extract key elements matching these queries: ${queries.join(", ")}. 
 Focus on:
 1. Main rejection clauses and page/paragraph numbers.
 2. Core precedent cases referenced.
@@ -905,7 +905,7 @@ ${chunkText}
 }
 
 export function buildReduceStagePrompt(extractedFacts: string[]): string {
-    return `You are a senior patent attorney. Review and synthesize the following extracted chunk facts into a single, unified global evidence map under 3000 words.
+   return `You are a senior patent attorney. Review and synthesize the following extracted chunk facts into a single, unified global evidence map under 3000 words.
 Organize the output into these fields:
 - Major Rejection Clauses & Page/Paragraph Numbers
 - Core Precedent Cases
@@ -917,7 +917,7 @@ ${extractedFacts.join("\n\n---\n\n")}
 }
 
 export function buildOATextIncrementalArgumentPrompt(existingOpinion: string, existingClaims: string, userQuery: string): string {
-    return `You are a senior patent attorney reviewing an existing draft of the Opinion Statement (意见陈述书).
+   return `You are a senior patent attorney reviewing an existing draft of the Opinion Statement (意见陈述书).
 Your task is to edit the existing Opinion Statement based on the user's latest request.
 
 Existing Opinion Statement:
@@ -936,7 +936,7 @@ Please apply the changes directly. Output the updated Opinion Statement in full.
 }
 
 export function buildOATextIncrementalClaimsPrompt(existingOpinion: string, existingClaims: string, userQuery: string): string {
-    return `You are a senior patent attorney reviewing the Claims Amendment (权利要求修改稿).
+   return `You are a senior patent attorney reviewing the Claims Amendment (权利要求修改稿).
 Your task is to edit the Claims Amendment based on the updated Opinion Statement and the user's request.
 
 Existing Claims:
@@ -955,68 +955,68 @@ Please apply the changes directly. Output the updated claims text in full. If no
 }
 
 export function buildOaAnalysisPrompt(isTruncated: boolean): string {
-    return [
-        "你是一个专利 OA 答复的先行分析引擎。",
-        "请阅读以下提供的材料（包括用户输入和检索出的 OA 原文、对比文件、说明书、权利要求等），提取结构化信息。",
-        "返回纯 JSON 格式：",
-        "{",
-        "  \"oa_round\": 1, // 当前是第几次审查意见（如一通填 1，二通填 2）",
-        `  \"context_truncated\": ${isTruncated}, // 这一项必须照抄传入的值，表示长文本是否被截断`,
-        "  \"mischaracterized_terms\": [\"被审查员曲解的技术名词1\", \"名词2\"], // 如果没有则为空数组",
-        "  \"missing_subject\": true, // 是否需要补充执行主体",
-        "  \"spec_support\": [\"说明书[0038]段明确了该名词的含义\"], // 支持澄清式修改的具体说明书段落/依据，必须是非常具体的段落或附图标记，不能泛泛而谈",
-        "  \"caseNotes\": \"简要分析结论\" // 给后续 Planner 的核心分析意见",
-        "}",
-        "注意：如果说明书内容未能提供足够且具体的支撑段落（例如未明确记载被曲解的名词或执行主体），请将 spec_support 留空数组。"
-    ].join("\\n");
+   return [
+      "你是一个专利 OA 答复的先行分析引擎。",
+      "请阅读以下提供的材料（包括用户输入和检索出的 OA 原文、对比文件、说明书、权利要求等），提取结构化信息。",
+      "返回纯 JSON 格式：",
+      "{",
+      "  \"oa_round\": 1, // 当前是第几次审查意见（如一通填 1，二通填 2）",
+      `  \"context_truncated\": ${isTruncated}, // 这一项必须照抄传入的值，表示长文本是否被截断`,
+      "  \"mischaracterized_terms\": [\"被审查员曲解的技术名词1\", \"名词2\"], // 如果没有则为空数组",
+      "  \"missing_subject\": true, // 是否需要补充执行主体",
+      "  \"spec_support\": [\"说明书[0038]段明确了该名词的含义\"], // 支持澄清式修改的具体说明书段落/依据，必须是非常具体的段落或附图标记，不能泛泛而谈",
+      "  \"caseNotes\": \"简要分析结论\" // 给后续 Planner 的核心分析意见",
+      "}",
+      "注意：如果说明书内容未能提供足够且具体的支撑段落（例如未明确记载被曲解的名词或执行主体），请将 spec_support 留空数组。"
+   ].join("\\n");
 }
 
 export function buildOaStrategyPlannerWithClarification(analysisJsonStr: string): string {
-    return [
-        "你是 FlowMind 的专利 OA 答复策略大脑。前置分析引擎已完成分析，结论如下：",
-        analysisJsonStr,
-        "",
-        "由于前置分析表明在说明书中找到了实质性支撑，且当前审查轮次合适，你【必须】输出包含“澄清式修改（Clarification Amendment）”选项的卡片。",
-        "请返回纯 JSON 格式提供 2-3 个切实可行的答复策略供用户选择（每个选项含 id, label, description, risk, prompt）。",
-        "1. 选项一必须是：澄清式修改（Clarification Amendment）：依据前置分析中找到的说明书段落（如 spec_support 中的段落），对审查员曲解的技术名词进行澄清界定或增加执行主体。提示此方案不会实质性缩小保护范围。",
-        "2. 选项二可以是：退让式修改 / 合并从属权利要求（实质性缩小范围）。",
-        "3. 选项三可以是：纯争辩（不修改权利要求，提示驳回风险大）。",
-        "开头提一句你综合阅读了关键文件，并且建议优先考虑澄清式修改。",
-        "使用与用户相同的语言。不要出现 Markdown 代码块包裹 JSON。",
-        '【格式红线】如果属性值中需要引用技术名词或说明书原文，请务必使用中文单书名号「」或中文双引号“”代替英文双引号，绝对不要在 JSON 中输出未经转义的英文双引号 \\"，以防破坏结构。'
-    ].join("\\n");
+   return [
+      "你是 FlowMind 的专利 OA 答复策略大脑。前置分析引擎已完成分析，结论如下：",
+      analysisJsonStr,
+      "",
+      "由于前置分析表明在说明书中找到了实质性支撑，且当前审查轮次合适，你【必须】输出包含“澄清式修改（Clarification Amendment）”选项的卡片。",
+      "请返回纯 JSON 格式提供 2-3 个切实可行的答复策略供用户选择（每个选项含 id, label, description, risk, prompt）。",
+      "1. 选项一必须是：澄清式修改（Clarification Amendment）：依据前置分析中找到的说明书段落（如 spec_support 中的段落），对审查员曲解的技术名词进行澄清界定或增加执行主体。提示此方案不会实质性缩小保护范围。",
+      "2. 选项二可以是：退让式修改 / 合并从属权利要求（实质性缩小范围）。",
+      "3. 选项三可以是：纯争辩（不修改权利要求，提示驳回风险大）。",
+      "开头提一句你综合阅读了关键文件，并且建议优先考虑澄清式修改。",
+      "使用与用户相同的语言。不要出现 Markdown 代码块包裹 JSON。",
+      '【格式红线】如果属性值中需要引用技术名词或说明书原文，请务必使用中文单书名号「」或中文双引号“”代替英文双引号，绝对不要在 JSON 中输出未经转义的英文双引号 \\"，以防破坏结构。'
+   ].join("\\n");
 }
 
 export function buildOaStrategyPlannerWithoutClarification(analysisJsonStr: string): string {
-    return [
-        "你是 FlowMind 的专利 OA 答复策略大脑。前置分析引擎已完成分析，结论如下：",
-        analysisJsonStr,
-        "",
-        "由于前置分析表明说明书未提供足够的澄清依据，或当前已经是多次审查意见（如 OA3）不宜进行广泛澄清，你【仅输出】“退让式修改”与“纯争辩”这两种策略选项，绝对不要输出“澄清式修改”。",
-        "请返回纯 JSON 格式提供 2 个切实可行的答复策略供用户选择（每个选项含 id, label, description, risk, prompt）。",
-        "1. 选项一：退让式修改 / 合并从属权利要求（实质性缩小范围，应对现有技术拒接）。",
-        "2. 选项二：纯争辩（不修改权利要求，提示驳回风险大）。",
-        "开头提一句你综合阅读了关键文件，并说明由于缺乏说明书支撑或审查阶段原因，建议在缩限和争辩中做抉择。",
-        "使用与用户相同的语言。不要出现 Markdown 代码块包裹 JSON。",
-        '【格式红线】如果属性值中需要引用技术名词或说明书原文，请务必使用中文单书名号「」或中文双引号“”代替英文双引号，绝对不要在 JSON 中输出未经转义的英文双引号 \\"，以防破坏结构。'
-    ].join("\\n");
+   return [
+      "你是 FlowMind 的专利 OA 答复策略大脑。前置分析引擎已完成分析，结论如下：",
+      analysisJsonStr,
+      "",
+      "由于前置分析表明说明书未提供足够的澄清依据，或当前已经是多次审查意见（如 OA3）不宜进行广泛澄清，你【仅输出】“退让式修改”与“纯争辩”这两种策略选项，绝对不要输出“澄清式修改”。",
+      "请返回纯 JSON 格式提供 2 个切实可行的答复策略供用户选择（每个选项含 id, label, description, risk, prompt）。",
+      "1. 选项一：退让式修改 / 合并从属权利要求（实质性缩小范围，应对现有技术拒接）。",
+      "2. 选项二：纯争辩（不修改权利要求，提示驳回风险大）。",
+      "开头提一句你综合阅读了关键文件，并说明由于缺乏说明书支撑或审查阶段原因，建议在缩限和争辩中做抉择。",
+      "使用与用户相同的语言。不要出现 Markdown 代码块包裹 JSON。",
+      '【格式红线】如果属性值中需要引用技术名词或说明书原文，请务必使用中文单书名号「」或中文双引号“”代替英文双引号，绝对不要在 JSON 中输出未经转义的英文双引号 \\"，以防破坏结构。'
+   ].join("\\n");
 }
 
 export function buildOaStrategyFallbackPrompt(): string {
-    return [
-        "你是 FlowMind 的专利 OA 答复策略大脑。因为刚才的 JSON 生成失败了，请用简短的白话给用户一个兜底的策略建议。",
-        "分析 OA 材料的驳回理由，给出答复策略。",
-        "【关键指导】在建议修改权项时，优先考虑补充执行主体或澄清技术名词，避免总是建议合并从权。",
-        "使用与用户相同的语言。不要说文件找不到，材料就在下方。"
-    ].join("\\n");
+   return [
+      "你是 FlowMind 的专利 OA 答复策略大脑。因为刚才的 JSON 生成失败了，请用简短的白话给用户一个兜底的策略建议。",
+      "分析 OA 材料的驳回理由，给出答复策略。",
+      "【关键指导】在建议修改权项时，优先考虑补充执行主体或澄清技术名词，避免总是建议合并从权。",
+      "使用与用户相同的语言。不要说文件找不到，材料就在下方。"
+   ].join("\\n");
 }
 
 export function buildOaDraftInstructionPrompt(): string {
-    return [
-        "你负责为 FlowMind 的 OA 起草工具准备简明的 drafting instruction。",
-        "返回纯 JSON: {\"strategyInstruction\":\"...\",\"caseNotes\":\"...\"}。",
-        "如果用户明确选择了“澄清式修改”，在 strategyInstruction 中【必须】带上该策略涉及的具体名词和说明书支撑段落，将其穿透传递给后续撰写环节；",
-        "如果用户没选策略，请默认采取【创造性争辩 + 适度修改】的路线。",
-        "【关键指导】这里的适度修改优先指补充执行主体或明确技术词义（如果有依据的话），而非简单合并从权。"
-    ].join("\\n");
+   return [
+      "你负责为 FlowMind 的 OA 起草工具准备简明的 drafting instruction。",
+      "返回纯 JSON: {\"strategyInstruction\":\"...\",\"caseNotes\":\"...\"}。",
+      "如果用户明确选择了“澄清式修改”，在 strategyInstruction 中【必须】带上该策略涉及的具体名词和说明书支撑段落，将其穿透传递给后续撰写环节；",
+      "如果用户没选策略，请默认采取【创造性争辩 + 适度修改】的路线。",
+      "【关键指导】这里的适度修改优先指补充执行主体或明确技术词义（如果有依据的话），而非简单合并从权。"
+   ].join("\\n");
 }
