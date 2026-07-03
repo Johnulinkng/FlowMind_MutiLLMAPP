@@ -523,19 +523,21 @@ export class LegalStreamController {
                     emitProcessingStage("intent_classifying", "running");
                 }
                 const currentClassifierAttachmentDocIds = extractStorageDocIds(normalizedQuery);
-                classifierAttachmentDocIds = currentClassifierAttachmentDocIds;
-                const classifierUsesHistoricalAttachments = classifierAttachmentDocIds.length === 0 && rawMsgs.length > 0;
-                if (classifierUsesHistoricalAttachments) {
-                    const lastIdx = rawMsgs.length - 1;
-                    const startIdx = (rawMsgs[lastIdx]?.content === normalizedQuery) ? lastIdx - 1 : lastIdx;
-                    for (let i = startIdx; i >= 0; i--) {
-                        const historicalIds = extractStorageDocIds(rawMsgs[i]?.content || "");
-                        if (historicalIds.length > 0) {
-                            classifierAttachmentDocIds = historicalIds;
-                            break;
-                        }
-                    }
+                classifierAttachmentDocIds = [...currentClassifierAttachmentDocIds];
+                
+                // Collect historical attachments if any
+                const historicalAttachments = new Set<string>();
+                const lastIdx = rawMsgs.length - 1;
+                const startIdx = (rawMsgs[lastIdx]?.content === normalizedQuery) ? lastIdx - 1 : lastIdx;
+                for (let i = startIdx; i >= 0; i--) {
+                    const historicalIds = extractStorageDocIds(rawMsgs[i]?.content || "");
+                    historicalIds.forEach(id => historicalAttachments.add(id));
                 }
+                
+                // Combine them
+                const allAttachmentsSet = new Set([...classifierAttachmentDocIds, ...historicalAttachments]);
+                classifierAttachmentDocIds = Array.from(allAttachmentsSet).slice(0, MAX_FILES_PER_REQUEST);
+                
                 let classifierQuery = normalizedQuery;
 
                 // Provide recent context to LLM so it can accurately classify follow-ups (e.g., "重写", "改成正式语气")
@@ -559,8 +561,8 @@ export class LegalStreamController {
                         "Latest user request:",
                         cleanRequest,
                         "",
-                        classifierUsesHistoricalAttachments
-                            ? `Previously available documents (${classifierAttachmentDocIds.length}):`
+                        historicalAttachments.size > 0
+                            ? `Available documents (Current + Historical) (${classifierAttachmentDocIds.length}):`
                             : `Current attached documents (${classifierAttachmentDocIds.length}):`,
                         attachmentNames.map((name, index) => `${index + 1}. ${name}`).join("\n")
                     ].join("\n");
@@ -640,7 +642,6 @@ export class LegalStreamController {
             }
 
             if (
-                attachmentDocIds.length === 0 &&
                 classifierAttachmentDocIds.length > 0 &&
                 (
                     (isTranslationIntent && translationSourceScope === "attached_files") ||

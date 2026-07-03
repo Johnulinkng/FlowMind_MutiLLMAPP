@@ -677,12 +677,16 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
     if (inlineText.length > 160 && !uploadedUrls.length) parts.push(inlineText);
 
     const documentUris = uploadedUrls.slice(0, 3);
-    for (const uri of documentUris) {
+    const promises = documentUris.map(async (uri) => {
       const docId = docIdFromStorageUri(uri);
-      if (!docId) continue;
-      const text = await fetchDocumentTextForPreflight(docId, () => {
+      if (!docId) return null;
+      return await fetchDocumentTextForPreflight(docId, () => {
         onWaitingForDocument?.(documentUris.length);
       });
+    });
+    
+    const results = await Promise.all(promises);
+    for (const text of results) {
       if (text) parts.push(text);
     }
 
