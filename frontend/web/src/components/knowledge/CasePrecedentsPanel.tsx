@@ -49,11 +49,24 @@ export default function CasePrecedentsPanel() {
 
   useEffect(() => { if (filesExpanded) fetchFiles(); }, [filesExpanded, fetchFiles]);
 
+  const FRONTEND_MAX_FILE_SIZE_BYTES = 35 * 1024 * 1024;
+
   const handleUpload = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
+
+    const validFiles = [];
+    for (const file of Array.from(fileList)) {
+      if (file.size > FRONTEND_MAX_FILE_SIZE_BYTES) {
+        alert(`文件 ${file.name} 超过了 35MB 限制，请重新上传。`);
+      } else {
+        validFiles.push(file);
+      }
+    }
+    if (validFiles.length === 0) return;
+
     setUploading(true);
     try {
-      for (const file of Array.from(fileList)) {
+      for (const file of validFiles) {
         const b64 = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
           reader.onload = () => resolve((reader.result as string).split(",")[1]!);

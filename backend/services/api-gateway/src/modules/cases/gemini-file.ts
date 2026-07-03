@@ -54,12 +54,6 @@ function getInlineTimeoutMs(): number {
     return Number.isFinite(parsed) && parsed > 0 ? parsed : 120_000;
 }
 
-function getInlinePdfDpi(): number {
-    const parsed = Number(process.env.GEMINI_INLINE_PDF_DPI || 96);
-    if (!Number.isFinite(parsed)) return 96;
-    return Math.max(60, Math.min(200, Math.floor(parsed)));
-}
-
 function getInlineMaxOutputTokens(): number {
     const parsed = Number(process.env.GEMINI_INLINE_MAX_OUTPUT_TOKENS || 8192);
     return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 8192;
@@ -69,11 +63,23 @@ function getGeminiFileModel(): string {
     return process.env.GEMINI_FILE_MODEL || DEFAULT_GEMINI_FILE_MODEL;
 }
 
-function shouldUseInlineTransport(): boolean {
+const GEMINI_PDF_INLINE_LIMIT_BYTES = 50 * 1024 * 1024;
+const GEMINI_OTHER_INLINE_LIMIT_BYTES = 100 * 1024 * 1024;
+
+function shouldUseInlineTransport(fileSize?: number, mimeType?: string, promptLengthBytes: number = 0): boolean {
     const configured = (process.env.GEMINI_FILE_TRANSPORT || "").trim().toLowerCase();
     if (configured === "file" || configured === "upload") return false;
     if (configured === "inline" || configured === "nova-inline") return true;
-    return /novaiapi\.com/i.test(process.env.GEMINI_BASE_URL || "");
+    if (/novaiapi\.com/i.test(process.env.GEMINI_BASE_URL || "")) return true;
+
+    if (fileSize !== undefined && mimeType) {
+        const base64Size = Math.ceil(fileSize * 4 / 3);
+        const limit = mimeType === "application/pdf" ? GEMINI_PDF_INLINE_LIMIT_BYTES : GEMINI_OTHER_INLINE_LIMIT_BYTES;
+        if (base64Size + promptLengthBytes + 4096 < limit) {
+            return true;
+        }
+    }
+    return false;
 }
 
 function extractTextFromGenerateContent(payload: any): string {
@@ -85,41 +91,8 @@ function extractTextFromGenerateContent(payload: any): string {
         .trim();
 }
 
-async function renderPdfFirstPageToPng(localPath: string): Promise<{ filePath: string; cleanup: () => Promise<void> }> {
-    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "flowmind-gemini-inline-"));
-    const outputPrefix = path.join(tempDir, "page");
-    try {
-        await globalSubprocessLimiter.run("pdftoppm", () =>
-            execFileAsync(
-                "pdftoppm",
-                ["-f", "1", "-l", "1", "-png", "-r", String(getInlinePdfDpi()), "-singlefile", localPath, outputPrefix],
-                { windowsHide: true, timeout: 45_000, maxBuffer: 10 * 1024 * 1024 }
-            )
-        );
-        const filePath = `${outputPrefix}.png`;
-        await fs.access(filePath);
-        return {
-            filePath,
-            cleanup: () => fs.rm(tempDir, { recursive: true, force: true })
-        };
-    } catch (err) {
-        await fs.rm(tempDir, { recursive: true, force: true });
-        throw err;
-    }
-}
-
 async function buildInlinePart(localPath: string, filename: string) {
     const mimeType = getMimeType(filename);
-    if (mimeType === "application/pdf") {
-        const rendered = await renderPdfFirstPageToPng(localPath);
-        const buffer = await fs.readFile(rendered.filePath);
-        return {
-            mimeType: "image/png",
-            data: buffer.toString("base64"),
-            cleanup: rendered.cleanup
-        };
-    }
-
     const buffer = await fs.readFile(localPath);
     return {
         mimeType,
@@ -255,7 +228,11 @@ export async function extractTextWithGemini(
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) throw new Error("[GeminiFile] GEMINI_API_KEY not configured");
 
-    if (shouldUseInlineTransport()) {
+    const mimeType = getMimeType(filename);
+    const stat = await fs.stat(localPath);
+    const promptLengthBytes = Buffer.byteLength(prompt, 'utf8');
+
+    if (shouldUseInlineTransport(stat.size, mimeType, promptLengthBytes)) {
         return extractTextWithGeminiInline(localPath, filename, prompt, options);
     }
 
@@ -263,7 +240,6 @@ export async function extractTextWithGemini(
         apiKey,
         httpOptions: getGeminiHttpOptions()
     });
-    const mimeType = getMimeType(filename);
 
     const activeFile = await uploadAndWait(ai, localPath, mimeType, filename, options);
 

@@ -214,11 +214,9 @@ function detectTargetLanguageFromQuery(query: string): LanguageCode | undefined 
 }
 
 function looksLikeTranslationRequest(query: string, hasAttachments: boolean): boolean {
-  const clean = query.trim().toLowerCase();
-  // Must contain translation-related action verbs/nouns, not just languages
-  const hasTranslateKeywords = /翻译|译成|译为|译自|翻一下|translate|translation|trans/i.test(clean);
-  if (hasAttachments && hasTranslateKeywords) return true;
-  return clean.length > 120 && hasTranslateKeywords;
+  const clean = query.trim();
+  if (hasAttachments && /翻译|译文|translate|translation|日文|日语|韩文|韩语|英文|中文/i.test(clean)) return true;
+  return clean.length > 120 && /翻译|translate|translation/i.test(clean);
 }
 
 function normalizeLanguage(value: unknown, fallback: LanguageCode): LanguageCode {
@@ -889,9 +887,21 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
     if (dropped.length > 0) handleFilesAdded(dropped);
   }, []);
 
+  const FRONTEND_MAX_FILE_SIZE_BYTES = 35 * 1024 * 1024;
+
   async function handleFilesAdded(newFiles: File[]) {
+    const validFiles = [];
+    for (const file of newFiles) {
+      if (file.size > FRONTEND_MAX_FILE_SIZE_BYTES) {
+        alert(`文件 ${file.name} 超过了 35MB 限制，请重新上传。`);
+      } else {
+        validFiles.push(file);
+      }
+    }
+    if (validFiles.length === 0) return;
+
     // Add to pending uploads
-    const newUploads = newFiles.map(file => ({ file }));
+    const newUploads = validFiles.map(file => ({ file }));
     setUploadedFiles(prev => [...prev, ...newUploads]);
 
     setIsUploading(true);
@@ -943,6 +953,19 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
   /** Auto-upload files and fire a translation request — no manual send needed */
   async function handleTranslationDrop(droppedFiles: File[]) {
     if (droppedFiles.length === 0 || isStreaming) return;
+
+    const validFiles = [];
+    for (const file of droppedFiles) {
+      if (file.size > FRONTEND_MAX_FILE_SIZE_BYTES) {
+        alert(`文件 ${file.name} 超过了 35MB 限制，请重新上传。`);
+      } else {
+        validFiles.push(file);
+      }
+    }
+    if (validFiles.length === 0) return;
+
+    // Use validFiles instead of droppedFiles from here on
+    droppedFiles = validFiles;
 
     const translationPrompt = "请翻译这份文档。如果用户没有明确语言要求，按照文档是英文就翻译成中文，是中文就翻译成英文，确保跟文档内格式一致";
 
