@@ -299,27 +299,23 @@ function normalizeSourceCandidate(
     value: any,
     fallbackSourceLanguage: SupportedTranslationLanguage,
     fallbackTargetLanguage: SupportedTranslationLanguage,
-    existingPairs: Set<string>,
-    sourceText: string
+    existingPairs: Set<string>
 ): SourceTerminologyCandidate | null {
     const base = normalizeCandidate(value, fallbackSourceLanguage, fallbackTargetLanguage);
     if (!base) return null;
     if (isConditionalLegalWord(base.sourceTerm) || isConditionalLegalWord(base.targetTerm)) return null;
     if (existingPairs.has(termPairKey(base.sourceLanguage, base.sourceTerm, base.targetLanguage, base.targetTerm))) return null;
 
-    const frequency = Number(value?.frequency) || countOccurrences(sourceText, base.sourceTerm);
-    const context = (typeof value?.context === "string" && value.context.trim())
-        ? truncate(value.context, 180)
-        : contextSnippet(sourceText, base.sourceTerm);
-    const reason = (typeof value?.reason === "string" && value.reason.trim())
-        ? truncate(value.reason, 160)
-        : "从原文中自动提取的技术名词。";
-
+    const frequency = Number(value?.frequency);
     return {
         ...base,
-        frequency: Math.max(1, Math.min(999, Math.round(frequency))),
-        context,
-        reason,
+        ...(Number.isFinite(frequency) ? { frequency: Math.max(1, Math.min(999, Math.round(frequency))) } : {}),
+        ...(typeof value?.context === "string" && value.context.trim()
+            ? { context: truncate(value.context, 180) }
+            : {}),
+        ...(typeof value?.reason === "string" && value.reason.trim()
+            ? { reason: truncate(value.reason, 160) }
+            : {}),
     };
 }
 
@@ -540,7 +536,7 @@ export async function extractTerminologyFromSource(
         const rows = extractTermRows(raw);
         const seen = new Set<string>();
         const terms = rows
-            .map((row) => normalizeSourceCandidate(row, sourceLanguage, targetLanguage, existingPairs, sourceText))
+            .map((row) => normalizeSourceCandidate(row, sourceLanguage, targetLanguage, existingPairs))
             .filter((term): term is SourceTerminologyCandidate => Boolean(term))
             .filter((term) => {
                 const key = termPairKey(term.sourceLanguage, term.sourceTerm, term.targetLanguage, term.targetTerm);

@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useEditor, EditorContent } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Underline from '@tiptap/extension-underline';
-import { Markdown } from 'tiptap-markdown';
+import { Markdown } from '@tiptap/markdown';
 import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
@@ -110,6 +110,7 @@ const TerminologyHighlight = Extension.create({
               if (node.isText && node.text) {
                 const text = node.text;
                 sortedTerms.forEach(term => {
+                  if (!term.en || !term.en.trim()) return; // Fix infinite loop
                   const escapedTerm = term.en.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&");
                   const regex = new RegExp(`(${escapedTerm})`, 'gi');
                   let match;
@@ -191,6 +192,7 @@ function TiptapEditor({
       })
     ],
     content: initialContent,
+    contentType: 'markdown',
     onUpdate: ({ editor }) => {
       onChange(editor.storage.markdown.getMarkdown());
     },
