@@ -210,10 +210,12 @@ function TiptapEditor({
   // Auto focus and move cursor to end
   useEffect(() => {
     if (editor && !isReady) {
+      // Force setContent so tiptap-markdown parses it (bypasses useEditor's default HTML parser)
+      editor.commands.setContent(initialContent, true);
       editor.commands.focus('end');
       setIsReady(true);
     }
-  }, [editor, isReady]);
+  }, [editor, isReady, initialContent]);
 
   if (!editor) {
     return null;
@@ -413,6 +415,12 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
     return node;
   };
 
+  const normalizeMarkdown = (text: string) => {
+    if (!text) return "";
+    // Unescape markdown characters that might have been serialized by previous versions
+    return text.replace(/\\\*/g, '*').replace(/\\_/g, '_');
+  };
+
   const renderMarkdownWithHighlight = (content: string) => {
     return (
       <ReactMarkdown
@@ -515,7 +523,7 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
                 <div className={styles.blockId}>{seg.id}</div>
                 <div className={styles.blockContentReadonly}>
                   <LazyRow>
-                    {renderMarkdownWithHighlight(seg.source)}
+                    {renderMarkdownWithHighlight(normalizeMarkdown(seg.source))}
                   </LazyRow>
                 </div>
               </div>
@@ -562,11 +570,11 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
                           handleUpdate(activeSegmentId, activeSegmentText);
                         }
                         setActiveSegmentId(seg.id);
-                        setActiveSegmentText(seg.target || "");
+                        setActiveSegmentText(normalizeMarkdown(seg.target || ""));
                       }}
                       style={{ cursor: "text" }}
                     >
-                      {renderMarkdownWithHighlight(seg.target || "")}
+                      {renderMarkdownWithHighlight(normalizeMarkdown(seg.target || ""))}
                     </div>
                   )}
                 </LazyRow>
