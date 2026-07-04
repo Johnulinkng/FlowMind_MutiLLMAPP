@@ -367,6 +367,9 @@ export class LegalStreamController {
 
         // Send an immediate connected event so client/proxy see real SSE data
         write({ type: "connected", data: { threadId, ts: Date.now() } });
+        if (currentSessionId) {
+            write({ type: "session_created", data: { sessionId: currentSessionId } });
+        }
 
         const isOaSelectedOption = normalizedQuery.includes("oa_selected_option");
         if (isOaSelectedOption) {
