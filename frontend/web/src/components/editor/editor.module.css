@@ -232,6 +232,17 @@
   flex: 1;
 }
 
+/* Explicit Heading Styles for Read-only */
+.blockContentReadonly h1 { font-size: 1.8rem; font-weight: 700; margin-top: 1.2em; margin-bottom: 0.6em; }
+.blockContentReadonly h2 { font-size: 1.5rem; font-weight: 600; margin-top: 1em; margin-bottom: 0.5em; }
+.blockContentReadonly h3 { font-size: 1.3rem; font-weight: 600; margin-top: 1em; margin-bottom: 0.5em; }
+.blockContentReadonly h4 { font-size: 1.1rem; font-weight: 600; margin-top: 0.8em; margin-bottom: 0.4em; }
+.blockContentReadonly h5 { font-size: 1rem; font-weight: 600; margin-top: 0.8em; margin-bottom: 0.4em; }
+.blockContentReadonly h6 { font-size: 0.9rem; font-weight: 600; margin-top: 0.8em; margin-bottom: 0.4em; }
+.blockContentReadonly ul, .blockContentReadonly ol { padding-left: 1.5em; margin: 0.5em 0; }
+.blockContentReadonly li { margin-bottom: 0.3em; }
+
+
 .blockInput {
   flex: 1;
   font-size: 0.92rem;
@@ -365,3 +376,14 @@
   height: 0;
   pointer-events: none;
 }
+
+/* Explicit Heading Styles for Tiptap Editor */
+.editableAreaWrapper :global(.ProseMirror h1) { font-size: 1.8rem; font-weight: 700; margin-top: 1.2em; margin-bottom: 0.6em; }
+.editableAreaWrapper :global(.ProseMirror h2) { font-size: 1.5rem; font-weight: 600; margin-top: 1em; margin-bottom: 0.5em; }
+.editableAreaWrapper :global(.ProseMirror h3) { font-size: 1.3rem; font-weight: 600; margin-top: 1em; margin-bottom: 0.5em; }
+.editableAreaWrapper :global(.ProseMirror h4) { font-size: 1.1rem; font-weight: 600; margin-top: 0.8em; margin-bottom: 0.4em; }
+.editableAreaWrapper :global(.ProseMirror h5) { font-size: 1rem; font-weight: 600; margin-top: 0.8em; margin-bottom: 0.4em; }
+.editableAreaWrapper :global(.ProseMirror h6) { font-size: 0.9rem; font-weight: 600; margin-top: 0.8em; margin-bottom: 0.4em; }
+.editableAreaWrapper :global(.ProseMirror ul), .editableAreaWrapper :global(.ProseMirror ol) { padding-left: 1.5em; margin: 0.5em 0; }
+.editableAreaWrapper :global(.ProseMirror li) { margin-bottom: 0.3em; }
+
