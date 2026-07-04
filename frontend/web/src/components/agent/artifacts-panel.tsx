@@ -59,7 +59,7 @@ function splitParagraphsSafe(text: string): string[] {
         const fenceMatch = line.match(/^(`{3,}|~{3,})/);
         if (!inFence && fenceMatch) {
             inFence = true;
-            fenceMark = fenceMatch[1];
+            fenceMark = fenceMatch[1] || "";
             buffer.push(line);
         } else if (inFence && line.startsWith(fenceMark)) {
             inFence = false;

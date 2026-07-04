@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useEditor, EditorContent } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Underline from '@tiptap/extension-underline';
-import { Markdown } from 'tiptap-markdown';
+import { Markdown } from '@tiptap/markdown';
 import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
@@ -139,7 +139,7 @@ const TerminologyHighlight = Extension.create({
           handleDOMEvents: {
             mouseover(view, event) {
               const target = event.target as HTMLElement;
-              if (target && target.classList.contains(styles.termGlow)) {
+              if (target && target.classList.contains(styles.termGlow || "")) {
                 const term = target.getAttribute('data-term') || '';
                 const translation = target.getAttribute('data-translation') || '';
                 const rect = target.getBoundingClientRect();
@@ -154,7 +154,7 @@ const TerminologyHighlight = Extension.create({
             },
             mouseout(view, event) {
               const target = event.target as HTMLElement;
-              if (target && target.classList.contains(styles.termGlow)) {
+              if (target && target.classList.contains(styles.termGlow || "")) {
                 onHover?.(null);
               }
               return false;
@@ -194,7 +194,7 @@ function TiptapEditor({
     content: initialContent,
     contentType: 'markdown',
     onUpdate: ({ editor }) => {
-      onChange(editor.storage.markdown.getMarkdown());
+      onChange(editor.getMarkdown());
     },
     onBlur: () => {
       onBlur();
@@ -210,8 +210,8 @@ function TiptapEditor({
   // Auto focus and move cursor to end
   useEffect(() => {
     if (editor && !isReady) {
-      // Force setContent so tiptap-markdown parses it (bypasses useEditor's default HTML parser)
-      editor.commands.setContent(initialContent, true);
+      // Force setContent so @tiptap/markdown parses it (bypasses useEditor's default HTML parser)
+      editor.commands.setContent(initialContent, { emitUpdate: false, contentType: 'markdown' });
       editor.commands.focus('end');
       setIsReady(true);
     }

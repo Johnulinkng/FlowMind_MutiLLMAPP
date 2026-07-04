@@ -1471,7 +1471,7 @@ export default function WorkbenchPage() {
             </div>
 
             <div className="content-pane">
-              <PanelGroup direction="horizontal">
+              <PanelGroup orientation="horizontal">
                 <Panel defaultSize={showCanvas ? 50 : 100} minSize={20}>
                   <div ref={chatColumnRef} style={{ height: "100%", display: "flex", flexDirection: "column", overflow: "hidden" }}>
                     <ChatColumn
@@ -1513,7 +1513,7 @@ export default function WorkbenchPage() {
                     <Panel defaultSize={50} minSize={20}>
                       <ArtifactsPanel
                         caseId={activeCaseId}
-                        draft={canvasPanelContent.draft}
+                        draft={canvasPanelContent.draft ?? ""}
                         sources={sourcesContent}
                         sourceDocText={canvasPanelContent.sourceDocText ?? sourceDocText}
                         segments={canvasPanelContent.segments ?? state.segments}
