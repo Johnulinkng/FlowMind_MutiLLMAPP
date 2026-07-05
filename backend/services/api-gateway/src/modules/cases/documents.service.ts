@@ -528,9 +528,9 @@ export class DocumentsService {
         const doc = await this.store.documents.findOne({ id: docId });
         if (!doc) throw new NotFoundException("Document not found");
 
-        const cached = await this.readCachedText(this.getTextCachePath(doc.storagePath, parseMode));
-        if (cached) {
-            return { filename: doc.filename, text: cached };
+        const { text: bestAvailableText } = await this.readBestAvailableText(doc, parseMode);
+        if (bestAvailableText) {
+            return { filename: doc.filename, text: bestAvailableText };
         }
 
         const currentStatus = this.getModeStatus(doc, parseMode);
@@ -604,7 +604,7 @@ export class DocumentsService {
             const doc = await this.store.documents.findOne({ id: docId });
             if (!doc) throw new NotFoundException("Document not found");
 
-            const text = await this.readCachedText(this.getTextCachePath(doc.storagePath, parseMode));
+            const { text } = await this.readBestAvailableText(doc, parseMode);
             if (text) {
                 return { filename: doc.filename, text };
             }

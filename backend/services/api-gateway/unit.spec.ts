@@ -151,6 +151,40 @@ test("DocumentsService.getDocumentText: cache-only + tri-state response", async 
         assert.strictEqual(text, "cached text");
     });
 
+    await t.test("ensureDocumentText(default) reuses exact cache for follow-up context", async () => {
+        const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-text-exact-fallback-"));
+        t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+
+        const storagePath = path.join(tmpDir, "doc.pdf");
+        await fs.writeFile(storagePath, "raw", "utf-8");
+        await fs.writeFile(`${storagePath}.exact.txt`, "exact cached text", "utf-8");
+
+        const store = makeDocStore([{
+            id: "doc_exact_fallback",
+            filename: "doc.pdf",
+            storagePath,
+            parseStatus: "processing",
+            parseStatusByMode: {
+                default: "processing",
+                exact: "completed"
+            }
+        }]);
+        const processor: any = {
+            addEmbeddingJob: async () => { throw new Error("should not queue when exact cache exists"); },
+            removeQueuedJob: async () => false
+        };
+        const svc = new DocumentsService(store as any, {} as any, processor);
+
+        const result = await svc.ensureDocumentText("doc_exact_fallback", {
+            parseMode: "default",
+            maxWaitMs: 20,
+            pollMs: 5
+        });
+
+        assert.strictEqual(result.filename, "doc.pdf");
+        assert.strictEqual(result.text, "exact cached text");
+    });
+
     await t.test("returns 202 when cache miss and parse is pending/processing", async () => {
         const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-text-processing-"));
         t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
@@ -252,6 +286,46 @@ test("DocumentsService.waitUntilDocumentReady: waits until ready and cancels on 
         });
         assert.strictEqual(result.filename, "doc.pdf");
         assert.strictEqual(result.text, "ready text");
+    });
+
+    await t.test("default wait returns exact cache when the default parse is still processing", async () => {
+        const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-ready-exact-fallback-"));
+        t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+        const storagePath = path.join(tmpDir, "doc.pdf");
+        await fs.writeFile(storagePath, "raw", "utf-8");
+        await fs.writeFile(`${storagePath}.exact.txt`, "exact ready text", "utf-8");
+
+        const doc = {
+            id: "doc_ready_exact",
+            filename: "doc.pdf",
+            storagePath,
+            parseStatus: "processing",
+            parseStatusByMode: {
+                default: "processing",
+                exact: "completed"
+            }
+        };
+        const store: any = {
+            documents: {
+                findOne: async ({ id }: { id: string }) => id === doc.id ? doc : null,
+                updateOne: async () => ({})
+            }
+        };
+        const processor: any = {
+            requestCancellation: async () => { throw new Error("should not cancel when exact cache exists"); },
+            removeQueuedJob: async () => false
+        };
+        const svc = new DocumentsService(store, {} as any, processor);
+
+        const result = await svc.waitUntilDocumentReady(doc.id, {
+            parseMode: "default",
+            maxWaitMs: 20,
+            pollMs: 5,
+            cancelOnTimeout: true
+        });
+
+        assert.strictEqual(result.filename, "doc.pdf");
+        assert.strictEqual(result.text, "exact ready text");
     });
 
     await t.test("times out and cancels processing", async () => {
