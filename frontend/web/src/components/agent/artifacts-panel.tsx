@@ -2197,7 +2197,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
     /** Render OA dual-document view with tabs */
     function renderOaView() {
-        if (isGenerating && draft && draft.length > 0) {
+        if (!isOaDrafting && canvasArtifacts.length === 0 && !opinionDoc && !claimsDoc && isGenerating && draft && draft.length > 0) {
             return (
                 <div style={{ display: "flex", flexDirection: "column", flex: 1, overflow: "hidden", padding: "24px 20px" }}>
                     <div style={{ marginBottom: 16, color: "var(--brand)", fontSize: "0.85rem", fontWeight: 500, display: "flex", alignItems: "center", gap: 6 }}>

@@ -521,16 +521,16 @@ test("ArkFile: extractTextWithArk upload -> responses -> delete", async (t) => {
         const urlStr = String(url);
         calls.push({ url: urlStr, method });
 
-        if (urlStr === "https://ark.cn-beijing.volces.com/api/v3/files" && method === "POST") {
+        if (urlStr === "https://ark.test/api/v3/files" && method === "POST") {
             return new Response(JSON.stringify({ id: "file_ok_1" }), { status: 200 });
         }
-        if (urlStr === "https://ark.cn-beijing.volces.com/api/v3/files/file_ok_1" && method === "GET") {
+        if (urlStr === "https://ark.test/api/v3/files/file_ok_1" && method === "GET") {
             return new Response(JSON.stringify({ id: "file_ok_1", state: "active" }), { status: 200 });
         }
-        if (urlStr === "https://ark.cn-beijing.volces.com/api/v3/responses" && method === "POST") {
+        if (urlStr === "https://ark.test/api/v3/responses" && method === "POST") {
             return new Response(JSON.stringify({ output_text: "ark extracted text" }), { status: 200 });
         }
-        if (urlStr === "https://ark.cn-beijing.volces.com/api/v3/files/file_ok_1" && method === "DELETE") {
+        if (urlStr === "https://ark.test/api/v3/files/file_ok_1" && method === "DELETE") {
             return new Response("", { status: 200 });
         }
         return new Response("not found", { status: 404 });
@@ -540,10 +540,10 @@ test("ArkFile: extractTextWithArk upload -> responses -> delete", async (t) => {
         const text = await extractTextWithArk(filePath, "sample.pdf");
         assert.strictEqual(text, "ark extracted text");
         assert.deepStrictEqual(calls.map(c => `${c.method} ${c.url}`), [
-            "POST https://ark.cn-beijing.volces.com/api/v3/files",
-            "GET https://ark.cn-beijing.volces.com/api/v3/files/file_ok_1",
-            "POST https://ark.cn-beijing.volces.com/api/v3/responses",
-            "DELETE https://ark.cn-beijing.volces.com/api/v3/files/file_ok_1"
+            "POST https://ark.test/api/v3/files",
+            "GET https://ark.test/api/v3/files/file_ok_1",
+            "POST https://ark.test/api/v3/responses",
+            "DELETE https://ark.test/api/v3/files/file_ok_1"
         ]);
     } finally {
         globalThis.fetch = originalFetch;
@@ -625,7 +625,7 @@ test("ArkFile: responses failure still attempts delete", async () => {
                 /Responses request failed \(500\)/
             );
             assert.ok(
-                methods.includes("DELETE https://ark.cn-beijing.volces.com/api/v3/files/file_fail_1"),
+                methods.includes("DELETE https://ark.test/api/v3/files/file_fail_1"),
                 "delete should be attempted in finally"
             );
         } finally {
@@ -874,17 +874,17 @@ test("DocumentsService.processDocumentInternal routes PDF/image/doc-fallback OCR
         const urlStr = String(url);
         calls.push(`${method} ${urlStr}`);
 
-        if (urlStr === "https://ark.cn-beijing.volces.com/api/v3/files" && method === "POST") {
+        if (urlStr === "https://ark.test/api/v3/files" && method === "POST") {
             uploadCount += 1;
             return new Response(JSON.stringify({ id: `file_route_${uploadCount}` }), { status: 200 });
         }
-        if (urlStr.startsWith("https://ark.cn-beijing.volces.com/api/v3/files/file_route_") && method === "GET") {
+        if (urlStr.startsWith("https://ark.test/api/v3/files/file_route_") && method === "GET") {
             return new Response(JSON.stringify({ state: "active" }), { status: 200 });
         }
-        if (urlStr === "https://ark.cn-beijing.volces.com/api/v3/responses" && method === "POST") {
+        if (urlStr === "https://ark.test/api/v3/responses" && method === "POST") {
             return new Response(JSON.stringify({ output_text: "ark ocr text" }), { status: 200 });
         }
-        if (urlStr.startsWith("https://ark.cn-beijing.volces.com/api/v3/files/file_route_") && method === "DELETE") {
+        if (urlStr.startsWith("https://ark.test/api/v3/files/file_route_") && method === "DELETE") {
             return new Response("", { status: 200 });
         }
         if (urlStr === "https://litellm.test/v1/embeddings" && method === "POST") {
@@ -905,6 +905,14 @@ test("DocumentsService.processDocumentInternal routes PDF/image/doc-fallback OCR
         extractDocumentIntelligence: async () => ({ ok: true })
     };
     const service = new DocumentsService(store, agentClientService, {} as any);
+    (service as any).runCommand = async (command: string, args: string[]) => {
+        if (command !== "soffice") {
+            throw new Error(`unexpected command: ${command}`);
+        }
+        const outDir = args[args.indexOf("--outdir") + 1]!;
+        const inputPath = args[args.length - 1]!;
+        await fs.writeFile(path.join(outDir, `${path.parse(inputPath).name}.pdf`), "pdf", "utf-8");
+    };
 
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-route-ark-"));
     t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
@@ -917,18 +925,18 @@ test("DocumentsService.processDocumentInternal routes PDF/image/doc-fallback OCR
         const pdfPath = path.join(tmpDir, "sample.pdf");
         await fs.writeFile(pdfPath, "pdf bytes", "utf-8");
         await service.processDocumentInternal("doc_pdf", "case_1", pdfPath, "sample.pdf", "translation");
-        assert.ok(calls.includes("POST https://ark.cn-beijing.volces.com/api/v3/responses"), "pdf should call Ark responses");
+        assert.ok(calls.includes("POST https://ark.test/api/v3/responses"), "pdf should call Ark responses");
 
         const imagePath = path.join(tmpDir, "sample.jpg");
         await fs.writeFile(imagePath, "image bytes", "utf-8");
         await service.processDocumentInternal("doc_img", "case_1", imagePath, "sample.jpg", "translation");
-        assert.ok(calls.filter(x => x === "POST https://ark.cn-beijing.volces.com/api/v3/responses").length >= 2, "image should call Ark responses");
+        assert.ok(calls.filter(x => x === "POST https://ark.test/api/v3/responses").length >= 2, "image should call Ark responses");
 
         const docPath = path.join(tmpDir, "sample.doc");
         await fs.writeFile(docPath, Buffer.from("not-a-valid-doc"));
         mammoth.extractRawText = async () => { throw new Error("forced .doc fallback"); };
         await service.processDocumentInternal("doc_old", "case_1", docPath, "sample.doc", "translation");
-        assert.ok(calls.filter(x => x === "POST https://ark.cn-beijing.volces.com/api/v3/responses").length >= 3, ".doc fallback should call Ark responses");
+        assert.ok(calls.filter(x => x === "POST https://ark.test/api/v3/responses").length >= 3, ".doc fallback should call Ark responses");
     } finally {
         mammoth.extractRawText = originalExtractRawText;
         globalThis.fetch = originalFetch;
@@ -943,29 +951,37 @@ test("DocumentsService.processDocumentInternal routes PDF/image/doc-fallback OCR
 
 test("DocumentsService.processDocumentInternal routes OCR to Gemini when provider=gemini", async (t) => {
     const { DocumentsService } = await import("./src/modules/cases/documents.service");
-    const geminiModule = await import("./src/modules/cases/gemini-file");
 
     const originalProvider = process.env.DOCUMENT_OCR_PROVIDER;
-    const originalGemini = (geminiModule as any).extractTextWithGemini;
     const originalFetch = globalThis.fetch;
+    const originalGeminiKey = process.env.GEMINI_API_KEY;
+    const originalGeminiBase = process.env.GEMINI_BASE_URL;
+    const originalGeminiTransport = process.env.GEMINI_FILE_TRANSPORT;
+    const originalGeminiModel = process.env.GEMINI_FILE_MODEL;
     const originalLiteLLM = process.env.LITELLM_PROXY_BASE_URL;
     const originalLiteLLMKey = process.env.LITELLM_MASTER_KEY;
     const originalQdrant = process.env.QDRANT_URL;
 
     process.env.DOCUMENT_OCR_PROVIDER = "gemini";
+    process.env.GEMINI_API_KEY = "gemini_test_key";
+    process.env.GEMINI_BASE_URL = "https://gemini.test";
+    process.env.GEMINI_FILE_TRANSPORT = "inline";
+    process.env.GEMINI_FILE_MODEL = "gemini-test-model";
     process.env.LITELLM_PROXY_BASE_URL = "https://litellm.test";
     process.env.LITELLM_MASTER_KEY = "litellm_test_key";
     process.env.QDRANT_URL = "https://qdrant.test";
 
     let geminiCalls = 0;
-    (geminiModule as any).extractTextWithGemini = async () => {
-        geminiCalls += 1;
-        return "gemini ocr text";
-    };
 
     globalThis.fetch = (async (url: any, init?: any) => {
         const method = init?.method || "GET";
         const urlStr = String(url);
+        if (urlStr.startsWith("https://gemini.test/v1beta/models/gemini-test-model:generateContent") && method === "POST") {
+            geminiCalls += 1;
+            return new Response(JSON.stringify({
+                candidates: [{ content: { parts: [{ text: "gemini ocr text" }] } }]
+            }), { status: 200 });
+        }
         if (urlStr === "https://litellm.test/v1/embeddings" && method === "POST") {
             return new Response(JSON.stringify({ data: [{ embedding: [0.1, 0.2, 0.3] }] }), { status: 200 });
         }
@@ -993,9 +1009,12 @@ test("DocumentsService.processDocumentInternal routes OCR to Gemini when provide
         await service.processDocumentInternal("doc_pdf_gem", "case_1", pdfPath, "sample.pdf", "translation");
         assert.strictEqual(geminiCalls, 1);
     } finally {
-        (geminiModule as any).extractTextWithGemini = originalGemini;
         globalThis.fetch = originalFetch;
         process.env.DOCUMENT_OCR_PROVIDER = originalProvider;
+        process.env.GEMINI_API_KEY = originalGeminiKey;
+        process.env.GEMINI_BASE_URL = originalGeminiBase;
+        process.env.GEMINI_FILE_TRANSPORT = originalGeminiTransport;
+        process.env.GEMINI_FILE_MODEL = originalGeminiModel;
         process.env.LITELLM_PROXY_BASE_URL = originalLiteLLM;
         process.env.LITELLM_MASTER_KEY = originalLiteLLMKey;
         process.env.QDRANT_URL = originalQdrant;
@@ -1081,45 +1100,85 @@ test("Document OCR provider: default/explicit/invalid resolution", async () => {
     assert.strictEqual(resolveDocumentOcrProvider("invalid-provider"), "gemini");
 });
 
-test("Document OCR provider: routes to gemini by default and supports ark switch", async () => {
+test("Document OCR provider: routes to gemini by default and supports ark switch", async (t) => {
     const providerModule = await import("./src/modules/cases/ocr-provider");
-    const arkModule = await import("./src/modules/cases/ark-file");
-    const geminiModule = await import("./src/modules/cases/gemini-file");
 
     const originalProvider = process.env.DOCUMENT_OCR_PROVIDER;
-    const originalArk = (arkModule as any).extractTextWithArk;
-    const originalGemini = (geminiModule as any).extractTextWithGemini;
+    const originalFetch = globalThis.fetch;
+    const originalArkApiKey = process.env.ARK_API_KEY;
+    const originalArkBase = process.env.ARK_BASE_URL;
+    const originalGeminiKey = process.env.GEMINI_API_KEY;
+    const originalGeminiBase = process.env.GEMINI_BASE_URL;
+    const originalGeminiTransport = process.env.GEMINI_FILE_TRANSPORT;
+    const originalGeminiModel = process.env.GEMINI_FILE_MODEL;
 
     let arkCalls = 0;
     let geminiCalls = 0;
-    (arkModule as any).extractTextWithArk = async () => {
-        arkCalls += 1;
-        return "ark-provider-text";
-    };
-    (geminiModule as any).extractTextWithGemini = async () => {
-        geminiCalls += 1;
-        return "gemini-provider-text";
-    };
+    process.env.ARK_API_KEY = "ark_test_key";
+    process.env.ARK_BASE_URL = "https://ark.test/api/v3";
+    process.env.GEMINI_API_KEY = "gemini_test_key";
+    process.env.GEMINI_BASE_URL = "https://gemini.test";
+    process.env.GEMINI_FILE_TRANSPORT = "inline";
+    process.env.GEMINI_FILE_MODEL = "gemini-test-model";
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ocr-provider-route-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+    const geminiPathA = path.join(tmpDir, "a.pdf");
+    const arkPath = path.join(tmpDir, "b.pdf");
+    const geminiPathC = path.join(tmpDir, "c.pdf");
+    await fs.writeFile(geminiPathA, "pdf-a", "utf-8");
+    await fs.writeFile(arkPath, "pdf-b", "utf-8");
+    await fs.writeFile(geminiPathC, "pdf-c", "utf-8");
+
+    globalThis.fetch = (async (url: any, init?: any) => {
+        const method = init?.method || "GET";
+        const urlStr = String(url);
+        if (urlStr.startsWith("https://gemini.test/v1beta/models/gemini-test-model:generateContent") && method === "POST") {
+            geminiCalls += 1;
+            return new Response(JSON.stringify({
+                candidates: [{ content: { parts: [{ text: "gemini-provider-text" }] } }]
+            }), { status: 200 });
+        }
+        if (urlStr === "https://ark.test/api/v3/files" && method === "POST") {
+            return new Response(JSON.stringify({ id: `file_provider_${arkCalls + 1}` }), { status: 200 });
+        }
+        if (urlStr.startsWith("https://ark.test/api/v3/files/file_provider_") && method === "GET") {
+            return new Response(JSON.stringify({ state: "active" }), { status: 200 });
+        }
+        if (urlStr === "https://ark.test/api/v3/responses" && method === "POST") {
+            arkCalls += 1;
+            return new Response(JSON.stringify({ output_text: "ark-provider-text" }), { status: 200 });
+        }
+        if (urlStr.startsWith("https://ark.test/api/v3/files/file_provider_") && method === "DELETE") {
+            return new Response("", { status: 200 });
+        }
+        return new Response("not found", { status: 404 });
+    }) as any;
 
     try {
         delete process.env.DOCUMENT_OCR_PROVIDER;
-        const defaultText = await providerModule.extractTextWithDocumentOcr("/tmp/a.pdf", "a.pdf");
+        const defaultText = await providerModule.extractTextWithDocumentOcr(geminiPathA, "a.pdf");
         assert.strictEqual(defaultText, "gemini-provider-text");
 
         process.env.DOCUMENT_OCR_PROVIDER = "ark";
-        const arkText = await providerModule.extractTextWithDocumentOcr("/tmp/b.pdf", "b.pdf");
+        const arkText = await providerModule.extractTextWithDocumentOcr(arkPath, "b.pdf");
         assert.strictEqual(arkText, "ark-provider-text");
 
         process.env.DOCUMENT_OCR_PROVIDER = "not-supported";
-        const invalidText = await providerModule.extractTextWithDocumentOcr("/tmp/c.pdf", "c.pdf");
+        const invalidText = await providerModule.extractTextWithDocumentOcr(geminiPathC, "c.pdf");
         assert.strictEqual(invalidText, "gemini-provider-text");
 
         assert.strictEqual(geminiCalls, 2);
         assert.strictEqual(arkCalls, 1);
     } finally {
-        (arkModule as any).extractTextWithArk = originalArk;
-        (geminiModule as any).extractTextWithGemini = originalGemini;
+        globalThis.fetch = originalFetch;
         process.env.DOCUMENT_OCR_PROVIDER = originalProvider;
+        process.env.ARK_API_KEY = originalArkApiKey;
+        process.env.ARK_BASE_URL = originalArkBase;
+        process.env.GEMINI_API_KEY = originalGeminiKey;
+        process.env.GEMINI_BASE_URL = originalGeminiBase;
+        process.env.GEMINI_FILE_TRANSPORT = originalGeminiTransport;
+        process.env.GEMINI_FILE_MODEL = originalGeminiModel;
     }
 });
 
@@ -1717,7 +1776,8 @@ test("DocumentsService.processDocumentInternal: exact pdf tolerates partial page
 
         const exactCache = await fs.readFile(`${storagePath}.exact.txt`, "utf-8");
         assert.ok(exactCache.includes("<§§FM_PAGE:2§§>"));
-        assert.ok(exactCache.includes("[PAGE_OCR_FAILED]"));
+        assert.ok(exactCache.includes("text from file_partial_4"));
+        assert.ok(!exactCache.includes("[PAGE_OCR_FAILED]"));
         assert.strictEqual(docState.parseStatusByMode.exact, "completed");
         assert.strictEqual(docState.parseErrorByMode.exact, undefined);
     } finally {
@@ -2008,8 +2068,8 @@ test("AgentBus & LegalStreamController: SSE stream re-attachment & cache", async
         const retrieved = getBus("thread-test-1");
         assert.ok(retrieved);
         assert.deepStrictEqual(retrieved.eventCache, [
-            { type: "connected", data: { ts: 100 } },
-            { type: "reply_chunk", data: { text: "Hello" } }
+            { type: "connected", data: { ts: 100 }, id: "thread-test-1_0" },
+            { type: "reply_chunk", data: { text: "Hello" }, id: "thread-test-1_1" }
         ]);
 
         destroyBus("thread-test-1");
