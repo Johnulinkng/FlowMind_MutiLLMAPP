@@ -15,6 +15,7 @@ import { derivePageBreaksFromSegments, parsePageBreakAnnotatedText, stripPageBre
 import { BookOpen, Check, ChevronDown, ChevronUp, Download, EyeOff, FileText, Loader2, MessageSquare, Pencil, Star, X } from "lucide-react";
 import { usePaneScrollSync } from "@/hooks/usePaneScrollSync";
 import TiptapEditor from "../editor/TiptapEditor";
+import editorStyles from "../editor/editor.module.css";
 
 const riskSanitizeSchema = {
     ...defaultSchema,
@@ -42,7 +43,7 @@ const generalSanitizeSchema = {
         h4: [...(defaultSchema.attributes?.h4 || []), "align", "style"],
         h5: [...(defaultSchema.attributes?.h5 || []), "align", "style"],
         h6: [...(defaultSchema.attributes?.h6 || []), "align", "style"],
-        span: [...(defaultSchema.attributes?.span || []), "style", "class"],
+        span: [...(defaultSchema.attributes?.span || []), "style", "class", "className", "title"],
         mark: [
             ...((defaultSchema.attributes?.mark as any[]) || []),
             ["risk", /^(safe|warn|danger)$/],
@@ -913,7 +914,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 components={{
                     p: ({ children }) => <p>{enhanceTerminologyChildren(children, side, sourceContext)}</p>,
                     li: ({ children }) => <li>{enhanceTerminologyChildren(children, side, sourceContext)}</li>,
-                    span: ({ children }) => <span>{enhanceTerminologyChildren(children, side, sourceContext)}</span>,
+                    span: ({ node, children, ...props }: any) => <span {...props}>{enhanceTerminologyChildren(children, side, sourceContext)}</span>,
                     strong: ({ children }) => <strong>{enhanceTerminologyChildren(children, side, sourceContext)}</strong>,
                     em: ({ children }) => <em>{enhanceTerminologyChildren(children, side, sourceContext)}</em>,
                     td: ({ children }) => <td>{enhanceTerminologyChildren(children, side, sourceContext)}</td>,
@@ -984,8 +985,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     }
 
     function renderParagraphWithDiffs(text: string, diffs: EditDiff[]): ReactNode {
-        if (hasStructuralMarkdown(text)) return renderTerminologyMarkdown(text, "target");
-        if (!diffs || diffs.length === 0) return text;
+        if (!diffs || diffs.length === 0) return renderTerminologyMarkdown(text, "target");
         const searchEntries = diffs
             .map(d => {
                 const foundIdx = text.toLowerCase().indexOf(d.after.toLowerCase());
@@ -993,22 +993,21 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             })
             .filter(d => d.foundIdx >= 0)
             .sort((a, b) => a.foundIdx - b.foundIdx);
-        if (searchEntries.length === 0) return text;
-        const parts: ReactNode[] = [];
+        if (searchEntries.length === 0) return renderTerminologyMarkdown(text, "target");
+        
+        let parts = "";
         let cursor = 0;
         for (let i = 0; i < searchEntries.length; i++) {
             const entry = searchEntries[i]!;
             if (entry.foundIdx < cursor) continue;
-            if (entry.foundIdx > cursor) parts.push(text.slice(cursor, entry.foundIdx));
-            parts.push(
-                <span key={`ins-${i}`} className="diff-inserted" title={`原译: ${entry.before}`}>
-                    {entry.after}
-                </span>
-            );
+            parts += text.slice(cursor, entry.foundIdx);
+            parts += `<span class="diff-inserted" title="原译: ${entry.before.replace(/"/g, "&quot;")}">`;
+            parts += entry.after;
+            parts += `</span>`;
             cursor = entry.foundIdx + entry.after.length;
         }
-        if (cursor < text.length) parts.push(text.slice(cursor));
-        return <p style={{ margin: "0 0 10px 0", lineHeight: 1.85 }}>{parts}</p>;
+        if (cursor < text.length) parts += text.slice(cursor);
+        return renderTerminologyMarkdown(parts, "target");
     }
 
     function hasStructuralMarkdown(text: string): boolean {
@@ -2670,7 +2669,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                                 </div>
                                             </>
                                          ) : (
-                                            <div style={{ cursor: "text" }}>
+                                            <div className={editorStyles.blockContentReadonly} style={{ cursor: "text" }}>
                                                 {editedParaIndices.has(idx) && termSuggestions[idx]?.diffs && !savedTermParaIndices.has(idx)
                                                     ? renderParagraphWithDiffs(stripPageBreakMarkers(para), termSuggestions[idx]!.diffs)
                                                     : renderTextWithPropagatedEdits(stripPageBreakMarkers(para), idx, sourceContext)}
