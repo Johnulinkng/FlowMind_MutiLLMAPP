@@ -14,6 +14,7 @@ import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
 import { derivePageBreaksFromSegments, parsePageBreakAnnotatedText, stripPageBreakMarkers, type ParsedPageBreak } from "@/lib/page-breaks";
 import { BookOpen, Check, ChevronDown, ChevronUp, Download, EyeOff, FileText, Loader2, MessageSquare, Pencil, Star, X } from "lucide-react";
 import { usePaneScrollSync } from "@/hooks/usePaneScrollSync";
+import TiptapEditor from "../editor/TiptapEditor";
 
 const riskSanitizeSchema = {
     ...defaultSchema,
@@ -2656,33 +2657,12 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                     >
                                         {editingParagraph === idx ? (
                                             <>
-                                                <textarea
-                                                    className="translation-paragraph-textarea"
-                                                    ref={(el) => {
-                                                        if (!el) return;
-                                                        // Only focus and set cursor on mount, not every keystroke
-                                                        if (document.activeElement !== el) {
-                                                            el.focus();
-                                                            autoSizeTranslationTextarea(el);
-                                                            const len = el.value.length;
-                                                            el.setSelectionRange(len, len);
-                                                        } else {
-                                                            autoSizeTranslationTextarea(el);
-                                                        }
-                                                    }}
-                                                    value={editingParagraphText}
-                                                    onChange={(e) => {
-                                                        setEditingParagraphText(e.target.value);
-                                                        autoSizeTranslationTextarea(e.target);
-                                                    }}
-                                                    onBlur={() => {
-                                                        finishParagraphEdit(idx, editingParagraphText);
-                                                    }}
-                                                    onKeyDown={(e) => {
-                                                        if (e.key === "Escape") {
-                                                            e.currentTarget.blur();
-                                                        }
-                                                    }}
+                                                <TiptapEditor
+                                                    initialContent={editingParagraphText}
+                                                    onChange={(markdown) => setEditingParagraphText(markdown)}
+                                                    onBlur={() => finishParagraphEdit(idx, editingParagraphText)}
+                                                    terms={[]}
+                                                    onHoverTerm={() => {}}
                                                 />
                                                 <div className="translation-edit-hint" aria-hidden="true">
                                                     <span>正在编辑</span>
