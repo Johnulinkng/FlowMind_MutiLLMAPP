@@ -1610,6 +1610,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
 
                 {isOpen && (
                     <div className="term-suggestion-popover">
+                        <div className="term-popover-header">术语对照</div>
                         {suggestion.error && <div className="term-suggestion-error">{suggestion.error}</div>}
                         {suggestion.loading && <div className="term-suggestion-empty">正在从修改中提取可复用表达...</div>}
                         {!suggestion.loading && allCandidates.length === 0 && (
@@ -1618,13 +1619,36 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         {allCandidates.map(candidate => (
                             <div key={candidate.id} className={`term-flow-card ${candidate.status}`}>
                                 <div className="term-flow-row">
-                                    <span className="term-flow-chip zh">{candidate.sourceTerm}</span>
+                                    {/* Source term — editable when suggested */}
+                                    {candidate.status === "suggested" ? (
+                                        <input
+                                            className="term-flow-input zh"
+                                            value={candidate.sourceTerm}
+                                            onChange={e => updateCandidate(idx, candidate.id, "zh", e.target.value)}
+                                            onMouseDown={e => e.stopPropagation()}
+                                            placeholder="源术语"
+                                        />
+                                    ) : (
+                                        <span className="term-flow-chip zh">{candidate.sourceTerm}</span>
+                                    )}
                                     <span className="term-flow-arrow">→</span>
+                                    {/* Previous term (old) — always readonly */}
                                     <span className="term-flow-chip old">{candidate.previousTarget || candidate.previousEn || candidate.targetTerm}</span>
                                     {(candidate.previousTarget || candidate.previousEn) && (
                                         <>
                                             <span className="term-flow-arrow">→</span>
-                                            <span className="term-flow-chip new">{candidate.targetTerm}</span>
+                                            {/* New/target term — editable when suggested */}
+                                            {candidate.status === "suggested" ? (
+                                                <input
+                                                    className="term-flow-input new"
+                                                    value={candidate.targetTerm}
+                                                    onChange={e => updateCandidate(idx, candidate.id, "en", e.target.value)}
+                                                    onMouseDown={e => e.stopPropagation()}
+                                                    placeholder="新术语"
+                                                />
+                                            ) : (
+                                                <span className="term-flow-chip new">{candidate.targetTerm}</span>
+                                            )}
                                         </>
                                     )}
                                 </div>
@@ -1637,13 +1661,6 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                         <>
                                             <button type="button" className="term-action-save" onClick={() => void saveCandidatesForParagraph(idx, [candidate.id])}>
                                                 <Check size={12} /> 保存到词库
-                                            </button>
-                                            <button type="button" className="term-action-edit" onClick={() => {
-                                                setOpenSuggestionIndex(null);
-
-                                                startParagraphEdit(idx, displayParagraphs[idx] ?? "");
-                                            }}>
-                                                编辑
                                             </button>
                                             <button type="button" className="term-action-skip" onClick={() => markCandidateSkipped(idx, candidate.id)}>
                                                 跳过

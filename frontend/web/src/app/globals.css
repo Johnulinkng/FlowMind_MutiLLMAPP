@@ -5257,40 +5257,44 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 /* --- Term Suggestion Wrapper --- */
 .term-suggestion-wrap {
     position: relative;
-    margin: 6px 0 2px 8px;
+    margin: 8px 0 2px 0;
 }
 
 /* --- Sparkle Badge --- */
 .term-suggestion-badge {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    border: 1px solid rgba(139, 92, 246, 0.25);
-    background: linear-gradient(135deg, rgba(243, 232, 255, 0.7), rgba(233, 213, 255, 0.5));
-    color: #6d28d9;
+    gap: 5px;
+    border: 1px solid rgba(200, 147, 108, 0.3);
+    background: linear-gradient(135deg, rgba(245, 234, 220, 0.85) 0%, rgba(250, 240, 228, 0.7) 100%);
+    color: #92400e;
     border-radius: 999px;
-    padding: 5px 12px;
-    font-size: 0.74rem;
+    padding: 4px 12px;
+    font-size: 0.73rem;
     font-weight: 600;
     line-height: 1;
     cursor: pointer;
     transition: all 0.2s ease;
     backdrop-filter: blur(4px);
+    letter-spacing: 0.01em;
+    box-shadow: 0 1px 4px rgba(180, 120, 60, 0.08);
 }
 .term-suggestion-badge:hover {
-    background: linear-gradient(135deg, rgba(243, 232, 255, 0.95), rgba(233, 213, 255, 0.8));
-    box-shadow: 0 2px 8px rgba(139, 92, 246, 0.15);
+    background: linear-gradient(135deg, rgba(245, 230, 210, 0.95) 0%, rgba(250, 238, 220, 0.9) 100%);
+    border-color: rgba(200, 147, 108, 0.5);
+    box-shadow: 0 2px 8px rgba(180, 120, 60, 0.14);
     transform: translateY(-1px);
 }
 .term-suggestion-badge.saved {
     border-color: rgba(20, 184, 166, 0.28);
-    background: linear-gradient(135deg, rgba(240, 253, 250, 0.95), rgba(204, 251, 241, 0.6));
+    background: linear-gradient(135deg, rgba(240, 253, 250, 0.9), rgba(204, 251, 241, 0.6));
     color: #0f766e;
+    box-shadow: 0 1px 4px rgba(20, 184, 166, 0.08);
 }
 .term-badge-sparkle {
-    color: #8b5cf6;
-    font-size: 0.85rem;
-    animation: badge-pulse 2s infinite;
+    color: #c8936c;
+    font-size: 0.8rem;
+    animation: badge-pulse 2.4s ease-in-out infinite;
 }
 
 /* --- Applied Badge (after save) --- */
@@ -5298,13 +5302,13 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 5px 12px;
-    margin: 10px 0 4px 8px;
-    background: linear-gradient(135deg, rgba(34, 197, 94, 0.08), rgba(16, 185, 129, 0.06));
-    border: 1px solid rgba(34, 197, 94, 0.22);
+    padding: 4px 12px;
+    margin: 8px 0 4px 0;
+    background: linear-gradient(135deg, rgba(34, 197, 94, 0.07), rgba(16, 185, 129, 0.05));
+    border: 1px solid rgba(34, 197, 94, 0.2);
     border-radius: 999px;
     color: #15803d;
-    font-size: 0.74rem;
+    font-size: 0.72rem;
     font-weight: 600;
 }
 
@@ -5312,19 +5316,34 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 .term-suggestion-popover {
     position: absolute;
     left: 0;
-    top: calc(100% + 6px);
+    top: calc(100% + 8px);
     z-index: 60;
-    width: min(340px, calc(100vw - 80px));
-    border: 1px solid var(--border);
-    background: var(--bg-panel);
-    border-radius: 10px;
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.10), 0 2px 6px rgba(0, 0, 0, 0.05);
-    padding: 10px;
-    animation: popover-in 0.18s ease-out;
+    width: min(360px, calc(100vw - 80px));
+    border: 1px solid rgba(200, 147, 108, 0.2);
+    background: linear-gradient(160deg, rgba(255, 252, 248, 0.98) 0%, rgba(254, 249, 243, 0.98) 100%);
+    border-radius: 14px;
+    box-shadow:
+        0 4px 6px rgba(0, 0, 0, 0.04),
+        0 10px 32px rgba(140, 90, 40, 0.10),
+        0 0 0 1px rgba(200, 147, 108, 0.08);
+    padding: 14px 12px 12px;
+    animation: popover-in 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+    backdrop-filter: blur(12px);
 }
 @keyframes popover-in {
-    from { opacity: 0; transform: translateY(-6px); }
-    to { opacity: 1; transform: translateY(0); }
+    from { opacity: 0; transform: translateY(-8px) scale(0.97); }
+    to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* --- Popover header label --- */
+.term-popover-header {
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: rgba(146, 64, 14, 0.55);
+    margin-bottom: 10px;
+    padding: 0 2px;
 }
 
 .term-suggestion-empty,
@@ -5338,22 +5357,27 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 
 /* --- Flow Card (per candidate) --- */
 .term-flow-card {
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 8px 10px;
-    margin-bottom: 6px;
-    background: linear-gradient(180deg, #fafafa 0%, #f5f5f5 100%);
+    border: 1px solid rgba(200, 147, 108, 0.16);
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin-bottom: 8px;
+    background: rgba(255, 255, 255, 0.7);
     transition: all 0.2s;
+    box-shadow: 0 1px 3px rgba(140, 90, 40, 0.04);
+}
+.term-flow-card:last-of-type {
+    margin-bottom: 4px;
 }
 .term-flow-card:hover {
-    border-color: rgba(139, 92, 246, 0.2);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+    border-color: rgba(200, 147, 108, 0.32);
+    box-shadow: 0 2px 10px rgba(140, 90, 40, 0.08);
+    background: rgba(255, 255, 255, 0.9);
 }
 .term-flow-card.saved {
-    background: linear-gradient(180deg, rgba(240, 253, 250, 0.8) 0%, rgba(204, 251, 241, 0.4) 100%);
+    background: linear-gradient(160deg, rgba(240, 253, 250, 0.7) 0%, rgba(204, 251, 241, 0.3) 100%);
     border-color: rgba(20, 184, 166, 0.2);
 }
-.term-flow-card.skipped { opacity: 0.55; }
+.term-flow-card.skipped { opacity: 0.5; }
 
 /* --- Flow Arrow Row --- */
 .term-flow-row {
@@ -5364,78 +5388,109 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
     margin-bottom: 8px;
 }
 .term-flow-chip {
-    padding: 2px 8px;
-    border-radius: 5px;
-    font-size: 0.75rem;
+    padding: 3px 9px;
+    border-radius: 6px;
+    font-size: 0.74rem;
     font-weight: 600;
     letter-spacing: 0.01em;
+    white-space: nowrap;
 }
 .term-flow-chip.zh {
-    background: rgba(59, 130, 246, 0.1);
-    color: #1d4ed8;
-    border: 1px solid rgba(59, 130, 246, 0.15);
+    background: rgba(245, 215, 180, 0.4);
+    color: #78350f;
+    border: 1px solid rgba(200, 147, 108, 0.25);
 }
 .term-flow-chip.old {
-    background: rgba(239, 68, 68, 0.08);
+    background: rgba(239, 68, 68, 0.07);
     color: #b91c1c;
     text-decoration: line-through;
     border: 1px solid rgba(239, 68, 68, 0.12);
 }
 .term-flow-chip.new {
-    background: rgba(34, 197, 94, 0.1);
+    background: rgba(34, 197, 94, 0.09);
     color: #15803d;
-    border: 1px solid rgba(34, 197, 94, 0.15);
+    border: 1px solid rgba(34, 197, 94, 0.16);
 }
 .term-flow-arrow {
-    color: var(--ink-faint);
-    font-size: 0.9rem;
-    font-weight: 500;
+    color: rgba(146, 64, 14, 0.35);
+    font-size: 0.85rem;
+    font-weight: 600;
+    flex-shrink: 0;
+}
+
+/* --- Inline editable inputs for source/target term --- */
+.term-flow-input {
+    padding: 3px 9px;
+    border-radius: 6px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    outline: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+    min-width: 60px;
+    max-width: 110px;
+    width: auto;
+}
+.term-flow-input.zh {
+    background: rgba(245, 215, 180, 0.35);
+    color: #78350f;
+    border: 1.5px solid rgba(200, 147, 108, 0.35);
+}
+.term-flow-input.zh:focus {
+    border-color: rgba(200, 147, 108, 0.7);
+    box-shadow: 0 0 0 2px rgba(200, 147, 108, 0.12);
+    background: rgba(255, 248, 238, 0.8);
+}
+.term-flow-input.new {
+    background: rgba(34, 197, 94, 0.07);
+    color: #15803d;
+    border: 1.5px solid rgba(34, 197, 94, 0.22);
+}
+.term-flow-input.new:focus {
+    border-color: rgba(34, 197, 94, 0.5);
+    box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.1);
+    background: rgba(240, 253, 244, 0.8);
 }
 
 /* --- Candidate Actions --- */
 .term-candidate-actions {
     display: flex;
     justify-content: flex-end;
+    align-items: center;
     gap: 6px;
+    padding-top: 2px;
 }
 .term-candidate-actions button {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     border: none;
     border-radius: 7px;
     padding: 5px 12px;
-    font-size: 0.73rem;
+    font-size: 0.72rem;
     font-weight: 600;
     cursor: pointer;
     transition: all 0.15s;
 }
 .term-action-save {
-    background: linear-gradient(135deg, #3b82f6, #2563eb);
+    background: linear-gradient(135deg, rgba(200, 147, 108, 0.9), rgba(180, 110, 65, 0.95));
     color: white;
-    box-shadow: 0 1px 3px rgba(37, 99, 235, 0.3);
+    box-shadow: 0 1px 4px rgba(160, 90, 40, 0.25);
 }
 .term-action-save:hover {
-    background: linear-gradient(135deg, #2563eb, #1d4ed8);
-    box-shadow: 0 2px 6px rgba(37, 99, 235, 0.4);
+    background: linear-gradient(135deg, #c8936c, #b06030);
+    box-shadow: 0 2px 8px rgba(160, 90, 40, 0.35);
     transform: translateY(-1px);
-}
-.term-action-edit {
-    background: var(--bg-elevated);
-    color: var(--ink);
-    border: 1px solid var(--border);
-}
-.term-action-edit:hover {
-    background: var(--bg-hover);
-    border-color: var(--border-strong);
 }
 .term-action-skip {
     background: transparent;
-    color: var(--ink-muted);
+    color: var(--ink-faint, #aaa);
+    border: 1px solid rgba(0,0,0,0.08);
 }
 .term-action-skip:hover {
-    background: var(--bg-elevated);
-    color: var(--ink);
+    background: rgba(0,0,0,0.04);
+    color: var(--ink-muted);
+    border-color: rgba(0,0,0,0.12);
 }
 
 /* --- Save All (popover bottom) --- */
@@ -5443,21 +5498,23 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
     display: block;
     width: 100%;
     text-align: center;
-    border: 1.5px solid rgba(59, 130, 246, 0.3);
-    background: rgba(59, 130, 246, 0.04);
-    color: #2563eb;
-    border-radius: 8px;
-    padding: 7px;
-    font-size: 0.78rem;
+    border: 1.5px solid rgba(200, 147, 108, 0.3);
+    background: rgba(245, 225, 200, 0.25);
+    color: #92400e;
+    border-radius: 9px;
+    padding: 8px;
+    font-size: 0.75rem;
     font-weight: 600;
     cursor: pointer;
     transition: all 0.2s;
+    margin-top: 6px;
+    letter-spacing: 0.01em;
 }
 .term-save-all-popover:hover {
-    background: linear-gradient(135deg, #3b82f6, #2563eb);
+    background: linear-gradient(135deg, rgba(200, 147, 108, 0.9), rgba(180, 110, 65, 0.95));
     color: white;
     border-color: transparent;
-    box-shadow: 0 2px 8px rgba(37, 99, 235, 0.3);
+    box-shadow: 0 2px 10px rgba(160, 90, 40, 0.25);
     transform: translateY(-1px);
 }
 
@@ -5467,7 +5524,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    font-size: 0.73rem;
+    font-size: 0.72rem;
     font-weight: 500;
     padding: 4px 10px;
     border-radius: 6px;
@@ -5486,12 +5543,12 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    color: #6d28d9;
+    color: #92400e;
     font-weight: 600;
-    background: linear-gradient(135deg, rgba(243, 232, 255, 0.6), rgba(233, 213, 255, 0.35));
+    background: linear-gradient(135deg, rgba(245, 230, 210, 0.65), rgba(245, 215, 180, 0.4));
     padding: 2px 10px;
     border-radius: 999px;
-    border: 1px solid rgba(139, 92, 246, 0.18);
+    border: 1px solid rgba(200, 147, 108, 0.22);
 }
 
 /* --- Selected OA Strategy User Card --- */
