@@ -30,16 +30,20 @@ export class GatewayService {
         status: 200,
         payload: null,
         error: "LiteLLM is not configured.",
+        detail: "LiteLLM is not configured.",
         modelStatuses: this.getModelStatusesPlaceholder("Unconfigured", "LiteLLM is not configured.")
       };
     }
 
+    const baseUrl = trimTrailingSlash(env.LITELLM_PROXY_BASE_URL);
+    const headers = {
+      Authorization: `Bearer ${env.LITELLM_MASTER_KEY}`
+    };
+
     try {
-      const response = await fetch(`${trimTrailingSlash(env.LITELLM_PROXY_BASE_URL)}/health`, {
-        headers: {
-          Authorization: `Bearer ${env.LITELLM_MASTER_KEY}`
-        },
-        signal: AbortSignal.timeout(5000)
+      const response = await fetch(`${baseUrl}/health`, {
+        headers,
+        signal: AbortSignal.timeout(10000)
       });
 
       const raw = await response.text();
@@ -50,14 +54,31 @@ export class GatewayService {
         status: response.status,
         payload,
         error: response.ok ? "" : extractErrorMessage(payload, raw),
+        detail: response.ok ? "LiteLLM gateway is responding." : extractErrorMessage(payload, raw),
         modelStatuses: buildModelStatuses(payload)
       };
     } catch (error) {
+      const liveness = await checkLiteLlmLiveness(baseUrl, headers);
+      if (liveness.ok) {
+        return {
+          ok: true,
+          status: liveness.status,
+          payload: null,
+          error: "",
+          detail: "LiteLLM proxy is reachable, but model health probing is slow. Model statuses are temporarily unknown.",
+          modelStatuses: this.getModelStatusesPlaceholder(
+            "Unknown",
+            "Model health probing timed out; retry shortly."
+          )
+        };
+      }
+
       return {
         ok: false,
-        status: 502,
+        status: liveness.status || 502,
         payload: null,
-        error: error instanceof Error ? error.message : "LiteLLM gateway is unavailable.",
+        error: liveness.error || (error instanceof Error ? error.message : "LiteLLM gateway is unavailable."),
+        detail: liveness.error || (error instanceof Error ? error.message : "LiteLLM gateway is unavailable."),
         modelStatuses: buildOfflineStatuses()
       };
     }
@@ -403,6 +424,28 @@ function buildOfflineStatuses(): Record<string, ModelHealthStatus> {
 
 function isFalseNegativeHealthError(error: unknown) {
   return String(error || "").includes("max_tokens or model output limit was reached");
+}
+
+async function checkLiteLlmLiveness(baseUrl: string, headers: Record<string, string>) {
+  try {
+    const response = await fetch(`${baseUrl}/`, {
+      headers,
+      signal: AbortSignal.timeout(3000)
+    });
+
+    const raw = await response.text();
+    return {
+      ok: response.ok,
+      status: response.status,
+      error: response.ok ? "" : extractErrorMessage(safeJson(raw), raw)
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      status: 502,
+      error: error instanceof Error ? error.message : "LiteLLM gateway is unavailable."
+    };
+  }
 }
 
 function safeJson(raw: string) {

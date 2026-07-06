@@ -42,7 +42,7 @@ export class HealthController {
           : gatewayHealth.status === 502
             ? "offline"
             : "degraded",
-      detail: gatewayHealth.error || "LiteLLM gateway is responding."
+      detail: gatewayHealth.detail || gatewayHealth.error || "LiteLLM gateway is responding."
     });
 
     return {
