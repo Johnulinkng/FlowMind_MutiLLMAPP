@@ -8,18 +8,18 @@ export const CURRENT_VERSION = "v1.4.1";
 export const RELEASE_NOTES = [
     {
         type: "feature",
-        title: "OA 策略建议更贴近案情",
-        description: "系统会更细致地识别说明书中可用于澄清权利要求的依据，帮助你看到更完整的答复路线，而不是只给出缩限或纯争辩方案。"
+        title: "OA 答复策略更贴近案情",
+        description: "系统会更细致地识别说明书中可用于澄清权利要求的依据，多轮审查中也不会过早隐藏仍然可行的答复路线。"
     },
     {
         type: "enhance",
-        title: "多轮审查下的风险提示更准确",
-        description: "即使案件已经进入后续审查轮次，只要材料仍支持澄清式修改，系统也会保留该选项，并在风险说明里提醒说服难度。"
+        title: "画布编辑和阅读体验升级",
+        description: "意见陈述、翻译稿和术语内容在画布中更容易阅读和编辑，长文档、表格和 Markdown 内容的展示也更稳定。"
     },
     {
         type: "fix",
-        title: "修复策略选项被过早隐藏的问题",
-        description: "修复了部分 OA 场景中，系统因为审查轮次而提前隐藏可行修改方案的问题，让策略卡片更多依据文件内容本身来判断。"
+        title: "文档处理与后台会话更稳定",
+        description: "优化了附件文本读取、Office 文件预览、后台任务恢复和翻译流程，减少长任务中断、重复内容和旧会话状态干扰。"
     }
 ] as const;
 
@@ -90,9 +90,9 @@ export function ReleaseNotesModal({ isOpen, onClose, currentVersion, notes }: Re
                     <button className="release-notes-close" onClick={handleConfirm} title="关闭" aria-label="关闭">
                         <X size={16} />
                     </button>
-                    <h2 id="release-notes-title">更可靠的 OA 策略建议</h2>
+                    <h2 id="release-notes-title">更可靠的 OA 答复工作流</h2>
                     <p>
-                        当前版本 <span>{currentVersion}</span>，这次主要优化审查意见答复的策略判断。
+                        当前版本 <span>{currentVersion}</span>，这次主要优化策略建议、画布编辑和文档处理体验。
                     </p>
                 </header>
 
