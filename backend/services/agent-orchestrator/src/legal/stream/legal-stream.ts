@@ -1,7 +1,7 @@
 import { getBus } from "./agent-bus";
 import { DeepAgent } from "../base-agent";
 import { globalVFS } from "../middleware/filesystem";
-import { buildInlineTranslationSourceExtractionPrompt, buildUnifiedAgentPrompt, buildOaAnalysisPrompt, buildOaStrategyPlannerWithClarification, buildOaStrategyPlannerWithoutClarification, buildOaStrategyFallbackPrompt, buildOaDraftInstructionPrompt } from "../prompts";
+import { buildInlineTranslationSourceExtractionPrompt, buildUnifiedAgentPrompt, buildOaAnalysisPrompt, buildOaStrategyPlannerPrompt, buildOaStrategyFallbackPrompt, buildOaDraftInstructionPrompt } from "../prompts";
 import type { PromptContext } from "../prompts";
 import { resolveModelByRole } from "../llm/model-routing";
 import { chatCompletion, chatCompletionStream } from "../llm/client";
@@ -421,24 +421,25 @@ export async function generateOaStrategyPayload(
             mischaracterized_terms: [],
             missing_subject: false,
             spec_support: [],
+            claim_spec_gap: {
+                exists: false,
+                feature: "",
+                spec_location: "",
+                claim_text_covers_this: false,
+            },
             caseNotes: `前置分析失败，转为无澄清策略。大模型分析原始建议：${e?.message || "JSON 解析错误"}`
         };
     }
 
     // 输出结构化分析结果日志以供审计排查
     console.log(
-        `[OAContext] Analysis Summary: round=${analysis.oa_round}, truncated=${analysis.context_truncated}, spec_support_count=${analysis.spec_support?.length ?? 0}`
+        `[OAContext] Analysis Summary: round=${analysis.oa_round}, truncated=${analysis.context_truncated}, spec_support_count=${analysis.spec_support?.length ?? 0}, claim_spec_gap=${Boolean(analysis.claim_spec_gap?.exists)}`
     );
 
     // ==========================================
-    // 代码级条件判断：根据 Step 2 结果决定 Planner Prompt 路径
+    // Step 2 的完整语义信号交给统一 Planner 判断策略可行性
     // ==========================================
-    const hasSupport = Array.isArray(analysis.spec_support) && analysis.spec_support.length > 0;
-    const oaRound = typeof analysis.oa_round === "number" ? analysis.oa_round : 1;
-
-    const plannerPrompt = (hasSupport && oaRound <= 2)
-        ? buildOaStrategyPlannerWithClarification(JSON.stringify(analysis, null, 2))
-        : buildOaStrategyPlannerWithoutClarification(JSON.stringify(analysis, null, 2));
+    const plannerPrompt = buildOaStrategyPlannerPrompt(JSON.stringify(analysis, null, 2));
 
     // ==========================================
     // Step 3: 基于 Step 2 结果生成 2-3 个策略卡片

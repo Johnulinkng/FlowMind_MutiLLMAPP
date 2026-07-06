@@ -1297,17 +1297,19 @@ test("VFS and cyclic reading tools integration", async (t) => {
     });
 });
 
-test("OA Strategy Payload: Planner prompt routing based on step 2 analysis", async (t) => {
+test("OA Strategy Payload: unified planner uses content signals from step 2 analysis", async (t) => {
     const originalFetch = globalThis.fetch;
     const originalLitellm = process.env.LITELLM_PROXY_BASE_URL;
     const originalKey = process.env.LITELLM_MASTER_KEY;
+    const originalReviewModel = process.env.LEGAL_MODEL_REVIEW;
 
     process.env.LITELLM_PROXY_BASE_URL = "https://litellm.test";
     process.env.LITELLM_MASTER_KEY = "test_key";
+    process.env.LEGAL_MODEL_REVIEW = "test-review-model";
     
     const { generateOaStrategyPayload } = await import("./stream/legal-stream");
 
-    await t.test("hasSupport=true, oaRound=1 → WithClarification", async () => {
+    async function runStrategyPayloadCase(analysisPayload: Record<string, any>, plannerOptions: any[]) {
         let callCount = 0;
         let plannerSystemPrompt = "";
 
@@ -1320,13 +1322,7 @@ test("OA Strategy Payload: Planner prompt routing based on step 2 analysis", asy
                         choices: [{
                             message: {
                                 role: "assistant",
-                                content: JSON.stringify({
-                                    oa_round: 1,
-                                    context_truncated: false,
-                                    mischaracterized_terms: ["测试名词"],
-                                    missing_subject: true,
-                                    spec_support: ["[0038]"]
-                                })
+                                content: JSON.stringify(analysisPayload)
                             },
                             finish_reason: "stop"
                         }]
@@ -1345,10 +1341,7 @@ test("OA Strategy Payload: Planner prompt routing based on step 2 analysis", asy
                                 content: JSON.stringify({
                                     intro: "intro",
                                     question: "question",
-                                    options: [
-                                        { id: "opt1", label: "L1", description: "D1", risk: "R1", prompt: "P1" },
-                                        { id: "opt2", label: "L2", description: "D2", risk: "R2", prompt: "P2" }
-                                    ]
+                                    options: plannerOptions
                                 })
                             },
                             finish_reason: "stop"
@@ -1367,78 +1360,80 @@ test("OA Strategy Payload: Planner prompt routing based on step 2 analysis", asy
             truncated: false
         });
 
+        return { result, callCount, plannerSystemPrompt };
+    }
+
+    await t.test("oaRound=3 with strong support and claim_spec_gap still allows clarification option", async () => {
+        const { result, callCount, plannerSystemPrompt } = await runStrategyPayloadCase(
+            {
+                oa_round: 3,
+                context_truncated: false,
+                mischaracterized_terms: ["参照物"],
+                missing_subject: true,
+                spec_support: ["说明书[0033]/[0043]明确了参照物需来自预置路标库"],
+                claim_spec_gap: {
+                    exists: true,
+                    feature: "参照物的性质（是否需预置路标库）",
+                    spec_location: "[0033]/[0043]",
+                    claim_text_covers_this: false
+                },
+                caseNotes: "说明书有具体支撑，权利要求未覆盖该区别特征。"
+            },
+            [
+                {
+                    id: "clarify",
+                    label: "澄清式修改",
+                    description: "依据说明书具体段落补入参照物性质。",
+                    risk: "审查员已在本轮明确表态，此策略的说服难度相应上升。",
+                    prompt: "采用澄清式修改策略。"
+                },
+                { id: "argue", label: "纯争辩", description: "保留当前权利要求文本。", risk: "授权不确定性较高。", prompt: "采用纯争辩策略。" }
+            ]
+        );
+
         assert.ok(result !== null);
         assert.strictEqual(callCount, 2);
-        assert.ok(plannerSystemPrompt.includes("澄清式修改（Clarification Amendment）"), "Should use WithClarification prompt");
+        assert.ok(plannerSystemPrompt.includes("claim_spec_gap"), "Planner should receive claim/spec gap signal");
+        assert.ok(plannerSystemPrompt.includes("与 oa_round 本身无因果关系"), "Planner should decouple round from strategy availability");
+        assert.ok(plannerSystemPrompt.includes("但不要因此隐藏该选项"), "Planner should keep viable clarification options visible for later rounds");
+        assert.ok(!plannerSystemPrompt.includes("绝对不要输出“澄清式修改”"), "Planner should not hard-ban clarification by round");
+        assert.ok(result.options.some((option) => option.label.includes("澄清式修改")), "Clarification option should remain available when content signals support it");
+        assert.ok(
+            result.options.some((option) => option.risk.includes("审查员已在本轮明确表态")),
+            "Later-round clarification option should carry round-related risk wording"
+        );
     });
 
-    await t.test("oaRound=3 → WithoutClarification，无论 hasSupport", async () => {
-        let callCount = 0;
-        let plannerSystemPrompt = "";
-
-        globalThis.fetch = (async (url: any, opts: any) => {
-            callCount++;
-            if (callCount === 1) {
-                return new Response(
-                    JSON.stringify({
-                        id: "resp_step2",
-                        choices: [{
-                            message: {
-                                role: "assistant",
-                                content: JSON.stringify({
-                                    oa_round: 3,
-                                    context_truncated: false,
-                                    mischaracterized_terms: ["测试名词"],
-                                    missing_subject: true,
-                                    spec_support: ["[0038]"]
-                                })
-                            },
-                            finish_reason: "stop"
-                        }]
-                    }),
-                    { status: 200 }
-                );
-            } else {
-                const body = JSON.parse(opts.body);
-                plannerSystemPrompt = body.messages.find((m: any) => m.role === "system")?.content || "";
-                return new Response(
-                    JSON.stringify({
-                        id: "resp_step3",
-                        choices: [{
-                            message: {
-                                role: "assistant",
-                                content: JSON.stringify({
-                                    intro: "intro",
-                                    question: "question",
-                                    options: [
-                                        { id: "opt1", label: "L1", description: "D1", risk: "R1", prompt: "P1" },
-                                        { id: "opt2", label: "L2", description: "D2", risk: "R2", prompt: "P2" }
-                                    ]
-                                })
-                            },
-                            finish_reason: "stop"
-                        }]
-                    }),
-                    { status: 200 }
-                );
-            }
-        }) as any;
-
-        const result = await generateOaStrategyPayload("user query", undefined, {
-            text: "doc context",
-            sourceCount: 1,
-            titles: ["doc.pdf"],
-            totalChars: 100,
-            truncated: false
-        });
+    await t.test("oaRound=1 without support does not manufacture clarification option", async () => {
+        const { result, callCount, plannerSystemPrompt } = await runStrategyPayloadCase(
+            {
+                oa_round: 1,
+                context_truncated: false,
+                mischaracterized_terms: [],
+                missing_subject: false,
+                spec_support: [],
+                claim_spec_gap: {
+                    exists: false,
+                    feature: "",
+                    spec_location: "",
+                    claim_text_covers_this: false
+                },
+                caseNotes: "未发现可支撑澄清式修改的具体说明书依据。"
+            },
+            [
+                { id: "amend", label: "退让式修改", description: "通过实质性缩限应对驳回。", risk: "保护范围会收窄。", prompt: "采用退让式修改策略。" },
+                { id: "argue", label: "纯争辩", description: "不修改权利要求。", risk: "若证据不足，授权不确定性较高。", prompt: "采用纯争辩策略。" }
+            ]
+        );
 
         assert.ok(result !== null);
         assert.strictEqual(callCount, 2);
-        assert.ok(!plannerSystemPrompt.includes("【必须】输出包含“澄清式修改（Clarification Amendment）”"), "Should NOT use WithClarification prompt");
-        assert.ok(plannerSystemPrompt.includes("绝对不要输出“澄清式修改”"), "Should use WithoutClarification prompt");
+        assert.ok(plannerSystemPrompt.includes("如果 spec_support 为空"), "Planner should be guided by missing content signals");
+        assert.ok(!result.options.some((option) => option.label.includes("澄清")), "Clarification option should not appear when no content signal supports it");
     });
 
     globalThis.fetch = originalFetch;
     process.env.LITELLM_PROXY_BASE_URL = originalLitellm;
     process.env.LITELLM_MASTER_KEY = originalKey;
+    process.env.LEGAL_MODEL_REVIEW = originalReviewModel;
 });

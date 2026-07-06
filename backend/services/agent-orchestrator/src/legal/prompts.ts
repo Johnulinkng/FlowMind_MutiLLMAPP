@@ -965,38 +965,31 @@ export function buildOaAnalysisPrompt(isTruncated: boolean): string {
       "  \"mischaracterized_terms\": [\"被审查员曲解的技术名词1\", \"名词2\"], // 如果没有则为空数组",
       "  \"missing_subject\": true, // 是否需要补充执行主体",
       "  \"spec_support\": [\"说明书[0038]段明确了该名词的含义\"], // 支持澄清式修改的具体说明书段落/依据，必须是非常具体的段落或附图标记，不能泛泛而谈",
+      "  \"claim_spec_gap\": {",
+      "    \"exists\": true, // 是否发现区别特征在说明书里有更精确表述但未写入权利要求",
+      "    \"feature\": \"参照物的性质（是否需预置路标库）\",",
+      "    \"spec_location\": \"[0033]/[0043]\",",
+      "    \"claim_text_covers_this\": false",
+      "  },",
       "  \"caseNotes\": \"简要分析结论\" // 给后续 Planner 的核心分析意见",
       "}",
-      "注意：如果说明书内容未能提供足够且具体的支撑段落（例如未明确记载被曲解的名词或执行主体），请将 spec_support 留空数组。"
+      "注意：如果说明书内容未能提供足够且具体的支撑段落（例如未明确记载被曲解的名词或执行主体），请将 spec_support 留空数组。",
+      "注意：如果没有发现“说明书有更精确表述但权利要求未覆盖”的差异，请将 claim_spec_gap.exists 设为 false，feature/spec_location 用空字符串，claim_text_covers_this 按事实填写。"
    ].join("\\n");
 }
 
-export function buildOaStrategyPlannerWithClarification(analysisJsonStr: string): string {
+export function buildOaStrategyPlannerPrompt(analysisJsonStr: string): string {
    return [
       "你是 FlowMind 的专利 OA 答复策略大脑。前置分析引擎已完成分析，结论如下：",
       analysisJsonStr,
       "",
-      "由于前置分析表明在说明书中找到了实质性支撑，且当前审查轮次合适，你【必须】输出包含“澄清式修改（Clarification Amendment）”选项的卡片。",
       "请返回纯 JSON 格式提供 2-3 个切实可行的答复策略供用户选择（每个选项含 id, label, description, risk, prompt）。",
-      "1. 选项一必须是：澄清式修改（Clarification Amendment）：依据前置分析中找到的说明书段落（如 spec_support 中的段落），对审查员曲解的技术名词进行澄清界定或增加执行主体。提示此方案不会实质性缩小保护范围。",
-      "2. 选项二可以是：退让式修改 / 合并从属权利要求（实质性缩小范围）。",
-      "3. 选项三可以是：纯争辩（不修改权利要求，提示驳回风险大）。",
-      "开头提一句你综合阅读了关键文件，并且建议优先考虑澄清式修改。",
-      "使用与用户相同的语言。不要出现 Markdown 代码块包裹 JSON。",
-      '【格式红线】如果属性值中需要引用技术名词或说明书原文，请务必使用中文单书名号「」或中文双引号“”代替英文双引号，绝对不要在 JSON 中输出未经转义的英文双引号 \\"，以防破坏结构。'
-   ].join("\\n");
-}
-
-export function buildOaStrategyPlannerWithoutClarification(analysisJsonStr: string): string {
-   return [
-      "你是 FlowMind 的专利 OA 答复策略大脑。前置分析引擎已完成分析，结论如下：",
-      analysisJsonStr,
-      "",
-      "由于前置分析表明说明书未提供足够的澄清依据，或当前已经是多次审查意见（如 OA3）不宜进行广泛澄清，你【仅输出】“退让式修改”与“纯争辩”这两种策略选项，绝对不要输出“澄清式修改”。",
-      "请返回纯 JSON 格式提供 2 个切实可行的答复策略供用户选择（每个选项含 id, label, description, risk, prompt）。",
-      "1. 选项一：退让式修改 / 合并从属权利要求（实质性缩小范围，应对现有技术拒接）。",
-      "2. 选项二：纯争辩（不修改权利要求，提示驳回风险大）。",
-      "开头提一句你综合阅读了关键文件，并说明由于缺乏说明书支撑或审查阶段原因，建议在缩限和争辩中做抉择。",
+      "澄清式修改是否可行，取决于 spec_support 是否有实质内容、missing_subject/mischaracterized_terms 是否命中，或 claim_spec_gap.exists 为 true 且 claim_text_covers_this 为 false；与 oa_round 本身无因果关系。",
+      "如果 oa_round >= 3，且你判断澄清式修改仍可行，请在该选项的 risk 字段里如实标注“审查员已在本轮明确表态，此策略的说服难度相应上升”，但不要因此隐藏该选项。",
+      "如果 spec_support 为空、missing_subject 为 false、mischaracterized_terms 为空，且 claim_spec_gap.exists 不是 true，不要为了凑选项输出澄清式修改；此时请给出退让式修改、纯争辩或证据补强等更符合材料的路线。",
+      "如果澄清式修改可行，应优先把它作为一个选项：依据说明书具体段落或 claim_spec_gap 中的特征，对审查员曲解的技术名词进行澄清界定、补充执行主体，或把说明书中更精确的区别特征写入权利要求；说明它通常不是实质性缩窄，而是还原原申请的技术场景。",
+      "其他选项可以包括：退让式修改 / 合并从属权利要求（实质性缩小范围），纯争辩（不修改权利要求），或先补强证据后再定稿。",
+      "开头提一句你综合阅读了关键文件，并用一句话说明推荐路线来自哪些内容信号。",
       "使用与用户相同的语言。不要出现 Markdown 代码块包裹 JSON。",
       '【格式红线】如果属性值中需要引用技术名词或说明书原文，请务必使用中文单书名号「」或中文双引号“”代替英文双引号，绝对不要在 JSON 中输出未经转义的英文双引号 \\"，以防破坏结构。'
    ].join("\\n");

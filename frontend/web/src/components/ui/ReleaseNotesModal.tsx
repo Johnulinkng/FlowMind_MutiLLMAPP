@@ -3,23 +3,23 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, Sparkles, Wrench, X } from "lucide-react";
 
-export const CURRENT_VERSION = "v1.4.0";
+export const CURRENT_VERSION = "v1.4.1";
 
 export const RELEASE_NOTES = [
     {
         type: "feature",
-        title: "全面升级：全新 OA 策略与流式输出体验",
-        description: "采用了全新 v5 版本两步推理和 Planner 路由逻辑深度优化 OA 答复策略；同时支持在画布直接渲染流式文本，体验更流畅。"
+        title: "OA 策略建议更贴近案情",
+        description: "系统会更细致地识别说明书中可用于澄清权利要求的依据，帮助你看到更完整的答复路线，而不是只给出缩限或纯争辩方案。"
     },
     {
         type: "enhance",
-        title: "稳定性加强：超长文本处理与解析稳健性提升",
-        description: "为应对长文本生成，网络超时限额延长至 10 分钟；此外升级了 JSON 解析稳健性，引入 strict 校验模式，大幅减少回退概率。"
+        title: "多轮审查下的风险提示更准确",
+        description: "即使案件已经进入后续审查轮次，只要材料仍支持澄清式修改，系统也会保留该选项，并在风险说明里提醒说服难度。"
     },
     {
         type: "fix",
-        title: "系统底层架构与通信优化",
-        description: "调高所有 Node 服务 max-http-header-size，确保在大请求体通信时保持稳定；增加并在关键错误日志中输出 rawContent 方便排查。"
+        title: "修复策略选项被过早隐藏的问题",
+        description: "修复了部分 OA 场景中，系统因为审查轮次而提前隐藏可行修改方案的问题，让策略卡片更多依据文件内容本身来判断。"
     }
 ] as const;
 
@@ -90,9 +90,9 @@ export function ReleaseNotesModal({ isOpen, onClose, currentVersion, notes }: Re
                     <button className="release-notes-close" onClick={handleConfirm} title="关闭" aria-label="关闭">
                         <X size={16} />
                     </button>
-                    <h2 id="release-notes-title">更精致的工作台体验</h2>
+                    <h2 id="release-notes-title">更可靠的 OA 策略建议</h2>
                     <p>
-                        当前版本 <span>{currentVersion}</span>，这次主要打磨画布视觉与交互细节。
+                        当前版本 <span>{currentVersion}</span>，这次主要优化审查意见答复的策略判断。
                     </p>
                 </header>
 
