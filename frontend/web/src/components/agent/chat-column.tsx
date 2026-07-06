@@ -457,6 +457,8 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
     const ext = filename.split('.').pop()?.toLowerCase();
     const isPdf = ext === 'pdf';
     const isImage = ['png', 'jpg', 'jpeg', 'webp'].includes(ext ?? '');
+    const isOffice = ['doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx'].includes(ext ?? '');
+    const textPreviewType: 'text' | 'office' = isOffice ? 'office' : 'text';
 
     if (isPdf || isImage) {
       clearFilePreviewTimer();
@@ -466,22 +468,17 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
       return;
     }
 
-    const isOffice = ['doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx'].includes(ext ?? '');
-    if (isOffice) {
-      clearFilePreviewTimer();
-      setFilePreview({ filename, text: "", docId, type: 'office' });
-      setFilePreviewLoading(false);
+    if (previewCache[docId]) {
+      setFilePreview({ filename, text: previewCache[docId]!, docId, type: textPreviewType });
       setFilePreviewStatus("success");
       return;
     }
-
-    if (previewCache[docId]) { setFilePreview({ filename, text: previewCache[docId]!, docId, type: 'text' }); return; }
     clearFilePreviewTimer();
     const requestId = filePreviewRequestRef.current + 1;
     filePreviewRequestRef.current = requestId;
     setFilePreviewLoading(true);
     setFilePreviewStatus("idle");
-    setFilePreview({ filename, text: "", docId, type: 'text' });
+    setFilePreview({ filename, text: "", docId, type: textPreviewType });
 
     const fetchPreview = async (attempt: number) => {
       try {
@@ -505,7 +502,7 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
 
         if (res.status === 202 || errorPayload?.code === "TEXT_NOT_READY" || successPayload?.ready === false) {
           setFilePreviewStatus("processing");
-          setFilePreview({ filename, text: "（文档处理中…）", docId: docId!, type: 'text' });
+          setFilePreview({ filename, text: "（文档处理中…）", docId: docId!, type: textPreviewType });
           setFilePreviewLoading(false);
           if (attempt < FILE_PREVIEW_MAX_RETRIES) {
             clearFilePreviewTimer();
@@ -520,7 +517,7 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
           setFilePreviewStatus("success");
           const textToDisplay = stripPageBreakMarkers(successPayload?.text ?? "（无法读取文档内容）");
           setPreviewCache(prev => ({ ...prev, [docId!]: textToDisplay }));
-          setFilePreview({ filename, text: textToDisplay });
+          setFilePreview({ filename, text: textToDisplay, docId: docId!, type: textPreviewType });
           setFilePreviewLoading(false);
           clearFilePreviewTimer();
           return;
@@ -528,17 +525,17 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
 
         if (errorPayload?.code === "TEXT_EXTRACTION_FAILED" || !!errorPayload?.code) {
           setFilePreviewStatus("failed");
-          setFilePreview({ filename, text: "（文档处理失败）" });
+          setFilePreview({ filename, text: "（文档处理失败）", docId: docId!, type: textPreviewType });
         } else {
           setFilePreviewStatus("load_error");
-          setFilePreview({ filename, text: "（加载失败）" });
+          setFilePreview({ filename, text: "（加载失败）", docId: docId!, type: textPreviewType });
         }
         setFilePreviewLoading(false);
         clearFilePreviewTimer();
       } catch {
         if (filePreviewRequestRef.current !== requestId) return;
         setFilePreviewStatus("load_error");
-        setFilePreview({ filename, text: "（加载失败）" });
+        setFilePreview({ filename, text: "（加载失败）", docId: docId!, type: textPreviewType });
         setFilePreviewLoading(false);
         clearFilePreviewTimer();
       }
