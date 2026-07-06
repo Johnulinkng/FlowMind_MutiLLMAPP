@@ -617,9 +617,12 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     }
 
     const parsedDraft = useMemo(() => {
+        if (isTranslation && segmentedMode) {
+            return { paragraphs: [], breaks: [] };
+        }
         const cleanedDraft = cleanTranslationText(draft);
         return parsePageBreakAnnotatedText(cleanedDraft);
-    }, [draft]);
+    }, [draft, isTranslation, segmentedMode]);
 
     // Sync editable translation text state while preserving user paragraph edits.
     useEffect(() => {

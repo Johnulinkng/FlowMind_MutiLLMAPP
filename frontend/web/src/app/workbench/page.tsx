@@ -197,6 +197,59 @@ function decodeCanvasFiles(encoded: string): Record<string, string> {
   }
 }
 
+function canvasTitleForIntent(intent: string): string {
+  if (intent === "translation") return "Translation";
+  if (intent === "oa_drafting") return "OA reply";
+  return "Document draft";
+}
+
+function createLazyCanvasContent(params: {
+  intent: string;
+  encodedVfs: string;
+  fallbackDraft: string;
+  docId: string | null;
+}): CanvasContent {
+  return {
+    intent: params.intent,
+    title: canvasTitleForIntent(params.intent),
+    draft: "",
+    sourceDocText: params.docId ? `__LAZY_DOC__:${params.docId}` : "",
+    lazyVfsEncoded: params.encodedVfs,
+    lazyFallbackDraft: params.fallbackDraft,
+    lazyDocId: params.docId,
+  };
+}
+
+function hydrateLazyCanvasContents(content: CanvasContent): CanvasContent[] {
+  if (!content.lazyVfsEncoded) return [content];
+
+  const intent = normalizeCanvasIntent(content.intent);
+  const vfsFiles = decodeCanvasFiles(content.lazyVfsEncoded);
+  const translationCanvases = intent === "translation"
+    ? buildTranslationCanvasContents(vfsFiles, intent)
+    : [];
+  if (translationCanvases.length > 0) return translationCanvases;
+
+  const draft = selectCanvasDraftFromVfs(vfsFiles, intent, content.lazyFallbackDraft ?? content.draft ?? "");
+  const sourceDocText = vfsFiles["source.txt"] || (content.lazyDocId ? `__LAZY_DOC__:${content.lazyDocId}` : content.sourceDocText ?? "");
+
+  return [{
+    ...content,
+    draft,
+    sourceDocText,
+    vfsFiles,
+    segments: parseSegments(vfsFiles["segments.json"]),
+    draftSegments: parseDraftSegments(vfsFiles["draft_segments.json"]),
+    lazyVfsEncoded: undefined,
+    lazyFallbackDraft: undefined,
+    lazyDocId: undefined,
+  }];
+}
+
+function hydrateLazyCanvasContent(content: CanvasContent): CanvasContent {
+  return hydrateLazyCanvasContents(content)[0] ?? content;
+}
+
 function inferCanvasIntent(text: string): string {
   const normalized = text.toLowerCase();
   if (normalized.includes("翻译") || normalized.includes("translate") || normalized.includes("双语")) {
@@ -870,7 +923,7 @@ export default function WorkbenchPage() {
             // Legacy format: __DRAFT_READY__\n\n<draft>
             let embeddedDocId: string | null = null;
             let embeddedIntent: string | null = null;
-            let embeddedVfsFiles: Record<string, string> = {};
+            let embeddedVfsEncoded = "";
             let draftStartIdx = 1; // default: content starts after first line
             for (let li = 1; li < lines.length; li++) {
               const line = lines[li] ?? "";
@@ -881,7 +934,7 @@ export default function WorkbenchPage() {
                 embeddedIntent = line.slice("__INTENT__:".length).trim();
                 draftStartIdx = li + 1;
               } else if (line.startsWith("__VFS_FILES__:")) {
-                embeddedVfsFiles = decodeCanvasFiles(line.slice("__VFS_FILES__:".length).trim());
+                embeddedVfsEncoded = line.slice("__VFS_FILES__:".length).trim();
                 draftStartIdx = li + 1;
               } else if (line.trim() === "") {
                 draftStartIdx = li + 1;
@@ -903,12 +956,29 @@ export default function WorkbenchPage() {
             const fallbackDocIdFromAttachment = previousUserAttachments[0]?.docId ?? null;
             const canvasIntent = embeddedIntent ?? inferCanvasIntent(previousUserText);
             const normalizedIntent = normalizeCanvasIntent(canvasIntent);
-            const draft = selectCanvasDraftFromVfs(embeddedVfsFiles, normalizedIntent, fallbackDraft);
             const docId = embeddedDocId ?? fallbackDocIdFromAttachment ?? extractStorageDocId(previousUserText);
-            const sourceDocText = embeddedVfsFiles["source.txt"] || (docId ? `__LAZY_DOC__:${docId}` : "");
-            const translationCanvases = normalizedIntent === "translation"
-              ? buildTranslationCanvasContents(embeddedVfsFiles, normalizedIntent)
-              : [];
+            let canvasContent: CanvasContent;
+            if (embeddedVfsEncoded) {
+              canvasContent = createLazyCanvasContent({
+                intent: normalizedIntent,
+                encodedVfs: embeddedVfsEncoded,
+                fallbackDraft,
+                docId,
+              });
+            } else {
+              const embeddedVfsFiles: Record<string, string> = {};
+              const draft = selectCanvasDraftFromVfs(embeddedVfsFiles, normalizedIntent, fallbackDraft);
+              const sourceDocText = docId ? `__LAZY_DOC__:${docId}` : "";
+              canvasContent = {
+                intent: normalizedIntent,
+                title: canvasTitleForIntent(normalizedIntent),
+                draft,
+                sourceDocText,
+                vfsFiles: embeddedVfsFiles,
+                segments: parseSegments(embeddedVfsFiles["segments.json"]),
+                draftSegments: parseDraftSegments(embeddedVfsFiles["draft_segments.json"]),
+              };
+            }
 
             if (plainReply) {
               hydratedMessages.push({
@@ -919,32 +989,13 @@ export default function WorkbenchPage() {
               });
             }
 
-            if (translationCanvases.length > 0) {
-              translationCanvases.forEach((canvas, canvasIndex) => {
-                hydratedMessages.push({
-                  id: `hist_${i}_draft_${canvas.translationDocId ?? canvasIndex}`,
-                  role: "assistant",
-                  text: "__DRAFT_READY__",
-                  persistedMessageId: m.id,
-                  canvasContent: canvas,
-                });
-              });
-            } else {
-              hydratedMessages.push({
-                id: `hist_${i}_draft`,
-                role: "assistant",
-                text: "__DRAFT_READY__",
-                persistedMessageId: m.id,
-                canvasContent: {
-                  intent: normalizedIntent,
-                  draft,
-                  sourceDocText,
-                  vfsFiles: embeddedVfsFiles,
-                  segments: parseSegments(embeddedVfsFiles["segments.json"]),
-                  draftSegments: parseDraftSegments(embeddedVfsFiles["draft_segments.json"]),
-                },
-              });
-            }
+            hydratedMessages.push({
+              id: `hist_${i}_draft`,
+              role: "assistant",
+              text: "__DRAFT_READY__",
+              persistedMessageId: m.id,
+              canvasContent,
+            });
             continue;
           }
 
@@ -960,8 +1011,7 @@ export default function WorkbenchPage() {
         }
 
         setChatMessages(hydratedMessages);
-        const lastCanvasMessage = [...hydratedMessages].reverse().find((msg) => !!msg.canvasContent);
-        setActiveCanvasMsgId(lastCanvasMessage?.id ?? null);
+        setActiveCanvasMsgId(null);
       }
     } catch {
       // non-blocking
@@ -1234,6 +1284,46 @@ export default function WorkbenchPage() {
   }, [activeSessionId, state.sessionId, currentCanvasKey, canvasStorageKey, canvasPanelContent, currentCanvasMessage?.persistedMessageId]);
 
   const handleCloseCanvas = collapseCanvas;
+
+  const handleViewCanvas = useCallback((msgId: string) => {
+    const target = chatMessages.find((message) => message.id === msgId);
+    if (!target?.canvasContent) {
+      setActiveCanvasMsgId(msgId);
+      setCanvasDismissed(false);
+      return;
+    }
+
+    const hydratedCanvases = hydrateLazyCanvasContents(target.canvasContent);
+    const firstCanvas = hydratedCanvases[0] ?? target.canvasContent;
+    const nextActiveId = hydratedCanvases.length > 1
+      ? `${msgId}_${firstCanvas.translationDocId ?? 0}`
+      : msgId;
+
+    setChatMessages(prev => prev.flatMap((message) => {
+      if (message.id !== msgId) return [message];
+      if (hydratedCanvases.length <= 1) {
+        const canvasContent = message.canvasContent ?? target.canvasContent;
+        return canvasContent
+          ? [{ ...message, canvasContent: hydrateLazyCanvasContent(canvasContent) }]
+          : [message];
+      }
+      return hydratedCanvases.map((canvas, index) => ({
+        ...message,
+        id: `${msgId}_${canvas.translationDocId ?? index}`,
+        canvasContent: canvas,
+      }));
+    }));
+    setActiveCanvasMsgId(nextActiveId);
+    setCanvasDismissed(false);
+  }, [chatMessages]);
+
+  const handleToggleCanvas = useCallback(() => {
+    if (canvasDismissed && !activeCanvasMsgId && latestHistoryCanvasMessage?.id) {
+      handleViewCanvas(latestHistoryCanvasMessage.id);
+      return;
+    }
+    setCanvasDismissed(v => !v);
+  }, [activeCanvasMsgId, canvasDismissed, handleViewCanvas, latestHistoryCanvasMessage?.id]);
 
   /** When streaming completes, bind the canvas to the latest assistant message.
    *
@@ -1569,7 +1659,7 @@ export default function WorkbenchPage() {
               {hasCanvasAvailable && (
                 <button
                   className="topbar-btn"
-                  onClick={() => setCanvasDismissed(v => !v)}
+                  onClick={handleToggleCanvas}
                   style={!canvasDismissed ? { background: "var(--brand-soft)", color: "var(--brand)", borderColor: "rgba(200,147,108,0.4)" } : undefined}
                 >
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: 4, verticalAlign: "middle" }}>
@@ -1612,11 +1702,8 @@ export default function WorkbenchPage() {
                       setMessages={setChatMessages}
                       onSubmit={handleSubmit}
                       onAbort={abort}
-                      onToggleCanvas={() => setCanvasDismissed(v => !v)}
-                      onViewCanvas={(msgId) => {
-                        setActiveCanvasMsgId(msgId);
-                        setCanvasDismissed(false);
-                      }}
+                      onToggleCanvas={handleToggleCanvas}
+                      onViewCanvas={handleViewCanvas}
                       canvasDismissed={canvasDismissed}
                       oaOptions={state.oaOptions}
                       oaOptionsLoading={state.oaOptionsLoading}
