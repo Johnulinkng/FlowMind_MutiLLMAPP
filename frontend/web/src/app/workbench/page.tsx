@@ -559,6 +559,7 @@ export default function WorkbenchPage() {
   const [canvasContentOverrides, setCanvasContentOverrides] = useState<Record<string, CanvasContent>>({});
   const router = useRouter();
   const didInitialActiveSessionSelectRef = useRef(false);
+  const pendingSessionIdRef = useRef<string | null>(null);
 
   // Release Notes State
   const [isReleaseNotesOpen, setIsReleaseNotesOpen] = useState(false);
@@ -604,11 +605,17 @@ export default function WorkbenchPage() {
   const refreshSessions = useCallback(async (markCompletedTransitions = true) => {
     const sessRes = await fetch("/api/v1/sessions", { credentials: "include" });
     if (!sessRes.ok) return [];
-    const nextSessions = (await sessRes.json() as Session[]).slice(0, 100);
-    setSessions(nextSessions);
+    const remoteSessions = (await sessRes.json() as Session[]).slice(0, 100);
+    let visibleSessions = remoteSessions;
+    setSessions((prev) => {
+      const remoteIds = new Set(remoteSessions.map((session) => session.id));
+      const optimisticSessions = prev.filter((session) => session.id.startsWith("pending_") && !remoteIds.has(session.id));
+      visibleSessions = [...optimisticSessions, ...remoteSessions].slice(0, 100);
+      return visibleSessions;
+    });
     setSessionTaskStatus((prev) => {
-      const nextIds = new Set(nextSessions.map((session) => session.id));
-      const activeIds = new Set(nextSessions.filter((session) => session.isActive).map((session) => session.id));
+      const nextIds = new Set(visibleSessions.map((session) => session.id));
+      const activeIds = new Set(visibleSessions.filter((session) => session.isActive).map((session) => session.id));
       const next: Record<string, SessionTaskStatus> = {};
       let changed = false;
 
@@ -642,7 +649,7 @@ export default function WorkbenchPage() {
       if (Object.keys(next).length !== Object.keys(prev).length) changed = true;
       return changed ? next : prev;
     });
-    return nextSessions;
+    return visibleSessions;
   }, []);
 
   // Step 1: verify session first — prevents 401 race on fresh login
@@ -722,18 +729,29 @@ export default function WorkbenchPage() {
 
   useEffect(() => {
     if (state.sessionId && state.sessionId !== activeSessionId) {
+      const pendingSessionId = pendingSessionIdRef.current;
+      if (pendingSessionId && pendingSessionId !== state.sessionId) {
+        pendingSessionIdRef.current = null;
+        setSessionTaskStatus((prev) => {
+          const next = { ...prev };
+          delete next[pendingSessionId];
+          return next[state.sessionId!] === "processing" ? next : { ...next, [state.sessionId!]: "processing" };
+        });
+      }
       setActiveSessionId(state.sessionId);
       setSessions((prev) => {
-        const existing = prev.find((s) => s.id === state.sessionId);
+        const cleaned = pendingSessionId ? prev.filter((s) => s.id !== pendingSessionId) : prev;
+        const existing = cleaned.find((s) => s.id === state.sessionId);
         if (existing) {
           if (!existing.caseId && activeCaseId) {
-            return prev.map((session) =>
+            return cleaned.map((session) =>
               session.id === state.sessionId ? { ...session, caseId: activeCaseId } : session,
             );
           }
-          return prev;
+          return cleaned;
         }
         const first = chatMessages.find((m) => m.role === "user");
+        const pendingTitle = pendingSessionId ? prev.find((s) => s.id === pendingSessionId)?.title : undefined;
         const parseTitle = (raw: string) => {
           const clean = raw.replace(/[\n#*`\-]/g, " ").replace(/\s+/g, " ").trim();
           return clean.length > 20 ? clean.slice(0, 20) + "..." : clean;
@@ -741,10 +759,10 @@ export default function WorkbenchPage() {
         return [{
           id: state.sessionId!,
           caseId: activeCaseId ?? undefined,
-          title: first?.text ? parseTitle(first.text) : text.newSession,
+          title: first?.text ? parseTitle(first.text) : pendingTitle || text.newSession,
           updatedAt: new Date().toISOString(),
           isActive: true,
-        }, ...prev];
+        }, ...cleaned];
       });
     }
   }, [state.sessionId, activeSessionId, activeCaseId, chatMessages, text.newSession]);
@@ -753,8 +771,23 @@ export default function WorkbenchPage() {
     setCanvasDismissed(false);
     setActiveCanvasMsgId(null);
     if (caseId) setActiveCaseId(caseId);
-    void run(query, activeSessionId ?? undefined, caseId ?? activeCaseId ?? undefined);
-  }, [run, activeSessionId, activeCaseId]);
+    const runSessionId = activeSessionId?.startsWith("pending_") ? undefined : activeSessionId ?? undefined;
+    if (!runSessionId) {
+      const cleanTitle = query.replace(/[\n#*`\-]/g, " ").replace(/\s+/g, " ").trim();
+      const pendingSessionId = `pending_${Date.now()}`;
+      pendingSessionIdRef.current = pendingSessionId;
+      setActiveSessionId(pendingSessionId);
+      setSessions((prev) => [{
+        id: pendingSessionId,
+        caseId: caseId ?? activeCaseId ?? undefined,
+        title: cleanTitle ? (cleanTitle.length > 20 ? `${cleanTitle.slice(0, 20)}...` : cleanTitle) : text.newSession,
+        updatedAt: new Date().toISOString(),
+        isActive: true,
+      }, ...prev.filter((session) => !session.id.startsWith("pending_"))].slice(0, 100));
+      setSessionTaskStatus((prev) => ({ ...prev, [pendingSessionId]: "processing" }));
+    }
+    void run(query, runSessionId, caseId ?? activeCaseId ?? undefined);
+  }, [run, activeSessionId, activeCaseId, text.newSession]);
 
   const handleCanvasDiscuss = useCallback((paragraphText: string) => {
     const paragraph = paragraphText.trim();
@@ -778,6 +811,7 @@ export default function WorkbenchPage() {
     collapseCanvas();
     abort();
     reset();
+    pendingSessionIdRef.current = null;
     setActiveSessionId(null);
     setChatMessages([]);
     setCanvasContentOverrides({});
