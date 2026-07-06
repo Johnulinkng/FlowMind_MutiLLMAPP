@@ -1594,14 +1594,6 @@ export const draft_oa_reply = {
                     "streaming",
                     "争辩正文初稿已生成，正在核查权利要求修改方案..."
                 ),
-                buildOaProgressArtifact(
-                    "oa_claims",
-                    "权利要求书替换页",
-                    "oa_claims",
-                    "",
-                    "streaming",
-                    "正在判断是否需要修改权利要求..."
-                ),
             ]);
 
             bus?.emit_status("drafter", "working", "正在核查权利要求修改方案...");

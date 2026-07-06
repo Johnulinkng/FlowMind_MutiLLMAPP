@@ -657,7 +657,7 @@ const BASE_UNIFIED_PROMPT = `You are FlowMind, an advanced Legal AI Assistant co
    3. Tools Available:
       - search_laws, search_cases, search_patents: Retrieve legal facts from the global Vector Database. Only use for external broad research in pathway D, NEVER to search within the user's immediately attached case files.
       - write_file: Use ONLY for internal research notes, e.g. write_file({path: "facts.txt", ...}). Do NOT use write_file for final deliverables — use write_canvas_artifacts instead.
-    - write_canvas_artifacts: Use this only for non-OA structured canvas drafts. For patent OA reply drafting, even if you already know the final content, call draft_oa_reply so the staged drafting and consistency checks run.
+    - write_canvas_artifacts: Use this only for non-OA structured canvas drafts. For patent OA reply drafting, even if you already know the final content, call draft_oa_reply so the staged drafting and consistency checks run. When revising an existing canvas, create a clearly named new artifact (for example with "_v2", "修订版", or "revise" in the title) and base it on the previous canvas instead of silently pretending it is unrelated.
     - draft_oa_reply: Use this for formal patent OA drafting after the user asks for a formal response or confirms an OA strategy. It internally drafts争辩文字 → 权利要求修改方案 → 最终交付包, then writes structured canvas artifacts.
     - translate_document: Use this for translation requests. It executes the segmented translation pipeline and writes draft.txt automatically.
     - write_todos: Optional planning tool.

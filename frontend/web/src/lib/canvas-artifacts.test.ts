@@ -87,6 +87,20 @@ test("getVisibleCanvasArtifacts hides OA compliance memo from visible tabs", () 
   assert.equal(visible[0]?.id, "oa_opinion");
 });
 
+test("getVisibleCanvasArtifacts hides blank OA claims placeholder", () => {
+  const parsed = parseCanvasArtifacts(JSON.stringify({
+    intent: "oa_drafting",
+    artifacts: [
+      { id: "oa_opinion", title: "Opinion", kind: "oa_opinion", content: "opinion body" },
+      { id: "oa_claims", title: "Claims Amendment", kind: "oa_claims", content: "", status: "streaming" },
+      { id: "oa_claims_ready", title: "Claims Amendment Ready", kind: "oa_claims", content: "claims body" },
+    ],
+  }));
+  assert.ok(parsed);
+  const visible = getVisibleCanvasArtifacts(parsed.artifacts, parsed.intent);
+  assert.deepEqual(visible.map((artifact) => artifact.id), ["oa_opinion", "oa_claims_ready"]);
+});
+
 test("getVisibleCanvasArtifacts keeps strategy-like memo for non-OA canvases", () => {
   const parsed = parseCanvasArtifacts(JSON.stringify({
     intent: "document_drafting",

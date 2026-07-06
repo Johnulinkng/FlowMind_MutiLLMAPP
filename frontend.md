@@ -351,7 +351,7 @@ type VfsUpdateEvent = {
 | `facts.txt` | Sources/Reference tab - render as structured law/case citations |
 | `source.txt` | Source/Reference tab - original uploaded document text for translation and OA review |
 | `draft.txt` | DraftPanel/ArtifactsPanel - render as formatted legal text |
-| `canvas_artifacts.json` | Structured canvas artifacts. For progressive OA drafting, artifacts may include `status: "pending" | "streaming" | "complete"` and `progressLabel`; the frontend should render pending/streaming tabs even when `content` is temporarily empty. |
+| `canvas_artifacts.json` | Structured canvas artifacts. For progressive OA drafting, artifacts may include `status: "pending" | "streaming" | "complete"` and `progressLabel`; the frontend may show a central progress state for empty streaming artifacts, but must not render an empty `oa_claims` tab unless actual claim amendment content exists. |
 | `opinion_response.txt` | OA canvas tab - 意见陈述书 |
 | `claims_amendment.txt` | OA canvas tab - 权利要求修改稿 |
 | `draft_segments.json` | Translation canvas - persisted segment alignment metadata |
@@ -530,6 +530,21 @@ List sessions for a case.
 
 ### GET /api/v1/sessions
 List all sessions for current user (across all cases).
+
+```typescript
+// Response 200
+[
+  {
+    "id": "session_xyz789",
+    "caseId": "case_abc123",
+    "title": "Patent OA reply",
+    "updatedAt": "2024-03-20T10:00:05.000Z",
+    "isActive": true
+  }
+]
+```
+
+`isActive` indicates a background/reattachable legal stream is still running for that session. The workbench sidebar should show an inline loading state while true, then a warm completed reminder after the session transitions back to inactive until the user opens that session.
 
 ### GET /api/v1/sessions/:sessionId/messages
 Get message history for a session.

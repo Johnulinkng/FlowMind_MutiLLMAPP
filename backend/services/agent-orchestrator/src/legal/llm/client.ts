@@ -262,12 +262,15 @@ export async function chatCompletionStream(
     let finishReason: string = "stop";
     const toolCallAccum: Record<number, { id: string; name: string; arguments: string }> = {};
     let buffer = "";
+    let rawText = "";
 
     while (true) {
         const { done, value } = await reader.read();
         if (done) break;
 
-        buffer += decoder.decode(value, { stream: true });
+        const decoded = decoder.decode(value, { stream: true });
+        rawText += decoded;
+        buffer += decoded;
         const lines = buffer.split("\n");
         buffer = lines.pop() ?? "";
 
@@ -334,6 +337,19 @@ export async function chatCompletionStream(
     };
 
     if (!hasAssistantPayload(assembledResponse)) {
+        const raw = rawText.trim();
+        if (raw.startsWith("{")) {
+            try {
+                const nonStreamResponse = JSON.parse(raw) as LLMResponse;
+                if (hasAssistantPayload(nonStreamResponse)) {
+                    const content = nonStreamResponse.choices[0]?.message?.content;
+                    if (typeof content === "string" && content) onChunk?.(content);
+                    return nonStreamResponse;
+                }
+            } catch {
+                // Keep the streaming error path below for malformed payloads.
+            }
+        }
         console.warn(`[LLM] LiteLLM stream returned empty response with finish_reason=${finishReason}; trying fallback before surfacing an error.`);
         if (fallbackAttempts < FALLBACK_MODELS.length) {
             const nextModel = FALLBACK_MODELS[fallbackAttempts] as string;

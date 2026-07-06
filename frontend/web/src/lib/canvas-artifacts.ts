@@ -105,7 +105,11 @@ export function getVisibleCanvasArtifacts(
   intent: string | null | undefined,
 ): CanvasArtifact[] {
   if (!isOaDraftingIntent(intent)) return artifacts;
-  return artifacts.filter((artifact) => !isOaComplianceArtifact(artifact));
+  return artifacts.filter((artifact) => {
+    if (isOaComplianceArtifact(artifact)) return false;
+    if (artifact.kind === "oa_claims" && !artifact.content.trim()) return false;
+    return true;
+  });
 }
 
 export function extractOaComplianceArtifactFromVfs(

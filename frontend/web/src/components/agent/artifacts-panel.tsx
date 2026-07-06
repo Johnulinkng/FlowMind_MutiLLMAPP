@@ -498,10 +498,39 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
         if (canvasArtifacts.length === 0) return null;
         return canvasArtifacts.find((artifact) => artifact.id === activeArtifactId) ?? canvasArtifacts[0]!;
     }, [canvasArtifacts, activeArtifactId]);
+    const translationActiveDocTitle = useMemo(() => {
+        const raw = vfsFiles?.["translation_active_doc.json"];
+        if (!raw) return "";
+        try {
+            const parsed = JSON.parse(raw);
+            return typeof parsed?.title === "string" ? parsed.title.trim() : "";
+        } catch {
+            return "";
+        }
+    }, [vfsFiles]);
+    const canvasDisplayName = useMemo(() => {
+        const clip = (value: string) => {
+            const clean = value.replace(/\s+/g, " ").trim();
+            const chars = Array.from(clean);
+            return chars.length > 36 ? `${chars.slice(0, 36).join("")}...` : clean;
+        };
+        if (isTranslation) return translationActiveDocTitle ? `译文对比 · ${clip(translationActiveDocTitle)}` : "译文对比";
+        if (activeArtifact?.title) {
+            if (isOaDrafting && canvasArtifacts.length > 1) return `OA 答复 · ${clip(activeArtifact.title)}`;
+            if (canvasArtifacts.length > 1) return `${clip(activeArtifact.title)} 等 ${canvasArtifacts.length} 份`;
+            return clip(activeArtifact.title);
+        }
+        if (isOaDrafting) return "OA 答复工作台";
+        if (hasCanvasArtifacts) return "结构化文档";
+        return "文档与草稿";
+    }, [activeArtifact?.title, canvasArtifacts.length, hasCanvasArtifacts, isOaDrafting, isTranslation, translationActiveDocTitle]);
     const oaDocs = useMemo(() => resolveOaDualDocsFromVfs(vfsFiles), [vfsFiles]);
     const opinionDoc = oaDocs.opinionResponse;
     const claimsDoc = oaDocs.claimsAmendment;
     const currentOaDoc = oaActiveDoc === "opinion" ? opinionDoc : claimsDoc;
+    useEffect(() => {
+        if (oaActiveDoc === "claims" && !claimsDoc) setOaActiveDoc("opinion");
+    }, [claimsDoc, oaActiveDoc]);
     useEffect(() => {
         setActiveParaIdx(null);
     }, [oaActiveDoc, currentOaDoc]);
@@ -2225,11 +2254,12 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
             const isClaimsTab = kindLower.includes("claim") || titleLower.includes("权利要求");
             const activeStatus = activeArtifact?.status ?? (docText ? "complete" : "pending");
             const activeIsStillGenerating = isGenerating && activeStatus !== "complete";
+            const shouldShowArtifactTabs = canvasArtifacts.some((artifact) => artifact.content.trim().length > 0);
 
             return (
                 <div style={{ display: "flex", flexDirection: "column", flex: 1, overflow: "hidden" }}>
                     {/* Dynamic OA Tab bar */}
-                    <div className="oa-tab-bar" style={{ display: "flex", overflowX: "auto" }}>
+                    {shouldShowArtifactTabs && <div className="oa-tab-bar" style={{ display: "flex", overflowX: "auto" }}>
                         {canvasArtifacts.map(artifact => {
                             const artKindLower = artifact.kind.toLowerCase();
                             const artTitleLower = artifact.title.toLowerCase();
@@ -2252,7 +2282,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                                 </button>
                             );
                         })}
-                    </div>
+                    </div>}
 
                     {/* Document body with paragraph hover actions */}
                     <div style={{ flex: 1, overflowY: "auto", padding: "24px 20px" }}>
@@ -2352,14 +2382,16 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         意见陈述书
                         {opinionDoc && <span className="oa-tab-dot" />}
                     </button>
-                    <button
-                        className={`oa-tab ${oaActiveDoc === "claims" ? "active" : ""}`}
-                        onClick={() => setOaActiveDoc("claims")}
-                    >
-                        <Pencil size={14} />
-                        权利要求修改稿
-                        {claimsDoc && <span className="oa-tab-dot" />}
-                    </button>
+                    {claimsDoc && (
+                        <button
+                            className={`oa-tab ${oaActiveDoc === "claims" ? "active" : ""}`}
+                            onClick={() => setOaActiveDoc("claims")}
+                        >
+                            <Pencil size={14} />
+                            权利要求修改稿
+                            <span className="oa-tab-dot" />
+                        </button>
+                    )}
                 </div>
 
                 {/* Document body with paragraph hover actions */}
@@ -2829,7 +2861,7 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         <polyline points="14 2 14 8 20 8" />
                     </svg>
                 </div>
-                <span className="art-name">{isOaDrafting ? "OA 答复工作台" : isTranslation ? "译文对比" : "文档与草稿"}</span>
+                <span className="art-name">{canvasDisplayName}</span>
                 <span className={`art-indicator${isGenerating ? " live" : ""}`} title={isGenerating ? "Generating" : "Ready"} />
 
                 <div className="artifacts-tabs">

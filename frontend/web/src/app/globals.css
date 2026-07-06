@@ -275,6 +275,30 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 
 .history-item:hover { background: var(--bg-hover); color: var(--ink); }
 .history-item.active { background: var(--bg-active); color: var(--ink); }
+.history-item.processing .hist-icon {
+  color: var(--brand);
+  opacity: 1;
+}
+
+.history-item.completed {
+  background: rgba(246, 181, 105, 0.14);
+  color: #c46f1c;
+  box-shadow: inset 0 0 0 1px rgba(246, 181, 105, 0.24);
+}
+
+.history-item.completed:hover {
+  background: rgba(246, 181, 105, 0.2);
+  color: #a95d17;
+}
+
+.history-completed-icon {
+  color: #c46f1c;
+  opacity: 1;
+}
+
+.history-status-spinner {
+  animation: spin 1s linear infinite;
+}
 
 .history-item .hist-icon {
   width: 16px;

@@ -16,7 +16,7 @@ import { buildTranslationDocumentVfs, extractOaComplianceArtifactFromVfs, findLa
 import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { useI18n } from "@/components/providers/i18n-provider";
 import {
-  MessageSquare, BookOpen, FolderOpen, Plus, ChevronDown, ChevronRight, Activity, LogOut, Bell, Scale, FileText
+  MessageSquare, BookOpen, FolderOpen, Plus, ChevronDown, ChevronRight, Activity, LogOut, Bell, Scale, FileText, Loader2, CheckCircle2
 } from "lucide-react";
 import { ReleaseNotesModal, CURRENT_VERSION, RELEASE_NOTES } from "@/components/ui/ReleaseNotesModal";
 
@@ -51,6 +51,8 @@ interface Session {
   updatedAt: string;
   isActive?: boolean;
 }
+
+type SessionTaskStatus = "processing" | "completed";
 
 interface Case {
   id: string;
@@ -266,12 +268,13 @@ function buildTranslationCanvasContents(
 }
 
 function CaseDetailPanel({
-  caseId, caseTitle, sessions, activeSessionId, onSelectSession, onRenameCase,
+  caseId, caseTitle, sessions, activeSessionId, sessionTaskStatus, onSelectSession, onRenameCase,
 }: {
   caseId: string;
   caseTitle: string;
-  sessions: { id: string; title: string; updatedAt: string }[];
+  sessions: Session[];
   activeSessionId: string | null;
+  sessionTaskStatus: Record<string, SessionTaskStatus>;
   onSelectSession: (id: string) => void;
   onRenameCase: (title: string) => Promise<void>;
 }) {
@@ -323,11 +326,17 @@ function CaseDetailPanel({
       {sessExpanded && sessions.length > 0 && (
         <div style={{ display: "flex", flexDirection: "column", gap: 1, marginBottom: 4 }}>
           {sessions.map(s => (
+            (() => {
+              const status = sessionTaskStatus[s.id] ?? (s.isActive ? "processing" : undefined);
+              const isCompleted = status === "completed";
+              return (
             <button key={s.id} onClick={() => onSelectSession(s.id)}
-              style={{ display: "flex", alignItems: "center", gap: 6, padding: "3px 6px", borderRadius: 4, background: s.id === activeSessionId ? "var(--brand-soft)" : "transparent", border: "none", cursor: "pointer", textAlign: "left", fontSize: "0.75rem", color: s.id === activeSessionId ? "var(--brand)" : "var(--ink-muted)", transition: "background 0.1s" }}>
-              <MessageSquare size={11} />
+              style={{ display: "flex", alignItems: "center", gap: 6, padding: "3px 6px", borderRadius: 4, background: s.id === activeSessionId ? "var(--brand-soft)" : isCompleted ? "rgba(246, 181, 105, 0.16)" : "transparent", border: "none", cursor: "pointer", textAlign: "left", fontSize: "0.75rem", color: s.id === activeSessionId ? "var(--brand)" : isCompleted ? "#c46f1c" : "var(--ink-muted)", transition: "background 0.1s" }}>
+              {status === "processing" ? <Loader2 size={11} className="history-status-spinner" /> : isCompleted ? <CheckCircle2 size={11} /> : <MessageSquare size={11} />}
               <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{s.title}</span>
             </button>
+              );
+            })()
           ))}
         </div>
       )}
@@ -534,6 +543,7 @@ export default function WorkbenchPage() {
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [isSessionLoading, setIsSessionLoading] = useState(false);
   const [isSidebarLoading, setIsSidebarLoading] = useState(true);
+  const [sessionTaskStatus, setSessionTaskStatus] = useState<Record<string, SessionTaskStatus>>({});
   const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
   const [activeCaseDetail, setActiveCaseDetail] = useState<Case | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMsg[]>([]);
@@ -590,6 +600,50 @@ export default function WorkbenchPage() {
     }
   };
 
+  const refreshSessions = useCallback(async (markCompletedTransitions = true) => {
+    const sessRes = await fetch("/api/v1/sessions", { credentials: "include" });
+    if (!sessRes.ok) return [];
+    const nextSessions = (await sessRes.json() as Session[]).slice(0, 100);
+    setSessions(nextSessions);
+    setSessionTaskStatus((prev) => {
+      const nextIds = new Set(nextSessions.map((session) => session.id));
+      const activeIds = new Set(nextSessions.filter((session) => session.isActive).map((session) => session.id));
+      const next: Record<string, SessionTaskStatus> = {};
+      let changed = false;
+
+      for (const [sessionId, status] of Object.entries(prev)) {
+        if (!nextIds.has(sessionId)) {
+          changed = true;
+          continue;
+        }
+        if (activeIds.has(sessionId)) {
+          next[sessionId] = "processing";
+          if (status !== "processing") changed = true;
+          continue;
+        }
+        if (status === "processing" && markCompletedTransitions) {
+          next[sessionId] = "completed";
+          changed = true;
+          continue;
+        }
+        if (status === "completed") {
+          next[sessionId] = status;
+        }
+      }
+
+      for (const sessionId of activeIds) {
+        if (next[sessionId] !== "processing") {
+          next[sessionId] = "processing";
+          changed = true;
+        }
+      }
+
+      if (Object.keys(next).length !== Object.keys(prev).length) changed = true;
+      return changed ? next : prev;
+    });
+    return nextSessions;
+  }, []);
+
   // Step 1: verify session first — prevents 401 race on fresh login
   useEffect(() => {
     void (async () => {
@@ -612,11 +666,10 @@ export default function WorkbenchPage() {
     if (!authReady) return;
     void (async () => {
       try {
-        const [sessRes, caseRes] = await Promise.all([
-          fetch("/api/v1/sessions", { credentials: "include" }),
+        const [, caseRes] = await Promise.all([
+          refreshSessions(false),
           fetch("/api/v1/cases", { credentials: "include" }),
         ]);
-        if (sessRes.ok) setSessions((await sessRes.json() as Session[]).slice(0, 100));
         if (caseRes.ok) setCases(await caseRes.json() as Case[]);
       } catch {
         // non-blocking
@@ -624,7 +677,15 @@ export default function WorkbenchPage() {
         setIsSidebarLoading(false);
       }
     })();
-  }, [authReady]);
+  }, [authReady, refreshSessions]);
+
+  useEffect(() => {
+    if (!authReady) return;
+    const timer = window.setInterval(() => {
+      void refreshSessions(true).catch(() => {});
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [authReady, refreshSessions]);
 
   // Auto-select active session on initial load
   useEffect(() => {
@@ -641,15 +702,22 @@ export default function WorkbenchPage() {
     if (state.isStreaming || state.agentStatus !== "done") return;
     void (async () => {
       try {
-        const sessRes = await fetch("/api/v1/sessions", { credentials: "include" });
-        if (sessRes.ok) {
-          setSessions((await sessRes.json() as Session[]).slice(0, 100));
-        }
+        await refreshSessions(true);
       } catch {
         // non-blocking
       }
     })();
-  }, [authReady, activeSessionId, state.isStreaming, state.agentStatus]);
+  }, [authReady, activeSessionId, state.isStreaming, state.agentStatus, refreshSessions]);
+
+  useEffect(() => {
+    const sessionId = state.sessionId;
+    if (!sessionId) return;
+    if (state.isStreaming || state.agentStatus !== "done") {
+      setSessionTaskStatus((prev) => prev[sessionId] === "processing" ? prev : { ...prev, [sessionId]: "processing" });
+      return;
+    }
+    setSessionTaskStatus((prev) => prev[sessionId] === "completed" ? prev : { ...prev, [sessionId]: "completed" });
+  }, [state.sessionId, state.isStreaming, state.agentStatus]);
 
   useEffect(() => {
     if (state.sessionId && state.sessionId !== activeSessionId) {
@@ -674,6 +742,7 @@ export default function WorkbenchPage() {
           caseId: activeCaseId ?? undefined,
           title: first?.text ? parseTitle(first.text) : text.newSession,
           updatedAt: new Date().toISOString(),
+          isActive: true,
         }, ...prev];
       });
     }
@@ -718,6 +787,12 @@ export default function WorkbenchPage() {
     abort();
     reset();
     setActiveSessionId(sessionId);
+    setSessionTaskStatus((prev) => {
+      if (prev[sessionId] !== "completed") return prev;
+      const next = { ...prev };
+      delete next[sessionId];
+      return next;
+    });
     setChatMessages([]);
     setIsSessionLoading(true);
 
@@ -1311,6 +1386,7 @@ export default function WorkbenchPage() {
                             caseTitle={c.title}
                             sessions={sessions.filter(s => s.caseId === c.id)}
                             activeSessionId={activeSessionId}
+                            sessionTaskStatus={sessionTaskStatus}
                             onSelectSession={handleSelectSession}
                             onRenameCase={async (newTitle) => {
                               await fetch(`/api/v1/cases/${c.id}/title`, {
@@ -1345,12 +1421,21 @@ export default function WorkbenchPage() {
                 sessionGroups.map((group) => (
                   <div key={group.label} className="history-group">
                     <div className="history-group-label">{group.label}</div>
-                    {group.items.map((s) => (
-                      <button key={s.id} className={`history-item${s.id === activeSessionId ? " active" : ""}`} onClick={() => handleSelectSession(s.id)}>
-                        <MessageSquare size={13} className="hist-icon" />
-                        <span className="hist-label">{s.title}</span>
-                      </button>
-                    ))}
+                    {group.items.map((s) => {
+                      const status = sessionTaskStatus[s.id] ?? (s.isActive ? "processing" : undefined);
+                      return (
+                        <button key={s.id} className={`history-item${s.id === activeSessionId ? " active" : ""}${status ? ` ${status}` : ""}`} onClick={() => handleSelectSession(s.id)}>
+                          {status === "processing" ? (
+                            <Loader2 size={13} className="hist-icon history-status-spinner" />
+                          ) : status === "completed" ? (
+                            <CheckCircle2 size={13} className="hist-icon history-completed-icon" />
+                          ) : (
+                            <MessageSquare size={13} className="hist-icon" />
+                          )}
+                          <span className="hist-label">{s.title}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 ))
               )}
