@@ -558,6 +558,7 @@ export default function WorkbenchPage() {
   const [activeCanvasMsgId, setActiveCanvasMsgId] = useState<string | null>(null);
   const [canvasContentOverrides, setCanvasContentOverrides] = useState<Record<string, CanvasContent>>({});
   const router = useRouter();
+  const didInitialActiveSessionSelectRef = useRef(false);
 
   // Release Notes State
   const [isReleaseNotesOpen, setIsReleaseNotesOpen] = useState(false);
@@ -689,11 +690,11 @@ export default function WorkbenchPage() {
 
   // Auto-select active session on initial load
   useEffect(() => {
-    if (!isSidebarLoading && sessions.length > 0 && !activeSessionId) {
+    if (isSidebarLoading || activeSessionId || didInitialActiveSessionSelectRef.current) return;
+    didInitialActiveSessionSelectRef.current = true;
+    if (sessions.length > 0) {
       const activeSess = sessions.find(s => s.isActive);
-      if (activeSess) {
-        handleSelectSession(activeSess.id);
-      }
+      if (activeSess) handleSelectSession(activeSess.id);
     }
   }, [isSidebarLoading, sessions, activeSessionId]); // eslint-disable-line react-hooks/exhaustive-deps
 

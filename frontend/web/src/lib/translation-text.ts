@@ -126,6 +126,30 @@ function stripEchoedLineNumbers(text: string): string {
   return mapOutsideFences(text, (plain) => plain.replace(/^[ \t]*\d+[ \t]*[:|][ \t]+(.*)$/gm, "$1"));
 }
 
+function wrapBareMermaid(text: string): string {
+  const trimmed = text.trim();
+  const keyword = trimmed.match(/^mermaid\s*\n([\s\S]+)$/i);
+  const body = keyword?.[1]?.trim() ?? trimmed;
+  const startsLikeDiagram = /^\s*(?:graph|flowchart)\s+(?:TD|TB|BT|LR|RL)\b/i.test(body)
+    || /^\s*(?:sequenceDiagram|classDiagram|stateDiagram|gantt|pie|erDiagram)\b/i.test(body);
+  const hasDiagramSyntax = /(?:-->|==>|-.->|subgraph\b|\[[^\]]+\]|style\s+[A-Za-z0-9_])/i.test(body);
+
+  if (!startsLikeDiagram || !hasDiagramSyntax) return text;
+  return `\`\`\`mermaid\n${body}\n\`\`\``;
+}
+
+function wrapBareMermaidParagraphs(text: string): string {
+  return splitByFences(text)
+    .map((region) => {
+      if (region.fenced) return region.text;
+      return region.text
+        .split(/(\n{2,})/)
+        .map((part) => (part.trim() ? wrapBareMermaid(part) : part))
+        .join("");
+    })
+    .join("\n");
+}
+
 export function healSplitWords(text: string): string {
   if (!text) return "";
   let t = text;
@@ -160,6 +184,8 @@ export function cleanTranslationText(text: string): string {
   ) {
     cleaned = cleaned.slice(1, -1).trim();
   }
+
+  cleaned = wrapBareMermaidParagraphs(cleaned);
 
   return normalizeSpacing(stripEchoedLineNumbers(cleaned));
 }

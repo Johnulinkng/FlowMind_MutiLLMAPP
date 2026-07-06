@@ -12,6 +12,25 @@ test("cleanTranslationText keeps a mermaid code block intact", () => {
   assert.equal(cleanTranslationText(mermaid), mermaid);
 });
 
+test("cleanTranslationText wraps bare mermaid paragraphs", () => {
+  assert.equal(
+    cleanTranslationText('mermaid\ngraph TD\n    A["pose angle"] --> B["result"]'),
+    '```mermaid\ngraph TD\n    A["pose angle"] --> B["result"]\n```',
+  );
+  assert.equal(
+    cleanTranslationText('graph TD\n    A["pose angle"] --> B["result"]'),
+    '```mermaid\ngraph TD\n    A["pose angle"] --> B["result"]\n```',
+  );
+});
+
+test("cleanTranslationText wraps bare mermaid inside a larger document", () => {
+  const input = 'before\n\nmermaid\ngraph TD\n    A["pose angle"] --> B["result"]\n\nafter';
+  const output = cleanTranslationText(input);
+  assert.ok(output.includes('```mermaid\ngraph TD\n    A["pose angle"] --> B["result"]\n```'));
+  assert.ok(output.startsWith("before"));
+  assert.ok(output.endsWith("after"));
+});
+
 test("cleanTranslationText strips a markdown wrapper fence around the whole text", () => {
   const wrapped = "```markdown\n# 标题\n\n正文内容。\n```";
   assert.equal(cleanTranslationText(wrapped), "# 标题\n\n正文内容。");

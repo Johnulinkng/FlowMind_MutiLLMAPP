@@ -5,7 +5,6 @@ import { buildInlineTranslationSourceExtractionPrompt, buildUnifiedAgentPrompt, 
 import type { PromptContext } from "../prompts";
 import { resolveModelByRole } from "../llm/model-routing";
 import { chatCompletion, chatCompletionStream } from "../llm/client";
-import { triggerTranslationQA } from "../tasks/translation-qa";
 
 // Tools
 import { search_laws, search_cases, search_patents, write_file, write_canvas_artifacts, read_file, write_todos, translate_document, draft_oa_reply, fetch_prior_art, propose_oa_strategies, read_document_section, read_canvas_draft } from "../tools";
@@ -702,9 +701,8 @@ async function emitTranslationSummary(threadId: string, userQuery: string, sourc
                 {
                     role: "system",
                     content: `You are FlowMind, a professional patent translation assistant. Write a short, premium, natural Chinese response to the user.
-                    Inform them that the translation has been successfully prepared and loaded into the canvas. 
-                    Also mention that a background QA agent is now scanning for terminology compliance, which will highlight items in the canvas shortly.
-                    Keep the tone professional, encouraging, and natural. Keep it to 1-2 sentences max. Do NOT mention specific examples.`,
+                    Inform them that the translation has been successfully prepared and loaded into the canvas, and that they can review, edit, or export it there.
+                    Only describe canvas readiness and next review/edit/export actions. Keep the tone professional, encouraging, and natural. Keep it to 1-2 sentences max.`,
                 },
                 {
                     role: "user",
@@ -721,7 +719,7 @@ async function emitTranslationSummary(threadId: string, userQuery: string, sourc
             0.2
         );
     } catch {
-        bus.emit_reply_chunk("翻译已成功放置在画布中。同时，专利译文智能质检 Agent 已在后台启动，将自动校验术语一致性并高亮标记，请您在画布中查看。");
+        bus.emit_reply_chunk("翻译已成功放置在画布中，您可以直接在画布里审阅、编辑或导出译文。");
     }
 }
 
@@ -883,11 +881,6 @@ async function runTranslationFastPath(
         bus.emit_draft_snapshot(combinedDraft);
         bus.emit_status("translator", "done", "Translation complete");
         await emitTranslationSummary(threadId, userQuery, combinedSource, combinedDraft);
-        try {
-            await triggerTranslationQA(threadId, overallTargetLanguage);
-        } catch (err: any) {
-            console.error(`[runTranslationFastPath] QA async trigger failed: ${err.message}`);
-        }
         return;
     }
 
@@ -895,11 +888,6 @@ async function runTranslationFastPath(
     bus.emit_vfs("translation_edits.json", "{}");
     bus.emit_status("translator", "done", "Translation complete");
     await emitTranslationSummary(threadId, userQuery, translatedDocs[0]!.text, translatedDocs[0]!.draft);
-    try {
-        await triggerTranslationQA(threadId, overallTargetLanguage);
-    } catch (err: any) {
-        console.error(`[runTranslationFastPath] QA async trigger failed: ${err.message}`);
-    }
 }
 
 export function isFollowUpQuery(promptContext?: PromptContext, query?: string): boolean {
