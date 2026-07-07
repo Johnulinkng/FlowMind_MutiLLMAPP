@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
@@ -27,6 +26,9 @@ import {
   Translate,
   UsersThree,
 } from "@phosphor-icons/react";
+
+const appOrigin = (process.env.NEXT_PUBLIC_FLOWMIND_APP_URL || "https://www.flowmind.love").replace(/\/+$/, "");
+const appLoginUrl = `${appOrigin}/login?next=${encodeURIComponent("/workbench")}`;
 
 const navLinks = [
   { href: "#about", label: "理念" },
@@ -132,13 +134,13 @@ function Nav() {
   return (
     <header className="site-nav" aria-label="FlowMind navigation">
       <div className="nav-shell">
-        <Link href="/login" className="brand-link" aria-label="登录 FlowMind">
+        <a href={appLoginUrl} className="brand-link" aria-label="登录 FlowMind">
           <span className="brand-mark">FM</span>
           <span className="brand-copy">
             <span>FlowMind</span>
             <small>登录入口</small>
           </span>
-        </Link>
+        </a>
 
         <nav className="nav-links" aria-label="页面导航">
           {navLinks.map(({ href, label }) => (
@@ -148,10 +150,10 @@ function Nav() {
           ))}
         </nav>
 
-        <Link href="/login" className="login-pill">
+        <a href={appLoginUrl} className="login-pill">
           <span>登录</span>
           <SignIn size={17} weight="bold" />
-        </Link>
+        </a>
       </div>
     </header>
   );
@@ -239,12 +241,12 @@ function Hero() {
             FlowMind 用多模型编排和审查留痕，把企业里的文档、偏好、角色和质量标准放进同一条工作流。法律 IP 是第一站，不是终点。
           </p>
           <div className="hero-actions">
-            <Link href="/login" className="button-primary">
+            <a href={appLoginUrl} className="button-primary">
               <span>登录 FlowMind</span>
               <span className="button-icon">
                 <ArrowRight size={17} weight="bold" />
               </span>
-            </Link>
+            </a>
             <a href="#demo" className="button-secondary">
               查看操作视频
             </a>
@@ -583,12 +585,12 @@ function Contact() {
           <h2>把你行业里还靠人工搬运 AI 的流程，交给 FlowMind 重构。</h2>
           <p>已有账号可以直接登录进入系统。想沟通新行业场景，也可以通过邮件联系团队。</p>
           <div className="contact-actions">
-            <Link href="/login" className="button-primary">
+            <a href={appLoginUrl} className="button-primary">
               <span>登录使用</span>
               <span className="button-icon">
                 <SignIn size={17} weight="bold" />
               </span>
-            </Link>
+            </a>
             <a href="mailto:hello@flowmind.app" className="button-secondary light">
               <Envelope size={17} />
               联系团队
@@ -604,10 +606,10 @@ function Footer() {
   return (
     <footer className="footer">
       <div className="container footer-grid">
-        <Link href="/login" className="footer-brand">
+        <a href={appLoginUrl} className="footer-brand">
           <span className="brand-mark">FM</span>
           <span>FlowMind</span>
-        </Link>
+        </a>
         <nav aria-label="页脚导航">
           {navLinks.map(({ href, label }) => (
             <a key={href} href={href}>

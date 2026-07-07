@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState, type FormEvent } from "react";
+import React, { useEffect, useState, type FormEvent } from "react";
 import { Cormorant_Garamond, Manrope } from "next/font/google";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 
 import { useI18n } from "@/components/providers/i18n-provider";
 
@@ -55,6 +56,16 @@ function isValidPhone(value: string) {
 
 function isValidCode(value: string) {
   return /^\d{4}$/.test(value);
+}
+
+function isSafeInternalNext(value: string | null): value is string {
+  return !!value && value.startsWith("/") && !value.startsWith("//") && !value.includes("\\");
+}
+
+function resolveNextPath() {
+  if (typeof window === "undefined") return "/workbench";
+  const next = new URLSearchParams(window.location.search).get("next");
+  return isSafeInternalNext(next) ? next : "/workbench";
 }
 
 function mapServerError(
@@ -117,6 +128,7 @@ function mapServerError(
 export default function LoginPage() {
   const { messages } = useI18n();
   const text = messages.auth;
+  const router = useRouter();
 
   const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [loginMethod, setLoginMethod] = useState<LoginMethod>("code");
@@ -133,6 +145,24 @@ export default function LoginPage() {
   const [countdown, setCountdown] = useState(0);
   const heroLines = [text.heroLine1, text.heroLine2].filter(Boolean);
   const valueNotes = [text.note1, text.note3, text.note2];
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/session", { credentials: "include" })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return res.json().catch(() => null);
+      })
+      .then((data) => {
+        if (!cancelled && data?.user) {
+          router.replace(resolveNextPath());
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
 
   function clearAllErrors() {
     setErrors({});
@@ -311,7 +341,7 @@ export default function LoginPage() {
 
       setTimeout(() => {
         setLoading(false);
-        window.location.href = "/workbench";
+        router.replace(resolveNextPath());
       }, 1000);
     } catch (err: unknown) {
       const mapped = mapServerError(err instanceof Error ? err.message : "", text.fallbackError);
@@ -422,7 +452,7 @@ export default function LoginPage() {
 
       setTimeout(() => {
         setLoading(false);
-        window.location.href = "/workbench";
+        router.replace(resolveNextPath());
       }, 1000);
     } catch (err: unknown) {
       const mapped = mapServerError(err instanceof Error ? err.message : "", text.fallbackError);

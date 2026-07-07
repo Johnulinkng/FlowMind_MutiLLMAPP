@@ -4434,14 +4434,14 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 .chat-col {
   background: transparent;
   position: relative;
-  overflow-y: auto;
-  overflow-x: hidden;
+  overflow: hidden;
 }
 
 .chat-messages {
   padding: 0 0 8px;
-  flex: 1 0 auto;
-  overflow-y: visible;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .alma-chat-empty {
@@ -4782,7 +4782,6 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 
   .chat-messages {
     padding: 4px 0 8px;
-    padding-bottom: 120px;
   }
 
   .chat-empty h2 {

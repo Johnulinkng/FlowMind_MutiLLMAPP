@@ -11,7 +11,7 @@ import { createBus, destroyBus, getBus } from "../../stream/agent-bus";
 import { AgentClientService } from "../agent/agent.service";
 import { DocumentsService } from "../cases/documents.service";
 import { StoreService } from "../storage/store.service";
-import { deleteGeminiFile, uploadToGemini } from "../cases/gemini-file";
+import { deleteGeminiFile, isGeminiFileUploadAvailable, uploadToGemini } from "../cases/gemini-file";
 import type { ParseMode } from "../cases/parse-mode";
 import { ARTIFACT_VFS_PATHS, isCanvasPersistedVfsPath } from "./canvas-vfs-paths";
 import {
@@ -748,7 +748,7 @@ export class LegalStreamController {
                     let uploadState: GeminiUploadState = "skipped";
                     let uploadedGeminiFileRef: { uri: string; name: string; mimeType: string; displayName: string } | null = null;
 
-                    if (!isTranslationIntent) {
+                    if (!isTranslationIntent && isGeminiFileUploadAvailable()) {
                         try {
                             const uploadResult = await uploadToGemini(docRecord.storagePath, docRecord.filename);
                             uploadState = "succeeded";
@@ -860,7 +860,7 @@ export class LegalStreamController {
                         const extension = path.extname(docRecord.filename).toLowerCase();
                         let geminiRef: GeminiFileRef | null = null;
 
-                        if (!isWordDocumentExtension(extension)) {
+                        if (!isWordDocumentExtension(extension) && isGeminiFileUploadAvailable()) {
                             try {
                                 const uploaded = await uploadToGemini(docRecord.storagePath, docRecord.filename);
                                 geminiRef = {

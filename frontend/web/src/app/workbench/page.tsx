@@ -653,6 +653,13 @@ export default function WorkbenchPage() {
     setSidebarView(nextView);
   }, [collapseCanvas]);
 
+  const redirectToLogin = useCallback(() => {
+    const next = typeof window !== "undefined"
+      ? `${window.location.pathname}${window.location.search}`
+      : "/workbench";
+    router.push(`/login?next=${encodeURIComponent(next)}`);
+  }, [router]);
+
   const handleLogout = async () => {
     try {
       await fetch("/api/auth/logout", { method: "POST" });
@@ -718,9 +725,9 @@ export default function WorkbenchPage() {
     void (async () => {
       try {
         const res = await fetch("/api/session", { credentials: "include" });
-        if (!res.ok) { router.push("/login"); return; }
+        if (!res.ok) { redirectToLogin(); return; }
         const data = await res.json();
-        if (!data?.user) { router.push("/login"); return; }
+        if (!data?.user) { redirectToLogin(); return; }
         if (data.user.displayName) setUserName(data.user.displayName);
         if (data.user.role) setUserRole(data.user.role);
         setAuthReady(true);
@@ -728,7 +735,7 @@ export default function WorkbenchPage() {
         // network error — don't redirect to avoid loop if gateway is momentarily down
       }
     })();
-  }, [router]);
+  }, [redirectToLogin]);
 
   // Step 2: load sessions + cases only after auth is confirmed
   useEffect(() => {

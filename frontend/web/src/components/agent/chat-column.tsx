@@ -408,6 +408,11 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
     if (!oaOptions) return null;
     return selectedOptions["stream"] ?? findSelectedOaOptionIdInMessages(messages, oaOptions.question, oaOptions.options.map((opt) => opt.id));
   }, [messages, oaOptions, selectedOptions]);
+  const isSubmittingOaSelection = useMemo(() => {
+    if (!isStreaming) return false;
+    const latest = messages[messages.length - 1];
+    return latest?.role === "user" && !!extractOaSelectedOptionFromText(latest.text);
+  }, [isStreaming, messages]);
 
   // File preview floating window state
   const [filePreview, setFilePreview] = useState<{ filename: string; text: string; docId?: string; type?: 'text' | 'pdf' | 'image' | 'office' } | null>(null);
@@ -1347,7 +1352,7 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
               </div>
             ))}
 
-            {isStreaming && (
+            {isStreaming && !isSubmittingOaSelection && (
               <ExecutionTrace
                 processingEvents={processingEvents}
                 toolEvents={toolEvents}

@@ -82,6 +82,10 @@ function shouldUseInlineTransport(fileSize?: number, mimeType?: string, promptLe
     return false;
 }
 
+export function isGeminiFileUploadAvailable(): boolean {
+    return !shouldUseInlineTransport();
+}
+
 function extractTextFromGenerateContent(payload: any): string {
     const parts = payload?.candidates?.[0]?.content?.parts;
     if (!Array.isArray(parts)) return "";

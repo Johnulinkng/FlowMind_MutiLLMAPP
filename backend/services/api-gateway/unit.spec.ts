@@ -1073,6 +1073,33 @@ test("GeminiFile: inline transport uses generateContent with inlineData", async 
     }
 });
 
+test("GeminiFile: file upload availability follows inline transport config", async () => {
+    const geminiModule = await import("./src/modules/cases/gemini-file");
+    const originalTransport = process.env.GEMINI_FILE_TRANSPORT;
+    const originalBaseUrl = process.env.GEMINI_BASE_URL;
+    const restore = () => {
+        if (originalTransport === undefined) delete process.env.GEMINI_FILE_TRANSPORT;
+        else process.env.GEMINI_FILE_TRANSPORT = originalTransport;
+        if (originalBaseUrl === undefined) delete process.env.GEMINI_BASE_URL;
+        else process.env.GEMINI_BASE_URL = originalBaseUrl;
+    };
+
+    try {
+        process.env.GEMINI_FILE_TRANSPORT = "inline";
+        delete process.env.GEMINI_BASE_URL;
+        assert.strictEqual(geminiModule.isGeminiFileUploadAvailable(), false);
+
+        process.env.GEMINI_FILE_TRANSPORT = "file";
+        assert.strictEqual(geminiModule.isGeminiFileUploadAvailable(), true);
+
+        delete process.env.GEMINI_FILE_TRANSPORT;
+        process.env.GEMINI_BASE_URL = "https://us.novaiapi.com";
+        assert.strictEqual(geminiModule.isGeminiFileUploadAvailable(), false);
+    } finally {
+        restore();
+    }
+});
+
 test("ParserRouter: default/exact matrix", async () => {
     const { ParserRouter } = await import("./src/modules/cases/parser-router");
 
