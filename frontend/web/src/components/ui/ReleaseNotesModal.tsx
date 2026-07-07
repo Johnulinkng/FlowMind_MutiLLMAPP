@@ -3,9 +3,14 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, Sparkles, Wrench, X } from "lucide-react";
 
-export const CURRENT_VERSION = "v1.4.3";
+export const CURRENT_VERSION = "v1.5.0";
 
 export const RELEASE_NOTES = [
+    {
+        type: "feature",
+        title: "同域路由分流架构升级",
+        description: "移除了独立的 app. 子域名，改为基于 Caddy 网关的同域路径分发方案，统一前后端流量，彻底解决跨域(CORS)与 Cookie 共享问题。"
+    },
     {
         type: "feature",
         title: "全新企业级官网落地页",
@@ -13,13 +18,13 @@ export const RELEASE_NOTES = [
     },
     {
         type: "enhance",
-        title: "官网交互体验升级",
+        title: "官网交互与动画升级",
         description: "重新设计了联系我们的模块交互，加入了更加美观的动态微信二维码弹窗，提升商务与技术对接体验。"
     },
     {
         type: "fix",
-        title: "前端 Hydration 报错修复",
-        description: "修复了在部分安装了浏览器插件的环境下，打开网页会因 DOM 节点被插件修改而产生控制台 Hydration 警告的异常。"
+        title: "前端路由跳转及构建问题修复",
+        description: "修复了在 basePath 模式下 Next.js 的路由嵌套跳转问题，优化了 Docker 构建过程中的依赖拉取机制。"
     }
 ] as const;
 
