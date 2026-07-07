@@ -34,8 +34,8 @@
         }
     }
 
-    # Frontend
-    handle {
+    # Frontend workbench (web)
+    handle /workbench* {
         reverse_proxy web:3000 {
             transport http {
                 response_header_timeout 0
@@ -44,12 +44,27 @@
             flush_interval -1
             header_up X-Forwarded-Proto https
         }
-        # Prevent browsers and CDNs from caching HTML entry pages so JS updates are always picked up
-        @htmlPages {
-            not path /_next/static/*
+        @htmlPagesWorkbench {
+            not path /workbench/_next/static/*
             not path /api/*
         }
-        header @htmlPages >Cache-Control "no-cache, no-store, must-revalidate"
+        header @htmlPagesWorkbench >Cache-Control "no-cache, no-store, must-revalidate"
+    }
+
+    # Landing page (flowmind-landing)
+    handle {
+        reverse_proxy flowmind-landing:3000 {
+            transport http {
+                response_header_timeout 0
+                read_timeout             0
+            }
+            flush_interval -1
+            header_up X-Forwarded-Proto https
+        }
+        @htmlPagesLanding {
+            not path /_next/static/*
+        }
+        header @htmlPagesLanding >Cache-Control "no-cache, no-store, must-revalidate"
     }
 }
 

@@ -29,7 +29,7 @@ import {
 } from "@phosphor-icons/react";
 
 const appOrigin = (process.env.NEXT_PUBLIC_FLOWMIND_APP_URL || "https://www.flowmind.love").replace(/\/+$/, "");
-const appLoginUrl = `${appOrigin}/login?next=${encodeURIComponent("/workbench")}`;
+const appLoginUrl = "/workbench/login";
 
 const NAV_LINKS = [
   { href: "#about", label: "理念" },
