@@ -517,6 +517,13 @@ function groupSessionsByDate(sessions: Session[], labels: { today: string; yeste
 }
 
 /* ── Knowledge full-width view (renders in main-area) ── */
+function upsertActiveSession(prev: Session[], session: Session, removeSessionId?: string | null): Session[] {
+  const rest = prev
+    .filter((item) => item.id !== session.id && item.id !== removeSessionId)
+    .map((item) => item.isActive ? { ...item, isActive: false } : item);
+  return [session, ...rest].slice(0, 100);
+}
+
 type KbSection = "terminology" | "cases" | "patents" | "health";
 
 const KnowledgeFullView = () => {
@@ -808,29 +815,20 @@ export default function WorkbenchPage() {
       }
       setActiveSessionId(state.sessionId);
       setSessions((prev) => {
-        const cleaned = pendingSessionId ? prev.filter((s) => s.id !== pendingSessionId) : prev;
-        const existing = cleaned.find((s) => s.id === state.sessionId);
-        if (existing) {
-          if (!existing.caseId && activeCaseId) {
-            return cleaned.map((session) =>
-              session.id === state.sessionId ? { ...session, caseId: activeCaseId } : session,
-            );
-          }
-          return cleaned;
-        }
+        const existing = prev.find((s) => s.id === state.sessionId);
         const first = chatMessages.find((m) => m.role === "user");
         const pendingTitle = pendingSessionId ? prev.find((s) => s.id === pendingSessionId)?.title : undefined;
         const parseTitle = (raw: string) => {
           const clean = raw.replace(/[\n#*`\-]/g, " ").replace(/\s+/g, " ").trim();
           return clean.length > 20 ? clean.slice(0, 20) + "..." : clean;
         };
-        return [{
+        return upsertActiveSession(prev, {
           id: state.sessionId!,
-          caseId: activeCaseId ?? undefined,
-          title: first?.text ? parseTitle(first.text) : pendingTitle || text.newSession,
+          caseId: existing?.caseId ?? activeCaseId ?? undefined,
+          title: existing?.title || (first?.text ? parseTitle(first.text) : pendingTitle || text.newSession),
           updatedAt: new Date().toISOString(),
           isActive: true,
-        }, ...cleaned];
+        }, pendingSessionId);
       });
     }
   }, [state.sessionId, activeSessionId, activeCaseId, chatMessages, text.newSession]);
@@ -838,21 +836,36 @@ export default function WorkbenchPage() {
   const handleSubmit = useCallback((query: string, caseId?: string) => {
     setCanvasDismissed(false);
     setActiveCanvasMsgId(null);
+    setSidebarView("sessions");
     if (caseId) setActiveCaseId(caseId);
     const runSessionId = activeSessionId?.startsWith("pending_") ? undefined : activeSessionId ?? undefined;
+    const submittedAt = new Date().toISOString();
+    const cleanTitle = query.replace(/[\n#*`\-]/g, " ").replace(/\s+/g, " ").trim();
+    const title = cleanTitle ? (cleanTitle.length > 20 ? `${cleanTitle.slice(0, 20)}...` : cleanTitle) : text.newSession;
     if (!runSessionId) {
-      const cleanTitle = query.replace(/[\n#*`\-]/g, " ").replace(/\s+/g, " ").trim();
       const pendingSessionId = `pending_${Date.now()}`;
       pendingSessionIdRef.current = pendingSessionId;
       setActiveSessionId(pendingSessionId);
-      setSessions((prev) => [{
+      setSessions((prev) => upsertActiveSession(prev.filter((session) => !session.id.startsWith("pending_")), {
         id: pendingSessionId,
         caseId: caseId ?? activeCaseId ?? undefined,
-        title: cleanTitle ? (cleanTitle.length > 20 ? `${cleanTitle.slice(0, 20)}...` : cleanTitle) : text.newSession,
-        updatedAt: new Date().toISOString(),
+        title,
+        updatedAt: submittedAt,
         isActive: true,
-      }, ...prev.filter((session) => !session.id.startsWith("pending_"))].slice(0, 100));
+      }));
       setSessionTaskStatus((prev) => ({ ...prev, [pendingSessionId]: "processing" }));
+    } else {
+      setSessions((prev) => {
+        const existing = prev.find((session) => session.id === runSessionId);
+        return upsertActiveSession(prev, {
+          id: runSessionId,
+          caseId: caseId ?? existing?.caseId ?? activeCaseId ?? undefined,
+          title: existing?.title || title,
+          updatedAt: submittedAt,
+          isActive: true,
+        });
+      });
+      setSessionTaskStatus((prev) => ({ ...prev, [runSessionId]: "processing" }));
     }
     void run(query, runSessionId, caseId ?? activeCaseId ?? undefined);
   }, [run, activeSessionId, activeCaseId, text.newSession]);

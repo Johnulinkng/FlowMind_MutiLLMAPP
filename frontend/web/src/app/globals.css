@@ -746,11 +746,12 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding: 16px 32px 120px;
+  justify-content: flex-start;
+  min-height: 100%;
+  padding: clamp(88px, 10vh, 128px) 32px 96px;
   text-align: center;
   position: relative;
-  overflow: hidden;
+  overflow: visible;
 }
 
 /* Ambient background glow */
@@ -4782,6 +4783,10 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 
   .chat-messages {
     padding: 4px 0 8px;
+  }
+
+  .chat-empty {
+    padding: 72px 16px 88px;
   }
 
   .chat-empty h2 {
