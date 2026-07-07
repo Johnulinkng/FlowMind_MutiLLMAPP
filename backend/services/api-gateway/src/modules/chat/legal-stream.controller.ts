@@ -19,6 +19,7 @@ import {
     type GeminiUploadState,
     isWordDocumentExtension
 } from "./attachment-context-decision";
+import { selectAttachmentDocIdsForTranslation, uniqueDocIds } from "./translation-attachment-scope";
 const MAX_INLINE_DOCUMENT_CHARS = 400_000;
 const MAX_FILES_PER_REQUEST = 8;
 const MAX_TOTAL_DOCUMENT_CHARS = 300_000;
@@ -409,6 +410,7 @@ export class LegalStreamController {
         const geminiFileRefs: GeminiFileRef[] = [];
         const textDocBlocks: string[] = [];
         const attachmentDocIds: string[] = [];
+        let currentTurnAttachmentDocIds: string[] = [];
         const translationSourceParseModeByDocId: Record<string, ParseMode> = {};
 
         // Track the first resolved docId for canvas metadata persistence
@@ -420,7 +422,8 @@ export class LegalStreamController {
             if (currentSessionId) {
                 rawMsgs = await this.casesService.getMessages(currentSessionId);
             }
-            const currentAttachmentCount = extractStorageDocIds(normalizedQuery).length;
+            currentTurnAttachmentDocIds = extractStorageDocIds(normalizedQuery);
+            const currentAttachmentCount = currentTurnAttachmentDocIds.length;
             const hasHistoryFiles = rawMsgs.some((m, idx) => {
                 if (idx === rawMsgs.length - 1) return false;
                 return /storage:\/\/([^\s/]+)\/([\.\w:-]+)/.test(m.content);
@@ -525,7 +528,9 @@ export class LegalStreamController {
                 if (shouldEmitStages) {
                     emitProcessingStage("intent_classifying", "running");
                 }
-                const currentClassifierAttachmentDocIds = extractStorageDocIds(normalizedQuery);
+                const currentClassifierAttachmentDocIds = currentTurnAttachmentDocIds.length > 0
+                    ? currentTurnAttachmentDocIds
+                    : extractStorageDocIds(normalizedQuery);
                 classifierAttachmentDocIds = [...currentClassifierAttachmentDocIds];
                 
                 // Collect historical attachments if any
@@ -538,8 +543,10 @@ export class LegalStreamController {
                 }
                 
                 // Combine them
-                const allAttachmentsSet = new Set([...classifierAttachmentDocIds, ...historicalAttachments]);
-                classifierAttachmentDocIds = Array.from(allAttachmentsSet).slice(0, MAX_FILES_PER_REQUEST);
+                classifierAttachmentDocIds = uniqueDocIds([
+                    ...classifierAttachmentDocIds,
+                    ...Array.from(historicalAttachments)
+                ]).slice(0, MAX_FILES_PER_REQUEST);
                 
                 let classifierQuery = normalizedQuery;
 
@@ -550,24 +557,42 @@ export class LegalStreamController {
                     .join("\n\n");
 
                 if (classifierAttachmentDocIds.length > 0) {
-                    const attachmentNames: string[] = [];
-                    for (const docId of classifierAttachmentDocIds) {
-                        try {
-                            const record = await this.documentsService.getDocumentRecord(docId);
-                            attachmentNames.push(record.filename || docId);
-                        } catch {
-                            attachmentNames.push(docId);
+                    const currentDocIdSet = new Set(currentClassifierAttachmentDocIds);
+                    const historicalClassifierDocIds = classifierAttachmentDocIds
+                        .filter(docId => !currentDocIdSet.has(docId));
+                    const getAttachmentNames = async (docIds: string[]) => {
+                        const names: string[] = [];
+                        for (const docId of docIds) {
+                            try {
+                                const record = await this.documentsService.getDocumentRecord(docId);
+                                names.push(record.filename || docId);
+                            } catch {
+                                names.push(docId);
+                            }
                         }
+                        return names;
+                    };
+                    const currentAttachmentNames = await getAttachmentNames(currentClassifierAttachmentDocIds);
+                    const historicalAttachmentNames = await getAttachmentNames(historicalClassifierDocIds);
+                    const documentSections: string[] = [];
+                    if (currentAttachmentNames.length > 0) {
+                        documentSections.push(
+                            `Current attached documents (${currentAttachmentNames.length}):`,
+                            currentAttachmentNames.map((name, index) => `${index + 1}. ${name}`).join("\n")
+                        );
+                    }
+                    if (historicalAttachmentNames.length > 0) {
+                        documentSections.push(
+                            `Previously available documents (${historicalAttachmentNames.length}):`,
+                            historicalAttachmentNames.map((name, index) => `${index + 1}. ${name}`).join("\n")
+                        );
                     }
                     const cleanRequest = stripAttachmentReferencesForIntent(normalizedQuery) || normalizedQuery;
                     classifierQuery = [
                         "Latest user request:",
                         cleanRequest,
                         "",
-                        historicalAttachments.size > 0
-                            ? `Available documents (Current + Historical) (${classifierAttachmentDocIds.length}):`
-                            : `Current attached documents (${classifierAttachmentDocIds.length}):`,
-                        attachmentNames.map((name, index) => `${index + 1}. ${name}`).join("\n")
+                        ...documentSections
                     ].join("\n");
                 }
 
@@ -637,22 +662,28 @@ export class LegalStreamController {
                 }
             });
 
-            const extractedIds = extractStorageDocIds(query);
+            const extractedIds = currentTurnAttachmentDocIds.length > 0
+                ? currentTurnAttachmentDocIds
+                : extractStorageDocIds(query);
             for (const docId of extractedIds) {
                 if (!attachmentDocIds.includes(docId)) {
                     attachmentDocIds.push(docId);
                 }
             }
 
+            const classifierDocIdsForContext = isTranslationIntent && translationSourceScope === "attached_files"
+                ? selectAttachmentDocIdsForTranslation(currentTurnAttachmentDocIds, classifierAttachmentDocIds)
+                : classifierAttachmentDocIds;
+
             if (
-                classifierAttachmentDocIds.length > 0 &&
+                classifierDocIdsForContext.length > 0 &&
                 (
                     (isTranslationIntent && translationSourceScope === "attached_files") ||
                     classifiedIntent === "patent_oa_strategy" ||
                     classifiedIntent === "patent_oa_draft"
                 )
             ) {
-                for (const docId of classifierAttachmentDocIds) {
+                for (const docId of classifierDocIdsForContext) {
                     if (!attachmentDocIds.includes(docId)) {
                         attachmentDocIds.push(docId);
                     }
