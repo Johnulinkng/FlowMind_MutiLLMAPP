@@ -34,35 +34,6 @@
         }
     }
 
-    # Landing Page
-    @landingRoot {
-        path /
-    }
-    handle @landingRoot {
-        reverse_proxy landing-page:3000 {
-            transport http {
-                response_header_timeout 0
-                read_timeout             0
-            }
-            flush_interval -1
-            header_up X-Forwarded-Proto https
-        }
-    }
-
-    # Landing Page Assets
-    handle /landing_assets/* {
-        uri strip_prefix /landing_assets
-        reverse_proxy landing-page:3000 {
-            transport http {
-                response_header_timeout 0
-                read_timeout             0
-            }
-            flush_interval -1
-            header_up X-Forwarded-Proto https
-        }
-        header >Cache-Control "public, max-age=31536000, immutable"
-    }
-
     # Frontend
     handle {
         reverse_proxy web:3000 {
