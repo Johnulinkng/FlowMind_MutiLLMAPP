@@ -203,6 +203,20 @@ services:
     ports:
       - "3000:3000"
 
+  landing-page:
+    build:
+      context: ../
+      dockerfile: landing-page/Dockerfile
+    image: flowmind-landing:local
+    container_name: flowmind-landing
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    ports:
+      - "3001:3000"
+
   caddy:
     image: caddy:2
     container_name: flowmind-caddy
@@ -223,6 +237,7 @@ services:
       - caddy_config:/config
     depends_on:
       - web
+      - landing-page
 
 volumes:
   mongodb_data:

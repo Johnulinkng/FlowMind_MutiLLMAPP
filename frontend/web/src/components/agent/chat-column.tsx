@@ -1769,6 +1769,53 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
   );
 }
 
+// ── Icon helpers for suggestion cards ──────────────────────────────────────────
+function IconFileSearch({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+      <polyline points="14 2 14 8 20 8" />
+      <line x1="10" y1="13" x2="14" y2="13" />
+      <line x1="10" y1="17" x2="16" y2="17" />
+      <line x1="10" y1="9" x2="12" y2="9" />
+    </svg>
+  );
+}
+function IconTranslate({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M5 8l6 6" />
+      <path d="M4 14l6-6 2-3" />
+      <path d="M2 5h12" />
+      <path d="M7 2h1" />
+      <path d="M22 22l-5-10-5 10" />
+      <path d="M14 18h6" />
+    </svg>
+  );
+}
+function IconFolder({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+    </svg>
+  );
+}
+function IconUpload({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+      <polyline points="17 8 12 3 7 8" />
+      <line x1="12" y1="3" x2="12" y2="15" />
+    </svg>
+  );
+}
+
+const SUGGESTION_ICONS: { variant: "oa" | "translate" | "case"; icon: React.ReactNode }[] = [
+  { variant: "oa",        icon: <IconFileSearch size={13} /> },
+  { variant: "translate", icon: <IconTranslate  size={13} /> },
+  { variant: "case",      icon: <IconFolder     size={13} /> },
+];
+
 function EmptyState({ suggestions, onSuggest, text, onFileDrop, onTranslationDrop }: { suggestions: Suggestion[]; onSuggest: (q: string) => void; text: ChatColumnText; onFileDrop?: (files: File[]) => void; onTranslationDrop?: (files: File[]) => void }) {
   const [dropActive, setDropActive] = useState(false);
 
@@ -1785,33 +1832,104 @@ function EmptyState({ suggestions, onSuggest, text, onFileDrop, onTranslationDro
 
   return (
     <div className="chat-empty">
-      <div className="chat-empty-logo">FM</div>
-      <h2>{text.emptyTitle}</h2>
-      <p>{text.emptyDesc}</p>
-      <div className="suggestion-grid">
-        {suggestions.map((s) => (
-          <button key={s.label} className="suggestion-card" onClick={() => onSuggest(s.body)}>
-            <strong>{s.label}</strong>
-            {s.body.length > 68 ? `${s.body.slice(0, 68)}...` : s.body}
-          </button>
-        ))}
-        {/* Drag-drop translation card — auto-sends on drop */}
-        <div
-          className={`suggestion-card drop-zone-card${dropActive ? " drop-active" : ""}`}
-          onDragOver={handleDragOver}
-          onDragLeave={handleDragLeave}
-          onDrop={handleTranslationDropEvent}
-        >
-          <div className="drop-zone-icon">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-              <polyline points="17 8 12 3 7 8" />
-              <line x1="12" y1="3" x2="12" y2="15" />
-            </svg>
+      <div className="chat-empty-inner">
+        {/* Logo mark */}
+        <div className="chat-empty-logo">FM</div>
+
+        {/* Headline & description */}
+        <h2>{text.emptyTitle}</h2>
+        <p>{text.emptyDesc}</p>
+
+        {/* Workflow diagram — 4 nodes with animated connectors */}
+        <div className="chat-empty-flow">
+          <div className="flow-node">
+            <div className="flow-node-icon upload">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="17 8 12 3 7 8"/>
+                <line x1="12" y1="3" x2="12" y2="15"/>
+              </svg>
+            </div>
+            <span className="flow-node-label">上传文件</span>
           </div>
-          <strong>{text.dropZoneLabel}</strong>
-          <span className="drop-zone-hint">{dropActive ? text.dropZoneActive : text.dropZoneHint}</span>
+          <div className="flow-connector">
+            <div className="flow-connector-line"><div className="flow-connector-dot" /></div>
+          </div>
+          <div className="flow-node">
+            <div className="flow-node-icon analyze">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="11" cy="11" r="8"/>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                <line x1="11" y1="8" x2="11" y2="14"/>
+                <line x1="8" y1="11" x2="14" y2="11"/>
+              </svg>
+            </div>
+            <span className="flow-node-label">智能分析</span>
+          </div>
+          <div className="flow-connector">
+            <div className="flow-connector-line"><div className="flow-connector-dot" /></div>
+          </div>
+          <div className="flow-node">
+            <div className="flow-node-icon draft">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+              </svg>
+            </div>
+            <span className="flow-node-label">生成草稿</span>
+          </div>
+          <div className="flow-connector">
+            <div className="flow-connector-line"><div className="flow-connector-dot" /></div>
+          </div>
+          <div className="flow-node">
+            <div className="flow-node-icon review">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="20 6 9 17 4 12"/>
+              </svg>
+            </div>
+            <span className="flow-node-label">审核导出</span>
+          </div>
         </div>
+
+        {/* Action suggestion cards */}
+        <div className="suggestion-grid">
+          {suggestions.map((s, i) => {
+            const iconInfo = SUGGESTION_ICONS[i];
+            return (
+              <button key={s.label} className="suggestion-card" onClick={() => onSuggest(s.body)}>
+                <div className="suggestion-card-header">
+                  {iconInfo && (
+                    <div className={`suggestion-card-icon ${iconInfo.variant}`}>
+                      {iconInfo.icon}
+                    </div>
+                  )}
+                  <strong>{s.label}</strong>
+                </div>
+                <div className="suggestion-card-body">
+                  {s.body.length > 65 ? `${s.body.slice(0, 65)}…` : s.body}
+                </div>
+              </button>
+            );
+          })}
+          {/* Drag-drop translation card */}
+          <div
+            className={`suggestion-card drop-zone-card${dropActive ? " drop-active" : ""}`}
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={handleTranslationDropEvent}
+          >
+            <div className="drop-zone-icon">
+              <IconUpload size={20} />
+            </div>
+            <strong>{text.dropZoneLabel}</strong>
+            <span className="drop-zone-hint">{dropActive ? text.dropZoneActive : text.dropZoneHint}</span>
+          </div>
+        </div>
+
+        {/* Footnote disclaimer */}
+        <p className="chat-empty-footnote">
+          {(text as any).emptyFootnote ?? "FlowMind 是一款专注于法律工作的 AI 助手。回复可能存在错误，请结合专业判断进行审核。"}
+        </p>
       </div>
     </div>
   );

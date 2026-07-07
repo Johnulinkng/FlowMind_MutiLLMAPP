@@ -738,80 +738,352 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   gap: 0;
 }
 
-/* Empty state */
+/* ===================================================================
+ * EMPTY STATE — Premium Landing Panel
+ * =================================================================== */
 .chat-empty {
   flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 10px 24px;
+  padding: 16px 32px 120px;
   text-align: center;
-  margin-bottom: 80px;
+  position: relative;
+  overflow: hidden;
 }
 
+/* Ambient background glow */
+.chat-empty::before {
+  content: "";
+  position: absolute;
+  top: -40px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 480px;
+  height: 320px;
+  background: radial-gradient(ellipse at 50% 30%,
+    rgba(30,58,138,0.055) 0%,
+    rgba(168,106,66,0.04) 40%,
+    transparent 70%
+  );
+  pointer-events: none;
+  z-index: 0;
+}
+
+.chat-empty-inner {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+}
+
+/* ── Logo mark ── */
 .chat-empty-logo {
-  width: 44px;
-  height: 44px;
-  border-radius: var(--r-md);
-  background: linear-gradient(135deg, var(--brand) 0%, #a86a42 100%);
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  background: linear-gradient(140deg, var(--brand) 0%, #3b5bdb 40%, #a86a42 100%);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 1.1rem;
+  font-size: 1.2rem;
   font-weight: 800;
   color: white;
-  margin-bottom: 16px;
-  box-shadow: 0 4px 20px var(--brand-glow);
+  margin-bottom: 20px;
+  box-shadow:
+    0 4px 20px rgba(30,58,138,0.22),
+    0 1px 0 rgba(255,255,255,0.15) inset;
+  letter-spacing: -0.04em;
+  animation: empty-logo-in 0.5s var(--ease-out) both;
 }
 
+@keyframes empty-logo-in {
+  from { opacity: 0; transform: scale(0.8) translateY(10px); }
+  to   { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+/* ── Heading ── */
 .chat-empty h2 {
-  font-size: 1.5rem;
+  font-size: 1.55rem;
   font-weight: 700;
   color: var(--ink);
-  margin-bottom: 10px;
+  margin-bottom: 8px;
+  letter-spacing: -0.025em;
+  animation: empty-text-in 0.5s 0.08s var(--ease-out) both;
+}
+
+@keyframes empty-text-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
 }
 
 .chat-empty p {
-  font-size: 0.9rem;
+  font-size: 0.88rem;
   color: var(--ink-muted);
-  max-width: 46ch;
-  line-height: 1.7;
+  max-width: 44ch;
+  line-height: 1.75;
+  animation: empty-text-in 0.5s 0.14s var(--ease-out) both;
 }
 
+/* ── Workflow diagram ── */
+.chat-empty-flow {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  margin-top: 32px;
+  margin-bottom: 6px;
+  animation: empty-flow-in 0.6s 0.22s var(--ease-out) both;
+}
+
+@keyframes empty-flow-in {
+  from { opacity: 0; transform: translateY(12px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.flow-node {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.flow-node-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.2s var(--ease-spring), box-shadow 0.2s;
+}
+
+.flow-node-icon:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 18px rgba(30,58,138,0.14);
+}
+
+.flow-node-icon.upload {
+  background: rgba(30,58,138,0.08);
+  border: 1px solid rgba(30,58,138,0.14);
+  color: var(--brand);
+}
+.flow-node-icon.analyze {
+  background: rgba(8,145,178,0.08);
+  border: 1px solid rgba(8,145,178,0.14);
+  color: var(--teal);
+}
+.flow-node-icon.draft {
+  background: rgba(217,119,6,0.08);
+  border: 1px solid rgba(217,119,6,0.14);
+  color: var(--amber);
+}
+.flow-node-icon.review {
+  background: rgba(5,150,105,0.08);
+  border: 1px solid rgba(5,150,105,0.14);
+  color: var(--green);
+}
+
+.flow-node-label {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--ink-faint);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+/* Connector line with animated flow dot */
+.flow-connector {
+  display: flex;
+  align-items: center;
+  width: 40px;
+  height: 2px;
+  position: relative;
+  margin-top: -14px; /* align with icon center */
+  flex-shrink: 0;
+}
+
+.flow-connector-line {
+  width: 100%;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(30,58,138,0.15), rgba(30,58,138,0.25), rgba(30,58,138,0.15));
+  position: relative;
+  overflow: visible;
+}
+
+.flow-connector-dot {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--brand);
+  animation: flow-dot-travel 2.4s ease-in-out infinite;
+  opacity: 0.7;
+}
+
+.flow-connector:nth-child(2) .flow-connector-dot { animation-delay: 0.8s; }
+.flow-connector:nth-child(4) .flow-connector-dot { animation-delay: 1.6s; }
+
+@keyframes flow-dot-travel {
+  0%   { left: -4px; opacity: 0; }
+  10%  { opacity: 0.8; }
+  90%  { opacity: 0.8; }
+  100% { left: calc(100% + 4px); opacity: 0; }
+}
+
+/* ── Suggestion grid (action cards) ── */
 .suggestion-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 10px;
-  margin-top: 28px;
+  margin-top: 24px;
   width: 100%;
-  max-width: 600px;
+  max-width: 580px;
+  animation: empty-flow-in 0.6s 0.32s var(--ease-out) both;
 }
 
 .suggestion-card {
-  padding: 14px 16px;
-  border-radius: var(--r-md);
+  padding: 14px 15px;
+  border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--bg-panel);
   cursor: pointer;
   text-align: left;
   color: var(--ink-muted);
-  font-size: 0.83rem;
+  font-size: 0.82rem;
   line-height: 1.5;
-  transition: border-color var(--t-fast), background var(--t-fast), color var(--t-fast);
+  transition:
+    border-color var(--t-mid),
+    background var(--t-mid),
+    color var(--t-mid),
+    transform var(--t-mid) var(--ease-spring),
+    box-shadow var(--t-mid);
+  position: relative;
+  overflow: hidden;
+}
+
+.suggestion-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, rgba(30,58,138,0.04) 0%, transparent 60%);
+  opacity: 0;
+  transition: opacity var(--t-mid);
 }
 
 .suggestion-card:hover {
-  border-color: var(--brand);
-  background: var(--brand-soft);
+  border-color: rgba(30,58,138,0.28);
+  background: rgba(30,58,138,0.04);
   color: var(--ink);
+  transform: translateY(-2px);
+  box-shadow: 0 6px 20px rgba(30,58,138,0.08), 0 1px 3px rgba(0,0,0,0.06);
+}
+
+.suggestion-card:hover::before { opacity: 1; }
+.suggestion-card:active { transform: translateY(0); }
+
+.suggestion-card-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.suggestion-card-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform 0.2s var(--ease-spring);
+}
+
+.suggestion-card:hover .suggestion-card-icon {
+  transform: scale(1.1);
+}
+
+.suggestion-card-icon.oa {
+  background: rgba(30,58,138,0.09);
+  color: var(--brand);
+}
+.suggestion-card-icon.translate {
+  background: rgba(8,145,178,0.09);
+  color: var(--teal);
+}
+.suggestion-card-icon.case {
+  background: rgba(5,150,105,0.09);
+  color: var(--green);
+}
+.suggestion-card-icon.drop {
+  background: rgba(217,119,6,0.09);
+  color: var(--amber);
 }
 
 .suggestion-card strong {
   display: block;
   color: var(--ink);
-  font-size: 0.85rem;
-  margin-bottom: 4px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  margin-bottom: 0;
+  letter-spacing: -0.01em;
+}
+
+.suggestion-card-body {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+  line-height: 1.55;
+}
+
+/* Drop zone card specific */
+.drop-zone-card {
+  border-style: dashed;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 16px 12px;
+  gap: 6px;
+  min-height: 84px;
+}
+
+.drop-zone-card .drop-zone-icon {
+  color: var(--amber);
+  margin-bottom: 2px;
+  transition: transform 0.2s var(--ease-spring);
+}
+
+.drop-zone-card:hover .drop-zone-icon {
+  transform: translateY(-2px) scale(1.1);
+}
+
+.drop-zone-card .drop-zone-hint {
+  display: block;
+  font-size: 0.74rem;
+  color: var(--ink-faint);
+}
+
+.drop-zone-card.drop-active {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  transform: scale(1.02);
+}
+
+/* Empty state footnote */
+.chat-empty-footnote {
+  margin-top: 20px;
+  font-size: 0.7rem;
+  color: var(--ink-faint);
+  max-width: 52ch;
+  line-height: 1.65;
+  animation: empty-text-in 0.5s 0.4s var(--ease-out) both;
 }
 
 /* Message Row */
