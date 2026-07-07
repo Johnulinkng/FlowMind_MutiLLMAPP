@@ -184,8 +184,8 @@ services:
 
   flowmind-landing:
     build:
-      context: ../
-      dockerfile: landing-page/Dockerfile
+      context: ../landing-page
+      dockerfile: Dockerfile
     image: flowmind-landing:local
     container_name: flowmind-landing
     restart: unless-stopped
