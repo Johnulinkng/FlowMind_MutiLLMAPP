@@ -51,6 +51,8 @@ export function ConfirmDialog({
                     align-items: center;
                     justify-content: center;
                     z-index: 10000;
+                    opacity: 0;
+                    animation: fadeIn 250ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
                 }
                 .confirm-dialog-overlay .dialog-content {
                     background: var(--bg-elevated);
@@ -60,7 +62,9 @@ export function ConfirmDialog({
                     max-width: 90%;
                     box-shadow: 0 10px 25px rgba(0,0,0,0.2);
                     padding: 24px;
-                    animation: zoomIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+                    opacity: 0;
+                    transform: scale(0.96);
+                    animation: zoomIn 250ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
                 }
                 .confirm-dialog-overlay .dialog-header {
                     display: flex;
@@ -110,8 +114,12 @@ export function ConfirmDialog({
                 .confirm-dialog-overlay .btn-confirm-danger:hover {
                     filter: brightness(1.1);
                 }
+                @keyframes fadeIn {
+                    from { opacity: 0; }
+                    to { opacity: 1; }
+                }
                 @keyframes zoomIn {
-                    from { opacity: 0; transform: scale(0.95); }
+                    from { opacity: 0; transform: scale(0.96); }
                     to { opacity: 1; transform: scale(1); }
                 }
             `}</style>
