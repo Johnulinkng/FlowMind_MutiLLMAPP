@@ -663,7 +663,7 @@ export default function WorkbenchPage() {
   const redirectToLogin = useCallback(() => {
     const next = typeof window !== "undefined"
       ? `${window.location.pathname}${window.location.search}`
-      : "/workbench";
+      : "/";
     router.push(`/login?next=${encodeURIComponent(next)}`);
   }, [router]);
 

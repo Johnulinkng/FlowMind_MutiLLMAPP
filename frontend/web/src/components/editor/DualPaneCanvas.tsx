@@ -256,7 +256,7 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
     <div className={styles.editorContainer}>
       <header className={styles.header}>
         <div className={styles.headerLeft}>
-          <Link href="/workbench" className={styles.backBtn}>
+          <Link href="/" className={styles.backBtn}>
             <ArrowLeft size={16} /> 返回工作台
           </Link>
           <div className={styles.divider} />

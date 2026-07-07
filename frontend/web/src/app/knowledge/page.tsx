@@ -60,7 +60,7 @@ export default function KnowledgeBasePage() {
         </div>
 
         {/* Back navigation */}
-        <Link href="/workbench" className={styles.backLink}>
+        <Link href="/" className={styles.backLink}>
           <ArrowLeft size={14} />
           返回工作台
         </Link>

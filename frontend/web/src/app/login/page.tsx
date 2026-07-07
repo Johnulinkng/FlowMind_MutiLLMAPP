@@ -63,9 +63,9 @@ function isSafeInternalNext(value: string | null): value is string {
 }
 
 function resolveNextPath() {
-  if (typeof window === "undefined") return "/workbench";
+  if (typeof window === "undefined") return "/";
   const next = new URLSearchParams(window.location.search).get("next");
-  return isSafeInternalNext(next) ? next : "/workbench";
+  return isSafeInternalNext(next) ? next : "/";
 }
 
 function mapServerError(
