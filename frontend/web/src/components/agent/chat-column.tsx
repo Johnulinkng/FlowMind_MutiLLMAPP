@@ -46,6 +46,8 @@ type PendingPreflightSubmit = {
   usedCaseId?: string;
 };
 
+type UploadedFileState = { file: File; uri?: string; error?: boolean };
+
 type TerminologyPreflightState =
   | { status: "idle" }
   | { status: "checking"; message: string }
@@ -55,15 +57,31 @@ type TerminologyPreflightState =
 
 const FILE_PREVIEW_RETRY_INTERVAL_MS = 1500;
 const FILE_PREVIEW_MAX_RETRIES = 40;
-// Scanned patents need OCR, which can take minutes; 60s was too short and the
-// dialog silently never showed. Wait up to ~5min (150 x 2s), then continue
-// gracefully if no usable source text is available.
-const TERMINOLOGY_PREFLIGHT_MAX_DOC_ATTEMPTS = 150;
+// Terminology preflight is a convenience layer. It should never hold a large
+// translation hostage while OCR is still warming up.
+const TERMINOLOGY_PREFLIGHT_MAX_DOC_ATTEMPTS = 12;
 const TERMINOLOGY_PREFLIGHT_RETRY_MS = 2000;
+const TERMINOLOGY_PREFLIGHT_SKIP_FILE_BYTES = 2 * 1024 * 1024;
+const UPLOAD_REQUEST_TIMEOUT_MS = 120000;
 // Backstop only: the extraction LLM call runs after the source is parsed and can
 // legitimately take 20-40s. This timeout guards against a hung/failed call and
 // is intentionally generous.
 const TERMINOLOGY_EXTRACTION_TIMEOUT_MS = 180000;
+
+function shouldSkipTerminologyPreflight(uploadedFiles: UploadedFileState[], uploadedUrls: string[]): boolean {
+  if (uploadedUrls.length !== 1) return uploadedUrls.length > 1;
+  return uploadedFiles.some((item) => item.file.size > TERMINOLOGY_PREFLIGHT_SKIP_FILE_BYTES);
+}
+
+async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
 
 type ChatColumnText = {
   stepSupervisor: string;
@@ -550,14 +568,25 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
   const currentReplyRef = useRef<string>("");
   const wasStreamingRef = useRef(false);
   const terminologyPreflightRequestRef = useRef(0);
-  // Translation submission is held until the source document is parsed and the
-  // terminology preflight is confirmed/skipped, so approved terms can apply to
-  // this translation run.
+  const uploadGenerationRef = useRef(0);
+  // Small-file translation can pause briefly for terminology confirmation.
+  // Large or multi-file translation skips this preflight so OCR can happen in
+  // the normal streaming flow instead of freezing the input area.
   const pendingPreflightSubmitRef = useRef<PendingPreflightSubmit | null>(null);
 
   // Store uploaded URIs right away
-  const [uploadedFiles, setUploadedFiles] = useState<{file: File, uri?: string, error?: boolean}[]>([]);
+  const [uploadedFiles, setUploadedFiles] = useState<UploadedFileState[]>([]);
   const [terminologyPreflight, setTerminologyPreflight] = useState<TerminologyPreflightState>({ status: "idle" });
+
+  useEffect(() => {
+    uploadGenerationRef.current += 1;
+    terminologyPreflightRequestRef.current += 1;
+    pendingPreflightSubmitRef.current = null;
+    setUploadedFiles([]);
+    setFiles([]);
+    setIsUploading(false);
+    setTerminologyPreflight({ status: "idle" });
+  }, [activeConvId, activeCaseId]);
 
 
   const stepLabels: Record<string, string> = {
@@ -835,6 +864,7 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
     let queryWithContext = query || text.filesAttached;
     let usedCaseId: string | undefined;
     const uploadedUrls = uploadedFiles.map(f => f.uri).filter(Boolean) as string[];
+    const skipTerminologyPreflight = shouldSkipTerminologyPreflight(uploadedFiles, uploadedUrls);
     if (uploadedFiles.length > 0) {
       if (uploadedUrls.length > 0) {
           queryWithContext = `${query || text.filesAttached}\n\n${text.attachedDocuments}\n${uploadedUrls.join("\n")}`;
@@ -849,6 +879,11 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
     // document parsing and terminology confirmation so confirmed terms apply to
     // this run.
     if (!looksLikeTranslationRequest(query, uploadedUrls.length > 0)) {
+      onSubmit(queryWithContext, usedCaseId);
+      return;
+    }
+
+    if (skipTerminologyPreflight) {
       onSubmit(queryWithContext, usedCaseId);
       return;
     }
@@ -901,7 +936,7 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
     }
     if (validFiles.length === 0) return;
 
-    // Add to pending uploads
+    const uploadGeneration = ++uploadGenerationRef.current;
     const newUploads = validFiles.map(file => ({ file }));
     setUploadedFiles(prev => [...prev, ...newUploads]);
 
@@ -919,12 +954,13 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
         });
         const base64Content = await b64Promise;
 
-        const res = await fetch(`/api/v1/cases/${caseId}/documents`, {
+        const res = await fetchWithTimeout(`/api/v1/cases/${caseId}/documents`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "include",
           body: JSON.stringify({ filename: item.file.name, base64Content }),
-        });
+        }, UPLOAD_REQUEST_TIMEOUT_MS);
+        if (uploadGeneration !== uploadGenerationRef.current) return;
         if (res.ok) {
           const document = await res.json();
           const uri = `storage://${caseId}/${document.id}`;
@@ -933,12 +969,14 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
           setUploadedFiles(prev => prev.map(uf => uf.file === item.file ? { ...uf, error: true } : uf));
         }
       } catch (err) {
+         if (uploadGeneration !== uploadGenerationRef.current) return;
          setUploadedFiles(prev => prev.map(uf => uf.file === item.file ? { ...uf, error: true } : uf));
       }
     }
     
-    // Check if any uploads are still pending overall
-    setIsUploading(false); // Can be refined if concurrent, but we did sequential
+    if (uploadGeneration === uploadGenerationRef.current) {
+      setIsUploading(false);
+    }
   }
 
   function handleFileInput(e: React.ChangeEvent<HTMLInputElement>) {
@@ -982,6 +1020,7 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
     currentReplyRef.current = `reply_${Date.now()}`;
 
     // Upload files
+    const uploadGeneration = ++uploadGenerationRef.current;
     setIsUploading(true);
     let queryWithContext = translationPrompt;
     let usedCaseId: string | undefined;
@@ -998,12 +1037,13 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
             reader.onerror = reject;
             reader.readAsDataURL(file);
           });
-          const res = await fetch(`/api/v1/cases/${caseId}/documents`, {
+          const res = await fetchWithTimeout(`/api/v1/cases/${caseId}/documents`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             credentials: "include",
             body: JSON.stringify({ filename: file.name, base64Content: b64 }),
-          });
+          }, UPLOAD_REQUEST_TIMEOUT_MS);
+          if (uploadGeneration !== uploadGenerationRef.current) return;
           if (res.ok) {
             const doc = await res.json();
             uploadedUrls.push(`storage://${caseId}/${doc.id}`);
@@ -1016,11 +1056,16 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
         setMessages(prev => prev.map(m => m.id === userMsg.id ? { ...m, storageUris: uploadedUrls } : m));
       }
     } finally {
-      setIsUploading(false);
+      if (uploadGeneration === uploadGenerationRef.current) {
+        setIsUploading(false);
+      }
     }
 
-    // A dropped document is always a translation: hold the submission back until
-    // document parsing and terminology confirmation finish.
+    if (shouldSkipTerminologyPreflight(droppedFiles.map(file => ({ file })), uploadedUrls)) {
+      onSubmit(queryWithContext, usedCaseId);
+      return;
+    }
+
     pendingPreflightSubmitRef.current = { queryWithContext, usedCaseId };
     terminologyPreflightRequestRef.current += 1;
     const terminologyRequestId = terminologyPreflightRequestRef.current;
@@ -1478,7 +1523,7 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
 
             <input ref={fileInputRef} type="file" multiple accept=".pdf,.docx,.doc,.txt,image/*" onChange={handleFileInput} style={{ display: "none" }} />
 
-            <button className="input-icon-btn input-attach-btn" type="button" onClick={() => fileInputRef.current?.click()} disabled={isStreaming} title={text.attachFile}>
+            <button className="input-icon-btn input-attach-btn" type="button" onClick={() => fileInputRef.current?.click()} disabled={isUploading} title={text.attachFile}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
               </svg>

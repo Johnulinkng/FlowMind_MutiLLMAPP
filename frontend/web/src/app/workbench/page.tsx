@@ -2,16 +2,12 @@
 
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
 import { useAgentStream } from "@/hooks/useAgentStream";
 import { ChatColumn } from "@/components/agent/chat-column";
-import { ArtifactsPanel } from "@/components/agent/artifacts-panel";
 import { RunLog } from "@/components/agent/run-log";
 import { Panel, Group as PanelGroup, Separator as PanelResizeHandle } from "react-resizable-panels";
 import type { CanvasContent, ChatMsg } from "@/components/agent/chat-types";
-import TerminologyPanel from "@/components/knowledge/TerminologyPanel";
-import CasePrecedentsPanel from "@/components/knowledge/CasePrecedentsPanel";
-import PatentIPPanel from "@/components/knowledge/PatentIPPanel";
-import RAGHealthPanel from "@/components/knowledge/RAGHealthPanel";
 import { buildTranslationDocumentVfs, extractOaComplianceArtifactFromVfs, findLastUnboundDraftReadyMessageId, parseTranslationManifest, selectCanvasDraftFromVfs } from "@/lib/canvas-artifacts";
 import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { useI18n } from "@/components/providers/i18n-provider";
@@ -19,6 +15,18 @@ import {
   MessageSquare, BookOpen, FolderOpen, Plus, ChevronDown, ChevronRight, Activity, LogOut, Bell, Scale, FileText, Loader2, CheckCircle2
 } from "lucide-react";
 import { ReleaseNotesModal, CURRENT_VERSION, RELEASE_NOTES } from "@/components/ui/ReleaseNotesModal";
+
+const KnowledgePanelLoading = () => (
+  <div style={{ padding: 24, color: "var(--ink-muted)", fontSize: "0.85rem" }}>Loading...</div>
+);
+const TerminologyPanel = dynamic(() => import("@/components/knowledge/TerminologyPanel"), { loading: KnowledgePanelLoading });
+const CasePrecedentsPanel = dynamic(() => import("@/components/knowledge/CasePrecedentsPanel"), { loading: KnowledgePanelLoading });
+const PatentIPPanel = dynamic(() => import("@/components/knowledge/PatentIPPanel"), { loading: KnowledgePanelLoading });
+const RAGHealthPanel = dynamic(() => import("@/components/knowledge/RAGHealthPanel"), { loading: KnowledgePanelLoading });
+const ArtifactsPanel = dynamic(
+  () => import("@/components/agent/artifacts-panel").then((mod) => mod.ArtifactsPanel),
+  { loading: () => <div style={{ padding: 24, color: "var(--ink-muted)", fontSize: "0.85rem" }}>Loading canvas...</div> },
+);
 
 interface DashboardSummary {
   requestCount: number;

@@ -2,6 +2,8 @@ import { Injectable, NotFoundException, ForbiddenException } from "@nestjs/commo
 import * as crypto from "node:crypto";
 import { StoreService, type StoredCase, type StoredSession, type StoredMessage, type StoredUserPreference } from "../storage/store.service";
 
+const SIDEBAR_LIST_LIMIT = 100;
+
 @Injectable()
 export class CasesService {
     constructor(private readonly store: StoreService) { }
@@ -83,7 +85,7 @@ export class CasesService {
     }
 
     async listCases(orgId: string, lawyerId: string) {
-        return this.store.cases.find({ orgId, lawyerId }).sort({ updatedAt: -1 }).toArray();
+        return this.store.cases.find({ orgId, lawyerId }).sort({ updatedAt: -1 }).limit(SIDEBAR_LIST_LIMIT).toArray();
     }
 
     async updateCase(id: string, orgId: string, lawyerId: string, title: string): Promise<void> {
@@ -116,7 +118,7 @@ export class CasesService {
     }
 
     async listSessions(caseId: string, lawyerId: string) {
-        const sessions = await this.store.sessions.find({ caseId, lawyerId }).sort({ updatedAt: -1 }).toArray();
+        const sessions = await this.store.sessions.find({ caseId, lawyerId }).sort({ updatedAt: -1 }).limit(SIDEBAR_LIST_LIMIT).toArray();
         const activeStreams = await this.store.activeStreams.find({ userId: lawyerId }).toArray();
         const activeThreadIds = new Set(activeStreams.map(s => s.threadId));
         return sessions.map(s => ({
@@ -126,7 +128,7 @@ export class CasesService {
     }
 
     async listAllSessions(lawyerId: string) {
-        const sessions = await this.store.sessions.find({ lawyerId }).sort({ updatedAt: -1 }).toArray();
+        const sessions = await this.store.sessions.find({ lawyerId }).sort({ updatedAt: -1 }).limit(SIDEBAR_LIST_LIMIT).toArray();
         const activeStreams = await this.store.activeStreams.find({ userId: lawyerId }).toArray();
         const activeThreadIds = new Set(activeStreams.map(s => s.threadId));
         return sessions.map(s => ({
