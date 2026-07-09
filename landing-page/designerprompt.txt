@@ -1,0 +1,196 @@
+Next.js (App Router) + TypeScript + Tailwind CSS + lucide-react（图标）+ framer-motion（滚动触发动效，或用下方的 `useInViewAnimation` 自研 hook，二选一，不要两套并存）。
+页面定位：**FlowMind 是一家以"多模型编排 / 工作流重构"为核心信仰的领域无关 AI 基础设施公司，法律 IP 工作流只是它装进去的第一个案例**，不是公司的全部业务。全站文案要不断回扣"编排底座"这个定位，避免让访客以为这是一家"法律 AI 公司"。
+整体动效原则：**进入视口触发一次、不循环、不打扰**；内容优先于特效，凡是"炫技但不传递信息"的动画一律砍掉。
+关于文案可以先做一个自判断如果当前的表达更加好可以不用按照下面的文案建议修改，但是渲染美化需要
+## 全局：设计 Token（占位，需替换为现有品牌变量）
+
+```css
+:root {
+  --fm-ink: #e3b16fff;        /* 主文字/浅暖色背景 —— 替换成 workbench 现有主色 */
+  --fm-ink-secondary: #4f4d33ff;
+  --fm-bg: #FFFFFF;
+  --fm-bg-alt: #F5F8F9;     /* 浅灰背景分区 */
+  --fm-accent: #1E6E5C;     /* 强调色，占位 —— 替换成品牌色 */
+  --fm-on-dark: #F4FAF8;
+  --fm-border: rgba(11,26,34,0.1);
+}
+
+---
+
+## 1. Hero
+视觉动画可以优化的背景天平摆动的mp4更加明显
+**视觉：**
+现有的"天平动画"背景可以保留其**语义**（任务在角色间流转，最终变成"已审查"状态），但建议不要用天平隐喻做背景装饰，而是把它做成**主视觉本身**——一个横向的编排流程动画：
+
+```
+[文档节点] → 起草 Agent → 翻译 Agent → 审查 Agent → 整合 Agent → [已审查 ✓]
+```
+字体：标题/数字用 Geist Sans，中文正文用 阿里巴巴普惠体，技术标签/数据类小字（比如第五屏合规清单的图标短句）可以叠加一个等宽字体如 Geist Mono
+实现建议：
+- SVG 路径 + framer-motion `pathLength` 动画，节点用小圆点/文档图标沿路径移动，循环节点在"已审查"处停留 1.5s 后淡出重新开始（这是唯一允许保留低频循环的地方，因为它是产品隐喻本身，不是装饰性特效；频率要低，1 个循环 ≥ 8s，避免喧宾夺主）。
+- 角色节点用简洁的圆形 icon + label（起草/翻译/审查/整合），hover 时轻微高亮，不需要展开详情（详情留给第三屏）。
+- 移动端可以降级为静态插画 + 极简的节点高亮循环，避免性能问题。
+
+组件：`components/landing/Hero.tsx` + `components/landing/OrchestrationVisual.tsx`
+
+---
+
+## 2. 我们的判断
+
+**文案：**
+- Eyebrow：`我们的判断`
+- 对照段落 A（现状）：`大多数人用 AI 的方式是：打开对话框、粘贴、提问、复制回来、人工修补。`
+- 对照段落 B（信念）：`我们认为，AI 的正确形态是嵌入工作流内部——分角色协作、互相校验、结果可直接交付。`
+
+**视觉：**
+- 文字分段用 `whileInView` 做 stagger 淡入上浮（`opacity 0→1`, `translateY 24px→0`, 0.6s, 每段延迟 0.15s），threshold 0.2，只触发一次。
+- 左右对照小图（两栏卡片）：
+
+| 对话框式用法 | 工作流式用法 |
+|---|---|
+| 打开对话框 → 粘贴 → 提问 → 复制 → 人工修补 | 任务进入 → 角色分工 → 互相校验 → 直接交付 |
+
+左栏用灰色调 + 断裂/循环箭头暗示低效重复；右栏用 `--fm-accent` 强调 + 直线箭头暗示流程闭环。不用做成截图写实风格，纯图标+文字的简笔流程图即可，避免过度设计。
+
+组件：`components/landing/Philosophy.tsx`
+
+---
+
+## 3. 系统架构（此区块沿用现有实现，仅改文案，不大改视觉）
+
+**文案要点：**
+- 强调这是一套**领域无关**的编排底座：任务进入 → 拆解 → 分配给不同职责的 AI 角色（起草 / 翻译 / 审查 / 整合）→ 每一步留痕可回溯 → 产出符合行业交付标准的文件。
+- 明确一句：`法律只是第一个装进这套底座的领域知识。`（这句是本区块最重要的一句话，承上启下到第四屏）
+
+**视觉：** 保留现有横向流程图 + 节点滚动 stagger 点亮的实现，不需要重做。如果要顺手优化：节点 hover/click 展开一句说明（现有若没有可以加），移动端切换纵向排列（若已支持则不动）。
+
+组件：沿用现有 `components/landing/Architecture.tsx`（如果已存在），仅更新 copy。
+
+---
+
+## 4. 案例演示区：法律 IP 工作流（全页信息密度最高、最"实"的一屏）
+
+**文案：**
+- 标题：`第一站：法律 IP 工作流`
+- 副标题（明确这是案例不是全部）：`这是我们把编排底座装进的第一个行业场景，而非公司业务的全部。`
+
+三个场景，横向滑动卡片或 Tab 切换，每个场景结构一致：**场景名 + 以前怎么做 → 现在怎么做 + 演示媒体**。
+
+**场景 1：超长专利文本翻译**
+- 一句话：术语全程一致，长文档不再前后打架
+- 以前 → 现在：`逐段人工翻译、术语表靠人工维护，长文档容易前后不一致` → `AI 全程锁定术语库，长文本一次性保持一致性，人工只做终审`
+- 媒体：FlowMind_MutiLLMAPP\landing-page\翻译.mp4
+
+**场景 2：OA 审查意见答复**
+- 一句话：多角色起草与审查，不是单一模型一次性生成
+- 以前 → 现在：`律师从头逐条起草答复意见，反复核对法条与检索报告` → `AI 按角色分工（策略/论证/权利要求修改/整合）协作起草，律师审查把关`
+- 媒体：FlowMind_MutiLLMAPP\landing-page\oa答复.mp4
+
+**场景 3：用户偏好一次设置，全程生效**
+- 一句话：格式与语气偏好不用每次对话重复交代
+- 以前 → 现在：`每次对话都要重复说明格式/语气偏好` → `设置一次，全流程自动应用`
+
+**视觉：**
+- 视频/录屏是绝对主角，音频文件目前是占位资源——如果最终形态是"录屏 + 旁白音频"，建议做成一个统一的 `<DemoPlayer>` 组件：静音自动播放的录屏视频 + 独立的音频轨（或直接把音频混进视频导出成一个 mp4，实现上更简单，不用手动对轨）。
+- 懒加载：用 `IntersectionObserver`，滚动到该区域再加载视频 `src`（用 `preload="none"`，占位用海报图 `poster`）。
+- Tab 切换或 `scroll-snap-x` 横向卡片，桌面端建议 Tab（更适合"演示"这种需要用户主动选择场景的场景），移动端用 `scroll-snap` 横滑。
+- 区块末尾一行小字：`同样的底座，正在进入财税等更多领域。`（灰色小字，不做强调，一笔带过即可，不要做成另一个 CTA）
+
+组件：`components/landing/CaseStudy.tsx` + `components/landing/DemoPlayer.tsx`
+
+---
+
+## 5. 安全与部署 / 信任区
+
+**文案（面向企业采购决策人，合规清单心态，每条一句话）：**
+- 数据不用于模型训练
+- 支持私有化部署
+- 服务器地域与合规可选
+- 全流程留痕，审查可追溯审计
+
+**视觉：**
+- 2×2 或横排 4 个的 icon + 短句网格，`lucide-react` 图标（如 ShieldCheck / Lock / Globe / History）。
+- 滚动进入时轻微上浮淡入即可（0.4s，不要 stagger 太夸张），不需要 hover 交互或复杂动效——这一屏的作用是让人"扫一眼放心"，不是让人"玩"。
+
+组件：`components/landing/TrustSection.tsx`
+
+---
+
+## 6. 底部 CTA / 联系区（深色收尾，与上方浅色区形成对比）
+
+**文案：**
+- 收尾号召：`你的行业里，那些只能靠人工把内容粘贴进 AI 的流程，我们来重构。`（回扣公司定位"工作流重构"，不回扣法律）
+- 表单字段：姓名 / 公司 / 联系方式 / 想解决的场景（多行文本或简单下拉）
+- 并列入口：`已有账号？登录 Workbench →` 链接到 `/workbench`
+
+**视觉：**
+- 整屏深色背景（`--fm-ink`），与上方浅色区形成强对比，视觉上给出"到底了，该行动了"的信号。
+- 表单简洁，不做多步骤，提交后 toast 或跳转感谢页即可，不需要额外动效。
+
+组件：`components/landing/CTASection.tsx`
+
+---
+
+## Footer + Copyright Bar
+
+结构参考（内容待你补充公司信息/链接）：
+- 左：品牌名 + 一句话定位
+- 右：两栏链接（产品/关于 + 社交媒体外链 `target="_blank"`）
+- Copyright bar：`© 年份 公司全称` + 地址/地域信息
+
+组件：`components/landing/Footer.tsx`
+
+---
+
+## 导航栏（Scrollspy + 锚点跳转）
+
+- 各 section 加 `id` 并设置 `scroll-margin-top: <nav 高度>`，避免锚点跳转被固定导航遮挡。
+- 用 `IntersectionObserver` 监听各 section（`threshold: 0.5` 或按 nav 高度设置 `rootMargin`），当前可视 section 对应的 nav item 加高亮 class。
+- Nav 本身可以是页面顶部 sticky，或参考原 Viktor Oddy 的底部悬浮胶囊——如果 workbench 已经有固定顶部导航的产品页惯例，建议保持一致，不必照搬底部胶囊样式。
+
+Hook：`hooks/useScrollspy.ts`
+
+---
+
+## 通用 Hook：进入视口触发动效
+
+```ts
+// hooks/useInViewAnimation.ts
+// IntersectionObserver, threshold 0.1~0.2, 只触发一次（触发后 unobserve）
+// 用法：const ref = useInViewAnimation(); <div ref={ref} className={inView ? 'animate-fade-in-up' : 'opacity-0'}>
+```
+
+```css
+@keyframes fadeInUp {
+  0% { opacity: 0; transform: translateY(24px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+.animate-fade-in-up {
+  animation: fadeInUp 0.6s ease-out forwards;
+  opacity: 0;
+}
+```
+
+如果改用 framer-motion，直接用 `whileInView` + `viewport={{ once: true, amount: 0.2 }}`，不需要再自研 hook，二选一即可，别在项目里同时维护两套动效机制。
+
+---
+
+## 文件结构
+
+```
+app/(landing)/page.tsx
+components/landing/
+  Hero.tsx
+  OrchestrationVisual.tsx
+  Philosophy.tsx
+  Architecture.tsx        // 沿用现有组件，仅改 copy
+  CaseStudy.tsx
+  DemoPlayer.tsx
+  TrustSection.tsx
+  CTASection.tsx
+  Footer.tsx
+  Nav.tsx
+hooks/
+  useInViewAnimation.ts   // 若不用 framer-motion 则需要
+  useScrollspy.ts
+```
