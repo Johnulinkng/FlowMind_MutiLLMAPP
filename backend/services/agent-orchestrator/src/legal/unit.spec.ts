@@ -541,6 +541,19 @@ test("AgentBus: event emission", async (t) => {
             options: [{ id: "argue", label: "纯争辩", description: "先争辩。", risk: "可能不稳。", prompt: "采用纯争辩。" }]
         });
     });
+
+    await t.test("emit_canvas_paragraph_revision fires a reviewable diff", (_, done) => {
+        bus.once("event", (evt: any) => {
+            assert.strictEqual(evt.type, "canvas_paragraph_revision");
+            assert.strictEqual(evt.data.revisedText, "修改后的段落");
+            assert.strictEqual(evt.data.rationale, "表达更严谨。");
+            (done as any)();
+        });
+        bus.emit_canvas_paragraph_revision({
+            revisedText: "修改后的段落",
+            rationale: "表达更严谨。"
+        });
+    });
 });
 
 test("propose_oa_strategies emits live cards and replay marker", async () => {
@@ -837,7 +850,7 @@ test("Intent classifier: word meaning question with prior attachment stays non-t
     }
 });
 
-test("Intent classifier: Patent OA strategy and draft intents pass through", async () => {
+test("Intent classifier: Patent OA and canvas paragraph intents pass through", async () => {
     const originalFetch = globalThis.fetch;
     const originalLitellm = process.env.LITELLM_PROXY_BASE_URL;
     const originalKey = process.env.LITELLM_MASTER_KEY;
@@ -850,6 +863,7 @@ test("Intent classifier: Patent OA strategy and draft intents pass through", asy
         const responses = [
             '{"intent":"patent_oa_strategy","isTranslation":false,"confidence":0.97,"targetLanguage":null,"sourceScope":"none"}',
             '{"intent":"patent_oa_draft","isTranslation":false,"confidence":0.95,"targetLanguage":null,"sourceScope":"none"}',
+            '{"intent":"canvas_paragraph_revision","isTranslation":false,"confidence":0.98,"targetLanguage":null,"sourceScope":"none"}',
         ];
         let callCount = 0;
         globalThis.fetch = (async () => {
@@ -884,6 +898,13 @@ test("Intent classifier: Patent OA strategy and draft intents pass through", asy
         assert.strictEqual(draft.intent, "patent_oa_draft");
         assert.strictEqual(draft.isTranslation, false);
         assert.strictEqual(draft.sourceScope, "none");
+
+        const paragraphRevision = await classifyLegalIntent(
+            "Latest user request:\n是的，按这个更新。\n\n[Canvas paragraph revision context]\n{\"mode\":\"oa\",\"paragraphText\":\"本申请具备创造性。\"}"
+        );
+        assert.strictEqual(paragraphRevision.intent, "canvas_paragraph_revision");
+        assert.strictEqual(paragraphRevision.isTranslation, false);
+        assert.strictEqual(paragraphRevision.sourceScope, "none");
     } finally {
         globalThis.fetch = originalFetch;
         process.env.LITELLM_PROXY_BASE_URL = originalLitellm;

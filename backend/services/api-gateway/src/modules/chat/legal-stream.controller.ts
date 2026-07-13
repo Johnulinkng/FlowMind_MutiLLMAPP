@@ -28,12 +28,12 @@ const PARSE_MODE_STRATEGY_VERSION = "ziwen-intent-hard-fail-v2";
 let didLogParseModeStrategy = false;
 
 type GeminiFileRef = { uri: string; name: string; mimeType: string; displayName: string };
-type LegalStreamIntent = "translation" | "patent_oa_strategy" | "patent_oa_draft" | "other";
+type LegalStreamIntent = "translation" | "patent_oa_strategy" | "patent_oa_draft" | "canvas_paragraph_revision" | "other";
 
 function normalizeLegalStreamIntent(value: unknown, isTranslation: boolean): LegalStreamIntent {
     if (isTranslation) return "translation";
     const normalized = String(value || "").trim();
-    if (normalized === "patent_oa_strategy" || normalized === "patent_oa_draft") return normalized;
+    if (normalized === "patent_oa_strategy" || normalized === "patent_oa_draft" || normalized === "canvas_paragraph_revision") return normalized;
     return "other";
 }
 

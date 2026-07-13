@@ -63,6 +63,13 @@ export class AgentBus extends EventEmitter {
         });
     }
 
+    emit_canvas_paragraph_revision(payload: { revisedText: string; rationale: string }) {
+        this.emit("event", {
+            type: "canvas_paragraph_revision",
+            data: { ...payload, ts: Date.now() },
+        });
+    }
+
     emit_done() {
         this.emit("event", { type: "done", data: { ts: Date.now() } });
         this.removeAllListeners();

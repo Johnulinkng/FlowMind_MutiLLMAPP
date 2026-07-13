@@ -1,7 +1,6 @@
 "use client";
 
 import { cloneElement, isValidElement, useState, useEffect, useRef, useMemo, type ReactNode } from "react";
-import dynamic from "next/dynamic";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { preprocessMarkdownMath } from "@/lib/format";
@@ -12,7 +11,8 @@ import { getVisibleCanvasArtifacts, isOaDraftingIntent, parseCanvasArtifacts, re
 import { cleanTranslationText, normalizeSpacing } from "@/lib/translation-text";
 import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
 import { derivePageBreaksFromSegments, parsePageBreakAnnotatedText, stripPageBreakMarkers, type ParsedPageBreak } from "@/lib/page-breaks";
-import { BookOpen, Check, ChevronDown, ChevronUp, Download, EyeOff, FileText, Loader2, MessageSquare, Pencil, Star, X } from "lucide-react";
+import type { CanvasParagraphContext, PendingCanvasParagraphRevision } from "@/lib/canvas-revision";
+import { BookOpen, Check, ChevronDown, ChevronUp, Download, EyeOff, FileText, Loader2, Pencil, Sparkles, Star, X } from "lucide-react";
 import { usePaneScrollSync } from "@/hooks/usePaneScrollSync";
 import TiptapEditor from "../editor/TiptapEditor";
 import editorStyles from "../editor/editor.module.css";
@@ -86,16 +86,6 @@ function splitParagraphsSafe(text: string): string[] {
     }
     return result;
 }
-
-const MonacoEditor = dynamic(() => import('@monaco-editor/react').then(mod => mod.Editor), {
-    ssr: false,
-    loading: () => <div style={{padding: '20px', textAlign: 'center', color: 'var(--ink-muted)'}}><span className="spin">&#9881;</span> Loading Monaco...</div>
-});
-
-const MonacoDiffEditor = dynamic(() => import('@monaco-editor/react').then(mod => mod.DiffEditor), {
-    ssr: false,
-    loading: () => <div style={{padding: '20px', textAlign: 'center', color: 'var(--ink-muted)'}}><span className="spin">&#9881;</span> Loading Monaco Diff...</div>
-});
 
 function AsyncMarkdown({ content, remarkPlugins, rehypePlugins, components }: any) {
     const [renderedHtml, setRenderedHtml] = useState<ReactNode | null>(null);
@@ -302,8 +292,10 @@ interface ArtifactsPanelProps {
     onClose?: () => void;
     /** All VFS files — used for OA dual-document tabs (opinion_response.txt / claims_amendment.txt) */
     vfsFiles?: Record<string, string>;
-    /** Callback when user clicks "Discuss" on a paragraph — sends text to chat input */
-    onDiscuss?: (paragraphText: string) => void;
+    /** Selects a paragraph as context for the right-side AI composer. */
+    onDiscuss?: (context: CanvasParagraphContext) => void;
+    paragraphRevision?: PendingCanvasParagraphRevision | null;
+    onDismissParagraphRevision?: () => void;
     saveStatus?: "idle" | "saving" | "saved" | "error";
     onCanvasDraftChange?: (patch: TranslationDraftPatch) => void | boolean | Promise<void | boolean>;
     onTranslationDraftChange?: (patch: TranslationDraftPatch) => void | boolean | Promise<void | boolean>;
@@ -371,13 +363,9 @@ function countReadableChars(text: string): number {
     return cjkCount + latinCount;
 }
 
-export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose, vfsFiles, onDiscuss, saveStatus = "idle", onCanvasDraftChange, onTranslationDraftChange }: ArtifactsPanelProps) {
+export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose, vfsFiles, onDiscuss, paragraphRevision, onDismissParagraphRevision, saveStatus = "idle", onCanvasDraftChange, onTranslationDraftChange }: ArtifactsPanelProps) {
     const MAX_TRANSLATION_EDIT_HEIGHT = 320;
     const [activeTab, setActiveTab] = useState<"document" | "sources">("document");
-    const [editorMode, setEditorMode] = useState<"preview" | "monaco" | "diff">("preview");
-    const [editedDraft, setEditedDraft] = useState<string>("");
-    const [documentDirty, setDocumentDirty] = useState(false);
-    const editedDraftRef = useRef(editedDraft);
     const [copied, setCopied] = useState(false);
     const [isExpanded, setIsExpanded] = useState(false);
     const previewRef = useRef<HTMLDivElement>(null);
@@ -403,6 +391,9 @@ export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocT
     // Paragraph click action bar state
     const [activeParaIdx, setActiveParaIdx] = useState<number | null>(null);
     const [starredParaKeys, setStarredParaKeys] = useState<Set<string>>(new Set());
+    const [editingOaParagraph, setEditingOaParagraph] = useState<{ documentId: string; paragraphIndex: number } | null>(null);
+    const [editingOaParagraphText, setEditingOaParagraphText] = useState("");
+    const [isApplyingRevision, setIsApplyingRevision] = useState(false);
     // Ref to the source-text pane (left) and translation pane (right) for bidirectional scroll
     const sourcePaneRef = useRef<HTMLDivElement>(null);
     const transPaneRef = useRef<HTMLDivElement>(null);
@@ -533,17 +524,12 @@ export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocT
     const opinionDoc = oaDocs.opinionResponse;
     const claimsDoc = oaDocs.claimsAmendment;
     const currentOaDoc = oaActiveDoc === "opinion" ? opinionDoc : claimsDoc;
-    const editableDocumentContent = isTranslation
-        ? ""
-        : activeArtifact?.content || (isOaDrafting ? currentOaDoc : draft);
     const editableDocumentKey = activeArtifact?.id
         ? `${documentKey || caseId || "local"}:${activeArtifact.id}`
         : `${documentKey || caseId || "local"}:${canvasIntent || "document"}:${oaActiveDoc}`;
-    useEffect(() => { editedDraftRef.current = editedDraft; }, [editedDraft]);
     useEffect(() => {
-        setEditorMode("preview");
-        setEditedDraft("");
-        setDocumentDirty(false);
+        setEditingOaParagraph(null);
+        setEditingOaParagraphText("");
     }, [editableDocumentKey]);
     useEffect(() => {
         if (oaActiveDoc === "claims" && !claimsDoc) setOaActiveDoc("opinion");
@@ -758,14 +744,14 @@ export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocT
         isInitialLoadCompletedRef.current = true;
     }, [caseId, sourceDocText, canvasIntent, vfsFiles, segmentedMode, orderedSegments, effectiveDraftSegments, parsedDraft]);
 
-    function saveCurrentStateToVfs(
+    async function saveCurrentStateToVfs(
         customOverrides?: Record<number, string>,
         customSuggestions?: Record<number, ParagraphTermSuggestion>,
         customSavedIndices?: Set<number>,
         customEditedIndices?: Set<number>,
         customParas?: string[]
-    ) {
-        if (!onTranslationDraftChange) return;
+    ): Promise<boolean> {
+        if (!onTranslationDraftChange) return false;
 
         const overrides = customOverrides ?? translationOverridesRef.current;
         const suggestions = customSuggestions ?? termSuggestionsRef.current;
@@ -814,11 +800,12 @@ export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocT
         };
         nextVfsFiles[editsPath] = serializedEdits;
 
-        onTranslationDraftChange({
+        const saved = await onTranslationDraftChange({
             draft: nextDraft,
             draftSegments: nextDraftSegments,
             vfsFiles: nextVfsFiles,
         });
+        return saved !== false;
     }
 
     const LANGUAGE_ORDER: LanguageCode[] = ["zh", "en", "ja", "ko"];
@@ -2028,89 +2015,102 @@ export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocT
     const sourceBlocks = referenceContent
         ? referenceContent.split("\n\n").filter(Boolean)
         : [];
-    const exportContent = documentDirty
-        ? editedDraft
-        : isOaDrafting
-            ? (canvasArtifacts.length > 0 ? (activeArtifact?.content || "") : currentOaDoc)
-            : isTranslation
-                ? translatedParas.join("\n\n")
-                : hasCanvasArtifacts
-                    ? (activeArtifact?.content || "")
-                    : draft;
+    const exportContent = isOaDrafting
+        ? (canvasArtifacts.length > 0 ? (activeArtifact?.content || "") : currentOaDoc)
+        : isTranslation
+            ? translatedParas.join("\n\n")
+            : hasCanvasArtifacts
+                ? (activeArtifact?.content || "")
+                : draft;
 
-    function selectDocumentMode(mode: "preview" | "monaco" | "diff") {
-        if (mode !== "preview" && !documentDirty) setEditedDraft(editableDocumentContent);
-        setEditorMode(mode);
-    }
+    async function persistOaParagraph(context: CanvasParagraphContext, revisedText: string): Promise<boolean> {
+        if (!onCanvasDraftChange) return false;
+        const nextVfs: Record<string, string> = { ...(vfsFiles ?? {}) };
+        let nextDraft = "";
 
-    async function saveEditedDocument(returnToPreview = true) {
-        if (!onCanvasDraftChange || !documentDirty) return;
-        const nextDraft = editedDraft;
-        const nextVfs: Record<string, string> = { ...(vfsFiles ?? {}), "draft.txt": nextDraft };
-
-        if (parsedCanvasArtifacts && activeArtifact) {
+        const artifact = parsedCanvasArtifacts?.artifacts.find((item) => item.id === context.documentId);
+        if (parsedCanvasArtifacts && artifact) {
+            const paragraphs = splitParagraphsSafe(artifact.content || "");
+            if (context.paragraphIndex < 0 || context.paragraphIndex >= paragraphs.length) return false;
+            paragraphs[context.paragraphIndex] = revisedText;
+            nextDraft = paragraphs.join("\n\n");
             nextVfs["canvas_artifacts.json"] = JSON.stringify({
                 ...parsedCanvasArtifacts,
-                artifacts: parsedCanvasArtifacts.artifacts.map((artifact) =>
-                    artifact.id === activeArtifact.id ? { ...artifact, content: nextDraft, status: "complete" as const } : artifact
+                artifacts: parsedCanvasArtifacts.artifacts.map((item) =>
+                    item.id === artifact.id ? { ...item, content: nextDraft, status: "complete" as const } : item
                 ),
             }, null, 2);
-            if (activeArtifact.kind === "oa_opinion") nextVfs["opinion_response.txt"] = nextDraft;
-            if (activeArtifact.kind === "oa_claims") nextVfs["claims_amendment.txt"] = nextDraft;
-        } else if (isOaDrafting) {
-            nextVfs[oaActiveDoc === "claims" ? "claims_amendment.txt" : "opinion_response.txt"] = nextDraft;
+            if (artifact.kind === "oa_opinion") nextVfs["opinion_response.txt"] = nextDraft;
+            if (artifact.kind === "oa_claims") nextVfs["claims_amendment.txt"] = nextDraft;
+        } else {
+            const target = context.documentId === "oa:claims" ? "claims" : "opinion";
+            const original = target === "claims" ? claimsDoc : opinionDoc;
+            const paragraphs = splitParagraphsSafe(original || "");
+            if (context.paragraphIndex < 0 || context.paragraphIndex >= paragraphs.length) return false;
+            paragraphs[context.paragraphIndex] = revisedText;
+            nextDraft = paragraphs.join("\n\n");
+            nextVfs[target === "claims" ? "claims_amendment.txt" : "opinion_response.txt"] = nextDraft;
         }
 
+        nextVfs["draft.txt"] = nextDraft;
         const saved = await onCanvasDraftChange({ draft: nextDraft, vfsFiles: nextVfs });
-        if (saved === false) return;
-        if (editedDraftRef.current === nextDraft) {
-            setDocumentDirty(false);
-            if (returnToPreview) setEditorMode("preview");
+        return saved !== false;
+    }
+
+    function startOaParagraphEdit(context: CanvasParagraphContext) {
+        setEditingOaParagraph({ documentId: context.documentId, paragraphIndex: context.paragraphIndex });
+        setEditingOaParagraphText(context.paragraphText);
+        setActiveParaIdx(context.paragraphIndex);
+    }
+
+    async function finishOaParagraphEdit(context: CanvasParagraphContext, value: string) {
+        const revisedText = value.trim();
+        setEditingOaParagraph(null);
+        if (!revisedText || revisedText === context.paragraphText.trim()) return;
+        await persistOaParagraph(context, revisedText);
+    }
+
+    async function acceptCanvasParagraphRevision() {
+        if (!paragraphRevision || isApplyingRevision) return;
+        setIsApplyingRevision(true);
+        try {
+            if (paragraphRevision.context.mode === "translation") {
+                const idx = paragraphRevision.context.paragraphIndex;
+                if (idx < 0 || idx >= displayParagraphs.length) return;
+                const nextParas = [...displayParagraphs];
+                nextParas[idx] = paragraphRevision.revisedText;
+                const nextOverrides = { ...translationOverrides, [idx]: paragraphRevision.revisedText };
+                const nextEditedIndices = new Set(editedParaIndices);
+                nextEditedIndices.add(idx);
+                setTranslatedParas(nextParas);
+                translatedParasRef.current = nextParas;
+                setTranslationOverrides(nextOverrides);
+                setEditedParaIndices(nextEditedIndices);
+                const saved = await saveCurrentStateToVfs(nextOverrides, termSuggestions, savedTermParaIndices, nextEditedIndices, nextParas);
+                if (!saved) return;
+            } else {
+                const saved = await persistOaParagraph(paragraphRevision.context, paragraphRevision.revisedText);
+                if (!saved) return;
+            }
+            onDismissParagraphRevision?.();
+        } finally {
+            setIsApplyingRevision(false);
         }
     }
 
-    useEffect(() => {
-        if (!documentDirty || !onCanvasDraftChange || isGenerating || saveStatus === "saving") return;
-        const timeoutId = window.setTimeout(() => {
-            void saveEditedDocument(false);
-        }, 900);
-        return () => window.clearTimeout(timeoutId);
-    }, [documentDirty, editedDraft, editableDocumentKey, isGenerating, onCanvasDraftChange, saveStatus]); // eslint-disable-line react-hooks/exhaustive-deps
-
-    function renderDocumentEditor() {
-        const modified = documentDirty ? editedDraft : editableDocumentContent;
+    function renderCanvasParagraphRevision() {
+        if (!paragraphRevision) return null;
         return (
-            <div className="canvas-document-editor">
-                {editorMode === "diff" ? (
-                    <MonacoDiffEditor
-                        height="100%"
-                        language="markdown"
-                        original={editableDocumentContent}
-                        modified={modified}
-                        theme="vs-light"
-                        options={{ wordWrap: "on", minimap: { enabled: false }, fontSize: 14, lineHeight: 24, padding: { top: 16 }, renderSideBySide: true, readOnly: false }}
-                        onMount={(editor) => {
-                            editor.getModifiedEditor().onDidChangeModelContent(() => {
-                                const value = editor.getModifiedEditor().getValue();
-                                setEditedDraft(value);
-                                setDocumentDirty(value !== editableDocumentContent);
-                            });
-                        }}
-                    />
-                ) : (
-                    <MonacoEditor
-                        height="100%"
-                        defaultLanguage="markdown"
-                        value={modified}
-                        theme="vs-light"
-                        onChange={(value) => {
-                            const nextValue = value || "";
-                            setEditedDraft(nextValue);
-                            setDocumentDirty(nextValue !== editableDocumentContent);
-                        }}
-                        options={{ wordWrap: "on", minimap: { enabled: false }, fontSize: 14, lineHeight: 24, padding: { top: 16 } }}
-                    />
-                )}
+            <div className="canvas-paragraph-diff" onClick={(event) => event.stopPropagation()}>
+                <div className="canvas-diff-before">{paragraphRevision.context.paragraphText}</div>
+                <div className="canvas-diff-after">{paragraphRevision.revisedText}</div>
+                {paragraphRevision.rationale && <p>{paragraphRevision.rationale}</p>}
+                <div className="canvas-diff-actions">
+                    <button type="button" onClick={onDismissParagraphRevision}><X size={13} /> 保留原文</button>
+                    <button type="button" className="accept" onClick={() => void acceptCanvasParagraphRevision()} disabled={isApplyingRevision}>
+                        {isApplyingRevision ? <Loader2 size={13} className="spin" /> : <Check size={13} />} 接受修改
+                    </button>
+                </div>
             </div>
         );
     }
@@ -2390,15 +2390,28 @@ export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocT
                             <div className="doc-markdown">
                                 {paragraphs.map((para, idx) => (
                                     (() => {
-                                        const paraKey = `${activeArtifactId}:${idx}:${para.slice(0, 80)}`;
-                                        const isActive = activeParaIdx === idx;
-                                        const isStarred = starredParaKeys.has(paraKey);
+                                         const paraKey = `${activeArtifactId}:${idx}:${para.slice(0, 80)}`;
+                                         const isActive = activeParaIdx === idx;
+                                         const isStarred = starredParaKeys.has(paraKey);
+                                         const paragraphContext: CanvasParagraphContext = {
+                                             mode: "oa",
+                                             documentId: activeArtifact?.id || "oa:opinion",
+                                             documentTitle: activeArtifact?.title || "意见陈述书",
+                                             paragraphIndex: idx,
+                                             paragraphText: para,
+                                         };
+                                         const isEditing = editingOaParagraph?.documentId === paragraphContext.documentId && editingOaParagraph.paragraphIndex === idx;
+                                         const hasRevision = paragraphRevision?.context.mode === "oa" && paragraphRevision.context.documentId === paragraphContext.documentId && paragraphRevision.context.paragraphIndex === idx;
 
                                         return (
                                             <div
                                                 key={paraKey}
                                                 className={`oa-paragraph-block${isActive ? " active" : ""}${isStarred ? " starred" : ""}`}
-                                                onClick={() => setActiveParaIdx(prev => prev === idx ? null : idx)}
+                                                onClick={(event) => {
+                                                    if (isInteractiveParagraphTarget(event.target)) return;
+                                                    if (isActive && !isEditing && !hasRevision) startOaParagraphEdit(paragraphContext);
+                                                    else setActiveParaIdx(idx);
+                                                }}
                                                 onKeyDown={(e) => {
                                                     if (e.key === "Enter" || e.key === " ") {
                                                         e.preventDefault();
@@ -2408,7 +2421,15 @@ export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocT
                                                 tabIndex={0}
                                                 style={{ position: "relative" }}
                                             >
-                                                {isClaimsTab ? renderRiskAwareMarkdown(para) : (
+                                                {isEditing ? (
+                                                    <TiptapEditor
+                                                        initialContent={editingOaParagraphText}
+                                                        onChange={setEditingOaParagraphText}
+                                                        onBlur={() => void finishOaParagraphEdit(paragraphContext, editingOaParagraphText)}
+                                                        terms={[]}
+                                                        onHoverTerm={() => {}}
+                                                    />
+                                                ) : hasRevision ? renderCanvasParagraphRevision() : isClaimsTab ? renderRiskAwareMarkdown(para) : (
                                                     <ReactMarkdown
                                                         remarkPlugins={[remarkGfm]}
                                                         rehypePlugins={[rehypeRaw, [rehypeSanitize, generalSanitizeSchema]]}
@@ -2425,15 +2446,23 @@ export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocT
                                                 )}
 
                                                 {/* Paragraph click action bar */}
-                                                {isActive && (
+                                                {isActive && !isEditing && !hasRevision && (
                                                     <div className="para-action-bar" onClick={(e) => e.stopPropagation()}>
                                                         <button
                                                             className="para-action-btn"
-                                                            onClick={() => onDiscuss?.(para)}
-                                                            title="围绕这一段继续探讨"
+                                                            onClick={() => onDiscuss?.(paragraphContext)}
+                                                            title="在右侧输入要求后让 AI 修改这一段"
                                                         >
-                                                            <MessageSquare size={13} />
-                                                            探讨
+                                                            <Sparkles size={13} />
+                                                            询问 AI
+                                                        </button>
+                                                        <button
+                                                            className="para-action-btn"
+                                                            onClick={() => startOaParagraphEdit(paragraphContext)}
+                                                            title="直接编辑这一段"
+                                                        >
+                                                            <Pencil size={13} />
+                                                            编辑
                                                         </button>
                                                         <button
                                                             className={`para-action-btn${isStarred ? " active" : ""}`}
@@ -2500,15 +2529,28 @@ export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocT
                         <div className="doc-markdown">
                             {paragraphs.map((para, idx) => (
                                 (() => {
-                                    const paraKey = getParagraphKey(idx, para);
-                                    const isActive = activeParaIdx === idx;
-                                    const isStarred = starredParaKeys.has(paraKey);
+                                         const paraKey = getParagraphKey(idx, para);
+                                         const isActive = activeParaIdx === idx;
+                                         const isStarred = starredParaKeys.has(paraKey);
+                                         const paragraphContext: CanvasParagraphContext = {
+                                             mode: "oa",
+                                             documentId: oaActiveDoc === "claims" ? "oa:claims" : "oa:opinion",
+                                             documentTitle: oaActiveDoc === "claims" ? "权利要求修改稿" : "意见陈述书",
+                                             paragraphIndex: idx,
+                                             paragraphText: para,
+                                         };
+                                         const isEditing = editingOaParagraph?.documentId === paragraphContext.documentId && editingOaParagraph.paragraphIndex === idx;
+                                         const hasRevision = paragraphRevision?.context.mode === "oa" && paragraphRevision.context.documentId === paragraphContext.documentId && paragraphRevision.context.paragraphIndex === idx;
 
                                     return (
                                         <div
                                             key={paraKey}
                                             className={`oa-paragraph-block${isActive ? " active" : ""}${isStarred ? " starred" : ""}`}
-                                            onClick={() => setActiveParaIdx(prev => prev === idx ? null : idx)}
+                                            onClick={(event) => {
+                                                if (isInteractiveParagraphTarget(event.target)) return;
+                                                if (isActive && !isEditing && !hasRevision) startOaParagraphEdit(paragraphContext);
+                                                else setActiveParaIdx(idx);
+                                            }}
                                             onKeyDown={(e) => {
                                                 if (e.key === "Enter" || e.key === " ") {
                                                     e.preventDefault();
@@ -2518,7 +2560,15 @@ export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocT
                                             tabIndex={0}
                                             style={{ position: "relative" }}
                                         >
-                                            {isClaimsTab ? renderRiskAwareMarkdown(para) : (
+                                            {isEditing ? (
+                                                <TiptapEditor
+                                                    initialContent={editingOaParagraphText}
+                                                    onChange={setEditingOaParagraphText}
+                                                    onBlur={() => void finishOaParagraphEdit(paragraphContext, editingOaParagraphText)}
+                                                    terms={[]}
+                                                    onHoverTerm={() => {}}
+                                                />
+                                            ) : hasRevision ? renderCanvasParagraphRevision() : isClaimsTab ? renderRiskAwareMarkdown(para) : (
                                                 <ReactMarkdown
                                                     remarkPlugins={[remarkGfm]}
                                                     rehypePlugins={[rehypeRaw, [rehypeSanitize, generalSanitizeSchema]]}
@@ -2535,15 +2585,23 @@ export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocT
                                             )}
 
                                             {/* Paragraph click action bar */}
-                                            {isActive && (
+                                            {isActive && !isEditing && !hasRevision && (
                                                 <div className="para-action-bar" onClick={(e) => e.stopPropagation()}>
                                                     <button
                                                         className="para-action-btn"
-                                                        onClick={() => onDiscuss?.(para)}
-                                                        title="围绕这一段继续探讨"
+                                                        onClick={() => onDiscuss?.(paragraphContext)}
+                                                        title="在右侧输入要求后让 AI 修改这一段"
                                                     >
-                                                        <MessageSquare size={13} />
-                                                        探讨
+                                                        <Sparkles size={13} />
+                                                        询问 AI
+                                                    </button>
+                                                    <button
+                                                        className="para-action-btn"
+                                                        onClick={() => startOaParagraphEdit(paragraphContext)}
+                                                        title="直接编辑这一段"
+                                                    >
+                                                        <Pencil size={13} />
+                                                        编辑
                                                     </button>
                                                     <button
                                                         className={`para-action-btn${isStarred ? " active" : ""}`}
@@ -2779,8 +2837,17 @@ export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocT
                                     const hasSavedTerm = savedTermParaIndices.has(idx);
                                     const segment = orderedSegments[idx];
                                     const draftSeg = segment ? effectiveDraftSegments?.[segment.id] : undefined;
-                                    const isAutoFixed = draftSeg?.changes && draftSeg.changes.length > 0;
-                                    const isRequiresReview = draftSeg?.reviewIssues && draftSeg.reviewIssues.length > 0;
+                                     const isAutoFixed = draftSeg?.changes && draftSeg.changes.length > 0;
+                                     const isRequiresReview = draftSeg?.reviewIssues && draftSeg.reviewIssues.length > 0;
+                                     const paragraphContext: CanvasParagraphContext = {
+                                         mode: "translation",
+                                         documentId: readActiveTranslationDoc()?.draftPath || documentKey || "translation:draft",
+                                         documentTitle: translationActiveDocTitle || "译文",
+                                         paragraphIndex: idx,
+                                         paragraphText: displayParagraphs[idx] ?? para,
+                                         sourceText: sourceContext,
+                                     };
+                                     const hasRevision = paragraphRevision?.context.mode === "translation" && paragraphRevision.context.documentId === paragraphContext.documentId && paragraphRevision.context.paragraphIndex === idx;
                                     return (
                                     <div 
                                         key={`trans-para-${idx}`}
@@ -2796,14 +2863,18 @@ export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocT
                                         ].filter(Boolean).join(" ")}
                                         data-trans-idx={idx}
                                         onClick={(event) => {
-                                            if (isInteractiveParagraphTarget(event.target)) {
-                                                focusTranslationParagraph(idx);
-                                                return;
-                                            }
-                                            startParagraphEdit(idx, displayParagraphs[idx] ?? para);
-                                        }}
-                                    >
-                                        {editingParagraph === idx ? (
+                                             if (isInteractiveParagraphTarget(event.target)) {
+                                                 focusTranslationParagraph(idx);
+                                                 return;
+                                             }
+                                             if (isActiveTranslation && editingParagraph !== idx && !hasRevision) {
+                                                 startParagraphEdit(idx, displayParagraphs[idx] ?? para);
+                                             } else {
+                                                 focusTranslationParagraph(idx);
+                                             }
+                                         }}
+                                     >
+                                         {hasRevision ? renderCanvasParagraphRevision() : editingParagraph === idx ? (
                                             <>
                                                 <TiptapEditor
                                                     initialContent={editingParagraphText}
@@ -2823,8 +2894,18 @@ export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocT
                                                     ? renderParagraphWithDiffs(stripPageBreakMarkers(para), termSuggestions[idx]!.diffs)
                                                     : renderTextWithPropagatedEdits(stripPageBreakMarkers(para), idx, sourceContext)}
                                             </div>
-                                        )}
-                                        {renderTermSuggestion(idx)}
+                                         )}
+                                         {isActiveTranslation && editingParagraph !== idx && !hasRevision && (
+                                             <div className="para-action-bar" onClick={(event) => event.stopPropagation()}>
+                                                 <button className="para-action-btn" type="button" onClick={() => onDiscuss?.(paragraphContext)} title="在右侧输入要求后让 AI 调整这段译文">
+                                                     <Sparkles size={13} /> 询问 AI
+                                                 </button>
+                                                 <button className="para-action-btn" type="button" onClick={() => startParagraphEdit(idx, displayParagraphs[idx] ?? para)} title="直接编辑这段译文">
+                                                     <Pencil size={13} /> 编辑
+                                                 </button>
+                                             </div>
+                                         )}
+                                         {renderTermSuggestion(idx)}
                                         {editingParagraph !== idx && (
                                             <>
                                                 {draftSeg?.changes && draftSeg.changes.length > 0 && (
@@ -2910,7 +2991,7 @@ export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocT
         }
         return (
             <div className="doc-content" style={{ display: "flex", flexDirection: "column", height: "100%", position: "relative" }}>
-                {renderDraftContent(isTranslation ? displayParagraphs.join("\n\n") : (draft || editedDraft))}
+                {renderDraftContent(isTranslation ? displayParagraphs.join("\n\n") : draft)}
                 {isGenerating && (
                     <div className="doc-generating-overlay">
                         <Loader2 size={14} className="spin" />
@@ -2963,22 +3044,61 @@ export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocT
                 </div>
                 <span className="art-name">{canvasDisplayName}</span>
                 <span className={`art-indicator${isGenerating ? " live" : ""}`} title={isGenerating ? "Generating" : "Ready"} />
-                {!isGenerating && (saveStatus !== "idle" || documentDirty) && (
-                    <span className={`canvas-save-indicator ${saveStatus}${documentDirty ? " dirty" : ""}`}>
-                        {saveStatus === "saving" ? "正在保存" : saveStatus === "error" ? "保存失败" : documentDirty ? "有未保存修改" : "已保存"}
+                {!isGenerating && saveStatus !== "idle" && (
+                    <span className={`canvas-save-indicator ${saveStatus}`}>
+                        {saveStatus === "saving" ? "正在保存" : saveStatus === "error" ? "保存失败" : "已保存"}
                     </span>
                 )}
 
                 <div className="artifacts-tabs">
                     <button className={`art-tab${activeTab === "document" ? " active" : ""}`} onClick={() => setActiveTab("document")}>
-                        {isTranslation ? "译文内容" : "文档明细"}
+                        {isTranslation ? "译文" : "正文"}
                     </button>
                     <button className={`art-tab${activeTab === "sources" ? " active" : ""}`} onClick={() => setActiveTab("sources")}>
-                        {isTranslation ? "原文内容" : "参考内容"} {sourceBlocks.length > 0 && `(${sourceBlocks.length})`}
+                        {isTranslation ? "原文" : "参考"} {sourceBlocks.length > 0 && `(${sourceBlocks.length})`}
                     </button>
                 </div>
                 
                 <div style={{ flex: 1 }} />
+
+                {activeTab === "document" && isTranslation && pendingSuggestionCount() > 0 && (
+                    <button className="art-header-command" type="button" disabled={bulkSavingTerms} onClick={() => void saveAllSuggestedTerms()} title="保存检测到的术语修改">
+                        <BookOpen size={14} />
+                        <span>{pendingSuggestionCount()}</span>
+                    </button>
+                )}
+
+                {activeTab === "document" && (
+                    <div className="art-export-menu">
+                        <button
+                            className="art-header-command"
+                            type="button"
+                            disabled={!exportContent || isGenerating}
+                            onClick={() => setExportFormatMenuOpen(!exportFormatMenuOpen)}
+                            onBlur={() => setTimeout(() => setExportFormatMenuOpen(false), 200)}
+                            title="导出文件"
+                            aria-label="导出文件"
+                        >
+                            <Download size={14} />
+                            <ChevronDown size={11} />
+                        </button>
+                        {exportFormatMenuOpen && (
+                            <div className="art-export-dropdown">
+                                <button className="dropdown-item" onMouseDown={(event) => { event.preventDefault(); setExportFormatMenuOpen(false); void exportDraftFile("docx"); }}>导出为 Word</button>
+                                <button className="dropdown-item" onMouseDown={(event) => { event.preventDefault(); setExportFormatMenuOpen(false); void exportDraftFile("pdf"); }}>导出为 PDF</button>
+                                <div className="art-export-divider" />
+                                <div className="art-export-label">专利局格式</div>
+                                {PATENT_OFFICE_EXPORT_OPTIONS.map((office) => (
+                                    <div className="art-export-office" key={office.value}>
+                                        <span>{office.label}</span>
+                                        <button className="dropdown-item" onMouseDown={(event) => { event.preventDefault(); setExportFormatMenuOpen(false); void exportDraftFile("docx", office.value); }}>Word</button>
+                                        <button className="dropdown-item" onMouseDown={(event) => { event.preventDefault(); setExportFormatMenuOpen(false); void exportDraftFile("pdf", office.value); }}>PDF</button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                )}
 
                 {/* Expand / Collapse button */}
                 <button
@@ -3012,9 +3132,6 @@ export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocT
                             <line x1="3" y1="21" x2="10" y2="14" />
                         </svg>
                     )}
-                    {isTranslation
-                        ? (isExpanded ? "退出对照" : "对照模式")
-                        : (isExpanded ? "收起" : "展开")}
                 </button>
 
                 {onClose && (
@@ -3026,90 +3143,6 @@ export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocT
                     </button>
                 )}
             </div>
-
-            {/* Toolbar */}
-            {activeTab === "document" && (
-                <div className="artifacts-toolbar">
-                    <div style={{ position: "relative" }}>
-                        <button 
-                            className="art-tool-btn" 
-                            disabled={!exportContent || isGenerating}
-                            onClick={() => setExportFormatMenuOpen(!exportFormatMenuOpen)}
-                            onBlur={() => setTimeout(() => setExportFormatMenuOpen(false), 200)}
-                        >
-                            <Download size={12} style={{ marginRight: 6 }} />
-                            导出文件
-                            <ChevronDown size={12} style={{ marginLeft: 4 }} />
-                        </button>
-                        
-                        {exportFormatMenuOpen && (
-                            <div style={{ 
-                                position: "absolute", top: "100%", left: 0, marginTop: 4, 
-                                background: "var(--bg-elevated)", border: "1px solid var(--border)", 
-                                borderRadius: 6, padding: 4, display: "flex", flexDirection: "column", 
-                                gap: 2, zIndex: 50, boxShadow: "var(--shadow-md)", minWidth: 220
-                            }}>
-                                <button className="dropdown-item" onMouseDown={(e) => {
-                                    e.preventDefault();
-                                    setExportFormatMenuOpen(false);
-                                    void exportDraftFile("docx");
-                                }}>导出为 Word</button>
-                                
-                                <button className="dropdown-item" onMouseDown={(e) => {
-                                    e.preventDefault();
-                                    setExportFormatMenuOpen(false);
-                                    void exportDraftFile("pdf");
-                                }}>导出为 PDF</button>
-                                <div style={{ height: 1, background: "var(--border)", margin: "4px 2px" }} />
-                                <div style={{ padding: "4px 8px", fontSize: "0.72rem", color: "var(--ink-muted)", fontWeight: 600 }}>
-                                    专利局格式导出
-                                </div>
-                                {PATENT_OFFICE_EXPORT_OPTIONS.map((office) => (
-                                    <div key={office.value} style={{ display: "grid", gridTemplateColumns: "1fr auto auto", gap: 4, alignItems: "center" }}>
-                                        <span style={{ padding: "6px 8px", fontSize: "0.8rem", color: "var(--ink)", fontWeight: 600 }}>{office.label}</span>
-                                        <button className="dropdown-item" onMouseDown={(e) => {
-                                            e.preventDefault();
-                                            setExportFormatMenuOpen(false);
-                                            void exportDraftFile("docx", office.value);
-                                        }}>Word</button>
-                                        <button className="dropdown-item" onMouseDown={(e) => {
-                                            e.preventDefault();
-                                            setExportFormatMenuOpen(false);
-                                            void exportDraftFile("pdf", office.value);
-                                        }}>PDF</button>
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </div>
-
-                    <div style={{ flex: 1 }} />
-                    {!isTranslation && editableDocumentContent && !isGenerating && (
-                        <div className="canvas-edit-controls" role="group" aria-label="文档模式">
-                            <button className={editorMode === "preview" ? "active" : ""} onClick={() => selectDocumentMode("preview")}>预览</button>
-                            <button className={editorMode === "monaco" ? "active" : ""} onClick={() => selectDocumentMode("monaco")}>编辑</button>
-                            <button className={editorMode === "diff" ? "active" : ""} onClick={() => selectDocumentMode("diff")}>Diff</button>
-                        </div>
-                    )}
-                    {!isTranslation && documentDirty && (
-                        <button className="art-tool-btn art-tool-btn-accent" onClick={() => void saveEditedDocument()} disabled={saveStatus === "saving"}>
-                            <Check size={12} style={{ marginRight: 6 }} />
-                            {saveStatus === "saving" ? "保存中..." : "保存修改"}
-                        </button>
-                    )}
-                    {isTranslation && (
-                        <button
-                            className={`art-tool-btn${pendingSuggestionCount() > 0 ? " art-tool-btn-accent" : ""}`}
-                            disabled={pendingSuggestionCount() === 0 || bulkSavingTerms}
-                            onClick={() => void saveAllSuggestedTerms()}
-                            title="保存所有检测到的术语修改"
-                        >
-                            <BookOpen size={12} style={{ marginRight: 6 }} />
-                            {bulkSavingTerms ? "保存中..." : `保存术语${pendingSuggestionCount() > 0 ? ` (${pendingSuggestionCount()})` : ""}`}
-                        </button>
-                    )}
-                </div>
-            )}
 
             {/* Body */}
             <div className="artifacts-body" ref={previewRef}>
@@ -3125,12 +3158,10 @@ export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocT
                         ))}
                     </div>
                 ) : activeTab === "document" ? (
-                    (!isTranslation && editorMode !== "preview" && editableDocumentContent) ? (
-                        renderDocumentEditor()
-                    ) : (isTranslation || isOaDrafting || hasCanvasArtifacts) ? (
+                    (isTranslation || isOaDrafting || hasCanvasArtifacts) ? (
                         renderContent()
                     ) : (
-                    <div className="doc-preview" style={editorMode !== "preview" ? { padding: 0, height: "100%", display: "flex", flexDirection: "column" } : undefined}>
+                    <div className="doc-preview">
                         {isGenerating && (
                             <div className="doc-generating-overlay">
                                 <Loader2 size={14} className="spin" />
@@ -3150,63 +3181,12 @@ export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocT
                             <div
                                 className="doc-preview-content"
                                 style={{
-                                    flex: editorMode !== "preview" ? 1 : undefined,
-                                    height: editorMode !== "preview" ? '100%' : 'auto',
                                     minHeight: estimatedHeight ? `${estimatedHeight}px` : undefined,
-                                    padding: editorMode === "preview" ? '16px' : 0,
-                                    overflow: editorMode !== "preview" ? "hidden" : "auto"
+                                    padding: '16px',
                                 }}
                             >
-                                {editorMode === "preview" ? (
-                                    <>
-                                        {renderDraftContent(editedDraft || draft)}
-                                        {isGenerating && <span className="typewriter-caret" />}
-                                    </>
-                                ) : editorMode === "diff" ? (
-                                    <div style={{ height: 'calc(100vh - 200px)', width: '100%' }}>
-                                        <MonacoDiffEditor
-                                            key={`diff-${draft.length}`}
-                                            height="100%"
-                                            language="markdown"
-                                            original={draft}
-                                            modified={editedDraft || draft}
-                                            theme="vs-light"
-                                            options={{
-                                                wordWrap: "on",
-                                                minimap: { enabled: false },
-                                                fontSize: 14,
-                                                lineHeight: 24,
-                                                padding: { top: 16 },
-                                                renderSideBySide: true,
-                                                readOnly: false
-                                            }}
-                                            onMount={(editor) => {
-                                                const modifiedEditor = editor.getModifiedEditor();
-                                                modifiedEditor.onDidChangeModelContent(() => {
-                                                    setEditedDraft(modifiedEditor.getValue());
-                                                });
-                                            }}
-                                        />
-                                    </div>
-                                ) : (
-                                    <div style={{ height: 'calc(100vh - 200px)', width: '100%' }}>
-                                        <MonacoEditor
-                                            key={`editor-${editorMode}`}
-                                            height="100%"
-                                            defaultLanguage="markdown"
-                                            defaultValue={editedDraft || draft}
-                                            theme="vs-light"
-                                            onChange={(val) => setEditedDraft(val || "")}
-                                            options={{
-                                                wordWrap: "on",
-                                                minimap: { enabled: false },
-                                                fontSize: 14,
-                                                lineHeight: 24,
-                                                padding: { top: 16 }
-                                            }}
-                                        />
-                                    </div>
-                                )}
+                                {renderDraftContent(draft)}
+                                {isGenerating && <span className="typewriter-caret" />}
                             </div>
                         )}
                     </div>

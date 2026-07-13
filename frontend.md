@@ -320,7 +320,7 @@ type DocumentParseModeEvent = {
   type: "document_parse_mode";
   data: {
     parseMode: "default" | "exact";
-    intent: "translation" | "patent_oa_strategy" | "patent_oa_draft" | "other";
+    intent: "translation" | "patent_oa_strategy" | "patent_oa_draft" | "canvas_paragraph_revision" | "other";
     sourceScope?: "attached_files" | "inline_text" | "none";
     sourceParseModeByDocId?: Record<string, "default" | "exact">;
   };
@@ -393,6 +393,22 @@ type OaOptionsEvent = {
   };
 };
 ```
+
+### E.2. `canvas_paragraph_revision`
+Paragraph-only AI revisions are routed by the LLM as `canvas_paragraph_revision`. The orchestrator does not call the full OA drafting tool and does not write the canvas directly. It emits a proposed replacement that remains pending until the user accepts it:
+
+```typescript
+type CanvasParagraphRevisionEvent = {
+  type: "canvas_paragraph_revision";
+  data: {
+    revisedText: string;
+    rationale: string;
+    ts: number;
+  };
+};
+```
+
+The frontend owns the selected paragraph identity (`mode`, document id, paragraph index, current paragraph, and optional translation source paragraph). Accepting the proposal updates the existing OA canvas bundle or translation VFS paths through `PATCH /api/v1/sessions/:sessionId/canvas`; rejecting it leaves persisted content unchanged.
 
 ### F. `content_chunk`
 Chunks of formal document content for typewriter effect in ArtifactsPanel.
@@ -513,6 +529,14 @@ List all cases for current user.
 ```
 
 The optional structured fields are produced by the existing LLM document-intelligence prompts in `backend/services/agent-orchestrator/src/legal/prompts.ts`. Patent-application extraction persists `patentNo`, title, applicant, filing date, technical field, summary, and examiner; OA extraction persists application number, applicant, issue date, reply deadline, examiner, examination round/type, and the normalized `deadlineAt` when the returned deadline is parseable as a date. MongoDB remains the source of truth for these fields.
+
+### PATCH /api/v1/cases/:caseId/timeline
+Update the two user-editable patent milestones without replacing AI-extracted case metadata. The response is the updated Mongo-backed case.
+
+```typescript
+// Request; either field may be omitted, and null clears that milestone.
+{ "filingDate": "2026-01-16", "oaIssueDate": "2026-07-03" }
+```
 
 ### GET /api/v1/cases/:caseId
 Get single case details.
@@ -1537,7 +1561,7 @@ WorkbenchPage
 
 `useAgentStream` remains the only frontend stream entrypoint. Chat submissions still call `GET /api/v1/legal/stream` through the frontend `/api/...` proxy and api-gateway; the browser must not call agent-orchestrator directly.
 
-`ArtifactsPanel` no longer appears as a right-side slide-out. Translation canvas, OA canvas, VFS history restore, paragraph edit saving, and export actions are preserved, but the active canvas is rendered as the center workspace. The artifacts tab and the center home list historical `canvasContent` messages and reopen them through the same VFS hydration path. When there is no active canvas, the center workspace shows case context, files, generated documents, and workflow steps.
+`ArtifactsPanel` no longer appears as a right-side slide-out. Translation canvas, OA canvas, VFS history restore, paragraph edit saving, and export actions are preserved, but the active canvas is rendered as the center workspace. Its header is a single compact row for document/source tabs, export, compare/expand, and close; the old whole-document raw Markdown `预览 / 编辑 / Diff` modes are removed. The artifacts tab and the center home list historical `canvasContent` messages and reopen them through the same VFS hydration path. When there is no active canvas, the center workspace shows case context, files, generated documents, and workflow steps.
 
 The dashboard cards and floating AI entry open a case picker for OA drafting, translation, or case Q&A. The floating entry also accepts a free-form task; the frontend forwards that text unchanged after the user selects a case, and the legal-stream LLM performs intent classification. Selecting an existing case starts a new case-scoped session for generation actions; switching cases aborts and clears the previous case session first so a request cannot be appended to another matter's thread. OA and translation launchers inspect persisted document metadata first: a case with no files opens the workspace for upload and does not submit an empty generation request.
 
@@ -1545,7 +1569,7 @@ The file center loads the authenticated user's document catalog once through `GE
 
 The Knowledge base navigation opens the patent translation dictionary directly. Only `TerminologyPanel` remains in the user-facing knowledge surface; old class-case, patent-reference, quick-ask, and RAG-health management panels were removed from the frontend. This does not remove backend retrieval tools used autonomously by the legal Agent.
 
-The first structured case fields are already persisted from the existing patent/OA LLM extraction responses. Further task hints or workflow-state extraction must continue to be added through prompts in `backend/services/agent-orchestrator/src/legal/prompts.ts`; do not implement natural-language routing or extraction with frontend regex or hard-coded prompt matching.
+The first structured case fields are already persisted from the existing patent/OA LLM extraction responses. The timeline tab exposes date inputs for `filingDate` and `oaIssueDate` and saves them through the case timeline PATCH endpoint. Further task hints or workflow-state extraction must continue to be added through prompts in `backend/services/agent-orchestrator/src/legal/prompts.ts`; do not implement natural-language routing or extraction with frontend regex or hard-coded prompt matching.
 
 ### ChatColumn (`components/agent/chat-column.tsx`)
 
@@ -1596,11 +1620,12 @@ After Stage 0, the OA writing stages ask the drafting model for Markdown legal p
 - after final integration, overwrite the same artifact ids with `status: "complete"` and final content.
 For diagnostics and historical canvas replay, OA drafting persists `oa_stage0_reasoning_report.json`, `oa_stage0_context.json`, and `oa_final_quality_review.json` in the hidden VFS metadata alongside `canvas_artifacts.json`; these files are not rendered as user-facing tabs. `oa_final_quality_review.json` records the final-opinion quality gate and any one-pass density expansion so reviewers can tell whether the final OA prose was accepted directly or expanded after checks.
 
-OA paragraph actions are click-activated, not hover-activated:
-- Clicking a paragraph sets it as the active paragraph and shows the small action bar.
-- The action bar contains `探讨` and `星标` only.
-- `探讨` sends the selected paragraph back through `onDiscuss`, and `WorkbenchPage` submits a scoped follow-up question to `/api/v1/legal/stream`.
-- `星标` is local UI state for the current canvas session and does not call the agent.
+OA and translation paragraph actions are click-activated, not hover-activated:
+- The first click selects and aligns the paragraph and shows `询问 AI` plus `编辑`; a second click enters the Tiptap paragraph editor.
+- `询问 AI` pins the paragraph above the right-side composer. It never submits automatically, and the context remains pinned across discussion turns until the user closes it or resolves a proposed change.
+- The user's visible chat message contains only their own instruction. The submitted legal-stream query also carries structured paragraph context so the LLM can decide between ordinary discussion and `canvas_paragraph_revision`.
+- A revision renders the current paragraph as a red strike-through block and the proposed replacement as a green block with `保留原文 / 接受修改`. Accept uses the existing canvas/VFS save path; reject leaves all persisted files unchanged.
+- OA `星标` remains local UI state and does not call the agent.
 
 Historical canvas restore may include hidden assistant-message metadata:
 - `__DRAFT_READY__`
@@ -1610,7 +1635,7 @@ Historical canvas restore may include hidden assistant-message metadata:
 
 These markers are persistence-only and must never be rendered in normal chat text.
 If the live stream state has been reset by a later non-canvas chat turn, `WorkbenchPage` falls back to the latest historical message that carries `canvasContent` so the canvas panel opens with the last valid artifact instead of an empty shell.
-When the user edits a translation paragraph or changes an OA/general document from the `预览 / 编辑 / Diff` toolbar, the frontend PATCHes the persisted canvas bundle so history restore keeps the user's changes. Translation paragraphs persist on edit completion; OA/general Monaco edits use a short debounce for document-style automatic saving and also retain an explicit save action. The workbench shows `正在保存 / 已保存 / 保存失败` status, and the API gateway updates both session and case timestamps:
+When the user edits a translation or OA paragraph, or accepts an AI paragraph diff, the frontend PATCHes the persisted canvas bundle so history restore keeps the user's changes. Both canvas types use Tiptap paragraph editing; the removed Monaco whole-document path is no longer part of the user experience. The workbench shows `正在保存 / 已保存 / 保存失败` status, and the API gateway updates both session and case timestamps:
 
 ```typescript
 PATCH /api/v1/sessions/:sessionId/canvas

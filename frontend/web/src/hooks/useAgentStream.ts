@@ -3,6 +3,7 @@
 import { useCallback, useRef, useState } from "react";
 import { OA_OPTIONS_BLOCK_REGEX, OA_OPTIONS_MARKER_REGEX, parseOaOptionsJson } from "@/lib/oa-options";
 import { withAppBasePath } from "@/lib/app-paths";
+import type { CanvasParagraphRevisionEvent } from "@/lib/canvas-revision";
 
 export interface TranslationSegmentMeta {
     id: string;
@@ -104,6 +105,8 @@ export interface AgentStreamState {
     oaOptions: OaOptionsEvent | null;
     /** True while streaming is collecting an oa_options JSON block */
     oaOptionsLoading: boolean;
+    /** Paragraph-only AI revision waiting for user accept/reject in the canvas. */
+    canvasParagraphRevision: CanvasParagraphRevisionEvent | null;
 }
 
 const INITIAL_STATE: AgentStreamState = {
@@ -129,6 +132,7 @@ const INITIAL_STATE: AgentStreamState = {
     hasStructuredProcessingStage: false,
     oaOptions: null,
     oaOptionsLoading: false,
+    canvasParagraphRevision: null,
 };
 
 /**
@@ -310,7 +314,11 @@ export function useAgentStream() {
         setState(prev => ({ ...prev, isStreaming: false, agentStatus: "idle" }));
     }, []);
 
-    return { state, run, abort, reset };
+    const clearCanvasParagraphRevision = useCallback(() => {
+        setState(prev => ({ ...prev, canvasParagraphRevision: null }));
+    }, []);
+
+    return { state, run, abort, reset, clearCanvasParagraphRevision };
 }
 
 function applyEvent(prev: AgentStreamState, event: { type: string; data: any; id?: string }): AgentStreamState {
@@ -526,6 +534,17 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any; id
         }
         case "oa_options": {
             return { ...prev, oaOptions: event.data, oaOptionsLoading: false };
+        }
+        case "canvas_paragraph_revision": {
+            const revisedText = typeof event.data?.revisedText === "string" ? event.data.revisedText.trim() : "";
+            if (!revisedText) return prev;
+            return {
+                ...prev,
+                canvasParagraphRevision: {
+                    revisedText,
+                    rationale: typeof event.data?.rationale === "string" ? event.data.rationale.trim() : "",
+                },
+            };
         }
         case "done": {
             const fallbackDoneStage =

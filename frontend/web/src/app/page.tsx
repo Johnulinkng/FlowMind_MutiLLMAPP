@@ -9,6 +9,7 @@ import type { CanvasContent, ChatMsg } from "@/components/agent/chat-types";
 import { buildTranslationDocumentVfs, findLastUnboundDraftReadyMessageId, parseTranslationManifest, selectCanvasDraftFromVfs } from "@/lib/canvas-artifacts";
 import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { normalizeNextRouterPath } from "@/lib/app-paths";
+import type { CanvasParagraphContext, PendingCanvasParagraphRevision } from "@/lib/canvas-revision";
 import { useI18n } from "@/components/providers/i18n-provider";
 import {
   MessageSquare, BookOpen, FolderOpen, Plus, Activity, LogOut, Bell, FileText, Loader2,
@@ -850,6 +851,7 @@ function CaseLeftPanel({
   sessionTaskStatus,
   onSelectSession,
   onViewCanvas,
+  onUpdateTimeline,
 }: {
   activeTab: CaseLeftTab;
   setActiveTab: (tab: CaseLeftTab) => void;
@@ -861,6 +863,7 @@ function CaseLeftPanel({
   sessionTaskStatus: Record<string, SessionTaskStatus>;
   onSelectSession: (sessionId: string) => void;
   onViewCanvas: (messageId: string) => void;
+  onUpdateTimeline: (patch: { filingDate?: string | null; oaIssueDate?: string | null }) => Promise<boolean>;
 }) {
   const tabs: Array<{ id: CaseLeftTab; label: string; icon: ReactNode }> = [
     { id: "info", label: "案件信息", icon: <FileCheck2 size={15} /> },
@@ -935,8 +938,16 @@ function CaseLeftPanel({
         )}
         {activeTab === "timeline" && (
           <div className="fm-timeline">
-            <TimelineRow label="专利申请提交" date={formatDate(activeCase?.filingDate)} active={false} />
-            <TimelineRow label="收到审查意见通知书" date={formatDate(activeCase?.oaIssueDate)} active={false} />
+            <TimelineDateRow
+              label="专利申请提交"
+              value={activeCase?.filingDate}
+              onSave={(value) => onUpdateTimeline({ filingDate: value || null })}
+            />
+            <TimelineDateRow
+              label="收到审查意见通知书"
+              value={activeCase?.oaIssueDate}
+              onSave={(value) => onUpdateTimeline({ oaIssueDate: value || null })}
+            />
             <TimelineRow label={docs.length > 0 ? `已上传 ${docs.length} 个文件` : "等待上传文件"} date="当前" active />
             <TimelineRow label={artifactMessages.length > 0 ? `已生成 ${artifactMessages.length} 份产物` : "等待 AI 生成产物"} date="当前" active={artifactMessages.length > 0} />
           </div>
@@ -970,6 +981,37 @@ function TimelineRow({ date, label, active }: { date: string; label: string; act
       <div>
         <em>{date}</em>
         <strong>{label}</strong>
+      </div>
+    </div>
+  );
+}
+
+function TimelineDateRow({ label, value, onSave }: { label: string; value?: string; onSave: (value: string) => Promise<boolean> }) {
+  const normalizedValue = value ? value.slice(0, 10) : "";
+  const [date, setDate] = useState(normalizedValue);
+  const [status, setStatus] = useState<"idle" | "saving" | "error">("idle");
+
+  useEffect(() => setDate(normalizedValue), [normalizedValue]);
+
+  const save = async () => {
+    if (date === normalizedValue || status === "saving") return;
+    setStatus("saving");
+    const saved = await onSave(date);
+    setStatus(saved ? "idle" : "error");
+  };
+
+  return (
+    <div className={`fm-timeline-row fm-timeline-date${date ? " active" : ""}`}>
+      <span />
+      <div>
+        <strong>{label}</strong>
+        <div className="fm-timeline-date-control">
+          <input type="date" value={date} onChange={(event) => { setDate(event.target.value); setStatus("idle"); }} aria-label={`${label}日期`} />
+          <button type="button" onClick={() => void save()} disabled={date === normalizedValue || status === "saving"} title="保存日期" aria-label="保存日期">
+            {status === "saving" ? <Loader2 size={13} className="spin" /> : <Check size={13} />}
+          </button>
+        </div>
+        {status === "error" && <em>保存失败，请重试</em>}
       </div>
     </div>
   );
@@ -1077,7 +1119,7 @@ const KnowledgeFullView = () => {
 };
 
 export default function WorkbenchPage() {
-  const { state, run, abort, reset } = useAgentStream();
+  const { state, run, abort, reset, clearCanvasParagraphRevision } = useAgentStream();
   const { messages } = useI18n();
   const text = messages.workbench;
   const attachmentOnlyPlaceholder = messages.chatColumn.filesAttached;
@@ -1106,6 +1148,8 @@ export default function WorkbenchPage() {
   /** Currently selected canvas message ID — when set, ArtifactsPanel shows that message's canvasContent */
   const [activeCanvasMsgId, setActiveCanvasMsgId] = useState<string | null>(null);
   const [canvasContentOverrides, setCanvasContentOverrides] = useState<Record<string, CanvasContent>>({});
+  const [canvasParagraphContext, setCanvasParagraphContext] = useState<CanvasParagraphContext | null>(null);
+  const [submittedCanvasParagraphContext, setSubmittedCanvasParagraphContext] = useState<CanvasParagraphContext | null>(null);
   const router = useRouter();
   const didInitialActiveSessionSelectRef = useRef(false);
   const pendingSessionIdRef = useRef<string | null>(null);
@@ -1351,12 +1395,13 @@ export default function WorkbenchPage() {
     }
   }, [state.sessionId, activeSessionId, activeCaseId, chatMessages, text.newSession]);
 
-  const handleSubmit = useCallback((query: string, caseId?: string, forceNewSession = false) => {
+  const handleSubmit = useCallback((query: string, caseId?: string, forceNewSession = false, revisionContext?: CanvasParagraphContext) => {
     setCanvasDismissed(false);
     setActiveCanvasMsgId(null);
     setShellView("case");
     setFlowLauncherMode(null);
     if (caseId) setActiveCaseId(caseId);
+    setSubmittedCanvasParagraphContext(revisionContext ?? null);
     const targetCaseId = caseId ?? activeCaseId ?? undefined;
     const selectedSession = sessions.find((session) => session.id === activeSessionId);
     const sessionMatchesCase = !targetCaseId || selectedSession?.caseId === targetCaseId;
@@ -1394,23 +1439,12 @@ export default function WorkbenchPage() {
     void run(query, runSessionId, targetCaseId);
   }, [run, activeSessionId, activeCaseId, sessions, text.newSession]);
 
-  const handleCanvasDiscuss = useCallback((paragraphText: string) => {
-    const paragraph = paragraphText.trim();
-    if (!paragraph) return;
-
-    const query = `我们只讨论画布里的这一段：\n\n${paragraph}\n\n请先说说这段在 OA 答复里的作用、风险和可优化方向。`;
-    setCanvasDismissed(false);
-    setActiveCanvasMsgId(null);
-    setChatMessages(prev => [
-      ...prev,
-      {
-        id: `user_canvas_${Date.now()}`,
-        role: "user",
-        text: query,
-      },
-    ]);
-    void run(query, activeSessionId ?? undefined, activeCaseId ?? undefined);
-  }, [run, activeSessionId, activeCaseId]);
+  const handleCanvasDiscuss = useCallback((context: CanvasParagraphContext) => {
+    if (!context.paragraphText.trim()) return;
+    setCanvasParagraphContext(context);
+    clearCanvasParagraphRevision();
+    setSubmittedCanvasParagraphContext(null);
+  }, [clearCanvasParagraphRevision]);
 
   const handleNewChat = useCallback(() => {
     collapseCanvas();
@@ -1420,13 +1454,19 @@ export default function WorkbenchPage() {
     setActiveSessionId(null);
     setChatMessages([]);
     setCanvasContentOverrides({});
+    setCanvasParagraphContext(null);
+    setSubmittedCanvasParagraphContext(null);
+    clearCanvasParagraphRevision();
     setCanvasSaveStatus("idle");
-  }, [collapseCanvas, abort, reset]);
+  }, [collapseCanvas, abort, reset, clearCanvasParagraphRevision]);
 
   const handleSelectSession = useCallback(async (sessionId: string) => {
     collapseCanvas();
     abort();
     reset();
+    setCanvasParagraphContext(null);
+    setSubmittedCanvasParagraphContext(null);
+    clearCanvasParagraphRevision();
     setShellView("case");
     setActiveSessionId(sessionId);
     setCanvasSaveStatus("idle");
@@ -1577,7 +1617,7 @@ export default function WorkbenchPage() {
         void run("", sessionId, selectedSession.caseId);
       }
     }
-  }, [collapseCanvas, abort, reset, sessions, attachmentOnlyPlaceholder, run]);
+  }, [collapseCanvas, abort, reset, sessions, attachmentOnlyPlaceholder, run, clearCanvasParagraphRevision]);
 
   const handleNewCase = useCallback(async (): Promise<Case | null> => {
     try {
@@ -1619,6 +1659,25 @@ export default function WorkbenchPage() {
       return documents;
     } catch {
       return [];
+    }
+  }, [activeCaseId]);
+
+  const handleUpdateCaseTimeline = useCallback(async (patch: { filingDate?: string | null; oaIssueDate?: string | null }) => {
+    if (!activeCaseId) return false;
+    try {
+      const response = await fetch(`/api/v1/cases/${encodeURIComponent(activeCaseId)}/timeline`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (!response.ok) return false;
+      const updated = await response.json() as Case;
+      setActiveCaseDetail(updated);
+      setCases((current) => current.map((item) => item.id === updated.id ? { ...item, ...updated } : item));
+      return true;
+    } catch {
+      return false;
     }
   }, [activeCaseId]);
 
@@ -1993,6 +2052,14 @@ export default function WorkbenchPage() {
   }, [state.agentStatus, state.isStreaming, state.draft, state.canvasIntent, state.vfsFiles, state.segments, state.draftSegments, normalizedStateIntent, pendingDraftMarkerId]);
 
   const activeCase = activeCaseDetail ?? cases.find((item) => item.id === activeCaseId) ?? null;
+  const activeCanvasParagraphRevision: PendingCanvasParagraphRevision | null = state.canvasParagraphRevision && submittedCanvasParagraphContext
+    ? { ...state.canvasParagraphRevision, context: submittedCanvasParagraphContext }
+    : null;
+  const dismissCanvasParagraphRevision = useCallback(() => {
+    clearCanvasParagraphRevision();
+    setSubmittedCanvasParagraphContext(null);
+    setCanvasParagraphContext(null);
+  }, [clearCanvasParagraphRevision]);
   const activeCaseSessionList = activeCaseId ? caseSessions(activeCaseId, sessions) : [];
   const activeArtifactMessages = chatMessages.filter((message) => Boolean(message.canvasContent));
   const navItems: Array<{ id: Exclude<ShellView, "case">; label: string; icon: ReactNode }> = [
@@ -2124,6 +2191,7 @@ export default function WorkbenchPage() {
               sessionTaskStatus={sessionTaskStatus}
               onSelectSession={handleSelectSession}
               onViewCanvas={handleViewCanvas}
+              onUpdateTimeline={handleUpdateCaseTimeline}
             />
 
             <section className="fm-case-middle">
@@ -2143,6 +2211,8 @@ export default function WorkbenchPage() {
                     onClose={handleCloseCanvas}
                     vfsFiles={canvasPanelContent.vfsFiles ?? state.vfsFiles}
                     onDiscuss={handleCanvasDiscuss}
+                    paragraphRevision={activeCanvasParagraphRevision}
+                    onDismissParagraphRevision={dismissCanvasParagraphRevision}
                     saveStatus={canvasSaveStatus}
                     onCanvasDraftChange={handleCanvasDraftChange}
                     onTranslationDraftChange={handleCanvasDraftChange}
@@ -2186,7 +2256,7 @@ export default function WorkbenchPage() {
                 activeCaseId={activeCaseId}
                 messages={chatMessages}
                 setMessages={setChatMessages}
-                onSubmit={handleSubmit}
+                onSubmit={(query, caseId, revisionContext) => handleSubmit(query, caseId, false, revisionContext)}
                 onDocumentsChanged={handleDocumentsChanged}
                 onAbort={abort}
                 onToggleCanvas={handleToggleCanvas}
@@ -2196,6 +2266,8 @@ export default function WorkbenchPage() {
                 oaOptionsLoading={state.oaOptionsLoading}
                 currentStage={state.currentStage}
                 sessionLoading={isSessionLoading}
+                canvasParagraphContext={canvasParagraphContext}
+                onClearCanvasParagraphContext={() => setCanvasParagraphContext(null)}
                 text={messages.chatColumn}
               />
             </aside>

@@ -45,7 +45,7 @@ export interface TranslationTerminologyEntry {
    source?: string;
 }
 
-export type LegalClassifiedIntent = "translation" | "patent_oa_strategy" | "patent_oa_draft" | "other";
+export type LegalClassifiedIntent = "translation" | "patent_oa_strategy" | "patent_oa_draft" | "canvas_paragraph_revision" | "other";
 
 function injectContext(basePrompt: string, ctx?: PromptContext): string {
    let prompt = basePrompt;
@@ -161,6 +161,16 @@ export function buildOaDraftCompletionReplyPrompt(): string {
       "You are FlowMind's patent drafting assistant.",
       "Tell the user naturally that the OA response documents are ready in the canvas, and briefly summarize the argument or amendment route provided in context.",
       "Keep the response professional, encouraging, and within 1-2 sentences.",
+   ].join("\n");
+}
+
+export function buildCanvasParagraphRevisionPrompt(): string {
+   return [
+      "You are FlowMind's careful legal document editor.",
+      "Revise only the selected canvas paragraph according to the user's latest instruction; do not rewrite surrounding paragraphs or create a whole document.",
+      "For translation paragraphs, use the supplied sourceText as the fidelity anchor. For OA paragraphs, preserve legal position, citations, and facts unless the user explicitly asks to change them.",
+      "Return JSON only: {\"revisedText\":\"complete replacement paragraph in Markdown\",\"rationale\":\"brief explanation in the user's language\",\"assistantReply\":\"one natural sentence inviting the user to review the diff\"}.",
+      "The revisedText must be usable as a direct replacement and must not include diff markers, code fences, commentary, or neighboring content.",
    ].join("\n");
 }
 
@@ -790,7 +800,7 @@ export const buildLegalIntentClassifierPrompt = () =>
    `You route the user's latest message for FlowMind's legal agent.
 
 Return JSON only:
-{"intent":"translation"|"patent_oa_strategy"|"patent_oa_draft"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null,"sourceScope":"attached_files"|"inline_text"|"none"}
+{"intent":"translation"|"patent_oa_strategy"|"patent_oa_draft"|"canvas_paragraph_revision"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null,"sourceScope":"attached_files"|"inline_text"|"none"}
 
 targetLanguage: the target language the user specified (e.g. "Korean", "Chinese"). 
 Null if unspecified.
@@ -806,6 +816,8 @@ PATENT OA STRATEGY — choose "patent_oa_strategy" when the latest request is ab
 
 PATENT OA DRAFT — choose "patent_oa_draft" when the latest request asks to generate, draft, write, or continue a formal OA response document/意见陈述书/答复文件, or confirms a previously discussed OA strategy. This includes short follow-ups like "生成答复文件" when the available documents or conversation are OA-related.
 
+CANVAS PARAGRAPH REVISION — choose "canvas_paragraph_revision" when the request includes a [Canvas paragraph revision context] and asks to revise, polish, translate, clarify, shorten, strengthen, or otherwise update that selected paragraph. This includes brief confirmations after discussion such as "按这个更新". It is a paragraph-only edit, not a request to regenerate the whole OA document.
+
 NOT TRANSLATION — choose "other" for:
 - Legal research, non-OA drafting, summarizing
 - Reviewing or discussing an existing translation
@@ -819,10 +831,10 @@ export const buildLegalIntentClassifierReviewPrompt = () =>
    `Re-evaluate the user's latest legal-agent intent.
 
 Return JSON only:
-{"intent":"translation"|"patent_oa_strategy"|"patent_oa_draft"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null,"sourceScope":"attached_files"|"inline_text"|"none"}
+{"intent":"translation"|"patent_oa_strategy"|"patent_oa_draft"|"canvas_paragraph_revision"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null,"sourceScope":"attached_files"|"inline_text"|"none"}
 
 Apply the same criteria as the primary classifier. 
-Focus on whether the user issued a translation command, an OA strategy request, or an OA formal-drafting request.
+Focus on whether the user issued a translation command, an OA strategy request, an OA formal-drafting request, or a selected canvas paragraph revision.
 If the user is only asking the meaning of a word or term, keep it as "other".
 
 Do not add explanations.`;

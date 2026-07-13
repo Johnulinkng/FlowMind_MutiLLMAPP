@@ -1,7 +1,7 @@
 import { getBus } from "./agent-bus";
 import { DeepAgent } from "../base-agent";
 import { globalVFS } from "../middleware/filesystem";
-import { buildInlineTranslationSourceExtractionPrompt, buildMissingTranslationSourceReplyPrompt, buildOaDraftCompletionReplyPrompt, buildTranslationCompletionReplyPrompt, buildUnifiedAgentPrompt, buildOaAnalysisPrompt, buildOaStrategyPlannerPrompt, buildOaStrategyFallbackPrompt, buildOaDraftInstructionPrompt } from "../prompts";
+import { buildCanvasParagraphRevisionPrompt, buildInlineTranslationSourceExtractionPrompt, buildMissingTranslationSourceReplyPrompt, buildOaDraftCompletionReplyPrompt, buildTranslationCompletionReplyPrompt, buildUnifiedAgentPrompt, buildOaAnalysisPrompt, buildOaStrategyPlannerPrompt, buildOaStrategyFallbackPrompt, buildOaDraftInstructionPrompt } from "../prompts";
 import type { PromptContext } from "../prompts";
 import { resolveModelByRole } from "../llm/model-routing";
 import { chatCompletion, chatCompletionStream } from "../llm/client";
@@ -758,6 +758,39 @@ async function emitOaDraftSummary(
     }
 }
 
+async function runCanvasParagraphRevisionFastPath(threadId: string, userQuery: string): Promise<void> {
+    const bus = getBus(threadId);
+    if (!bus) return;
+
+    bus.emit_status("assistant", "working", "正在根据您的要求调整选中段落...");
+    try {
+        const response = await chatCompletion(
+            resolveModelByRole("drafting"),
+            [
+                { role: "system", content: buildCanvasParagraphRevisionPrompt() },
+                { role: "user", content: userQuery },
+            ],
+            undefined,
+            8192,
+            0.2,
+            { responseFormat: { type: "json_object" } },
+        );
+        const parsed = parseJsonObject(response.choices?.[0]?.message?.content);
+        const revisedText = cleanShortText(parsed?.revisedText);
+        if (!revisedText) throw new Error("The revision model returned an empty paragraph");
+
+        const rationale = cleanShortText(parsed?.rationale) || "已按您的要求生成段落级修改。";
+        const assistantReply = cleanShortText(parsed?.assistantReply) || "修改建议已放到画布中，请对照确认后选择接受或保留原文。";
+        bus.emit_canvas_paragraph_revision({ revisedText, rationale });
+        bus.emit_reply_chunk(assistantReply);
+        bus.emit_status("assistant", "done", "Paragraph revision ready");
+    } catch (err: any) {
+        console.error(`[runCanvasParagraphRevisionFastPath] ${err?.message || err}`);
+        bus.emit_status("assistant", "error", "选中段落修改失败，请稍后重试。");
+        bus.emit_reply_chunk("这次段落修改没有成功，我没有改动画布原文。请稍后重试。 ");
+    }
+}
+
 async function emitMissingTranslationSourceReply(threadId: string, userQuery: string, promptContext?: PromptContext) {
     const bus = getBus(threadId);
     if (!bus) return;
@@ -979,6 +1012,11 @@ export async function runLegalStream(
                     await runOaDraftFastPath(threadId, userQuery, promptContext);
                     return;
                 }
+            }
+
+            if (promptContext?.classifiedIntent === "canvas_paragraph_revision") {
+                await runCanvasParagraphRevisionFastPath(threadId, userQuery);
+                return;
             }
 
             const prompt = buildUnifiedAgentPrompt(promptContext);

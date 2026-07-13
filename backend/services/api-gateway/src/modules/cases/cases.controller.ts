@@ -31,6 +31,16 @@ export class CasesController {
         return { ok: true };
     }
 
+    @Patch("cases/:caseId/timeline")
+    async updateCaseTimeline(
+        @Req() request: FastifyRequest,
+        @Param("caseId") caseId: string,
+        @Body() body: { filingDate?: string | null; oaIssueDate?: string | null }
+    ) {
+        const user = await this.authService.requireAuth(request);
+        return this.casesService.updateCaseTimeline(caseId, user.orgId, user.id, body);
+    }
+
     @Get("cases")
     async listCases(@Req() request: FastifyRequest) {
         const user = await this.authService.requireAuth(request);

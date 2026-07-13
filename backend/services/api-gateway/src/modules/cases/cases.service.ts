@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException } from "@nestjs/common";
+import { BadRequestException, Injectable, NotFoundException, ForbiddenException } from "@nestjs/common";
 import * as crypto from "node:crypto";
 import { StoreService, type StoredCase, type StoredSession, type StoredMessage, type StoredUserPreference } from "../storage/store.service";
 
@@ -102,6 +102,35 @@ export class CasesService {
             { id, orgId, lawyerId },
             { $set: { title, updatedAt: new Date().toISOString() } }
         );
+    }
+
+    async updateCaseTimeline(
+        id: string,
+        orgId: string,
+        lawyerId: string,
+        patch: { filingDate?: string | null; oaIssueDate?: string | null }
+    ): Promise<StoredCase> {
+        await this.getCase(id, orgId, lawyerId);
+        const set: Partial<StoredCase> = { updatedAt: new Date().toISOString() };
+        const unset: Record<string, ""> = {};
+
+        for (const field of ["filingDate", "oaIssueDate"] as const) {
+            if (!(field in patch)) continue;
+            const value = typeof patch[field] === "string" ? patch[field]!.trim() : "";
+            if (!value) {
+                unset[field] = "";
+                continue;
+            }
+            const timestamp = Date.parse(`${value}T00:00:00Z`);
+            if (Number.isNaN(timestamp)) throw new BadRequestException(`Invalid ${field}`);
+            set[field] = value;
+        }
+
+        await this.store.cases.updateOne(
+            { id, orgId, lawyerId },
+            { $set: set, ...(Object.keys(unset).length > 0 ? { $unset: unset } : {}) }
+        );
+        return this.getCase(id, orgId, lawyerId);
     }
 
     async getCase(id: string, orgId: string, lawyerId: string) {

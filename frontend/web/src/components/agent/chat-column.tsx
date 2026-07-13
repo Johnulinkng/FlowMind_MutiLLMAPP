@@ -7,9 +7,10 @@ import type { AgentStatusEvent, AgentStatus, ToolEvent, OaOptionsEvent, OaOption
 import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { extractOaOptionsFromText, extractOaSelectedOptionFromText } from "@/lib/oa-options";
 import { preprocessMarkdownMath } from "@/lib/format";
+import { buildCanvasParagraphRevisionQuery, type CanvasParagraphContext } from "@/lib/canvas-revision";
 import type { ChatMsg } from "./chat-types";
 import { MarkdownCodeBlock } from "./markdown-code";
-import { BookOpen, Check, X } from "lucide-react";
+import { BookOpen, Check, Sparkles, X } from "lucide-react";
 
 interface Suggestion { label: string; body: string; }
 
@@ -141,7 +142,7 @@ interface ChatColumnProps {
   activeCaseId: string | null;
   messages: ChatMsg[];
   setMessages: React.Dispatch<React.SetStateAction<ChatMsg[]>>;
-  onSubmit: (query: string, caseId?: string) => void;
+  onSubmit: (query: string, caseId?: string, canvasContext?: CanvasParagraphContext) => void;
   onDocumentsChanged?: () => void;
   onAbort?: () => void;
   onToggleCanvas?: () => void;
@@ -155,6 +156,8 @@ interface ChatColumnProps {
   currentStage?: ProcessingStageEvent | null;
   /** True while a history session's messages are being fetched/hydrated */
   sessionLoading?: boolean;
+  canvasParagraphContext?: CanvasParagraphContext | null;
+  onClearCanvasParagraphContext?: () => void;
   text: ChatColumnText;
 }
 
@@ -394,7 +397,7 @@ function findSelectedOaOptionIdInMessages(messages: ChatMsg[], question: string,
   return null;
 }
 
-export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], isStreaming, agentStatus, draft, directReply, visibleReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onDocumentsChanged, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, oaOptionsLoading, currentStage, sessionLoading, text }: ChatColumnProps) {
+export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], isStreaming, agentStatus, draft, directReply, visibleReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onDocumentsChanged, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, oaOptionsLoading, currentStage, sessionLoading, canvasParagraphContext, onClearCanvasParagraphContext, text }: ChatColumnProps) {
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
@@ -638,6 +641,11 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
     }
   }, [input]);
 
+  useEffect(() => {
+    if (!canvasParagraphContext || isStreaming) return;
+    textareaRef.current?.focus();
+  }, [canvasParagraphContext, isStreaming]);
+
 
   useEffect(() => {
     if (agentStatus === "done" && !isStreaming && draft) {
@@ -879,7 +887,20 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
       }
     }
 
+    const submittedCanvasContext = query ? canvasParagraphContext || undefined : undefined;
+    if (submittedCanvasContext) {
+      const attachmentContext = uploadedUrls.length > 0
+        ? `${text.attachedDocuments}\n${uploadedUrls.join("\n")}`
+        : "";
+      queryWithContext = buildCanvasParagraphRevisionQuery(submittedCanvasContext, query, attachmentContext);
+    }
+
     setUploadedFiles([]);
+
+    if (submittedCanvasContext) {
+      onSubmit(queryWithContext, usedCaseId, submittedCanvasContext);
+      return;
+    }
 
     // Non-translation requests submit immediately. Translation requests wait for
     // document parsing and terminology confirmation so confirmed terms apply to
@@ -1463,7 +1484,7 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
                               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
                               {opt.risk}
                             </div>
-                            <div className="oa-option-cta">✅ 采用此方案</div>
+                            <div className="oa-option-cta"><Check size={12} /> 采用此方案</div>
                           </button>
                         ))}
                       </div>
@@ -1479,6 +1500,18 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
 
       <div className="input-bar">
         <div className="input-bar-inner">
+          {canvasParagraphContext && (
+            <div className="canvas-context-chip">
+              <Sparkles size={14} />
+              <div>
+                <strong>{canvasParagraphContext.mode === "translation" ? "调整这段译文" : "调整选中段落"}</strong>
+                <span>{canvasParagraphContext.paragraphText}</span>
+              </div>
+              <button type="button" onClick={onClearCanvasParagraphContext} aria-label="取消段落上下文" title="取消段落上下文">
+                <X size={14} />
+              </button>
+            </div>
+          )}
           {uploadedFiles.length > 0 && (
             <div className="input-attachments">
               {uploadedFiles.map((f, i) => (
@@ -1544,7 +1577,7 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
               onChange={handleTextareaChange}
               onKeyDown={handleKeyDown}
               disabled={isStreaming}
-              placeholder={isStreaming ? text.processingPlaceholder : text.inputPlaceholder}
+              placeholder={isStreaming ? text.processingPlaceholder : canvasParagraphContext ? "说明希望怎样修改这一段..." : text.inputPlaceholder}
               rows={1}
               style={{ height: "24px" }}
             />
