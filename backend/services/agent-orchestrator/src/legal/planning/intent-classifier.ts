@@ -164,7 +164,10 @@ export async function classifyLegalIntent(query: string): Promise<LegalIntentCla
             return primary;
         }
 
-        if (primary.confidence >= 0.85) {
+        const hasConversationState =
+            prompt.includes("[Session Workflow State]") ||
+            prompt.includes("[Recent Conversation Context]");
+        if (primary.confidence >= 0.85 && !hasConversationState) {
             return primary;
         }
 

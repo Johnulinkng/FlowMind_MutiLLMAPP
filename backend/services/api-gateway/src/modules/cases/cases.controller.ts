@@ -262,6 +262,36 @@ export class CasesController {
             .send(buffer);
     }
 
+    @Get("documents/:docId/text")
+    async getOwnedDocumentText(
+        @Req() request: FastifyRequest,
+        @Param("docId") docId: string,
+        @Query("parseMode") parseMode: "default" | "exact" | undefined,
+        @Res({ passthrough: true }) reply: FastifyReply
+    ) {
+        const user = await this.authService.requireAuth(request);
+        const document = await this.documentsService.getDocumentRecord(docId);
+        if (document.lawyerId !== user.id) throw new ForbiddenException("Document access denied");
+        const payload = await this.documentsService.getDocumentTextPayload(
+            docId,
+            parseMode === "exact" ? "exact" : "default"
+        );
+        if (!payload.ready) reply.status(202);
+        return payload;
+    }
+
+    @Get("documents/:docId/raw")
+    async getOwnedDocumentRaw(
+        @Req() request: FastifyRequest,
+        @Param("docId") docId: string,
+        @Res() reply: FastifyReply
+    ) {
+        const user = await this.authService.requireAuth(request);
+        const document = await this.documentsService.getDocumentRecord(docId);
+        if (document.lawyerId !== user.id) throw new ForbiddenException("Document access denied");
+        return this.sendDocumentRaw(document, reply);
+    }
+
     // INTERNAL endpoint for the AI Agent Orchestrator to fetch documents attached in context
     @Get("internal/documents/:docId/text")
     async getDocumentText(
@@ -282,6 +312,10 @@ export class CasesController {
     @Get("internal/documents/:docId/raw")
     async getDocumentRaw(@Param("docId") docId: string, @Res() reply: FastifyReply) {
         const doc = await this.documentsService.getDocumentRecord(docId);
+        return this.sendDocumentRaw(doc, reply);
+    }
+
+    private async sendDocumentRaw(doc: Awaited<ReturnType<DocumentsService["getDocumentRecord"]>>, reply: FastifyReply) {
         const { createReadStream } = await import("fs");
         const ext = require("path").extname(doc.filename).toLowerCase();
         
@@ -289,6 +323,8 @@ export class CasesController {
         if (ext === ".pdf") mimeType = "application/pdf";
         else if (ext === ".png") mimeType = "image/png";
         else if (ext === ".jpg" || ext === ".jpeg") mimeType = "image/jpeg";
+        else if (ext === ".webp") mimeType = "image/webp";
+        else if (ext === ".gif") mimeType = "image/gif";
         else if (ext === ".txt" || ext === ".md") mimeType = "text/plain";
         
         reply

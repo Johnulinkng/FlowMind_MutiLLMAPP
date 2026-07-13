@@ -81,6 +81,13 @@ export interface StoredSession {
   title: string;
   createdAt: string;
   updatedAt: string;
+  workflowContext?: {
+    activeIntent?: string;
+    lastIntent?: string;
+    canvasIntent?: string;
+    artifactTitles?: string[];
+    updatedAt: string;
+  };
 }
 
 export interface StoredMessage {

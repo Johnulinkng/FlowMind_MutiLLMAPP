@@ -720,7 +720,7 @@ Update document review status (human review workflow).
 ```
 
 ### GET /api/v1/internal/documents/:docId/text
-Lightweight cached-text endpoint used by file previews, history hydration, and agent helpers. The endpoint returns cached text plus readiness metadata. For default previews it may reuse an already-completed `exact` cache, and for lightweight text formats such as DOCX/TXT/CSV/XML it can start a background preview-text warmup that only writes the text cache. It does not start PDF/page OCR from the preview click path.
+Internal lightweight cached-text endpoint used by agent helpers. The endpoint returns cached text plus readiness metadata. For default reads it may reuse an already-completed `exact` cache, and for lightweight text formats such as DOCX/TXT/CSV/XML it can start a background preview-text warmup that only writes the text cache. It does not start PDF/page OCR from the preview click path.
 
 ```typescript
 // Response 200
@@ -733,6 +733,12 @@ Lightweight cached-text endpoint used by file previews, history hydration, and a
   "sourceParseMode": "default"  // actual text source; may be "exact" when default reuses exact cache
 }
 ```
+
+### GET /api/v1/documents/:docId/text
+Authenticated counterpart used by the workbench center preview. The gateway verifies that the document belongs to the signed-in lawyer before returning the same cached-text/readiness payload as the internal endpoint.
+
+### GET /api/v1/documents/:docId/raw
+Authenticated source-file stream used by PDF/image preview and "open original". The gateway verifies document ownership before sending the stored file; frontend code must use this route and must not reference internal storage paths.
 
 ### GET /api/v1/cases/:caseId/translations
 List translations generated for documents in a case.
@@ -1563,6 +1569,8 @@ WorkbenchPage
 
 `ArtifactsPanel` no longer appears as a right-side slide-out. Translation canvas, OA canvas, VFS history restore, paragraph edit saving, and export actions are preserved, but the active canvas is rendered as the center workspace. Its header is a single compact row for document/source tabs, export, compare/expand, and close; the old whole-document raw Markdown `预览 / 编辑 / Diff` modes are removed. The artifacts tab and the center home list historical `canvasContent` messages and reopen them through the same VFS hydration path. When there is no active canvas, the center workspace shows case context, files, generated documents, and workflow steps.
 
+The left `文件` list is also navigation for the center workspace. Selecting a source document opens an authenticated preview in the center column: PDF and images use the owned raw-file endpoint, while text/office formats use the cached-text endpoint. Selecting a generated artifact opens the corresponding stable artifact id rather than whichever canvas tab happened to be active. Repeated VFS snapshots with the same artifact id are collapsed to the newest version, so progressive OA updates do not create duplicate `OA reply` entries.
+
 The dashboard cards and floating AI entry open a case picker for OA drafting, translation, or case Q&A. The floating entry also accepts a free-form task; the frontend forwards that text unchanged after the user selects a case, and the legal-stream LLM performs intent classification. Selecting an existing case starts a new case-scoped session for generation actions; switching cases aborts and clears the previous case session first so a request cannot be appended to another matter's thread. OA and translation launchers inspect persisted document metadata first: a case with no files opens the workspace for upload and does not submit an empty generation request.
 
 The file center loads the authenticated user's document catalog once through `GET /api/v1/documents`. Documents filed to current cases are grouped by case; legacy `temp_*` documents are shown in a stable "待归档" section and can be linked with `PATCH /api/v1/documents/:docId/case`. The link writes `workspaceCaseId` and preserves the original `caseId`, so VFS history and historical `storage://` references continue to work. The file center uses a single loading state and never renders per-case placeholder rows that look like files and then disappear.
@@ -1570,6 +1578,10 @@ The file center loads the authenticated user's document catalog once through `GE
 The Knowledge base navigation opens the patent translation dictionary directly. Only `TerminologyPanel` remains in the user-facing knowledge surface; old class-case, patent-reference, quick-ask, and RAG-health management panels were removed from the frontend. This does not remove backend retrieval tools used autonomously by the legal Agent.
 
 The first structured case fields are already persisted from the existing patent/OA LLM extraction responses. The timeline tab exposes date inputs for `filingDate` and `oaIssueDate` and saves them through the case timeline PATCH endpoint. Further task hints or workflow-state extraction must continue to be added through prompts in `backend/services/agent-orchestrator/src/legal/prompts.ts`; do not implement natural-language routing or extraction with frontend regex or hard-coded prompt matching.
+
+Intent classification is conversation-aware without replaying every document body. Each Mongo session keeps a compact `workflowContext` (`activeIntent`, `lastIntent`, canvas intent, and artifact titles). The classifier receives at most the six newest cleaned dialogue turns, the current workflow state, canvas artifact identity/size metadata, and current-versus-previous document names. High-confidence `other` results are still reviewed when stateful context exists, which lets short follow-ups such as “按这个继续” inherit the relevant OA/translation workflow while unrelated questions remain ordinary chat.
+
+Canvas bodies and persisted `__VFS_FILES__` payloads are excluded from classifier history. Inline document text has a combined 120,000-character gateway budget; ordinary follow-up turns receive document identities and canvas metadata and can call `read_document_section` to fetch focused excerpts from an authenticated session's available documents. Full historical document hydration is reserved for OA strategy/drafting, where cross-document legal reasoning needs it. Translation continues to scope source documents to the current upload by default.
 
 ### ChatColumn (`components/agent/chat-column.tsx`)
 
@@ -1612,13 +1624,12 @@ The visible OA canvas renders the dynamic formal-deliverable artifacts first. Th
 For OA canvas rendering, `strategy_memo` / compliance artifacts remain in `canvas_artifacts.json` for history replay and diagnostics, but they are not rendered as full document tabs. The frontend surfaces the same content as a compact compliance/self-check entry in the run log and in the live processing status area, while the visible OA tabs stay focused on formal deliverables. The run log is user-facing: it must aggregate raw SSE `agent_status`, `processing_stage`, and `tool_execution` events into friendly stages, and must not show internal names such as `system`, `draft_oa_reply`, `orchestrator`, `geminiFileRefs`, or raw Stage numbers.
 Only true OA / Office Action reply workflows should use the OA two-tab canvas. General patent Q&A, claim explanation, prior-art search, summaries, and ordinary drafting remain normal document canvases unless the backend emits `oa_drafting`.
 
-Before formal OA canvas drafting, the backend runs a Stage 0 legal reasoning extraction step. Strategy cards are emitted live as `oa_options` SSE events and mirrored into a hidden `json:oa_options` reply block for history replay. Strategy-card clicks submit the full selected option as a `json:oa_selected_option` block; `draft_oa_reply` then uses Gemini File API references when available to produce a structured reasoning report. Stage 1-3 drafting receives the Stage 0 report, RAG snippets, and a bounded `originalEvidenceContext` original-text evidence slice, so the writing stages can verify facts against source text without blowing the Claude/Sonnet context budget.
-After Stage 0, the OA writing stages ask the drafting model for Markdown legal prose rather than forcing long opinion text into JSON strings. The backend assembles `canvas_artifacts.json`, `opinion_response.txt`, and `claims_amendment.txt` from those prose stages, so the user-facing OA tabs contain document text rather than raw JSON. Progressive OA drafting must not wait for the final package before opening the canvas:
+Before formal OA canvas drafting, the backend runs a Stage 0 legal reasoning extraction step. Strategy cards are emitted live as `oa_options` SSE events and mirrored into a hidden `json:oa_options` reply block for history replay. Strategy-card clicks submit the full selected option as a `json:oa_selected_option` block; `draft_oa_reply` then uses Gemini File API references when available to produce a structured reasoning report. The two writing calls receive the Stage 0 report, RAG snippets, and a bounded `originalEvidenceContext` original-text evidence slice, so they can verify facts against source text without blowing the drafting model's context budget.
+After Stage 0, the first writing call produces the complete formal `意见陈述书`; a second, independent call produces the optional `权利要求书替换页`. The backend does not ask a later model pass to rewrite the entire opinion or run repeated density expansion. A deterministic quality review records missing structure/evidence signals for human review without silently replacing the generated document. The backend assembles `canvas_artifacts.json`, `opinion_response.txt`, and `claims_amendment.txt` from those prose stages, so the user-facing OA tabs contain document text rather than raw JSON. Progressive OA drafting opens and updates stable artifact ids:
 - after Stage 0, emit `canvas_intent: "oa_drafting"` plus a `canvas_artifacts.json` snapshot containing a streaming `意见陈述书` tab, even if `content` is still empty;
-- after the argument stage, update the `意见陈述书` tab with the first prose draft and add a streaming `权利要求书替换页` tab;
-- after the claim-amendment stage, update the tab set with available claim text and a compliance/self-check artifact while final integration continues;
-- after final integration, overwrite the same artifact ids with `status: "complete"` and final content.
-For diagnostics and historical canvas replay, OA drafting persists `oa_stage0_reasoning_report.json`, `oa_stage0_context.json`, and `oa_final_quality_review.json` in the hidden VFS metadata alongside `canvas_artifacts.json`; these files are not rendered as user-facing tabs. `oa_final_quality_review.json` records the final-opinion quality gate and any one-pass density expansion so reviewers can tell whether the final OA prose was accepted directly or expanded after checks.
+- after the opinion call, update that same tab with the complete formal prose and add a streaming `权利要求书替换页` tab;
+- after the claim-amendment call, mark available formal artifacts complete and write the compliance/self-check metadata.
+For diagnostics and historical canvas replay, OA drafting persists `oa_stage0_reasoning_report.json`, `oa_stage0_context.json`, and `oa_final_quality_review.json` in the hidden VFS metadata alongside `canvas_artifacts.json`; these files are not rendered as user-facing tabs. `oa_final_quality_review.json` records the deterministic quality assessment and never triggers a hidden whole-document rewrite.
 
 OA and translation paragraph actions are click-activated, not hover-activated:
 - The first click selects and aligns the paragraph and shows `询问 AI` plus `编辑`; a second click enters the Tiptap paragraph editor.
@@ -1746,13 +1757,15 @@ When `canvasIntent === "translation"`, the dual-pane translation view supports p
 | `GET` | `/api/v1/cases/:caseId/documents` | Yes | List documents |
 | `GET` | `/api/v1/documents` | Yes | List the current user's document catalog, including legacy unfiled files |
 | `PATCH` | `/api/v1/documents/:docId/case` | Yes | Link a user-owned legacy document to a formal case without changing its storage URI |
+| `GET` | `/api/v1/documents/:docId/text` | Yes | Get owned document cached text and parse readiness for center preview |
+| `GET` | `/api/v1/documents/:docId/raw` | Yes | Stream an owned original document for PDF/image preview |
 | `DELETE` | `/api/v1/cases/:caseId/documents/:docId` | Yes | Delete document |
 | `PATCH` | `/api/v1/cases/:caseId/documents/:docId/status` | Yes | Update review status |
 | `GET` | `/api/v1/cases/:caseId/translations` | Yes | List translations |
 | `PUT` | `/api/v1/cases/:caseId/translations` | Yes | Save translation edits |
 | `POST` | `/api/v1/cases/:caseId/export/docx` | Yes | Export DOCX |
 | `POST` | `/api/v1/cases/:caseId/export/pdf` | Yes | Export PDF |
-| `GET` | `/api/v1/internal/documents/:docId/text` | No | Get cached document text and parse readiness |
+| `GET` | `/api/v1/internal/documents/:docId/text` | No | Internal agent-only cached document text and parse readiness |
 | `GET` | `/api/v1/terminology` | Yes | List terms |
 | `POST` | `/api/v1/terminology` | Yes | Add term |
 | `POST` | `/api/v1/terminology/bulk` | Yes | Add multiple personal glossary terms |

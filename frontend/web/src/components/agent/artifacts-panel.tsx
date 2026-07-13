@@ -273,6 +273,7 @@ type TranslationDraftPatch = {
 interface ArtifactsPanelProps {
     caseId?: string | null;
     documentKey?: string | null;
+    requestedArtifactId?: string | null;
     draft: string;
     sources: string;
     /** Source document text — populated for translation so left pane shows original */
@@ -363,7 +364,7 @@ function countReadableChars(text: string): number {
     return cjkCount + latinCount;
 }
 
-export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose, vfsFiles, onDiscuss, paragraphRevision, onDismissParagraphRevision, saveStatus = "idle", onCanvasDraftChange, onTranslationDraftChange }: ArtifactsPanelProps) {
+export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose, vfsFiles, onDiscuss, paragraphRevision, onDismissParagraphRevision, saveStatus = "idle", onCanvasDraftChange, onTranslationDraftChange }: ArtifactsPanelProps) {
     const MAX_TRANSLATION_EDIT_HEIGHT = 320;
     const [activeTab, setActiveTab] = useState<"document" | "sources">("document");
     const [copied, setCopied] = useState(false);
@@ -546,6 +547,16 @@ export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocT
             setActiveArtifactId(canvasArtifacts[0]!.id);
         }
     }, [canvasArtifacts, activeArtifactId]);
+    useEffect(() => {
+        if (!requestedArtifactId) return;
+        if (canvasArtifacts.some((artifact) => artifact.id === requestedArtifactId)) {
+            setActiveArtifactId(requestedArtifactId);
+            return;
+        }
+        const normalized = requestedArtifactId.toLowerCase();
+        if (normalized.includes("claim")) setOaActiveDoc("claims");
+        if (normalized.includes("opinion")) setOaActiveDoc("opinion");
+    }, [canvasArtifacts, requestedArtifactId]);
     const vfsSourceSegments = useMemo(() => parseSourceSegmentsFromVfs(vfsFiles?.["segments.json"]), [vfsFiles]);
     const effectiveSegments = useMemo(() => {
         if (segments && segments.length > 0) return segments;

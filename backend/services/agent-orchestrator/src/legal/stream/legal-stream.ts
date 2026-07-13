@@ -949,21 +949,6 @@ async function runTranslationFastPath(
     await emitTranslationSummary(threadId, userQuery, translatedDocs[0]!.text, translatedDocs[0]!.draft);
 }
 
-export function isFollowUpQuery(promptContext?: PromptContext, query?: string): boolean {
-    const hasDraft = Boolean(
-        promptContext?.previousVfsFiles?.["opinion_response.txt"] ||
-        promptContext?.previousVfsFiles?.["draft.txt"]
-    );
-    if (!hasDraft) return false;
-
-    // Check for explicit restart signals
-    const lowerQuery = String(query || "").toLowerCase().trim();
-    const restartSignals = ["重新生成", "全部重写", "重新起草", "重新写", "重写"];
-    const isRestart = restartSignals.some(signal => lowerQuery.includes(signal));
-    
-    return !isRestart;
-}
-
 export async function runLegalStream(
     threadId: string,
     userQuery: string,
@@ -1006,12 +991,8 @@ export async function runLegalStream(
             }
 
             if (promptContext?.classifiedIntent === "patent_oa_draft") {
-                if (isFollowUpQuery(promptContext, userQuery)) {
-                    console.log(`[runLegalStream] Redirecting follow-up OA query to DeepAgent.run: ${userQuery}`);
-                } else {
-                    await runOaDraftFastPath(threadId, userQuery, promptContext);
-                    return;
-                }
+                await runOaDraftFastPath(threadId, userQuery, promptContext);
+                return;
             }
 
             if (promptContext?.classifiedIntent === "canvas_paragraph_revision") {

@@ -604,11 +604,9 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
     const {
         buildUnifiedAgentPrompt,
         buildOATextArgumentQualityInstructions,
-        buildOATextArgumentDraftPrompt,
+        buildOATextOpinionDraftPrompt,
         buildOATextClaimAmendmentPrompt,
-        buildOATextFinalQualityExpansionPrompt,
         buildOATextFinalQualityInstructions,
-        buildOATextFinalOpinionPrompt,
         buildMissingTranslationSourceReplyPrompt,
         buildTranslationSystemPrompt,
     } = await import("./prompts");
@@ -653,8 +651,7 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
     await t.test("contains staged OA drafting tool guidance", () => {
         const prompt = buildUnifiedAgentPrompt();
         assert.ok(prompt.includes("draft_oa_reply"), "Prompt must describe staged OA drafting");
-        assert.ok(prompt.includes("争辩文字"), "Prompt must mention OA argument drafting");
-        assert.ok(prompt.includes("权利要求修改方案"), "Prompt must mention OA claim amendment drafting");
+        assert.ok(prompt.includes("OA 正式答复"), "Prompt must mention OA formal drafting");
     });
 
     await t.test("injects current OA routing decisions", () => {
@@ -691,22 +688,19 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
     });
 
     await t.test("text-stage OA prompts treat Stage 0 as navigation and original evidence as source", () => {
-        const argumentPrompt = buildOATextArgumentDraftPrompt();
+        const opinionPrompt = buildOATextOpinionDraftPrompt();
         const amendmentPrompt = buildOATextClaimAmendmentPrompt();
-        const finalPrompt = buildOATextFinalOpinionPrompt();
-        const prompts = [argumentPrompt, amendmentPrompt, finalPrompt];
+        const prompts = [opinionPrompt, amendmentPrompt];
         assert.ok(prompts.every((prompt) => prompt.includes("originalEvidenceContext")));
-        assert.ok(argumentPrompt.includes("Stage 0 是证据地图和推理导航"));
+        assert.ok(opinionPrompt.includes("Stage 0 是证据地图和推理导航"));
+        assert.ok(opinionPrompt.includes("后续不会再让模型整篇重写"));
         assert.ok(amendmentPrompt.includes("不要只根据摘要改写权利要求"));
-        assert.ok(finalPrompt.includes("再核对"));
     });
     await t.test("OA quality prompts require dense final prose", () => {
         const argumentQuality = buildOATextArgumentQualityInstructions();
         const finalQuality = buildOATextFinalQualityInstructions();
-        const expansionPrompt = buildOATextFinalQualityExpansionPrompt();
         assert.ok(argumentQuality.includes("D1/D2/D3"));
         assert.ok(finalQuality.includes("不少于 6000"));
-        assert.ok(expansionPrompt.includes("qualityReview.reasons"));
     });
 });
 
@@ -801,6 +795,46 @@ test("Intent classifier: review pass can rescue pasted-text translation", async 
         assert.strictEqual(result.intent, "translation");
         assert.strictEqual(result.isTranslation, true);
         assert.strictEqual(result.sourceScope, "inline_text");
+    } finally {
+        globalThis.fetch = originalFetch;
+        process.env.LITELLM_PROXY_BASE_URL = originalLitellm;
+        process.env.LITELLM_MASTER_KEY = originalKey;
+    }
+});
+
+test("Intent classifier: stateful review rescues a high-confidence other follow-up", async () => {
+    const originalFetch = globalThis.fetch;
+    const originalLitellm = process.env.LITELLM_PROXY_BASE_URL;
+    const originalKey = process.env.LITELLM_MASTER_KEY;
+
+    process.env.LITELLM_PROXY_BASE_URL = "https://litellm.test";
+    process.env.LITELLM_MASTER_KEY = "test_key";
+    const { classifyLegalIntent } = await import("./planning/intent-classifier");
+
+    try {
+        let callCount = 0;
+        globalThis.fetch = (async () => {
+            callCount += 1;
+            const content = callCount === 1
+                ? '{"intent":"other","isTranslation":false,"confidence":0.97,"targetLanguage":null,"sourceScope":"none"}'
+                : '{"intent":"patent_oa_draft","isTranslation":false,"confidence":0.94,"targetLanguage":null,"sourceScope":"none"}';
+            return new Response(JSON.stringify({
+                id: `resp_stateful_${callCount}`,
+                choices: [{ message: { role: "assistant", content }, finish_reason: "stop" }],
+            }), { status: 200 });
+        }) as any;
+
+        const result = await classifyLegalIntent([
+            "[Session Workflow State]",
+            '{"activeIntent":"patent_oa_strategy","lastIntent":"patent_oa_strategy"}',
+            "[Recent Conversation Context]",
+            "Assistant: 建议采用争辩并做窄幅修改。",
+            "[Latest User Request]",
+            "就按这个继续",
+        ].join("\n"));
+
+        assert.strictEqual(callCount, 2);
+        assert.strictEqual(result.intent, "patent_oa_draft");
     } finally {
         globalThis.fetch = originalFetch;
         process.env.LITELLM_PROXY_BASE_URL = originalLitellm;
@@ -1251,7 +1285,6 @@ test("draft_oa_reply: Situation B and duplicate claims tab test", async (t) => {
                 // Set opinion_response.txt -> should trigger incremental edit prompts
                 (globalVFS as any).someUniqueMarker = "hello from test";
                 globalVFS.write("opinion_response.txt", "existing draft opinion");
-                console.log("[DEBUG TEST] BEFORE RUN 2: threadId =", (globalVFS as any).currentThreadId(), "opinion_response =", globalVFS.read("opinion_response.txt"), "marker =", (globalVFS as any).someUniqueMarker);
                 systemPrompts.length = 0;
                 
                 await draft_oa_reply.execute({
@@ -1259,7 +1292,6 @@ test("draft_oa_reply: Situation B and duplicate claims tab test", async (t) => {
                     __threadId: "test_incremental_mode",
                     __documentContext: "doc content"
                 });
-                console.log("[DEBUG TEST] AFTER RUN 2: systemPrompts =", systemPrompts);
                 assert.ok(systemPrompts.some(p => p.includes("Existing Opinion Statement") || p.includes("Opinion Statement")));
             } finally {
                 globalThis.fetch = originalFetch;
@@ -1267,32 +1299,6 @@ test("draft_oa_reply: Situation B and duplicate claims tab test", async (t) => {
                 globalVFS.write("claims_amendment.txt", "");
             }
         });
-    });
-});
-
-test("isFollowUpQuery and VFS/Restart overrides", async (t) => {
-    const { isFollowUpQuery } = await import("./stream/legal-stream");
-
-    await t.test("returns false when no previous VFS files exist", () => {
-        assert.strictEqual(isFollowUpQuery({ previousVfsFiles: {} }, "继续起草"), false);
-    });
-
-    await t.test("returns true when opinion_response.txt exists and user query is follow-up", () => {
-        assert.strictEqual(
-            isFollowUpQuery({ previousVfsFiles: { "opinion_response.txt": "some draft text" } }, "修改第一句"),
-            true
-        );
-    });
-
-    await t.test("returns false when restart signal is matched", () => {
-        assert.strictEqual(
-            isFollowUpQuery({ previousVfsFiles: { "opinion_response.txt": "some draft text" } }, "重新生成"),
-            false
-        );
-        assert.strictEqual(
-            isFollowUpQuery({ previousVfsFiles: { "draft.txt": "some draft text" } }, "全部重写"),
-            false
-        );
     });
 });
 
@@ -1323,6 +1329,32 @@ test("VFS and cyclic reading tools integration", async (t) => {
         assert.ok(Array.isArray(result.matchedSections));
         assert.ok(result.matchedSections[0].includes("doc1"));
         assert.ok(result.matchedSections[0].includes("keyword"));
+    });
+
+    await t.test("read_document_section fetches an available workspace document on demand", async () => {
+        const originalFetch = globalThis.fetch;
+        const requestedUrls: string[] = [];
+        globalThis.fetch = (async (input: string | URL | Request) => {
+            requestedUrls.push(String(input));
+            return new Response(JSON.stringify({
+                ready: true,
+                text: "审查员认为区别特征缺少创造性，但说明书第 42 段记载了对应技术效果。",
+            }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }) as typeof fetch;
+
+        try {
+            const result = await read_document_section.execute({
+                query: "第 42 段",
+                docId: "doc_oa",
+                __documentContext: "",
+                __availableDocuments: [{ docId: "doc_oa", filename: "审查意见通知书.pdf" }],
+            });
+            assert.strictEqual(result.source, "document_workspace");
+            assert.ok(result.matchedSections[0].includes("第 42 段"));
+            assert.ok(requestedUrls[0].includes("/api/v1/internal/documents/doc_oa/text"));
+        } finally {
+            globalThis.fetch = originalFetch;
+        }
     });
 });
 

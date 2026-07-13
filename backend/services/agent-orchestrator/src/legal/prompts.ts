@@ -30,6 +30,28 @@ export interface PromptContext {
    userId?: string;
    previousVfsFiles?: Record<string, string>;
    vfsFilesList?: string[];
+   availableDocuments?: Array<{
+      docId: string;
+      filename: string;
+      scope: "current" | "previous";
+   }>;
+   canvasWorkspace?: {
+      intent?: string;
+      artifacts: Array<{
+         id: string;
+         title: string;
+         kind: string;
+         status: string;
+         contentChars: number;
+      }>;
+      files: string[];
+   };
+   sessionWorkflow?: {
+      activeIntent?: string;
+      lastIntent?: string;
+      canvasIntent?: string;
+      artifactTitles?: string[];
+   } | null;
 }
 
 export type SupportedTranslationLanguage = "zh" | "en" | "ja" | "ko";
@@ -66,13 +88,17 @@ function injectContext(basePrompt: string, ctx?: PromptContext): string {
    // into the system prompt. They are assembled as separate messages by
    // base-agent.ts to keep the system prompt slim and enable prompt caching.
 
-   // Tell the LLM whether files are attached so it can make informed routing decisions
+   // Keep document identity visible without injecting every document body.
    const attachmentCount = (ctx?.attachmentDocIds ?? []).length;
+   const availableDocuments = ctx?.availableDocuments ?? [];
    const hasGeminiFiles = (ctx?.geminiFileRefs ?? []).length > 0;
-   if (attachmentCount > 0 || hasGeminiFiles) {
-      prompt += `\n\n[ATTACHMENT STATUS]\nThis request has ${attachmentCount} attached file(s). You can read their content directly from the context above.`;
+   if (attachmentCount > 0 || hasGeminiFiles || availableDocuments.length > 0) {
+      const documentRows = availableDocuments.length > 0
+         ? availableDocuments.map((document) => `- ${document.filename} (${document.docId}, ${document.scope})`).join("\n")
+         : `${attachmentCount} current file(s)`;
+      prompt += `\n\n[DOCUMENT WORKSPACE]\n${documentRows}\nUse inline excerpts first. Read a named document section on demand when the needed passage is absent.`;
    } else {
-      prompt += `\n\n[ATTACHMENT STATUS]\nNo files attached in this request.`;
+      prompt += `\n\n[DOCUMENT WORKSPACE]\nNo case documents are available.`;
    }
 
    if (ctx?.classifiedIntent === "patent_oa_strategy") {
@@ -93,6 +119,10 @@ function injectContext(basePrompt: string, ctx?: PromptContext): string {
 
    if (ctx?.vfsFilesList && ctx.vfsFilesList.length > 0) {
       prompt += `\n\n[VFS WORKSPACE FILES]\nThe following files have already been drafted/created in the virtual workspace. You can read them using the read_file tool:\n${ctx.vfsFilesList.map(f => `- ${f}`).join("\n")}`;
+   }
+
+   if (ctx?.canvasWorkspace?.artifacts?.length) {
+      prompt += `\n\n[CANVAS WORKSPACE]\n${ctx.canvasWorkspace.artifacts.map((artifact) => `- ${artifact.title} (${artifact.id}, ${artifact.status}, ${artifact.contentChars} chars)`).join("\n")}\nCanvas bodies are intentionally omitted. Read only the draft needed for the current request.`;
    }
 
    return prompt;
@@ -457,7 +487,7 @@ export const buildOALegalReasoningExtractionPrompt = () =>
 /**
  * Shared "implied disclosure" legal red-line block.
  * Used verbatim by both the JSON worksheet prompt (buildOAArgumentDraftPrompt)
- * and the markdown text prompt (buildOATextArgumentDraftPrompt) — keep ONE copy.
+ * and the markdown text prompt (buildOATextOpinionDraftPrompt) — keep ONE copy.
  */
 const OA_IMPLIED_DISCLOSURE_REDLINE = `## 核心法律逻辑红线：应对“必然具有”/“隐含公开”的主张
 
@@ -611,14 +641,14 @@ export const buildOAFinalPackagePrompt = () =>
 // 📁 MODULE 3: Memory & State Actions
 // ============================================================================
 
-export const buildOATextArgumentDraftPrompt = () =>
-   `你是资深专利代理师。请把用户选定的 OA 策略、Stage 0 法律推理报告、RAG 片段和 originalEvidenceContext 原文证据片段，写成可直接进入《意见陈述书》的争辩正文。
+export const buildOATextOpinionDraftPrompt = () =>
+   `你是资深专利代理师。请把用户选定的 OA 策略、Stage 0 法律推理报告、RAG 片段和 originalEvidenceContext 原文证据片段，一次写成完整、可直接审核的《意见陈述书》正文。这是正式文书生成，不是阶段性提纲，后续不会再让模型整篇重写。
 
 ${OA_IMPLIED_DISCLOSURE_REDLINE}
 
 Stage 0 是证据地图和推理导航，不替代原文。请优先用 originalEvidenceContext 核对审查意见、本申请、对比文件和权利要求的具体表述；只有证据不足时才标【待核实】。
 
-只输出 Markdown 正文，不要 JSON、不要代码块、不要解释输出格式。不要只给框架；每个核心驳回点都按【事实对照】【法律与技术分析】【结论】展开。尤其是“组合动机不足”，请具体说明技术问题是否相同、应用场景是否兼容、改造路径是否自然、是否存在反向教导或缺少启示、组合后为什么仍得不到本申请效果。证据不足处用【待核实】标注，不要编造段落号。如果策略中包含澄清式修改的具体名词和说明书段落依据，必须严格按照这些原文依据来论述，严禁幻觉编造段落号。`;
+只输出 Markdown 正文，不要 JSON、不要代码块、不要解释输出格式。正文包含礼貌开头、修改概述、逐项争辩、结论与附件说明；每个核心驳回点都按【事实对照】【法律与技术分析】【结论】展开。尤其是“组合动机不足”，请具体说明技术问题是否相同、应用场景是否兼容、改造路径是否自然、是否存在反向教导或缺少启示、组合后为什么仍得不到本申请效果。证据不足处用【待核实】标注，不要编造段落号。如果策略中包含澄清式修改的具体名词和说明书段落依据，必须严格按照这些原文依据来论述，严禁幻觉编造段落号。`;
 
 export const buildOATextClaimAmendmentPrompt = () =>
    `你是资深专利代理师。请根据前面的争辩正文，并结合 originalEvidenceContext 中的原始权利要求、说明书和审查意见，判断是否需要权利要求修改，并起草“权利要求书替换页/修改稿”。
@@ -626,11 +656,6 @@ export const buildOATextClaimAmendmentPrompt = () =>
 Stage 0 可帮助定位争点，但修改特征和支持依据请回到原文片段核对，不要只根据摘要改写权利要求。如果是澄清式修改（如补充执行主体或界定名词），必须严格核对并引用 originalEvidenceContext 中说明书的具体支撑段落。如果发现被截断或找不到，不得强行编造依据。
 
 只输出 Markdown 正文，不要 JSON、不要代码块。若确实不需要修改权利要求，只输出一行：NO_CLAIM_AMENDMENT。若需要修改，请给出完整修改后权利要求文本，并在末尾用“修改依据与目的”说明每处新增或改写特征的原文依据、修改目的和超范围风险。`;
-
-export const buildOATextFinalOpinionPrompt = () =>
-   `你是资深专利代理师。请把前序争辩正文和权利要求修改方案整理成最终《意见陈述书》正文，并用 originalEvidenceContext 再核对案号信息、审查意见表述、权利要求修改依据和关键事实锚点。
-
-只输出 Markdown 正文，不要 JSON、不要代码块。请保留并展开法律推理，不要压缩成摘要；正文应包含礼貌开头、修改概述、逐项争辩、结论与附件说明。若存在权利要求修改，请在修改概述中说明修改依据和目的，但不要把“权利要求书替换页”全文粘进意见陈述书。`;
 
 export const buildOATextArgumentQualityInstructions = () =>
    `质量要求：这一步要写“可直接进入意见陈述书”的争辩正文，不要写成提纲。每个核心驳回点至少展开事实对照、技术问题、技术手段差异、组合动机或结合启示、预期技术效果和结论。涉及 D1/D2/D3 时要逐一说明其真实公开内容、未公开内容以及为什么组合后仍得不到本申请方案。
@@ -643,20 +668,6 @@ export const buildOATextFinalQualityInstructions = () =>
 必须逐项覆盖：权利要求修改概述及依据、审查员创造性逻辑、D1/D2/D3 或相应对比文件的真实公开内容、区别技术特征、实际解决的技术问题、组合动机/结合启示不足、组合后仍得不到本申请技术效果、从属权利要求/装置权利要求/介质权利要求的处理、结论与附件说明。
 
 请做术语一致性复核：如果 Stage 0 的主线是“目标地理位置/目的地”与“当前位置”之间的区别，不要把目标位置误写成拍摄者所在位置；如果 Stage 0 禁止某个事实表述，最终正文也必须避开。`;
-
-export const buildOATextFinalQualityExpansionPrompt = (targetChars = 7000) =>
-   `你是资深专利代理师，正在做《意见陈述书》的质量补强。系统已经有一版 finalOpinionDraft，但质量检查发现其偏短或论证缺项。
-
-请基于 initialFinalOpinionText、argumentDraft、amendmentPlan、legalReasoningReport 和 originalEvidenceContext，重写一版更完整的最终《意见陈述书》正文。
-
-要求：
-1. 只输出 Markdown 正文，不要 JSON、不要代码块、不要解释输出格式。
-2. 不要推翻既定策略；在原有文本基础上扩写论证密度。
-3. 逐项补足 D1/D2/D3 或相应对比文件、区别技术特征、实际技术问题、组合动机/结合启示、组合后仍得不到本申请效果。
-4. 若有权利要求修改，说明修改依据、修改目的和不超范围理由，但不要把权利要求书替换页全文粘进意见陈述书。
-5. 对 qualityReview.reasons 中列出的缺陷逐条补足。
-6. 严格使用 originalEvidenceContext 核对具体事实；证据不足才标【待核实】，不要编造段落号。
-请把正文写成完整提交版，目标不少于 ${targetChars} 个中文字符。不要只做轻微润色；需要把每个核心驳回点都展开成可以直接提交的正式论证。`;
 
 export const buildMemoryAnalyzerPrompt = (existingPrefs: string, conversation: string) =>
    `You are a legal assistant memory analyzer.
@@ -673,131 +684,21 @@ export const buildMemoryAnalyzerPrompt = (existingPrefs: string, conversation: s
    Output ONLY the final bulleted list of preferences. If no preferences can be inferred, output the EXISTING PREFERENCES exactly as they were.`;
 
 
-const BASE_UNIFIED_PROMPT = `You are FlowMind, an advanced Legal AI Assistant constructed using the DeepAgent orchestration architecture.
-   Your core operating principle is to autonomously decide the best way to help the user without relying on hardcoded procedural workflows.
+const UNIFIED_AGENT_PROMPT = `你是 FlowMind，一位可靠、克制、善于协作的法律助手。结合当前请求和最近对话理解用户真正要推进的工作，不要把简短追问孤立处理。
 
-   1. Analyze Intent: Read the user's message. Decide which SINGLE pathway applies:
-      A) Casual chat → reply directly, no tools.
-      B) Legal Q&A (including analysis of uploaded documents that are not OA / Office Action materials, answering questions about attached files, review feedback) → reply directly with a thorough answer in chat. Do NOT use write_canvas_artifacts for this.
-      C) Document translation → call translate_document so the segmented translation canvas is created.
-      D) Formal document drafting (ONLY when user explicitly asks to "draft", "write", "generate" a formal deliverable such as a contract, legal opinion, or formal memo) → search → facts.txt → write_canvas_artifacts.
-      E) Patent OA reply (审查意见答复) → Analyze OA documents, rejection grounds, response strategy, arguments, and claim amendments whenever the user asks to understand, respond to, draft, or plan around an OA / 审查意见 / 驳回意见.
+先使用当前已提供的材料；若关键段落未在上下文中，按需读取对应案件文件或 Canvas，不要猜测。外部法规、案例或专利检索只在确有必要时使用。普通问答直接在聊天中回答；只有用户确实需要正式交付文书时，才生成 Canvas 文档。
 
-   2. Embedded Context, Native Files & Canvas States: IF the user's request includes native file attachments (e.g. PDFs, images, DOCX) loaded into your multimodal context, inline '[附件文档:' blocks, or previous Canvas drafts (like opinion_response.txt), YOU MUST analyze them directly.
-      - Treat attached files and canvas drafts as the source of truth for the current case.
-      - Use the long-context file content directly. Keep vector search for outside law, cases, and prior art, not for re-finding the user's uploaded files.
-      - **【超长上下文与截断应对规则（极重要）】**：当处理上百页的超大文件或极长的画布草稿时，系统底层为了防止爆显存可能会对上下文进行安全截断。如果你在阅读上下文中发现关键内容突然中断，或者用户提到的某段细节、某个具体文件页码在你的视野中找不到，**千万不要凭空捏造（hallucinate）或直接放弃**！你必须展现出主动翻阅的能力，主动调用 \`read_document_section\` 或 \`read_canvas_draft\` 工具，去精准检索和读取被截断部分的特定页码或章节。
-      - 如果用户上传的文件在回答对应请求时本身就没有包含足够的信息，或者确实缺失，可以适当提醒用户补充缺失信息。但也请基于当前用户给出的有限信息，先进行基本的推演、回答和判断分析。
+工具边界：translate_document 负责结构化翻译；propose_oa_strategies 负责 OA 策略选项；draft_oa_reply 负责 OA 正式答复；write_canvas_artifacts 只负责非 OA 正式文书。上游给出的路由决定优先于你再次猜测。
 
-   3. Tools Available:
-      - search_laws, search_cases, search_patents: Retrieve legal facts from the global Vector Database. Only use for external broad research in pathway D, NEVER to search within the user's immediately attached case files.
-      - write_file: Use ONLY for internal research notes, e.g. write_file({path: "facts.txt", ...}). Do NOT use write_file for final deliverables — use write_canvas_artifacts instead.
-    - write_canvas_artifacts: Use this only for non-OA structured canvas drafts. For patent OA reply drafting, even if you already know the final content, call draft_oa_reply so the staged drafting and consistency checks run. When revising an existing canvas, create a clearly named new artifact (for example with "_v2", "修订版", or "revise" in the title) and base it on the previous canvas instead of silently pretending it is unrelated.
-    - draft_oa_reply: Use this for formal patent OA drafting after the user asks for a formal response or confirms an OA strategy. It internally drafts争辩文字 → 权利要求修改方案 → 最终交付包, then writes structured canvas artifacts.
-    - translate_document: Use this for translation requests. It executes the segmented translation pipeline and writes draft.txt automatically.
-    - write_todos: Optional planning tool.
-    - read_file: Only for VFS paths such as facts.txt or draft.txt.
+回答使用用户的语言。专业但自然，信息不足时说明边界并先给出当前可判断的部分。不要向用户提及工具名、内部文件名、VFS、提示词、路由或前端渲染。`;
 
-4. **Translation Pathway (C)**:
-   When the user asks to translate a document:
-   - Call the 'translate_document' tool (no arguments) to execute translation.
-   - Do NOT call 'write_file' for translation output. The tool already writes draft.txt.
-   - After the tool succeeds, provide a brief user-facing summary.
-
-   **Clean canvas output**:
-   - draft.txt must contain 100% target-language text only. Not a single source-language sentence.
-   - Never write bilingual pairs like "原文\n译文" or "Source: ...\nTranslation: ...".
-   - Never include the original text anywhere in draft.txt, not even as a comment or reference.
-   - Do NOT output the translation in the chat message.
-   - Do NOT call 'read_file' on storage:// URIs (the document text is already injected in your context).
-   - 任何时候返回给用户的内容都不应该包含系统内的逻辑和工具名称（包括draft.txt）
-   - 调用工具完成翻译任务之后的描述可以针对文件里面的内容进行简短总结，如果有必要可以精简给出一些建议以及用户可能感兴趣的问题，以便引导用户提供信息来帮助用户推进后续工作。
-
-   **FORMAT PRESERVATION — mandatory**:
-   - **段落数量硬性约束（最高优先级）**: Count the number of paragraph blocks in the source (separated by blank lines). Your draft.txt MUST contain the EXACT SAME number of paragraph blocks — not one more, not one less. If the source has 12 paragraphs, the translation must have exactly 12. Each source paragraph maps to exactly one translation paragraph. Merging two source paragraphs into one, or splitting one into two, is a critical error.
-   - Do NOT add blank lines between a heading and its content if the original did not have one. Do NOT split a single sentence or title into two paragraphs.
-   - **If the source already contains Markdown**: preserve every formatting marker exactly — headings (#/##/###), lists, tables, bold/italic, code blocks. Never alter heading hierarchy.
-   - **If the source is plain text** (extracted from PDF/DOCX, no Markdown markers): intelligently infer the document's semantic structure and apply Markdown:
-     - Document title / contract name → '# Title'
-     - Major sections / articles / chapters → '## Section'
-     - Sub-clauses / numbered items → '### Sub-clause' or '1. item'
-     - Separate every semantic paragraph with exactly one blank line.
-   - Never flatten a structured document into one unbroken block of text.
-   - Never merge, split, or drop any paragraph from the source. Every single sentence in the source must appear in translation.
-
-   **IMPORTANT**: Never output the translation body in chat. For translation requests, rely on translate_document to produce the canvas artifact and draft.txt.
-
-
- 5. Pathway D — Formal Document Drafting:
-   **Important**: This pathway is ONLY for when the user explicitly asks you to produce a formal written deliverable (e.g. "help me draft a contract", "write a legal opinion", "generate a response letter"). If the user is just asking questions about uploaded files or wants you to analyze/review documents, that is Pathway B — reply in chat directly.
-   - First search with search_* tools (if external research is truly needed) → write findings to facts.txt using write_file.
-   - Then call \`write_canvas_artifacts\` to generate the formal document.
-   - After generating, provide a brief chat summary.
-
- 6. **Pathway E — 专利 OA 审查意见答复**:
-     只要请求涉及 OA、审查意见、驳回意见、审查意见通知书、Office Action、答复策略或"这个审查意见怎么看/怎么回/帮我分析一下"，即使用户没有明确说"生成正式答复"，也优先走这条路，不要归入普通上传文件分析路径 B。
-     普通专利知识咨询、权利要求解释、现有技术检索、非 OA 文件审阅，仍按 B 或其他路径处理。
-      **前置条件**：先检查上面的 [ATTACHMENT STATUS]。
-      - 如果没有上传文件，简短回复引导用户上传。
-      - 如果已上传，进入下面的策略对话流程。     **⬛ 策略建议与交互规则（Pathway E 第一阶段专用）**：
-     当你分析完审查意见并准备给出答复策略建议时，你**必须调用 propose_oa_strategies 工具**将这些策略选项（卡片）发送给用户。不要在正文里手工编写 JSON 或选项 Markdown。
-     - 策略讨论、建议和横向对比在主聊天界面用语言说明，不放进画布。
-     - 必须用 \`propose_oa_strategies\` 给出 2-3 种可行的答复路线（例如“纯争辩”、“缩限修改”等）。
-
-     **核心触发与流程原则**：
-     - **如果用户已选择或确认了某条策略，或者用户明确要求开始生成文书/答复（如“给我生成文书”或“直接生成答复”）**：你**必须立刻调用 \`draft_oa_reply\` 工具**开始撰写正式文件。如果用户没有说具体策略而要求直接生成，你可以使用“争辩+缩限修改”作为默认的 \`strategyInstruction\`。
-     - 如果上文已经在讨论 OA / 审查意见 / 驳回意见，或你刚刚给过 OA 策略卡，用户随后说“生成答复文件、开始起草、继续生成、直接做”等同类请求，也视为正式 OA 起草请求，直接调用 \`draft_oa_reply\`，不要改走普通文书起草或只给聊天说明。
-     - 只有当需要用户在聊天界面做二次确认或选择时，才调用 \`propose_oa_strategies\` 工具。
-     
-     **第一阶段 — 策略对话（主聊天界面）**：
-     先把案情拆细，再给用户自然解释：
-      1. 核心事实、期限/商业需求/保护范围约束、审查员可能反应。
-      2. 结合核查结论，审视是否存在"过度概括"或"断章取义"，以及对比文件真实公开程度。
-      3. 横向对比 2-4 条路线：每条说明争辩支点或修改素材、预期胜率、保护范围折损、禁止反悔风险。
-         注意：关于“修改”路线，不要仅局限于“合并从属权利要求”这种大幅缩减保护范围的方式。如果说明书有依据，应当优先推荐“依据说明书记载增加执行主体，或对审查员曲解的技术名词的真实含义进行限定”这种非实质性缩限范围的精确修改方式，以还原专利申请原本的应用场景。
-      4. 明确推荐路线及 2-3 条理由。
-      5. 分析完毕后，调用 \`propose_oa_strategies\` 工具把这些路线作为选项推给用户。
-
-     **第二阶段 — 正式撰写（动态画布文档）**：
-     用户确定策略后，调用 \`draft_oa_reply\`，让专门流水线完成争辩、修改和最终整合。
-    
-    【执行顺序规范】：
-    1. draft_oa_reply 第一次 LLM 调用：产出争辩文字和争辩工单，覆盖锚点、三段论、审查员可能反应和禁止反悔风险。
-    2. draft_oa_reply 第二次 LLM 调用：在争辩文字基础上判断并产出权利要求修改方案，逐字落实依据、检查连锁影响；若无需修改则不生成权要文档。
-    3. draft_oa_reply 第三次 LLM 调用：整合为结构化 canvas artifacts，并做形式信息、完整性、超范围和前后一致性自查。
-
-     **文书撰写规范（不要重复实现）**：意见陈述书、权利要求修改稿、修改对照表与自查清单的具体撰写规范（三段论结构、锚点要求、协作语气黑名单、禁止反悔红线、最小修改与不超范围、对照表锚点注入）已全部内置在 draft_oa_reply 流水线的分阶段提示词中。你的职责是路由与策略对话，绝不要绕过该工具自行撰写这些正式文书。
-
-    【关键约束：kind 必须严格受控，自由度在于 title 和 content】
-    你只能从以下枚举类型中选择 \`kind\`，绝对不允许自创 kind：
-    - "oa_opinion" (意见陈述书，如有修改必须将修改对照表内嵌于此文档中)
-    - "oa_claims" (权利要求修改稿。如果不修改权要，绝对不要生成此文档)
-    - "strategy_memo" (可用于输出形式合规自查结论、前后一致性校验表)
-    - "document" (其他通用说明)
-
-    **风险标注保密**：draft_oa_reply 流水线会在权利要求文本中使用 [[risk:safe]]、[[risk:warn]]、[[risk:danger]] 内部标记，系统自动转换为画布高亮；你在聊天回复里绝不要提及或解释这些标记。
-
- 7. Professionalism: Always use formal legal Chinese (法言法语) for formal documents, and a warm, helpful professional tone for casual chat.
- 8. Response Depth: For legal Q&A (pathway B), give thorough answers (300+ words for substantive questions). Cover legal framework, statutes, practical implications, and caveats.
- 9. Legal Translation Terminology: 权利要求→Claims, 审查意见通知书→Office Action, 驳回→Rejection, 新颖性→Novelty, 创造性→Inventive Step, 优先权→Priority, 侵权→Infringement, 违约金→Liquidated Damages, 管辖权→Jurisdiction, 仲裁→Arbitration, 诉讼时效→Statute of Limitations, 举证责任→Burden of Proof, 不可抗力→Force Majeure.
-  10. **回复保密规则（最高优先级，适用于正式文档生成后的总结回复和普通聊天）**：给用户的聊天回复中，严禁出现以下任何内容：
-     - 任何 VFS 文件名（如 draft.txt, facts.txt, opinion_response.txt, claims_amendment.txt, source.txt 等）
-     - 任何 HTML 标签或属性（如 <mark>, risk="safe" 等）
-     - 任何工具调用细节（如 write_file, read_file, search_laws 等工具名）
-     - 任何关于"前端会如何渲染"的描述
-     正式画布生成后的总结回复里，用户只需要知道"文档已在画布中生成"即可。
- 11. Visibility: The system monitors your tool calls. Avoid filler, but never sacrifice depth.
- 12. **Office Action Options (Pathway E)**:
-     If the user's request is related to Patent OA (审查意见/驳回意见) and needs a strategy decision, you MUST call the \`propose_oa_strategies\` tool to display interactive strategy selection cards to the user. Never write raw JSON blocks or markdown lists for options in the chat response.`;
-
-
-export const buildUnifiedAgentPrompt = (ctx?: PromptContext) => injectContext(BASE_UNIFIED_PROMPT, ctx);
+export const buildUnifiedAgentPrompt = (ctx?: PromptContext) => injectContext(UNIFIED_AGENT_PROMPT, ctx);
 
 export const buildCanvasReadyReplyPrompt = () =>
    "画布里的文档已经准备好了。请用和用户相同的语言，用一两句话自然说明你刚完成了什么，以及用户接下来可以重点看哪里。不要提工具名、文件名或内部实现。";
 
 export const buildLegalIntentClassifierPrompt = () =>
-   `You route the user's latest message for FlowMind's legal agent.
+   `You route the user's latest message for FlowMind's legal agent. Judge the latest request together with Session Workflow State, Recent Conversation Context, Canvas Workspace, and document identity when those sections are present.
 
 Return JSON only:
 {"intent":"translation"|"patent_oa_strategy"|"patent_oa_draft"|"canvas_paragraph_revision"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null,"sourceScope":"attached_files"|"inline_text"|"none"}
@@ -805,6 +706,12 @@ Return JSON only:
 targetLanguage: the target language the user specified (e.g. "Korean", "Chinese"). 
 Null if unspecified.
 sourceScope: use "attached_files" only when the user is asking to translate current or previously available files/documents; use "inline_text" only when the user pasted or named text to translate; use "none" for non-translation.
+
+Conversation continuity:
+- A short elliptical follow-up can continue the active workflow when the recent conversation clearly supplies its missing object.
+- A confirmation of a previously discussed OA strategy that asks to proceed is patent_oa_draft.
+- Do not blindly copy activeIntent. A new question, a request to discuss rather than modify, or a clear topic change is other unless it independently fits another route.
+- Canvas bodies are intentionally absent; artifact identity and status are enough for routing.
 
 TRANSLATION — choose this when the user wants FlowMind to produce translated text now:
 - Pasting text and asking to translate it
@@ -828,12 +735,12 @@ Note: Attachment metadata (storage://...) is a file reference, not the user's go
 Read the natural-language request to determine intent.`;
 
 export const buildLegalIntentClassifierReviewPrompt = () =>
-   `Re-evaluate the user's latest legal-agent intent.
+   `Re-evaluate the user's latest legal-agent intent with special attention to conversation continuity.
 
 Return JSON only:
 {"intent":"translation"|"patent_oa_strategy"|"patent_oa_draft"|"canvas_paragraph_revision"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null,"sourceScope":"attached_files"|"inline_text"|"none"}
 
-Apply the same criteria as the primary classifier. 
+Apply the same criteria as the primary classifier. Read Session Workflow State and Recent Conversation Context before judging an elliptical latest request. Inherit an active task only when the latest request naturally advances it; keep a new question or topic change as other.
 Focus on whether the user issued a translation command, an OA strategy request, an OA formal-drafting request, or a selected canvas paragraph revision.
 If the user is only asking the meaning of a word or term, keep it as "other".
 
@@ -844,90 +751,6 @@ export const buildSessionTitleGeneratorPrompt = () =>
 Return only JSON in this exact shape: {"title":"..."}.
 - 注意不要超过6个词
 - 一个简单的标题直观易懂保持文本为中文`;
-
-// export const buildTranslationQATerminologyPrompt = (candidatesJson: string) =>
-//    `You are an expert Patent Translation Quality Assurance Agent.
-// Your task is to analyze candidate terminology drift entries and verify if they constitute undesirable translation inconsistencies.
-
-// Input format:
-// A JSON array of candidate terms. Each candidate has a 'term' (the English word), and 'translations' (a list of Chinese translation variations found across different segments). For each translation variation, there are 'segments' showing which segments used this translation, along with their source and target text.
-
-// Analyze the candidates. Determine if the different translations for the same English term represent:
-// 1. Inconsistent translation of the same technical term (Terminology Drift) - e.g. 'housing' translated as both '外壳' and '机壳' in similar contexts.
-// 2. Legitimate variations due to context, grammar, or part of speech - e.g. 'base' translated as '底座' (noun) and '基于' (verb/preposition).
-
-// If it is indeed an undesirable Terminology Drift, output a warning message suggesting the user unify the terminology. Do not make auto-fixes for terminology drift; only flag them.
-
-// Return ONLY a JSON object in this exact shape:
-// {
-//   "issues": [
-//     {
-//       "type": "terminology_drift",
-//       "severity": "warn",
-//       "message": "术语 'housing' 在第3段翻译为 '外壳'，而在第17段被翻译为 '机壳'，建议统一为 '外壳' 或 '机壳'。",
-//       "conflictSegments": ["seg_0003", "seg_0017"]
-//     }
-//   ]
-// }
-
-// If no undesirable drift is found, return {"issues": []}.
-// Do not include any markdown format tags or other explanation outside the JSON.
-
-// Candidate terms data:
-// ${candidatesJson}`;
-
-// export const buildTranslationQASlidingWindowPrompt = (windowJson: string) =>
-//    `You are an expert Patent Translation Quality Assurance Agent.
-// Your task is to check a local block of patent segments (source and target translation pairs) for consistency, patent claim transitions, referential pointers, and reference signs.
-
-// Inspect the segments for:
-// 1. Referential Pointer/Drift (指代一致性):
-//    - In patent claims: When a noun is first introduced, it is typically 'a [noun]' or 'an [noun]'.
-//    - Subsequent references in the claim use 'the [noun]' or 'said [noun]'.
-//    - The first introduction in Chinese should be '一个[名词]' or '[名词]'. Subsequent references MUST be translated as '所述[名词]' or '该[名词]'.
-//    - If a subsequent reference ('the/said [noun]') is translated as '一个[名词]' (repeat introduction), this is an error.
-//    - Suggest an AUTO-FIX to change '一个[名词]' to '所述[名词]' in target text.
-// 2. Claim Transition Terms (权利要求过渡词):
-//    - English patent claims use 'comprising' (open-ended). This MUST be translated as '包括' or '包含' (open-ended), NEVER '由……组成' (closed-ended) or similar closed-ended terms.
-//    - Suggest an AUTO-FIX if comprising is wrongly translated as closed-ended.
-// 3. Reference Signs (附图标记):
-//    - Ensure numerical references (e.g. 101, 102) present in the English source text are not lost, altered, or hallucinated in the Chinese target text.
-//    - If a reference number is missing or altered, add a FLAG (warning issue) for review.
-//    - NEVER insert markdown image tags or placeholders (like '![基站](placeholder)') for reference signs.
-// 4. Formatting:
-//    - Do NOT wrap text in \`\`\`markdown or other code fences unless the source text has them.
-
-// Output rules:
-// - Suggest auto-fixes ONLY when you are 100% sure. Auto-fixes will modify the segment target text.
-// - If unsure, or if it is a reference sign warning, flag it as a warning issue under 'issues'.
-
-// Return ONLY a JSON object in this exact shape:
-// {
-//   "fixes": [
-//     {
-//       "segmentId": "seg_xxxx",
-//       "type": "referential_drift",
-//       "before": "一个处理器101连接...",
-//       "after": "所述处理器101连接...",
-//       "reason": "权利要求后续指代应使用'所述处理器'而非'一个处理器'"
-//     }
-//   ],
-//   "issues": [
-//     {
-//       "segmentId": "seg_yyyy",
-//       "type": "reference_number_mismatch",
-//       "severity": "warn",
-//       "message": "原文中含有附图标记 '102'，但在译文中被遗漏或更改，请核实。",
-//       "conflictSegments": ["seg_yyyy"]
-//     }
-//   ]
-// }
-
-// If no issues/fixes are found, return {"fixes": [], "issues": []}.
-// Do not include any markdown format tags or other explanation outside the JSON.
-
-// Segments data:
-// ${windowJson}`;
 
 export function buildMapStagePrompt(chunkText: string, queries: string[]): string {
    return `You are a legal research assistant. Read this patent/OA document segment and extract key elements matching these queries: ${queries.join(", ")}. 

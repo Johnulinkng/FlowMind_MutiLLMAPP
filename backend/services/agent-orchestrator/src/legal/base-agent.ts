@@ -132,21 +132,14 @@ export class DeepAgent {
             });
 
             // Virtual confirmation turn — keeps user/assistant alternation correct
-            let confirmationContent = "已读取全部文件，随时可以开始分析。";
+            let confirmationContent = "已读取当前提供的文件片段，可以开始分析。";
             if (hasPrevFiles) {
-                const artifactsBlock: string[] = [];
-                if (prevFiles["opinion_response.txt"]) {
-                    artifactsBlock.push(`<opinion_response>\n${prevFiles["opinion_response.txt"]}\n</opinion_response>`);
-                }
-                if (prevFiles["claims_amendment.txt"]) {
-                    artifactsBlock.push(`<claims_amendment>\n${prevFiles["claims_amendment.txt"]}\n</claims_amendment>`);
-                }
-                if (prevFiles["draft.txt"]) {
-                    artifactsBlock.push(`<draft_response>\n${prevFiles["draft.txt"]}\n</draft_response>`);
-                }
-                if (artifactsBlock.length > 0) {
-                    confirmationContent += `\n\n同时，已加载上一轮生成的画布草稿如下：\n<canvas_artifacts>\n${artifactsBlock.join("\n\n")}\n</canvas_artifacts>`;
-                }
+                const titles = opts.promptContext?.canvasWorkspace?.artifacts
+                    ?.map((artifact) => artifact.title)
+                    .filter(Boolean) ?? [];
+                confirmationContent += titles.length > 0
+                    ? `\n\n工作区已有 ${titles.join("、")}；正文未重复注入，需要时请按需读取。`
+                    : "\n\n工作区已有 Canvas 草稿；正文未重复注入，需要时请按需读取。";
             }
 
             messages.push({
@@ -484,6 +477,7 @@ export class DeepAgent {
                             if (opts.promptContext?.translationTerminology) args.__translationTerminology = opts.promptContext.translationTerminology;
                             if (docBlocks.length > 0) args.__documentContext = docBlocks.join("\n\n");
                             if (opts.promptContext?.structuredHistory) args.__structuredHistory = opts.promptContext.structuredHistory;
+                            if (opts.promptContext?.availableDocuments) args.__availableDocuments = opts.promptContext.availableDocuments;
                             args.__currentUserQuery = Array.isArray(currentInput)
                                 ? JSON.stringify(currentInput)
                                 : (typeof currentInput === "string" ? currentInput : JSON.stringify(currentInput));
@@ -568,17 +562,7 @@ export class DeepAgent {
 
                                 // Standard draft.txt canvas trigger
                                 if (args.path === "draft.txt") {
-                                    // Use the flag set when translate_document was called OR fallback to user query keyword detection.
-                                    let isTranslation = isTranslationMode;
-                                    if (!isTranslation) {
-                                        const lastUserMsg = [...messages].reverse().find(m => m.role === "user");
-                                        if (lastUserMsg) {
-                                            const rawContent = typeof lastUserMsg.content === "string" ? lastUserMsg.content : JSON.stringify(lastUserMsg.content);
-                                            if (rawContent.includes("翻译") || rawContent.toLowerCase().includes("translate") || rawContent.toLowerCase().includes("translation")) {
-                                                isTranslation = true;
-                                            }
-                                        }
-                                    }
+                                    const isTranslation = isTranslationMode || opts.promptContext?.classifiedIntent === "translation";
                                     
                                     bus?.emit_canvas_intent(isTranslation ? "translation" : "document_drafting");
                                     drewDraftFile = true;

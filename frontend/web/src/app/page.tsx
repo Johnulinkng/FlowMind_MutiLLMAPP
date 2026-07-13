@@ -6,14 +6,21 @@ import dynamic from "next/dynamic";
 import { useAgentStream } from "@/hooks/useAgentStream";
 import { ChatColumn } from "@/components/agent/chat-column";
 import type { CanvasContent, ChatMsg } from "@/components/agent/chat-types";
-import { buildTranslationDocumentVfs, findLastUnboundDraftReadyMessageId, parseTranslationManifest, selectCanvasDraftFromVfs } from "@/lib/canvas-artifacts";
+import {
+  buildTranslationDocumentVfs,
+  findLastUnboundDraftReadyMessageId,
+  getVisibleCanvasArtifacts,
+  parseCanvasArtifacts,
+  parseTranslationManifest,
+  selectCanvasDraftFromVfs,
+} from "@/lib/canvas-artifacts";
 import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { normalizeNextRouterPath } from "@/lib/app-paths";
 import type { CanvasParagraphContext, PendingCanvasParagraphRevision } from "@/lib/canvas-revision";
 import { useI18n } from "@/components/providers/i18n-provider";
 import {
   MessageSquare, BookOpen, FolderOpen, Plus, Activity, LogOut, Bell, FileText, Loader2,
-  Languages, Search, Sparkles, ArrowLeft, ArrowRight, FileCheck2, History, ClipboardList, Check, PackageOpen, Save, X
+  Languages, Search, Sparkles, ArrowLeft, ArrowRight, FileCheck2, History, ClipboardList, Check, PackageOpen, Save, X, Download, RotateCcw
 } from "lucide-react";
 import { ReleaseNotesModal, CURRENT_VERSION, RELEASE_NOTES } from "@/components/ui/ReleaseNotesModal";
 
@@ -74,6 +81,14 @@ type CaseDocument = {
   reviewStatus?: string;
   sizeBytes?: number;
   uploadedAt?: string;
+};
+
+type WorkspaceDocument = {
+  key: string;
+  messageId: string;
+  artifactId?: string;
+  title: string;
+  kind: string;
 };
 
 function documentWorkspaceCaseId(document: CaseDocument): string {
@@ -214,9 +229,57 @@ function decodeCanvasFiles(encoded: string): Record<string, string> {
 }
 
 function canvasTitleForIntent(intent: string): string {
-  if (intent === "translation") return "Translation";
-  if (intent === "oa_drafting") return "OA reply";
-  return "Document draft";
+  if (intent === "translation") return "译文";
+  if (intent === "oa_drafting") return "意见陈述书";
+  return "文书草稿";
+}
+
+function buildWorkspaceDocuments(messages: ChatMsg[]): WorkspaceDocument[] {
+  const documents = new Map<string, WorkspaceDocument>();
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    const canvas = message?.canvasContent;
+    if (!message || !canvas) continue;
+    const intent = normalizeCanvasIntent(canvas.intent);
+    if (canvas.translationDocId) {
+      const key = `translation:${canvas.translationDocId}`;
+      if (!documents.has(key)) {
+        documents.set(key, {
+          key,
+          messageId: message.id,
+          artifactId: canvas.translationDocId,
+          title: canvas.title || "译文",
+          kind: "translation",
+        });
+      }
+      continue;
+    }
+
+    const payload = parseCanvasArtifacts(canvas.vfsFiles?.["canvas_artifacts.json"]);
+    const artifacts = getVisibleCanvasArtifacts(payload?.artifacts ?? [], payload?.intent ?? intent);
+    if (artifacts.length > 0) {
+      for (const artifact of artifacts) {
+        const key = `artifact:${artifact.kind}:${artifact.id}`;
+        if (!documents.has(key)) {
+          documents.set(key, {
+            key,
+            messageId: message.id,
+            artifactId: artifact.id,
+            title: artifact.title,
+            kind: artifact.kind,
+          });
+        }
+      }
+      continue;
+    }
+
+    const title = canvas.title || canvasTitleForIntent(intent);
+    const key = `canvas:${intent}:${title}`;
+    if (!documents.has(key)) {
+      documents.set(key, { key, messageId: message.id, title, kind: intent });
+    }
+  }
+  return Array.from(documents.values());
 }
 
 function createLazyCanvasContent(params: {
@@ -846,11 +909,12 @@ function CaseLeftPanel({
   activeCase,
   docs,
   sessions,
-  artifactMessages,
+  workspaceDocuments,
   activeSessionId,
   sessionTaskStatus,
   onSelectSession,
-  onViewCanvas,
+  onViewDocument,
+  onPreviewSource,
   onUpdateTimeline,
 }: {
   activeTab: CaseLeftTab;
@@ -858,11 +922,12 @@ function CaseLeftPanel({
   activeCase: Case | null;
   docs: CaseDocument[];
   sessions: Session[];
-  artifactMessages: ChatMsg[];
+  workspaceDocuments: WorkspaceDocument[];
   activeSessionId: string | null;
   sessionTaskStatus: Record<string, SessionTaskStatus>;
   onSelectSession: (sessionId: string) => void;
-  onViewCanvas: (messageId: string) => void;
+  onViewDocument: (document: WorkspaceDocument) => void;
+  onPreviewSource: (document: CaseDocument) => void;
   onUpdateTimeline: (patch: { filingDate?: string | null; oaIssueDate?: string | null }) => Promise<boolean>;
 }) {
   const tabs: Array<{ id: CaseLeftTab; label: string; icon: ReactNode }> = [
@@ -901,11 +966,11 @@ function CaseLeftPanel({
         {activeTab === "files" && (
           <div className="fm-info-stack">
             {docs.map((doc) => (
-              <div className="fm-left-file" key={doc.id}>
+              <button className="fm-left-file" key={doc.id} onClick={() => onPreviewSource(doc)} title={`预览 ${doc.filename}`}>
                 <FileText size={14} />
                 <span>{doc.filename}</span>
-                <em>{docTypeLabel(doc.type)}</em>
-              </div>
+                <em>预览</em>
+              </button>
             ))}
             {docs.length === 0 && <div className="fm-empty-left">暂无文件，右侧 AI 输入框可拖拽上传。</div>}
           </div>
@@ -926,14 +991,14 @@ function CaseLeftPanel({
         )}
         {activeTab === "artifacts" && (
           <div className="fm-info-stack">
-            {artifactMessages.map((message) => (
-              <button key={message.id} className="fm-left-artifact" onClick={() => onViewCanvas(message.id)}>
+            {workspaceDocuments.map((document) => (
+              <button key={document.key} className="fm-left-artifact" onClick={() => onViewDocument(document)}>
                 <PackageOpen size={14} />
-                <span>{message.canvasContent?.title || canvasTitleForIntent(message.canvasContent?.intent || "document_drafting")}</span>
+                <span>{document.title}</span>
                 <em>打开</em>
               </button>
             ))}
-            {artifactMessages.length === 0 && <div className="fm-empty-left">暂无生成产物，可在右侧发起任务。</div>}
+            {workspaceDocuments.length === 0 && <div className="fm-empty-left">暂无生成产物，可在右侧发起任务。</div>}
           </div>
         )}
         {activeTab === "timeline" && (
@@ -949,14 +1014,14 @@ function CaseLeftPanel({
               onSave={(value) => onUpdateTimeline({ oaIssueDate: value || null })}
             />
             <TimelineRow label={docs.length > 0 ? `已上传 ${docs.length} 个文件` : "等待上传文件"} date="当前" active />
-            <TimelineRow label={artifactMessages.length > 0 ? `已生成 ${artifactMessages.length} 份产物` : "等待 AI 生成产物"} date="当前" active={artifactMessages.length > 0} />
+            <TimelineRow label={workspaceDocuments.length > 0 ? `已生成 ${workspaceDocuments.length} 份产物` : "等待 AI 生成产物"} date="当前" active={workspaceDocuments.length > 0} />
           </div>
         )}
         {activeTab === "tasks" && (
           <div className="fm-info-stack">
             <TaskRow label="上传案件文件" done={docs.length > 0} />
-            <TaskRow label="AI 解析或生成草稿" done={artifactMessages.length > 0 || sessions.some((session) => sessionTaskStatus[session.id] === "completed")} />
-            <TaskRow label="人工审核 canvas" done={artifactMessages.length > 0} />
+            <TaskRow label="AI 解析或生成草稿" done={workspaceDocuments.length > 0 || sessions.some((session) => sessionTaskStatus[session.id] === "completed")} />
+            <TaskRow label="人工审核文书" done={workspaceDocuments.length > 0} />
             <TaskRow label="导出提交版本" done={false} />
           </div>
         )}
@@ -1026,18 +1091,97 @@ function TaskRow({ label, done }: { label: string; done: boolean }) {
   );
 }
 
+function SourceDocumentPreview({ document, onClose }: { document: CaseDocument; onClose: () => void }) {
+  const [text, setText] = useState("");
+  const [status, setStatus] = useState<"idle" | "loading" | "processing" | "error">("idle");
+  const [reloadKey, setReloadKey] = useState(0);
+  const extension = document.filename.split(".").pop()?.toLowerCase() || "";
+  const isPdf = extension === "pdf";
+  const isImage = ["png", "jpg", "jpeg", "webp", "gif"].includes(extension);
+  const rawUrl = `/api/v1/documents/${encodeURIComponent(document.id)}/raw`;
+
+  useEffect(() => {
+    if (isPdf || isImage) return;
+    const controller = new AbortController();
+    setStatus("loading");
+    setText("");
+    fetch(`/api/v1/documents/${encodeURIComponent(document.id)}/text?parseMode=default`, {
+      credentials: "include",
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const payload = await response.json().catch(() => null) as { text?: string; ready?: boolean } | null;
+        if (response.status === 202 || payload?.ready === false) {
+          setStatus("processing");
+          return;
+        }
+        if (!response.ok) throw new Error("preview failed");
+        setText(payload?.text || "");
+        setStatus("idle");
+      })
+      .catch((error) => {
+        if (error?.name !== "AbortError") setStatus("error");
+      });
+    return () => controller.abort();
+  }, [document.id, isImage, isPdf, reloadKey]);
+
+  return (
+    <div className="fm-source-preview">
+      <header className="fm-source-preview-head">
+        <div>
+          <FileText size={17} />
+          <span>
+            <strong>{document.filename}</strong>
+            <em>{parseStatusLabel(document.parseStatus)}</em>
+          </span>
+        </div>
+        <nav>
+          {!isPdf && !isImage && (
+            <button type="button" onClick={() => setReloadKey((value) => value + 1)} title="重新读取" aria-label="重新读取">
+              <RotateCcw size={15} />
+            </button>
+          )}
+          <a href={rawUrl} target="_blank" rel="noreferrer" title="打开原文件" aria-label="打开原文件">
+            <Download size={15} />
+          </a>
+          <button type="button" onClick={onClose} title="关闭预览" aria-label="关闭预览">
+            <X size={16} />
+          </button>
+        </nav>
+      </header>
+      <div className="fm-source-preview-body">
+        {isPdf ? (
+          <iframe src={rawUrl} title={document.filename} />
+        ) : isImage ? (
+          <img src={rawUrl} alt={document.filename} />
+        ) : status === "loading" ? (
+          <div className="fm-source-preview-state"><Loader2 size={17} className="spin" /> 正在读取文件</div>
+        ) : status === "processing" ? (
+          <div className="fm-source-preview-state">文件正在解析，稍后点击重新读取。</div>
+        ) : status === "error" ? (
+          <div className="fm-source-preview-state error">文件预览失败，请重新读取或打开原文件。</div>
+        ) : (
+          <pre>{stripPageBreakMarkers(text) || "文件中暂无可预览文本。"}</pre>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function CaseCanvasHome({
   activeCase,
   docs,
   sessions,
-  artifactMessages,
-  onViewCanvas,
+  workspaceDocuments,
+  onViewDocument,
+  onPreviewSource,
 }: {
   activeCase: Case | null;
   docs: CaseDocument[];
   sessions: Session[];
-  artifactMessages: ChatMsg[];
-  onViewCanvas: (messageId: string) => void;
+  workspaceDocuments: WorkspaceDocument[];
+  onViewDocument: (document: WorkspaceDocument) => void;
+  onPreviewSource: (document: CaseDocument) => void;
 }) {
   return (
     <div className="fm-canvas-home">
@@ -1045,29 +1189,29 @@ function CaseCanvasHome({
       <p>{[activeCase?.applicant, activeCase?.techField, activeCase?.examType].filter(Boolean).join(" · ") || activeCase?.summary || "案件资料尚待 AI 从文件中提取"}</p>
       <div className="fm-stepper">
         <Step label="接收材料" done={docs.length > 0} />
-        <Step label="AI 处理" done={artifactMessages.length > 0 || sessions.length > 0} />
+        <Step label="AI 处理" done={workspaceDocuments.length > 0 || sessions.length > 0} />
         <Step label="人工审核" done={false} />
         <Step label="导出提交" done={false} />
       </div>
       <div className="fm-panel-box">
         <div className="fm-panel-title">最近生成的文档</div>
-        {artifactMessages.slice().reverse().slice(0, 5).map((message) => (
-          <button key={message.id} className="fm-doc-entry" onClick={() => onViewCanvas(message.id)}>
+        {workspaceDocuments.slice(0, 5).map((document) => (
+          <button key={document.key} className="fm-doc-entry" onClick={() => onViewDocument(document)}>
             <PackageOpen size={15} />
-            <span>{message.canvasContent?.title || canvasTitleForIntent(message.canvasContent?.intent || "document_drafting")}</span>
+            <span>{document.title}</span>
             <em>打开</em>
           </button>
         ))}
-        {artifactMessages.length === 0 && <div className="fm-empty-line">暂无生成文档。</div>}
+        {workspaceDocuments.length === 0 && <div className="fm-empty-line">暂无生成文档。</div>}
       </div>
       <div className="fm-panel-box">
         <div className="fm-panel-title">案件文件</div>
         {docs.slice(0, 6).map((doc) => (
-          <div key={doc.id} className="fm-doc-entry">
+          <button key={doc.id} className="fm-doc-entry" onClick={() => onPreviewSource(doc)}>
             <FileText size={15} />
             <span>{doc.filename}</span>
-            <em>{parseStatusLabel(doc.parseStatus)}</em>
-          </div>
+            <em>预览</em>
+          </button>
         ))}
         {docs.length === 0 && <div className="fm-empty-line">暂无文件。</div>}
       </div>
@@ -1147,6 +1291,8 @@ export default function WorkbenchPage() {
   const [canvasDismissed, setCanvasDismissed] = useState(false);
   /** Currently selected canvas message ID — when set, ArtifactsPanel shows that message's canvasContent */
   const [activeCanvasMsgId, setActiveCanvasMsgId] = useState<string | null>(null);
+  const [requestedArtifactId, setRequestedArtifactId] = useState<string | null>(null);
+  const [activeSourceDocument, setActiveSourceDocument] = useState<CaseDocument | null>(null);
   const [canvasContentOverrides, setCanvasContentOverrides] = useState<Record<string, CanvasContent>>({});
   const [canvasParagraphContext, setCanvasParagraphContext] = useState<CanvasParagraphContext | null>(null);
   const [submittedCanvasParagraphContext, setSubmittedCanvasParagraphContext] = useState<CanvasParagraphContext | null>(null);
@@ -1176,6 +1322,8 @@ export default function WorkbenchPage() {
   const collapseCanvas = useCallback(() => {
     setCanvasDismissed(true);
     setActiveCanvasMsgId(null);
+    setRequestedArtifactId(null);
+    setActiveSourceDocument(null);
   }, []);
 
   const redirectToLogin = useCallback(() => {
@@ -1398,6 +1546,8 @@ export default function WorkbenchPage() {
   const handleSubmit = useCallback((query: string, caseId?: string, forceNewSession = false, revisionContext?: CanvasParagraphContext) => {
     setCanvasDismissed(false);
     setActiveCanvasMsgId(null);
+    setRequestedArtifactId(null);
+    setActiveSourceDocument(null);
     setShellView("case");
     setFlowLauncherMode(null);
     if (caseId) setActiveCaseId(caseId);
@@ -1768,6 +1918,7 @@ export default function WorkbenchPage() {
   useEffect(() => {
     if (hasLiveCanvasSignal) {
       setCanvasDismissed(false);
+      setActiveSourceDocument(null);
     }
   }, [hasLiveCanvasSignal]);
   const hasCanvasAvailable = hasStreamingCanvasSignal || hasDoneCanvasSignal || activeCanvasMsgId !== null || hasHistoryCanvas;
@@ -1826,7 +1977,7 @@ export default function WorkbenchPage() {
       if (fetchingLazyDocs.has(docId)) return;
       
       setFetchingLazyDocs(prev => new Set(prev).add(docId));
-      fetch(`/api/v1/internal/documents/${encodeURIComponent(docId)}/text?parseMode=default`, { credentials: "include" })
+      fetch(`/api/v1/documents/${encodeURIComponent(docId)}/text?parseMode=default`, { credentials: "include" })
         .then(async (response) => {
           if (!response.ok) return "";
           const payload = await response.json() as { text?: string };
@@ -1963,6 +2114,7 @@ export default function WorkbenchPage() {
   const handleViewCanvas = useCallback((msgId: string) => {
     setShellView("case");
     setCanvasSaveStatus("idle");
+    setActiveSourceDocument(null);
     const target = chatMessages.find((message) => message.id === msgId);
     if (!target?.canvasContent) {
       setActiveCanvasMsgId(msgId);
@@ -1993,6 +2145,17 @@ export default function WorkbenchPage() {
     setActiveCanvasMsgId(nextActiveId);
     setCanvasDismissed(false);
   }, [chatMessages]);
+
+  const handleViewDocument = useCallback((document: WorkspaceDocument) => {
+    setRequestedArtifactId(document.artifactId ?? null);
+    handleViewCanvas(document.messageId);
+  }, [handleViewCanvas]);
+
+  const handlePreviewSource = useCallback((document: CaseDocument) => {
+    setShellView("case");
+    setActiveSourceDocument(document);
+    setRequestedArtifactId(null);
+  }, []);
 
   const handleToggleCanvas = useCallback(() => {
     if (canvasDismissed && !activeCanvasMsgId && latestHistoryCanvasMessage?.id) {
@@ -2061,7 +2224,7 @@ export default function WorkbenchPage() {
     setCanvasParagraphContext(null);
   }, [clearCanvasParagraphRevision]);
   const activeCaseSessionList = activeCaseId ? caseSessions(activeCaseId, sessions) : [];
-  const activeArtifactMessages = chatMessages.filter((message) => Boolean(message.canvasContent));
+  const activeWorkspaceDocuments = useMemo(() => buildWorkspaceDocuments(chatMessages), [chatMessages]);
   const navItems: Array<{ id: Exclude<ShellView, "case">; label: string; icon: ReactNode }> = [
     { id: "dashboard", label: "仪表台", icon: <Activity size={15} /> },
     { id: "cases", label: "案件库", icon: <FolderOpen size={15} /> },
@@ -2186,20 +2349,24 @@ export default function WorkbenchPage() {
               activeCase={activeCase}
               docs={activeCaseDocuments}
               sessions={activeCaseSessionList}
-              artifactMessages={activeArtifactMessages}
+              workspaceDocuments={activeWorkspaceDocuments}
               activeSessionId={activeSessionId}
               sessionTaskStatus={sessionTaskStatus}
               onSelectSession={handleSelectSession}
-              onViewCanvas={handleViewCanvas}
+              onViewDocument={handleViewDocument}
+              onPreviewSource={handlePreviewSource}
               onUpdateTimeline={handleUpdateCaseTimeline}
             />
 
             <section className="fm-case-middle">
-              {showCanvas ? (
+              {activeSourceDocument ? (
+                <SourceDocumentPreview document={activeSourceDocument} onClose={() => setActiveSourceDocument(null)} />
+              ) : showCanvas ? (
                 <div className="fm-canvas-stage">
                   <ArtifactsPanel
                     caseId={activeCaseId}
                     documentKey={currentCanvasKey}
+                    requestedArtifactId={requestedArtifactId}
                     draft={canvasPanelContent.draft ?? ""}
                     sources={sourcesContent}
                     sourceDocText={canvasPanelContent.sourceDocText ?? sourceDocText}
@@ -2223,8 +2390,9 @@ export default function WorkbenchPage() {
                   activeCase={activeCase}
                   docs={activeCaseDocuments}
                   sessions={activeCaseSessionList}
-                  artifactMessages={activeArtifactMessages}
-                  onViewCanvas={handleViewCanvas}
+                  workspaceDocuments={activeWorkspaceDocuments}
+                  onViewDocument={handleViewDocument}
+                  onPreviewSource={handlePreviewSource}
                 />
               )}
             </section>

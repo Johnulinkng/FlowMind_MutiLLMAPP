@@ -195,6 +195,24 @@ export class CasesService {
         );
     }
 
+    async updateSessionWorkflowContext(
+        id: string,
+        lawyerId: string,
+        patch: Partial<NonNullable<StoredSession["workflowContext"]>>
+    ) {
+        const session = await this.getSession(id, lawyerId);
+        const workflowContext = {
+            ...(session.workflowContext ?? {}),
+            ...patch,
+            updatedAt: new Date().toISOString(),
+        };
+        await this.store.sessions.updateOne(
+            { id, lawyerId },
+            { $set: { workflowContext } }
+        );
+        return workflowContext;
+    }
+
     // --- Messages ---
 
     async saveMessage(sessionId: string, role: string, content: string, metadata?: any, threadId?: string) {

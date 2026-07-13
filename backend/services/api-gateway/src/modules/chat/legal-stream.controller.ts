@@ -20,9 +20,18 @@ import {
     isWordDocumentExtension
 } from "./attachment-context-decision";
 import { selectAttachmentDocIdsForTranslation, uniqueDocIds } from "./translation-attachment-scope";
+import {
+    buildIntentClassifierQuery,
+    buildRecentIntentContext,
+    cleanIntentHistoryContent,
+    limitDocumentContextBlocks,
+    summarizeCanvasWorkspace,
+    type IntentDocumentRef,
+    type SessionWorkflowState,
+} from "./intent-context";
 const MAX_INLINE_DOCUMENT_CHARS = 400_000;
 const MAX_FILES_PER_REQUEST = 8;
-const MAX_TOTAL_DOCUMENT_CHARS = 300_000;
+const MAX_TOTAL_DOCUMENT_CHARS = 120_000;
 const MAX_SESSION_TITLE_CHARS = 60;
 const PARSE_MODE_STRATEGY_VERSION = "ziwen-intent-hard-fail-v2";
 let didLogParseModeStrategy = false;
@@ -115,41 +124,8 @@ function extractStorageDocIds(text: string): string[] {
     return ids;
 }
 
-function stripAttachmentReferencesForIntent(text: string): string {
-    return text
-        .replace(/\n\n\[(?:Attached documents|附加文档)\]:[\s\S]*/m, "")
-        .trim();
-}
-
-function cleanMessageContent(content: string, maxDraftChars = 1000): string {
-    const marker = "__DRAFT_READY__";
-    const markerIndex = content.indexOf(marker);
-    if (markerIndex < 0) {
-        return content.replace(/\n\n\[(?:Attached documents|附加文档)\]:[\s\S]*/m, "").trim();
-    }
-
-    const before = content.slice(0, markerIndex).trim();
-    const cleanBefore = before.replace(/\n\n\[(?:Attached documents|附加文档)\]:[\s\S]*/m, "").trim();
-
-    const lines = content.slice(markerIndex).split(/\r?\n/);
-    let metaLinesCount = 1; // including __DRAFT_READY__ itself
-    for (const line of lines.slice(1)) {
-        if (line.startsWith("__DOC_ID__:") || line.startsWith("__INTENT__:") || line.startsWith("__VFS_FILES__:")) {
-            metaLinesCount++;
-        } else {
-            break;
-        }
-    }
-
-    const remaining = lines.slice(metaLinesCount).join("\n").trim();
-    if (remaining.length > 0) {
-        const truncated = remaining.length > maxDraftChars 
-            ? remaining.substring(0, maxDraftChars) + "\n... (内容过长已截断) ..." 
-            : remaining;
-        return `${cleanBefore}\n\n[生成内容预览]:\n${truncated}`.trim();
-    }
-
-    return cleanBefore;
+function cleanMessageContent(content: string): string {
+    return cleanIntentHistoryContent(content, 4_000);
 }
 
 @Controller("api/v1/legal")
@@ -417,10 +393,13 @@ export class LegalStreamController {
         let resolvedDocId: string | null = null;
 
         let rawMsgs: any[] = [];
+        let sessionWorkflow: SessionWorkflowState | null = null;
         let shouldEmitStages = false;
         try {
             if (currentSessionId) {
                 rawMsgs = await this.casesService.getMessages(currentSessionId);
+                const session = await this.casesService.getSession(currentSessionId, user.id);
+                sessionWorkflow = session.workflowContext ?? null;
             }
             currentTurnAttachmentDocIds = extractStorageDocIds(normalizedQuery);
             const currentAttachmentCount = currentTurnAttachmentDocIds.length;
@@ -428,18 +407,7 @@ export class LegalStreamController {
                 if (idx === rawMsgs.length - 1) return false;
                 return /storage:\/\/([^\s/]+)\/([\.\w:-]+)/.test(m.content);
             });
-            const queryKeywordsComplex = () => {
-                const lower = normalizedQuery.toLowerCase();
-                const keywords = [
-                    "合同", "协议", "审查", "答复", "起草", "撰写", "修改", "生成", "分析", 
-                    "检索", "查询", "对比文件", "新颖性", "创造性", "防卷", "先行词", 
-                    "法律", "法规", "条例", "指南", "陈述书", "评估", "总结"
-                ];
-                return keywords.some(kw => lower.includes(kw));
-            };
-            if (currentAttachmentCount > 0 || hasHistoryFiles || queryKeywordsComplex()) {
-                shouldEmitStages = true;
-            }
+            shouldEmitStages = currentAttachmentCount > 0 || hasHistoryFiles || normalizedQuery.length > 0;
         } catch (err) {
             console.warn(`[LegalStream] Failed to pre-determine complexity: ${err}`);
         }
@@ -503,17 +471,18 @@ export class LegalStreamController {
             }
 
             let classifierAttachmentDocIds: string[] = [];
+            let classifierDocuments: IntentDocumentRef[] = [];
 
             // Extract previousVfsFiles early to determine current document states
             let previousVfsFiles: Record<string, string> = {};
             for (let i = rawMsgs.length - 1; i >= 0; i--) {
                 const msg = rawMsgs[i];
-                if (msg.role === "assistant" && msg.content && msg.content.includes("__VFS_FILES__: ")) {
+                if (msg.role === "assistant" && msg.content && msg.content.includes("__VFS_FILES__:")) {
                     const lines = msg.content.split(/\r?\n/);
-                    const vfsLine = lines.find((l: string) => l.startsWith("__VFS_FILES__: "));
+                    const vfsLine = lines.find((l: string) => l.startsWith("__VFS_FILES__:"));
                     if (vfsLine) {
                         try {
-                            const vfsStr = vfsLine.replace("__VFS_FILES__: ", "").trim();
+                            const vfsStr = vfsLine.slice("__VFS_FILES__:".length).trim();
                             const vfsData = JSON.parse(Buffer.from(vfsStr, "base64").toString("utf8"));
                             previousVfsFiles = vfsData;
                             break;
@@ -523,6 +492,7 @@ export class LegalStreamController {
                     }
                 }
             }
+            const canvasWorkspace = summarizeCanvasWorkspace(previousVfsFiles);
 
             try {
                 if (shouldEmitStages) {
@@ -548,64 +518,53 @@ export class LegalStreamController {
                     ...Array.from(historicalAttachments)
                 ]).slice(0, MAX_FILES_PER_REQUEST);
                 
-                let classifierQuery = normalizedQuery;
-
-                // Provide recent context to LLM so it can accurately classify follow-ups (e.g., "重写", "改成正式语气")
-                const recentHistoryContext = rawMsgs
-                    .slice(Math.max(0, rawMsgs.length - 4), rawMsgs.length - 1)
-                    .map(m => `${m.role === 'user' ? 'User' : 'Assistant'}: ${stripAttachmentReferencesForIntent(m.content || '')}`)
-                    .join("\n\n");
-
-                if (classifierAttachmentDocIds.length > 0) {
-                    const currentDocIdSet = new Set(currentClassifierAttachmentDocIds);
-                    const historicalClassifierDocIds = classifierAttachmentDocIds
-                        .filter(docId => !currentDocIdSet.has(docId));
-                    const getAttachmentNames = async (docIds: string[]) => {
-                        const names: string[] = [];
-                        for (const docId of docIds) {
-                            try {
-                                const record = await this.documentsService.getDocumentRecord(docId);
-                                names.push(record.filename || docId);
-                            } catch {
-                                names.push(docId);
-                            }
-                        }
-                        return names;
-                    };
-                    const currentAttachmentNames = await getAttachmentNames(currentClassifierAttachmentDocIds);
-                    const historicalAttachmentNames = await getAttachmentNames(historicalClassifierDocIds);
-                    const documentSections: string[] = [];
-                    if (currentAttachmentNames.length > 0) {
-                        documentSections.push(
-                            `Current attached documents (${currentAttachmentNames.length}):`,
-                            currentAttachmentNames.map((name, index) => `${index + 1}. ${name}`).join("\n")
-                        );
+                const currentDocIdSet = new Set(currentClassifierAttachmentDocIds);
+                classifierDocuments = await Promise.all(classifierAttachmentDocIds.map(async (docId) => {
+                    try {
+                        const record = await this.documentsService.getDocumentRecord(docId);
+                        return {
+                            docId,
+                            filename: record.filename || docId,
+                            scope: currentDocIdSet.has(docId) ? "current" : "previous",
+                        } satisfies IntentDocumentRef;
+                    } catch {
+                        return {
+                            docId,
+                            filename: docId,
+                            scope: currentDocIdSet.has(docId) ? "current" : "previous",
+                        } satisfies IntentDocumentRef;
                     }
-                    if (historicalAttachmentNames.length > 0) {
-                        documentSections.push(
-                            `Previously available documents (${historicalAttachmentNames.length}):`,
-                            historicalAttachmentNames.map((name, index) => `${index + 1}. ${name}`).join("\n")
-                        );
-                    }
-                    const cleanRequest = stripAttachmentReferencesForIntent(normalizedQuery) || normalizedQuery;
-                    classifierQuery = [
-                        "Latest user request:",
-                        cleanRequest,
-                        "",
-                        ...documentSections
-                    ].join("\n");
-                }
-
-                if (recentHistoryContext.trim()) {
-                    classifierQuery = `[Recent Conversation Context]\n${recentHistoryContext.trim()}\n\n[Latest Query]\n${classifierQuery}`;
-                }
+                }));
+                const classifierQuery = buildIntentClassifierQuery({
+                    latestRequest: cleanIntentHistoryContent(normalizedQuery, 3_000) || normalizedQuery,
+                    recentConversation: buildRecentIntentContext(rawMsgs.slice(0, -1)),
+                    workflow: sessionWorkflow,
+                    workspace: canvasWorkspace,
+                    documents: classifierDocuments,
+                });
 
                 const intent = await this.agentClientService.classifyLegalIntent(classifierQuery);
                 isTranslationIntent = Boolean(intent?.isTranslation || intent?.intent === "translation");
                 classifiedIntent = normalizeLegalStreamIntent(intent?.intent, isTranslationIntent);
-
-                // Note: Hardcoded isFollowUpQuery rule has been completely removed to ensure
-                // that the system respects LLM autonomous intent routing.
+                const workflowPatch: Partial<NonNullable<SessionWorkflowState>> = {
+                    lastIntent: classifiedIntent,
+                    canvasIntent: canvasWorkspace.intent,
+                    artifactTitles: canvasWorkspace.artifacts.map((artifact) => artifact.title),
+                };
+                if (
+                    classifiedIntent === "translation" ||
+                    classifiedIntent === "patent_oa_strategy" ||
+                    classifiedIntent === "patent_oa_draft"
+                ) {
+                    workflowPatch.activeIntent = classifiedIntent;
+                }
+                if (currentSessionId) {
+                    sessionWorkflow = await this.casesService.updateSessionWorkflowContext(
+                        currentSessionId,
+                        user.id,
+                        workflowPatch,
+                    );
+                }
 
                 translationTargetLanguage = intent?.targetLanguage || null;
                 translationSourceScope = intent?.sourceScope === "attached_files" || intent?.sourceScope === "inline_text"
@@ -836,7 +795,9 @@ export class LegalStreamController {
             // (with storage:// URIs, not the actual text), so we need to re-fetch.
             const hydratedDocIds = new Set<string>(attachmentDocIds);
             const historicDocIdsToFetch: string[] = [];
-            const shouldHydrateHistoricDocs = !isTranslationIntent;
+            const shouldHydrateHistoricDocs =
+                classifiedIntent === "patent_oa_strategy" ||
+                classifiedIntent === "patent_oa_draft";
             if (shouldHydrateHistoricDocs) {
                 for (const msg of rawMsgs) {
                     const historyDocRegex = /storage:\/\/([^\s/]+)\/([^\s]+)/g;
@@ -943,9 +904,10 @@ export class LegalStreamController {
                 }).filter(Boolean).join("\n")
                 : "";
 
+            const boundedTextDocBlocks = limitDocumentContextBlocks(textDocBlocks, MAX_TOTAL_DOCUMENT_CHARS);
             const promptContext: Record<string, any> = {
                 structuredHistory,
-                inlineDocumentBlocks: textDocBlocks,
+                inlineDocumentBlocks: boundedTextDocBlocks,
                 userPreferences: prefs?.preferences,
                 customTerminology: formattedTerms,
                 translationTerminology: terms.map(t => {
@@ -972,22 +934,25 @@ export class LegalStreamController {
                 userId: user.id,
                 previousVfsFiles,
                 vfsFilesList: Object.keys(previousVfsFiles),
+                availableDocuments: classifierDocuments,
+                canvasWorkspace,
+                sessionWorkflow,
             };
 
             if (
                 !isTranslationIntent &&
                 (classifiedIntent === "patent_oa_strategy" || classifiedIntent === "patent_oa_draft") &&
-                textDocBlocks.length > 0
+                boundedTextDocBlocks.length > 0
             ) {
-                promptContext.oaDocumentContextText = textDocBlocks.join("\n\n");
-                promptContext.oaDocumentContextSourceCount = textDocBlocks.length;
-                promptContext.oaDocumentContextTitles = textDocBlocks
+                promptContext.oaDocumentContextText = boundedTextDocBlocks.join("\n\n");
+                promptContext.oaDocumentContextSourceCount = boundedTextDocBlocks.length;
+                promptContext.oaDocumentContextTitles = boundedTextDocBlocks
                     .map((block) => String(block || "").match(/^\[([^\]\r\n]{1,200})\]/)?.[1]?.trim())
                     .filter((title): title is string => Boolean(title));
             }
 
             console.log(
-                `[LegalStream] promptContext intent=${classifiedIntent} attachments=${promptContext.attachmentDocIds?.length ?? 0} inlineBlocks=${textDocBlocks.length} inlineChars=${textDocBlocks.reduce((sum, block) => sum + String(block || "").length, 0)}`
+                `[LegalStream] promptContext intent=${classifiedIntent} attachments=${promptContext.attachmentDocIds?.length ?? 0} availableDocs=${classifierDocuments.length} inlineBlocks=${boundedTextDocBlocks.length} inlineChars=${boundedTextDocBlocks.reduce((sum, block) => sum + String(block || "").length, 0)}`
             );
 
             // Pass Gemini File API references for real-time inference

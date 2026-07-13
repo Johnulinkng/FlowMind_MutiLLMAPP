@@ -510,7 +510,7 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
     const fetchPreview = async (attempt: number) => {
       try {
         const res = await fetch(
-          `/api/v1/internal/documents/${encodeURIComponent(docId!)}/text?parseMode=default`,
+          `/api/v1/documents/${encodeURIComponent(docId!)}/text?parseMode=default`,
           { credentials: "include" }
         );
         if (filePreviewRequestRef.current !== requestId) return;
@@ -692,7 +692,7 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
         // Terminology preflight uses default parsing mode to extract terms instantly
         // for text and docx files, and run standard faster OCR for PDFs.
         const res = await fetch(
-          `/api/v1/internal/documents/${encodeURIComponent(docId)}/text?parseMode=default`,
+          `/api/v1/documents/${encodeURIComponent(docId)}/text?parseMode=default`,
           { credentials: "include" }
         );
         const body = await res.json().catch(() => null) as { text?: string; ready?: boolean } | null;
@@ -1751,10 +1751,10 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
                   <span>加载中...</span>
                 </div>
               ) : filePreview.type === 'pdf' ? (
-                <iframe src={`/api/v1/internal/documents/${filePreview.docId}/raw`} width="100%" height="100%" style={{ border: 'none', minHeight: '600px' }} title={filePreview.filename} />
+                <iframe src={`/api/v1/documents/${filePreview.docId}/raw`} width="100%" height="100%" style={{ border: 'none', minHeight: '600px' }} title={filePreview.filename} />
               ) : filePreview.type === 'image' ? (
                 <div className="file-preview-image-wrap">
-                  <img src={`/api/v1/internal/documents/${filePreview.docId}/raw`} alt={filePreview.filename} />
+                  <img src={`/api/v1/documents/${filePreview.docId}/raw`} alt={filePreview.filename} />
                 </div>
               ) : filePreview.type === 'office' ? (
                 <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
@@ -1768,7 +1768,7 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
                         <div style={{ fontSize: "0.8rem", color: "var(--ink-muted)" }}>受限于浏览器，无法展现完整排版。请下载原件查看。</div>
                       </div>
                     </div>
-                    <a href={`/api/v1/internal/documents/${filePreview.docId}/raw`} target="_blank" download={filePreview.filename} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 14px", background: "var(--brand)", color: "#fff", borderRadius: 6, textDecoration: "none", fontWeight: 500, fontSize: "0.85rem", whiteSpace: "nowrap" }}>
+                    <a href={`/api/v1/documents/${filePreview.docId}/raw`} target="_blank" download={filePreview.filename} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 14px", background: "var(--brand)", color: "#fff", borderRadius: 6, textDecoration: "none", fontWeight: 500, fontSize: "0.85rem", whiteSpace: "nowrap" }}>
                       下载原件
                     </a>
                   </div>
