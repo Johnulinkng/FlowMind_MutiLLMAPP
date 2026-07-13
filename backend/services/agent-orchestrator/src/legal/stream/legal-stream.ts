@@ -1,7 +1,7 @@
 import { getBus } from "./agent-bus";
 import { DeepAgent } from "../base-agent";
 import { globalVFS } from "../middleware/filesystem";
-import { buildInlineTranslationSourceExtractionPrompt, buildUnifiedAgentPrompt, buildOaAnalysisPrompt, buildOaStrategyPlannerPrompt, buildOaStrategyFallbackPrompt, buildOaDraftInstructionPrompt } from "../prompts";
+import { buildInlineTranslationSourceExtractionPrompt, buildMissingTranslationSourceReplyPrompt, buildOaDraftCompletionReplyPrompt, buildTranslationCompletionReplyPrompt, buildUnifiedAgentPrompt, buildOaAnalysisPrompt, buildOaStrategyPlannerPrompt, buildOaStrategyFallbackPrompt, buildOaDraftInstructionPrompt } from "../prompts";
 import type { PromptContext } from "../prompts";
 import { resolveModelByRole } from "../llm/model-routing";
 import { chatCompletion, chatCompletionStream } from "../llm/client";
@@ -701,9 +701,7 @@ async function emitTranslationSummary(threadId: string, userQuery: string, sourc
             [
                 {
                     role: "system",
-                    content: `You are FlowMind, a professional patent translation assistant. Write a short, premium, natural Chinese response to the user.
-                    Inform them that the translation has been successfully prepared and loaded into the canvas, and that they can review, edit, or export it there.
-                    Only describe canvas readiness and next review/edit/export actions. Keep the tone professional, encouraging, and natural. Keep it to 1-2 sentences max.`,
+                    content: buildTranslationCompletionReplyPrompt(),
                 },
                 {
                     role: "user",
@@ -739,10 +737,7 @@ async function emitOaDraftSummary(
             [
                 {
                     role: "system",
-                    content: `You are FlowMind, a professional patent drafting assistant. Write a short, premium, natural Chinese response to the user.
-                    Inform them that the formal OA response documents (Opinion Statement and Claim Amendments) have been successfully generated and loaded into the canvas.
-                    Briefly and naturally summarize the key argument/amendment route taken.
-                    Keep the tone professional, encouraging, and natural. Keep it to 1-2 sentences max.`,
+                    content: buildOaDraftCompletionReplyPrompt(),
                 },
                 {
                     role: "user",
@@ -763,6 +758,34 @@ async function emitOaDraftSummary(
     }
 }
 
+async function emitMissingTranslationSourceReply(threadId: string, userQuery: string, promptContext?: PromptContext) {
+    const bus = getBus(threadId);
+    if (!bus) return;
+
+    try {
+        await chatCompletionStream(
+            resolveModelByRole("translation"),
+            [
+                { role: "system", content: buildMissingTranslationSourceReplyPrompt() },
+                {
+                    role: "user",
+                    content: JSON.stringify({
+                        request: userQuery,
+                        attachedDocumentCount: promptContext?.attachmentDocIds?.length ?? 0,
+                        inlineDocumentCount: promptContext?.inlineDocumentBlocks?.length ?? 0,
+                    }),
+                },
+            ],
+            [],
+            256,
+            (text) => bus.emit_reply_chunk(text),
+            0.2
+        );
+    } catch {
+        bus.emit_reply_chunk("我还没有收到可翻译的原文。请上传专利文件或直接粘贴需要翻译的内容，我就可以继续处理。");
+    }
+}
+
 async function runTranslationFastPath(
     threadId: string,
     userQuery: string,
@@ -773,7 +796,9 @@ async function runTranslationFastPath(
 
     const sources = await resolveTranslationSources(userQuery, promptContext);
     if (sources.length === 0) {
-        throw new Error("Translation source text is empty after document extraction.");
+        await emitMissingTranslationSourceReply(threadId, userQuery, promptContext);
+        bus.emit_status("assistant", "done", "Waiting for translation source");
+        return;
     }
 
     bus.emit_canvas_intent("translation");

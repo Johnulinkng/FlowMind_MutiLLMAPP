@@ -596,6 +596,7 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         buildOATextFinalQualityExpansionPrompt,
         buildOATextFinalQualityInstructions,
         buildOATextFinalOpinionPrompt,
+        buildMissingTranslationSourceReplyPrompt,
         buildTranslationSystemPrompt,
     } = await import("./prompts");
 
@@ -658,6 +659,13 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         assert.ok(buildTranslationSystemPrompt("ko").includes("Korean"));
         assert.ok(buildTranslationSystemPrompt("zh").includes("Chinese"));
         assert.ok(buildTranslationSystemPrompt("en").includes("English"));
+    });
+
+    await t.test("missing translation source prompt asks for input without reporting an internal error", () => {
+        const prompt = buildMissingTranslationSourceReplyPrompt();
+        assert.ok(prompt.includes("upload or paste"));
+        assert.ok(prompt.includes("1-2 sentences"));
+        assert.equal(prompt.includes("throw"), false);
     });
 
     await t.test("Stage 0 prompt keeps checklist user-facing", async () => {

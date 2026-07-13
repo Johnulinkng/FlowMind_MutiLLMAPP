@@ -327,7 +327,7 @@ type DocumentParseModeEvent = {
 };
 ```
 
-Translation fast path still emits the normal canvas events: `canvas_intent: "translation"`, `vfs_update` for `source.txt`, `segment_parsed`, repeated `segment_translated` / `translation_progress`, `vfs_update` for `segments.json`, `draft_segments.json`, and `draft.txt`, `draft_snapshot`, then `done`. When a translation request includes current attachments, the gateway prepares the requested parse cache but does not inline long attachment text into the agent prompt; the agent fetches the full source through `/api/v1/internal/documents/:docId/text?parseMode=<mode>` using `attachmentDocIds` and `translationSourceParseModeByDocId`. This prevents `MAX_INLINE_DOCUMENT_CHARS` truncation from shortening the translation source. Hydrated historical documents remain available for OA/legal reasoning context and must not be folded into the translation source. If the user directly pastes text and asks for translation without attachments, the agent extracts the pasted source text and translates it through the same segmented pipeline.
+Translation fast path still emits the normal canvas events: `canvas_intent: "translation"`, `vfs_update` for `source.txt`, `segment_parsed`, repeated `segment_translated` / `translation_progress`, `vfs_update` for `segments.json`, `draft_segments.json`, and `draft.txt`, `draft_snapshot`, then `done`. When a translation request includes current attachments, the gateway prepares the requested parse cache but does not inline long attachment text into the agent prompt; the agent fetches the full source through `/api/v1/internal/documents/:docId/text?parseMode=<mode>` using `attachmentDocIds` and `translationSourceParseModeByDocId`. This prevents `MAX_INLINE_DOCUMENT_CHARS` truncation from shortening the translation source. Hydrated historical documents remain available for OA/legal reasoning context and must not be folded into the translation source. If the user directly pastes text and asks for translation without attachments, the agent extracts the pasted source text and translates it through the same segmented pipeline. When LLM intent classification selects translation but no readable source reaches this step, the Agent emits a short LLM-generated upload/paste prompt and completes normally; it must not mark the task as an internal error.
 
 For multi-file translation, the backend also emits `translation_manifest.json` plus per-file VFS paths under `translations/<docId>/source.txt`, `translations/<docId>/draft.txt`, `translations/<docId>/segments.json`, and `translations/<docId>/draft_segments.json`. The frontend should create one named translation canvas entry per manifest document, using the file title for the chat button label. When `segments.json` entries include `pageNumber`, the translation canvas should render the existing page-break card at the matching source and target segment positions.
 
@@ -629,7 +629,7 @@ Content-Type: application/json
 **Supported file types:** `.pdf`, `.docx`, `.txt`, `.png`, `.jpg`, `.jpeg`
 
 ### GET /api/v1/cases/:caseId/documents
-List all documents for a case.
+List all documents filed to a case. The response includes documents whose original `caseId` is the case and legacy documents linked through `workspaceCaseId`.
 
 ```typescript
 // Response 200
@@ -651,6 +651,29 @@ List all documents for a case.
     "chainRole": "root"             // "root" | "node" | "leaf"
   }
 ]
+```
+
+### GET /api/v1/documents
+List up to 500 document metadata records owned by the authenticated user, newest first. The file center uses this endpoint so legacy `temp_*` uploads remain visible after the formal case list loads.
+
+```typescript
+// Response 200
+Array<{
+  id: string;
+  caseId: string;            // Original storage owner; keeps storage:// history stable
+  workspaceCaseId?: string;  // Optional formal case filing link
+  filename: string;
+  parseStatus?: "pending" | "processing" | "completed" | "failed";
+  uploadedAt: string;
+}>
+```
+
+### PATCH /api/v1/documents/:docId/case
+File a user-owned legacy document into a formal case without changing its original `caseId` or historical `storage://` URI.
+
+```typescript
+// Request
+{ "caseId": "case_abc123" }
 ```
 
 ### DELETE /api/v1/cases/:caseId/documents/:docId
@@ -1498,7 +1521,7 @@ All entity IDs follow the pattern `{prefix}_{uuid}`:
 
 ### Dashboard-First Workbench Shell (`frontend/web/src/app/page.tsx`)
 
-The root authenticated app opens on a dashboard instead of a chat-first workbench. The dashboard summarizes real Mongo-backed cases, sessions, recent AI activity, and pending matter status. The top navigation exposes Dashboard, Case library, File center, and Knowledge base.
+The root authenticated app opens on a dashboard instead of a chat-first workbench. The dashboard summarizes real Mongo-backed cases, active sessions, file filing status, and pending matter status. It must not use the separate model-usage dashboard's request/success metrics as legal-workflow completion statistics. The top navigation exposes Dashboard, Case library, File center, and Knowledge base.
 
 Opening a case switches to the legal workbench. The workbench keeps the existing FlowMind visual tokens, but its interaction model is now:
 
@@ -1516,7 +1539,11 @@ WorkbenchPage
 
 `ArtifactsPanel` no longer appears as a right-side slide-out. Translation canvas, OA canvas, VFS history restore, paragraph edit saving, and export actions are preserved, but the active canvas is rendered as the center workspace. The artifacts tab and the center home list historical `canvasContent` messages and reopen them through the same VFS hydration path. When there is no active canvas, the center workspace shows case context, files, generated documents, and workflow steps.
 
-The dashboard cards and floating AI entry open a case picker for OA drafting, translation, or case Q&A. The floating entry also accepts a free-form task; the frontend forwards that text unchanged after the user selects a case, and the legal-stream LLM performs intent classification. Selecting an existing case starts a new case-scoped session for generation actions; switching cases aborts and clears the previous case session first so a request cannot be appended to another matter's thread. The file center uses existing persisted data by fetching each case's documents through `GET /api/v1/cases/:caseId/documents`. There is no separate global file-center backend endpoint yet.
+The dashboard cards and floating AI entry open a case picker for OA drafting, translation, or case Q&A. The floating entry also accepts a free-form task; the frontend forwards that text unchanged after the user selects a case, and the legal-stream LLM performs intent classification. Selecting an existing case starts a new case-scoped session for generation actions; switching cases aborts and clears the previous case session first so a request cannot be appended to another matter's thread. OA and translation launchers inspect persisted document metadata first: a case with no files opens the workspace for upload and does not submit an empty generation request.
+
+The file center loads the authenticated user's document catalog once through `GET /api/v1/documents`. Documents filed to current cases are grouped by case; legacy `temp_*` documents are shown in a stable "待归档" section and can be linked with `PATCH /api/v1/documents/:docId/case`. The link writes `workspaceCaseId` and preserves the original `caseId`, so VFS history and historical `storage://` references continue to work. The file center uses a single loading state and never renders per-case placeholder rows that look like files and then disappear.
+
+The Knowledge base navigation opens the patent translation dictionary directly. Only `TerminologyPanel` remains in the user-facing knowledge surface; old class-case, patent-reference, quick-ask, and RAG-health management panels were removed from the frontend. This does not remove backend retrieval tools used autonomously by the legal Agent.
 
 The first structured case fields are already persisted from the existing patent/OA LLM extraction responses. Further task hints or workflow-state extraction must continue to be added through prompts in `backend/services/agent-orchestrator/src/legal/prompts.ts`; do not implement natural-language routing or extraction with frontend regex or hard-coded prompt matching.
 
@@ -1612,9 +1639,9 @@ On success, `next` is normalized to a router-relative path before `router.replac
 
 ---
 
-## 18. Terminology Management UI (`app/knowledge/page.tsx`)
+## 18. Terminology Management UI (`app/page.tsx`)
 
-**Layout:** Full page Knowledge Base Data Table with a left sidebar navigation.
+**Layout:** The workbench knowledge route renders the patent translation dictionary as a full-width data table. The legacy knowledge-engine sidebar and its case precedent, patent search, quick ask, and RAG health views are intentionally not exposed in the frontend.
 
 ### API Hooks:
 - `GET /api/v1/terminology`: Fetches the current user's personal terms.
@@ -1625,9 +1652,8 @@ On success, `next` is normalized to a router-relative path before `router.replac
 - `DELETE /api/v1/terminology/:id`: Deletes a term.
 
 ### Component Structure:
-- `KnowledgeLayout`: Outer wrapper with Sidebar (navigates between Terms, Cases, and Patents).
-- `TerminologyTable`: Paginated table showing `zh`, `en`, `domain`, `source`.
-- `TerminologyUploader`: Drag-Drop area, parses `.xlsx` to base64.
+- `KnowledgeFullView`: Workbench-level heading and terminology surface.
+- `TerminologyPanel`: Searchable, progressively rendered table showing `zh`, `en`, `ja`, `ko`, `domain`, and `source`; it also owns add/delete, import, and export actions.
 
 ### T1C Translation Edit-to-Glossary Flow (in `ArtifactsPanel`)
 When `canvasIntent === "translation"`, the dual-pane translation view supports paragraph editing and personal glossary capture:
@@ -1693,6 +1719,8 @@ When `canvasIntent === "translation"`, the dual-pane translation view supports p
 | `GET` | `/api/v1/sessions/:sessionId/messages` | Yes | Get messages |
 | `POST` | `/api/v1/cases/:caseId/documents` | Yes | Upload document (Body: `{ filename, base64Content, intent: 'vectorize' \| 'agent_read' }`) |
 | `GET` | `/api/v1/cases/:caseId/documents` | Yes | List documents |
+| `GET` | `/api/v1/documents` | Yes | List the current user's document catalog, including legacy unfiled files |
+| `PATCH` | `/api/v1/documents/:docId/case` | Yes | Link a user-owned legacy document to a formal case without changing its storage URI |
 | `DELETE` | `/api/v1/cases/:caseId/documents/:docId` | Yes | Delete document |
 | `PATCH` | `/api/v1/cases/:caseId/documents/:docId/status` | Yes | Update review status |
 | `GET` | `/api/v1/cases/:caseId/translations` | Yes | List translations |

@@ -142,6 +142,7 @@ interface ChatColumnProps {
   messages: ChatMsg[];
   setMessages: React.Dispatch<React.SetStateAction<ChatMsg[]>>;
   onSubmit: (query: string, caseId?: string) => void;
+  onDocumentsChanged?: () => void;
   onAbort?: () => void;
   onToggleCanvas?: () => void;
   /** View canvas for a specific historical message */
@@ -393,7 +394,7 @@ function findSelectedOaOptionIdInMessages(messages: ChatMsg[], question: string,
   return null;
 }
 
-export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], isStreaming, agentStatus, draft, directReply, visibleReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, oaOptionsLoading, currentStage, sessionLoading, text }: ChatColumnProps) {
+export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], isStreaming, agentStatus, draft, directReply, visibleReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onDocumentsChanged, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, oaOptionsLoading, currentStage, sessionLoading, text }: ChatColumnProps) {
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
@@ -970,6 +971,7 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
           const document = await res.json();
           const uri = `storage://${caseId}/${document.id}`;
           setUploadedFiles(prev => prev.map(uf => uf.file === item.file ? { ...uf, uri } : uf));
+          onDocumentsChanged?.();
         } else {
           setUploadedFiles(prev => prev.map(uf => uf.file === item.file ? { ...uf, error: true } : uf));
         }
@@ -1052,6 +1054,7 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
           if (res.ok) {
             const doc = await res.json();
             uploadedUrls.push(`storage://${caseId}/${doc.id}`);
+            onDocumentsChanged?.();
           }
         } catch { /* continue */ }
       }

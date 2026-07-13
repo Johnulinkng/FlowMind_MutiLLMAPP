@@ -114,6 +114,7 @@ export interface StoredUserPreference {
 export interface StoredDocument {
   id: string;
   caseId: string;
+  workspaceCaseId?: string; // Optional filing link; keeps legacy storage:// URIs stable.
   lawyerId: string; 
   parentDocId?: string;  // Phase M2: Tree schema for document chaining (OA -> Patent)
   chainRole?: "root" | "node" | "leaf";  // Structural indicator

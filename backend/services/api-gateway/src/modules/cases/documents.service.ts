@@ -22,6 +22,7 @@ const DOCUMENT_READY_POLL_MS = 1_000;
 const PAGE_SEPARATOR_PREFIX = "<§§FM_PAGE";
 const EXACT_PAGED_OCR_CONCURRENCY = Number(process.env.EXACT_PAGED_OCR_CONCURRENCY || 8);
 const EXACT_PAGE_FAILED_PLACEHOLDER = "[PAGE_OCR_FAILED]";
+const WORKSPACE_DOCUMENT_LIST_LIMIT = 500;
 
 async function retryWithBackoff<T>(
     fn: () => Promise<T>,
@@ -1161,7 +1162,44 @@ export class DocumentsService {
     }
 
     async listDocuments(caseId: string, lawyerId: string) {
-        return this.store.documents.find({ caseId, lawyerId }).sort({ uploadedAt: -1 }).toArray();
+        return this.store.documents.find({
+            lawyerId,
+            $or: [
+                { caseId },
+                { workspaceCaseId: caseId }
+            ]
+        }).sort({ uploadedAt: -1 }).toArray();
+    }
+
+    async listWorkspaceDocuments(lawyerId: string) {
+        return this.store.documents
+            .find({ lawyerId })
+            .project({
+                _id: 0,
+                id: 1,
+                caseId: 1,
+                workspaceCaseId: 1,
+                filename: 1,
+                type: 1,
+                parseStatus: 1,
+                reviewStatus: 1,
+                sizeBytes: 1,
+                uploadedAt: 1
+            })
+            .sort({ uploadedAt: -1 })
+            .limit(WORKSPACE_DOCUMENT_LIST_LIMIT)
+            .toArray();
+    }
+
+    async linkDocumentToCase(docId: string, lawyerId: string, caseId: string) {
+        const document = await this.store.documents.findOne({ id: docId, lawyerId });
+        if (!document) throw new NotFoundException("Document not found");
+
+        await this.store.documents.updateOne(
+            { id: docId, lawyerId },
+            { $set: { workspaceCaseId: caseId } }
+        );
+        return { id: document.id, caseId: document.caseId, workspaceCaseId: caseId };
     }
 
     async deleteDocument(caseId: string, lawyerId: string, docId: string) {

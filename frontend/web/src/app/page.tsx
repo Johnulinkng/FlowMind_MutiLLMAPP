@@ -11,7 +11,7 @@ import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { normalizeNextRouterPath } from "@/lib/app-paths";
 import { useI18n } from "@/components/providers/i18n-provider";
 import {
-  MessageSquare, BookOpen, FolderOpen, Plus, Activity, LogOut, Bell, Scale, FileText, Loader2,
+  MessageSquare, BookOpen, FolderOpen, Plus, Activity, LogOut, Bell, FileText, Loader2,
   Languages, Search, Sparkles, ArrowLeft, ArrowRight, FileCheck2, History, ClipboardList, Check, PackageOpen, Save, X
 } from "lucide-react";
 import { ReleaseNotesModal, CURRENT_VERSION, RELEASE_NOTES } from "@/components/ui/ReleaseNotesModal";
@@ -20,38 +20,16 @@ const KnowledgePanelLoading = () => (
   <div style={{ padding: 24, color: "var(--ink-muted)", fontSize: "0.85rem" }}>Loading...</div>
 );
 const TerminologyPanel = dynamic(() => import("@/components/knowledge/TerminologyPanel"), { loading: KnowledgePanelLoading });
-const CasePrecedentsPanel = dynamic(() => import("@/components/knowledge/CasePrecedentsPanel"), { loading: KnowledgePanelLoading });
-const PatentIPPanel = dynamic(() => import("@/components/knowledge/PatentIPPanel"), { loading: KnowledgePanelLoading });
-const RAGHealthPanel = dynamic(() => import("@/components/knowledge/RAGHealthPanel"), { loading: KnowledgePanelLoading });
 const ArtifactsPanel = dynamic(
   () => import("@/components/agent/artifacts-panel").then((mod) => mod.ArtifactsPanel),
   { loading: () => <div style={{ padding: 24, color: "var(--ink-muted)", fontSize: "0.85rem" }}>Loading canvas...</div> },
 );
-
-interface DashboardSummary {
-  requestCount: number;
-  successCount: number;
-  failureCount: number;
-  successRate: number;
-  totalTokens: number;
-  promptTokens: number;
-  completionTokens: number;
-  searchCount: number;
-  imageCount: number;
-  responseCost: number;
-  averageDurationMs: number;
-  lastSeen: string | null;
-}
 
 type TranslationCanvasPatch = {
   draft: string;
   draftSegments?: CanvasContent["draftSegments"];
   vfsFiles?: Record<string, string>;
 };
-interface UserDashboard {
-  summary: DashboardSummary;
-}
-
 interface Session {
   id: string;
   caseId?: string;
@@ -88,6 +66,7 @@ type FlowLauncherMode = "menu" | QuickFlow | "custom";
 type CaseDocument = {
   id: string;
   caseId: string;
+  workspaceCaseId?: string;
   filename: string;
   type?: string;
   parseStatus?: string;
@@ -95,6 +74,10 @@ type CaseDocument = {
   sizeBytes?: number;
   uploadedAt?: string;
 };
+
+function documentWorkspaceCaseId(document: CaseDocument): string {
+  return document.workspaceCaseId || document.caseId;
+}
 
 type StoredMessageAttachment = {
   uri: string;
@@ -418,6 +401,8 @@ function DashboardSurface({
   userName,
   cases,
   sessions,
+  documents,
+  documentsLoading,
   sessionTaskStatus,
   onNavigate,
   onOpenCase,
@@ -426,43 +411,46 @@ function DashboardSurface({
   userName: string;
   cases: Case[];
   sessions: Session[];
+  documents: CaseDocument[];
+  documentsLoading: boolean;
   sessionTaskStatus: Record<string, SessionTaskStatus>;
   onNavigate: (view: ShellView) => void;
   onOpenCase: (caseId: string) => void;
   onStartFlow: (flow: QuickFlow) => void;
 }) {
-  const [data, setData] = useState<UserDashboard | null>(null);
-
-  useEffect(() => {
-    void fetch("/api/me/dashboard?days=14", { credentials: "include" })
-      .then((res) => res.ok ? res.json() : null)
-      .then((payload) => setData(payload))
-      .catch(() => setData(null));
-  }, []);
-
   const activeSessions = sessions.filter((session) => session.isActive || sessionTaskStatus[session.id] === "processing");
+  const caseIds = new Set(cases.map((item) => item.id));
+  const filedDocuments = documents.filter((document) => caseIds.has(documentWorkspaceCaseId(document)));
+  const unfiledDocuments = documents.filter((document) => !caseIds.has(documentWorkspaceCaseId(document)));
+  const casesWithDocuments = new Set(filedDocuments.map(documentWorkspaceCaseId)).size;
   const deadlineCases = cases
     .map((item) => ({ item, days: daysUntil(item.deadlineAt) }))
     .filter((entry): entry is { item: Case; days: number } => typeof entry.days === "number")
     .sort((a, b) => a.days - b.days)
     .slice(0, 4);
   const hasTodos = activeSessions.length > 0 || deadlineCases.length > 0;
+  const bannerTarget: ShellView = deadlineCases.length > 0 || activeSessions.length > 0 ? "cases" : unfiledDocuments.length > 0 ? "filecenter" : "cases";
 
   return (
     <main className="fm-page fm-dashboard">
       <div className="fm-dash-date">{new Date().toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" })}</div>
       <div className="fm-dash-greet">欢迎回来，{userName || "FlowMind 用户"}</div>
 
-      <button className="fm-ai-banner" onClick={() => onNavigate("cases")}>
+      <button className="fm-ai-banner" onClick={() => onNavigate(bannerTarget)}>
         <span className="fm-pulse-dot" />
         <span className="fm-ai-banner-copy">
           <span className="fm-ai-banner-kicker">AI 主动提醒</span>
           <span>
-            当前有 <b>{cases.length}</b> 个案件、<b>{activeSessions.length}</b> 个进行中的 AI 任务。
-            {deadlineCases[0] ? ` 最近期限为 ${deadlineCases[0].item.title}，剩余 ${deadlineCases[0].days} 天。` : " 你可以从案件库进入任一工作区继续处理。"}
+            {deadlineCases[0]
+              ? <>最近期限为 <b>{deadlineCases[0].item.title}</b>，剩余 <b>{deadlineCases[0].days} 天</b>。</>
+              : activeSessions.length > 0
+                ? <>当前有 <b>{activeSessions.length}</b> 个 AI 任务正在处理。</>
+                : unfiledDocuments.length > 0
+                  ? <>检测到 <b>{unfiledDocuments.length}</b> 份历史文件尚未归档到当前案件。</>
+                  : <>当前有 <b>{cases.length}</b> 个案件可以继续处理。</>}
           </span>
         </span>
-        <span className="fm-banner-action">查看案件</span>
+        <span className="fm-banner-action">{bannerTarget === "filecenter" ? "整理文件" : "查看案件"}</span>
       </button>
 
       <section className="fm-section">
@@ -473,8 +461,8 @@ function DashboardSurface({
             <h2>OA 答复工作台</h2>
             <p>解析审查意见，比对对比文件，生成可编辑的意见陈述与权利要求修改稿。</p>
             <div className="fm-card-metrics">
-              <span>{sessions.length} 个对话记录</span>
-              <span>{data?.summary?.successRate ?? 0}% 成功率</span>
+              <span>{casesWithDocuments} 个案件已关联文件</span>
+              <span>{activeSessions.length} 个任务处理中</span>
             </div>
             <button className="fm-primary-btn" onClick={() => onStartFlow("oa")}>开始处理 OA</button>
           </article>
@@ -483,8 +471,8 @@ function DashboardSurface({
             <h2>专利翻译工作台</h2>
             <p>上传说明书、权利要求或往来文件，生成分段对照译文并保留术语和修改历史。</p>
             <div className="fm-card-metrics">
-              <span>{(data?.summary?.requestCount ?? 0).toLocaleString()} 次 AI 处理</span>
-              <span>{cases.length} 个案件可继续</span>
+              <span>{documentsLoading ? "文件同步中" : `${documents.length} 份文件可访问`}</span>
+              <span>双语术语库已启用</span>
             </div>
             <button className="fm-secondary-btn" onClick={() => onStartFlow("translation")}>上传或选择案件</button>
           </article>
@@ -604,42 +592,72 @@ function CaseLibrarySurface({
 
 function FileCenterSurface({
   cases,
+  documents,
+  loading,
   onOpenCase,
+  onLinkDocument,
 }: {
   cases: Case[];
+  documents: CaseDocument[];
+  loading: boolean;
   onOpenCase: (caseId: string) => void;
+  onLinkDocument: (documentId: string, caseId: string) => Promise<boolean>;
 }) {
-  const [documentsByCase, setDocumentsByCase] = useState<Record<string, CaseDocument[]>>({});
-  const [loading, setLoading] = useState(false);
+  const [visibleUnfiledCount, setVisibleUnfiledCount] = useState(50);
+  const [linkingDocumentId, setLinkingDocumentId] = useState<string | null>(null);
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const caseIds = new Set(cases.map((item) => item.id));
+  const documentsByCase = new Map<string, CaseDocument[]>();
+  const unfiledDocuments: CaseDocument[] = [];
 
-  useEffect(() => {
-    if (cases.length === 0) {
-      setDocumentsByCase({});
-      return;
+  for (const document of documents) {
+    const workspaceCaseId = documentWorkspaceCaseId(document);
+    if (!caseIds.has(workspaceCaseId)) {
+      unfiledDocuments.push(document);
+      continue;
     }
-    let active = true;
-    setLoading(true);
-    void Promise.all(
-      cases.map(async (item) => {
-        const res = await fetch(`/api/v1/cases/${encodeURIComponent(item.id)}/documents`, { credentials: "include" });
-        const docs = res.ok ? await res.json() as CaseDocument[] : [];
-        return [item.id, docs] as const;
-      })
-    )
-      .then((entries) => {
-        if (!active) return;
-        setDocumentsByCase(Object.fromEntries(entries));
-      })
-      .catch(() => {
-        if (active) setDocumentsByCase({});
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => { active = false; };
-  }, [cases]);
+    const bucket = documentsByCase.get(workspaceCaseId) ?? [];
+    bucket.push(document);
+    documentsByCase.set(workspaceCaseId, bucket);
+  }
 
-  const totalDocs = Object.values(documentsByCase).reduce((sum, docs) => sum + docs.length, 0);
+  async function linkDocument(documentId: string, caseId: string) {
+    if (!caseId) return;
+    setLinkingDocumentId(documentId);
+    setLinkError(null);
+    const linked = await onLinkDocument(documentId, caseId);
+    if (!linked) setLinkError("文件归档失败，请稍后重试。");
+    setLinkingDocumentId(null);
+  }
+
+  function renderDocumentRow(document: CaseDocument, caseId?: string) {
+    return (
+      <div className="fm-file-row" key={document.id}>
+        <span className="fm-file-name">
+          <FileText size={14} />
+          <strong>{document.filename}</strong>
+          <em>{formatDateTime(document.uploadedAt)}</em>
+        </span>
+        <span className="fm-file-tags">
+          <span className="fm-doc-tag">{docTypeLabel(document.type)}</span>
+          <span className={`fm-parse-tag ${document.parseStatus || "pending"}`}>{parseStatusLabel(document.parseStatus)}</span>
+        </span>
+        {caseId ? (
+          <button onClick={() => onOpenCase(caseId)}>进入工作区</button>
+        ) : (
+          <select
+            aria-label={`将 ${document.filename} 归档到案件`}
+            defaultValue=""
+            disabled={linkingDocumentId === document.id || cases.length === 0}
+            onChange={(event) => void linkDocument(document.id, event.target.value)}
+          >
+            <option value="" disabled>{linkingDocumentId === document.id ? "归档中..." : "归档到案件"}</option>
+            {cases.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
+          </select>
+        )}
+      </div>
+    );
+  }
 
   return (
     <main className="fm-page">
@@ -648,34 +666,40 @@ function FileCenterSurface({
           <h1>文件中心</h1>
           <p>由案件串联的文件入口，点击案件可进入工作区继续处理。</p>
         </div>
-        <span className="fm-page-count">{loading ? "加载中" : `${totalDocs} 个文件`}</span>
+        <span className="fm-page-count">{loading ? "同步中" : `${documents.length} 个文件`}</span>
       </div>
-      <div className="fm-rbac-note">文件访问和编辑权限随所属案件继承。点击文件旁的入口可进入案件工作区继续处理。</div>
+      <div className="fm-rbac-note">已归档文件随案件进入工作区；旧会话留下的临时文件会保留在待归档区，不会因为案件结构更新而丢失。</div>
       <div className="fm-file-groups">
+        {loading && <div className="fm-empty-line">正在同步文件目录...</div>}
         {cases.map((item) => {
-          const docs = documentsByCase[item.id] ?? [];
-          if (!loading && docs.length === 0) return null;
+          const docs = documentsByCase.get(item.id) ?? [];
+          if (docs.length === 0) return null;
           return (
             <section className="fm-file-group" key={item.id}>
               <button className="fm-file-group-head" onClick={() => onOpenCase(item.id)}>
                 <span>{item.title}</span>
-                <span>{item.id.slice(0, 18)}</span>
+                <span>{docs.length} 份文件</span>
               </button>
-              {loading && docs.length === 0 ? (
-                <div className="fm-file-row muted">正在加载文件...</div>
-              ) : docs.map((doc) => (
-                <div className="fm-file-row" key={doc.id}>
-                  <FileText size={14} />
-                  <span className="fm-file-name">{doc.filename}</span>
-                  <span className="fm-doc-tag">{docTypeLabel(doc.type)}</span>
-                  <span className={`fm-parse-tag ${doc.parseStatus || "pending"}`}>{parseStatusLabel(doc.parseStatus)}</span>
-                  <button onClick={() => onOpenCase(item.id)}>进入工作区</button>
-                </div>
-              ))}
+              {docs.map((document) => renderDocumentRow(document, item.id))}
             </section>
           );
         })}
-        {!loading && totalDocs === 0 && <div className="fm-empty-line">暂无文件。进入案件工作区后可上传 PDF、Word 或文本文件。</div>}
+        {!loading && unfiledDocuments.length > 0 && (
+          <section className="fm-file-group fm-unfiled-group">
+            <div className="fm-file-group-head">
+              <span>历史待归档文件</span>
+              <span>{unfiledDocuments.length} 份</span>
+            </div>
+            {linkError && <div className="fm-inline-error">{linkError}</div>}
+            {unfiledDocuments.slice(0, visibleUnfiledCount).map((document) => renderDocumentRow(document))}
+            {visibleUnfiledCount < unfiledDocuments.length && (
+              <button className="fm-load-more" onClick={() => setVisibleUnfiledCount((count) => count + 50)}>
+                显示更多
+              </button>
+            )}
+          </section>
+        )}
+        {!loading && documents.length === 0 && <div className="fm-empty-line">暂无文件。进入案件工作区后可上传 PDF、Word 或文本文件。</div>}
       </div>
     </main>
   );
@@ -684,16 +708,20 @@ function FileCenterSurface({
 function GlobalAiEntry({
   mode,
   cases,
+  documents,
   onModeChange,
   onClose,
   onLaunch,
+  onPrepareCase,
   onCreateCase,
 }: {
   mode: FlowLauncherMode | null;
   cases: Case[];
+  documents: CaseDocument[];
   onModeChange: (mode: FlowLauncherMode) => void;
   onClose: () => void;
   onLaunch: (caseId: string, flow: QuickFlow | "custom", prompt?: string) => void;
+  onPrepareCase: (caseId: string) => void;
   onCreateCase: () => Promise<Case | null>;
 }) {
   const [creating, setCreating] = useState(false);
@@ -714,6 +742,11 @@ function GlobalAiEntry({
 
   const selectedFlow = mode === "menu" ? null : mode;
   const selectedTitle = selectedFlow === "custom" ? "处理自定义任务" : selectedFlow ? flowCopy[selectedFlow].title : "AI 助手";
+  const documentCountByCase = new Map<string, number>();
+  for (const document of documents) {
+    const caseId = documentWorkspaceCaseId(document);
+    documentCountByCase.set(caseId, (documentCountByCase.get(caseId) ?? 0) + 1);
+  }
   return (
     <>
       <button className="fm-ai-fab active" onClick={onClose} aria-label="关闭 AI 助手" title="关闭 AI 助手">
@@ -773,8 +806,26 @@ function GlobalAiEntry({
             <div className="fm-picker-divider">已有案件</div>
             <div className="fm-picker-list">
               {cases.map((item) => (
-                <button key={item.id} onClick={() => onLaunch(item.id, selectedFlow, selectedFlow === "custom" ? customPrompt.trim() : undefined)}>
-                  <span><strong>{item.title}</strong><em>{item.patentNo || item.id}</em></span>
+                <button
+                  key={item.id}
+                  onClick={() => {
+                    const fileCount = documentCountByCase.get(item.id) ?? 0;
+                    const requiresSource = selectedFlow === "oa" || selectedFlow === "translation";
+                    if (requiresSource && fileCount === 0) {
+                      onPrepareCase(item.id);
+                      return;
+                    }
+                    onLaunch(item.id, selectedFlow, selectedFlow === "custom" ? customPrompt.trim() : undefined);
+                  }}
+                >
+                  <span>
+                    <strong>{item.title}</strong>
+                    <em>
+                      {(documentCountByCase.get(item.id) ?? 0) > 0
+                        ? `${documentCountByCase.get(item.id)} 份文件`
+                        : selectedFlow === "oa" || selectedFlow === "translation" ? "暂无文件 · 进入上传" : item.patentNo || item.id}
+                    </em>
+                  </span>
                   <span className={`fm-status-pill ${caseTone(item)}`}>{caseStatusLabel(item.status)}</span>
                 </button>
               ))}
@@ -1001,7 +1052,6 @@ function friendlyStageLabel(stage?: string | null): string {
   return "暂无进行中的任务";
 }
 
-/* ── Knowledge full-width view (renders in main-area) ── */
 function upsertActiveSession(prev: Session[], session: Session, removeSessionId?: string | null): Session[] {
   const rest = prev
     .filter((item) => item.id !== session.id && item.id !== removeSessionId)
@@ -1009,79 +1059,20 @@ function upsertActiveSession(prev: Session[], session: Session, removeSessionId?
   return [session, ...rest].slice(0, 100);
 }
 
-type KbSection = "terminology" | "cases" | "patents" | "health";
-
 const KnowledgeFullView = () => {
-  const [kbActive, setKbActive] = useState<KbSection>("cases");
-  const KB_NAV: { id: KbSection; icon: React.ReactNode; label: string; sub: string }[] = [
-    { id: "terminology", icon: <BookOpen size={16} />, label: "专利翻译词典", sub: "双语术语库" },
-    { id: "cases",       icon: <Scale size={16} />,        label: "类案判例库",    sub: "民事与刑事卷宗" },
-    { id: "patents",     icon: <FileText size={16} />,   label: "专利参考库",    sub: "现有技术文献" },
-    { id: "health",      icon: <Activity size={16} />,   label: "RAG 健康监控",  sub: "向量集连通状态" },
-  ];
-  const cur = KB_NAV.find(n => n.id === kbActive)!;
   return (
-    <div style={{ display: "flex", height: "100%", overflow: "hidden" }}>
-      {/* Left sub-nav */}
-      <aside style={{
-        width: 220, minWidth: 220, display: "flex", flexDirection: "column", gap: 4,
-        padding: "20px 12px", borderRight: "1px solid var(--paper-line)",
-        background: "var(--paper-surface-muted)", overflowY: "auto",
-      }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "0 8px 12px", borderBottom: "1px solid var(--paper-line)", marginBottom: 8 }}>
-          <BookOpen size={18} style={{ color: "var(--brand)" }} />
-          <span style={{ fontSize: "0.92rem", fontWeight: 700, color: "var(--paper-ink-strong)" }}>律所知识引擎</span>
+    <main className="fm-page fm-terminology-page">
+      <div className="fm-page-head">
+        <div>
+          <h1>专利翻译词典</h1>
+          <p>全所共享 · 双语术语持续积累</p>
         </div>
-        <div style={{ fontSize: "0.7rem", fontWeight: 600, color: "var(--paper-ink-faint)", textTransform: "uppercase", letterSpacing: "0.05em", padding: "8px 8px 4px" }}>律所知识资产库</div>
-        {KB_NAV.slice(0, 3).map(item => (
-          <button key={item.id} onClick={() => setKbActive(item.id)} style={{
-            display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", borderRadius: 10,
-            border: "none", cursor: "pointer", textAlign: "left", transition: "all 0.15s",
-            background: kbActive === item.id ? "linear-gradient(135deg, rgba(252,192,122,0.18) 0%, rgba(249,181,103,0.1) 100%)" : "transparent",
-            color: kbActive === item.id ? "var(--paper-accent)" : "var(--paper-ink-soft)",
-            fontWeight: kbActive === item.id ? 600 : 400,
-          }}>
-            {item.icon}
-            <span style={{ display: "flex", flexDirection: "column" }}>
-              <span style={{ fontSize: "0.84rem" }}>{item.label}</span>
-              <span style={{ fontSize: "0.7rem", color: "var(--paper-ink-faint)" }}>{item.sub}</span>
-            </span>
-          </button>
-        ))}
-        <div style={{ fontSize: "0.7rem", fontWeight: 600, color: "var(--paper-ink-faint)", textTransform: "uppercase", letterSpacing: "0.05em", padding: "16px 8px 4px" }}>系统监控</div>
-        {KB_NAV.slice(3).map(item => (
-          <button key={item.id} onClick={() => setKbActive(item.id)} style={{
-            display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", borderRadius: 10,
-            border: "none", cursor: "pointer", textAlign: "left", transition: "all 0.15s",
-            background: kbActive === item.id ? "linear-gradient(135deg, rgba(252,192,122,0.18) 0%, rgba(249,181,103,0.1) 100%)" : "transparent",
-            color: kbActive === item.id ? "var(--paper-accent)" : "var(--paper-ink-soft)",
-            fontWeight: kbActive === item.id ? 600 : 400,
-          }}>
-            {item.icon}
-            <span style={{ display: "flex", flexDirection: "column" }}>
-              <span style={{ fontSize: "0.84rem" }}>{item.label}</span>
-              <span style={{ fontSize: "0.7rem", color: "var(--paper-ink-faint)" }}>{item.sub}</span>
-            </span>
-          </button>
-        ))}
-      </aside>
-      {/* Right content */}
-      <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
-        <header style={{
-          display: "flex", alignItems: "center", gap: 12, padding: "16px 28px",
-          borderBottom: "1px solid var(--paper-line)", background: "var(--paper-surface)",
-        }}>
-          <h1 style={{ fontSize: "1.1rem", fontWeight: 700, color: "var(--paper-ink-strong)", margin: 0 }}>{cur.label}</h1>
-          <span style={{ fontSize: "0.8rem", color: "var(--paper-ink-faint)" }}>{cur.sub}</span>
-        </header>
-        <section style={{ flex: 1, overflowY: "auto", padding: "24px 28px" }}>
-          {kbActive === "terminology" && <TerminologyPanel />}
-          {kbActive === "cases" && <CasePrecedentsPanel />}
-          {kbActive === "patents" && <PatentIPPanel />}
-          {kbActive === "health" && <RAGHealthPanel />}
-        </section>
+        <span className="fm-page-count"><BookOpen size={14} /> 双语术语库</span>
       </div>
-    </div>
+      <section className="fm-terminology-surface">
+        <TerminologyPanel />
+      </section>
+    </main>
   );
 };
 
@@ -1103,6 +1094,8 @@ export default function WorkbenchPage() {
   const [shellView, setShellView] = useState<ShellView>("dashboard");
   const [caseLeftTab, setCaseLeftTab] = useState<CaseLeftTab>("info");
   const [activeCaseDocuments, setActiveCaseDocuments] = useState<CaseDocument[]>([]);
+  const [workspaceDocuments, setWorkspaceDocuments] = useState<CaseDocument[]>([]);
+  const [workspaceDocumentsLoading, setWorkspaceDocumentsLoading] = useState(true);
   const [flowLauncherMode, setFlowLauncherMode] = useState<FlowLauncherMode | null>(null);
   const [canvasSaveStatus, setCanvasSaveStatus] = useState<CanvasSaveStatus>("idle");
   const [userName, setUserName] = useState("User");
@@ -1208,6 +1201,21 @@ export default function WorkbenchPage() {
     return visibleSessions;
   }, []);
 
+  const refreshWorkspaceDocuments = useCallback(async () => {
+    setWorkspaceDocumentsLoading(true);
+    try {
+      const response = await fetch("/api/v1/documents", { credentials: "include" });
+      if (!response.ok) return [];
+      const documents = await response.json() as CaseDocument[];
+      setWorkspaceDocuments(documents);
+      return documents;
+    } catch {
+      return [];
+    } finally {
+      setWorkspaceDocumentsLoading(false);
+    }
+  }, []);
+
   // Step 1: verify session first — prevents 401 race on fresh login
   useEffect(() => {
     void (async () => {
@@ -1233,6 +1241,7 @@ export default function WorkbenchPage() {
         const [, caseRes] = await Promise.all([
           refreshSessions(false),
           fetch("/api/v1/cases", { credentials: "include" }),
+          refreshWorkspaceDocuments(),
         ]);
         if (caseRes.ok) setCases(await caseRes.json() as Case[]);
       } catch {
@@ -1241,7 +1250,7 @@ export default function WorkbenchPage() {
         setIsSidebarLoading(false);
       }
     })();
-  }, [authReady, refreshSessions]);
+  }, [authReady, refreshSessions, refreshWorkspaceDocuments]);
 
   useEffect(() => {
     if (!authReady || !activeCaseId) {
@@ -1600,6 +1609,40 @@ export default function WorkbenchPage() {
     }
     return null;
   }, [abort, reset, text.newCase]);
+
+  const refreshActiveCaseDocuments = useCallback(async (caseId: string) => {
+    try {
+      const response = await fetch(`/api/v1/cases/${encodeURIComponent(caseId)}/documents`, { credentials: "include" });
+      if (!response.ok) return [];
+      const documents = await response.json() as CaseDocument[];
+      if (caseId === activeCaseId) setActiveCaseDocuments(documents);
+      return documents;
+    } catch {
+      return [];
+    }
+  }, [activeCaseId]);
+
+  const handleWorkspaceDocumentLink = useCallback(async (documentId: string, caseId: string) => {
+    try {
+      const response = await fetch(`/api/v1/documents/${encodeURIComponent(documentId)}/case`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ caseId }),
+      });
+      if (!response.ok) return false;
+      await refreshWorkspaceDocuments();
+      if (caseId === activeCaseId) await refreshActiveCaseDocuments(caseId);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [activeCaseId, refreshActiveCaseDocuments, refreshWorkspaceDocuments]);
+
+  const handleDocumentsChanged = useCallback(() => {
+    void refreshWorkspaceDocuments();
+    if (activeCaseId) void refreshActiveCaseDocuments(activeCaseId);
+  }, [activeCaseId, refreshActiveCaseDocuments, refreshWorkspaceDocuments]);
 
   const handleSelectCase = useCallback(async (caseId: string) => {
     const isChangingCase = caseId !== activeCaseId;
@@ -1974,6 +2017,8 @@ export default function WorkbenchPage() {
           userName={userName}
           cases={cases}
           sessions={sessions}
+          documents={workspaceDocuments}
+          documentsLoading={workspaceDocumentsLoading}
           sessionTaskStatus={sessionTaskStatus}
           onNavigate={setShellView}
           onOpenCase={handleSelectCase}
@@ -1985,7 +2030,15 @@ export default function WorkbenchPage() {
       return <CaseLibrarySurface cases={cases} onOpenCase={handleSelectCase} onCreateCase={handleNewCase} />;
     }
     if (shellView === "filecenter") {
-      return <FileCenterSurface cases={cases} onOpenCase={handleSelectCase} />;
+      return (
+        <FileCenterSurface
+          cases={cases}
+          documents={workspaceDocuments}
+          loading={workspaceDocumentsLoading}
+          onOpenCase={handleSelectCase}
+          onLinkDocument={handleWorkspaceDocumentLink}
+        />
+      );
     }
     if (shellView === "knowledge") {
       return <KnowledgeFullView />;
@@ -2134,6 +2187,7 @@ export default function WorkbenchPage() {
                 messages={chatMessages}
                 setMessages={setChatMessages}
                 onSubmit={handleSubmit}
+                onDocumentsChanged={handleDocumentsChanged}
                 onAbort={abort}
                 onToggleCanvas={handleToggleCanvas}
                 onViewCanvas={handleViewCanvas}
@@ -2155,9 +2209,11 @@ export default function WorkbenchPage() {
         <GlobalAiEntry
           mode={flowLauncherMode}
           cases={cases}
+          documents={workspaceDocuments}
           onModeChange={setFlowLauncherMode}
           onClose={() => setFlowLauncherMode(null)}
           onLaunch={handleLaunchFlow}
+          onPrepareCase={(caseId) => { void handleSelectCase(caseId); }}
           onCreateCase={handleNewCase}
         />
       )}

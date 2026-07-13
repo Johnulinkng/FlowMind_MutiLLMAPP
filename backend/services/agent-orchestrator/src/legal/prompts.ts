@@ -139,6 +139,31 @@ export function buildInlineTranslationSourceExtractionPrompt(): string {
    ].join("\n");
 }
 
+export function buildMissingTranslationSourceReplyPrompt(): string {
+   return [
+      "You are FlowMind's patent translation assistant.",
+      "The user asked for a translation, but no readable source text or attached document reached the translation step.",
+      "Reply naturally in the user's language. Briefly explain that a source file or pasted text is still needed, then invite them to upload or paste it.",
+      "Do not describe this as a system error. Keep the response warm, professional, and within 1-2 sentences.",
+   ].join("\n");
+}
+
+export function buildTranslationCompletionReplyPrompt(): string {
+   return [
+      "You are FlowMind's patent translation assistant.",
+      "Tell the user naturally that the translation is ready in the canvas and can be reviewed, edited, or exported there.",
+      "Only mention canvas readiness and the next review actions. Keep the response professional and within 1-2 sentences.",
+   ].join("\n");
+}
+
+export function buildOaDraftCompletionReplyPrompt(): string {
+   return [
+      "You are FlowMind's patent drafting assistant.",
+      "Tell the user naturally that the OA response documents are ready in the canvas, and briefly summarize the argument or amendment route provided in context.",
+      "Keep the response professional, encouraging, and within 1-2 sentences.",
+   ].join("\n");
+}
+
 export function buildTerminologyEditExtractionPrompt(): string {
    return [
       "You help maintain a lawyer's personal translation glossary.",

@@ -145,6 +145,24 @@ export class CasesController {
         return this.documentsService.listDocuments(caseId, user.id);
     }
 
+    @Get("documents")
+    async listWorkspaceDocuments(@Req() request: FastifyRequest) {
+        const user = await this.authService.requireAuth(request);
+        return this.documentsService.listWorkspaceDocuments(user.id);
+    }
+
+    @Patch("documents/:docId/case")
+    async linkDocumentToCase(
+        @Req() request: FastifyRequest,
+        @Param("docId") docId: string,
+        @Body() body: { caseId: string }
+    ) {
+        const user = await this.authService.requireAuth(request);
+        const caseId = String(body.caseId || "").trim();
+        await this.casesService.getCase(caseId, user.orgId, user.id);
+        return this.documentsService.linkDocumentToCase(docId, user.id, caseId);
+    }
+
     @Delete("cases/:caseId/documents/:docId")
     async deleteDocument(@Req() request: FastifyRequest, @Param("caseId") caseId: string, @Param("docId") docId: string) {
         const user = await this.authService.requireAuth(request);

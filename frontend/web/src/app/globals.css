@@ -7268,6 +7268,9 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 }
 
 .fm-page-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--ink-faint);
   font-size: 0.78rem;
   font-weight: 700;
@@ -7426,10 +7429,23 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 
 .fm-status-pill.active,
 .fm-badge.active,
-.fm-parse-tag.ready {
+.fm-parse-tag.ready,
+.fm-parse-tag.completed {
   color: var(--green);
   border-color: var(--green-soft);
   background: var(--green-soft);
+}
+
+.fm-parse-tag.processing {
+  color: var(--brand);
+  border-color: var(--brand-soft);
+  background: var(--brand-soft);
+}
+
+.fm-parse-tag.failed {
+  color: var(--red);
+  border-color: var(--red-soft);
+  background: var(--red-soft);
 }
 
 .fm-status-pill.closed,
@@ -7571,6 +7587,87 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 0.86rem;
+}
+
+.fm-file-name em {
+  flex-shrink: 0;
+  color: var(--ink-faint);
+  font-size: 0.7rem;
+  font-style: normal;
+}
+
+.fm-file-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fm-file-row > button,
+.fm-file-row > select {
+  min-height: 30px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--paper-surface-strong);
+  color: var(--brand);
+  padding: 0 9px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.fm-file-row > select {
+  width: min(190px, 100%);
+  color: var(--ink-muted);
+}
+
+.fm-file-row > button:hover,
+.fm-file-row > select:hover {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.fm-file-row > select:disabled {
+  cursor: wait;
+  opacity: 0.62;
+}
+
+.fm-unfiled-group {
+  border-style: dashed;
+  background: rgba(247, 249, 252, 0.86);
+}
+
+.fm-inline-error {
+  margin-top: 8px;
+  color: var(--red);
+  font-size: 0.76rem;
+}
+
+.fm-load-more {
+  display: block;
+  margin: 12px auto 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--paper-surface-strong);
+  color: var(--brand);
+  padding: 8px 14px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.fm-terminology-page {
+  overflow: auto;
+}
+
+.fm-terminology-page > .fm-page-head,
+.fm-terminology-surface {
+  width: min(1240px, 100%);
+  margin-right: auto;
+  margin-left: auto;
+}
+
+.fm-terminology-surface {
+  margin-top: 18px;
 }
 
 .fm-case-view {

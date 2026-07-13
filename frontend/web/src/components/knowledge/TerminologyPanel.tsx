@@ -11,6 +11,7 @@ type Term = { _id?: string; id?: string; zh?: string; en?: string; ja?: string; 
 type AddForm = { zh: string; en: string; ja: string; ko: string; domain: string };
 const EMPTY: AddForm = { zh: "", en: "", ja: "", ko: "", domain: "" };
 const LANGUAGE_ORDER: LanguageCode[] = ["zh", "en", "ja", "ko"];
+const TERM_PAGE_SIZE = 50;
 
 function termValue(term: Term, language: LanguageCode): string {
   return String(term.terms?.[language] ?? term[language] ?? "").trim();
@@ -30,6 +31,7 @@ export default function TerminologyPanel() {
   const [terms, setTerms] = useState<Term[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [visibleTermCount, setVisibleTermCount] = useState(TERM_PAGE_SIZE);
   const [showAdd, setShowAdd] = useState(false);
   const [form, setForm] = useState<AddForm>(EMPTY);
   const [addLoading, setAddLoading] = useState(false);
@@ -65,6 +67,11 @@ export default function TerminologyPanel() {
     if (!needle) return true;
     return LANGUAGE_ORDER.some(lang => termValue(t, lang).toLowerCase().includes(needle));
   });
+  const visibleTerms = filtered.slice(0, visibleTermCount);
+
+  useEffect(() => {
+    setVisibleTermCount(TERM_PAGE_SIZE);
+  }, [search]);
 
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault();
@@ -255,7 +262,7 @@ export default function TerminologyPanel() {
               </tr>
             </thead>
             <tbody>
-              {filtered.map(t => {
+              {visibleTerms.map(t => {
                 const id = t.id ?? t._id ?? "";
                 return (
                   <tr key={id}>
@@ -288,6 +295,16 @@ export default function TerminologyPanel() {
           </table>
         )}
       </div>
+      {!loading && visibleTerms.length < filtered.length && (
+        <div className={styles.tableFooter}>
+          <button
+            className={styles.loadMoreButton}
+            onClick={() => setVisibleTermCount((count) => count + TERM_PAGE_SIZE)}
+          >
+            显示更多（剩余 {filtered.length - visibleTerms.length} 条）
+          </button>
+        </div>
+      )}
 
       <ConfirmDialog
         isOpen={confirmOpen}
