@@ -1461,6 +1461,8 @@ interface AgentPlan {
 - Always include `credentials: "include"` in fetch requests.
 - Check `GET /api/session` on app load to determine auth state.
 - On 401 response, redirect to login page.
+- `next.config.ts` sets `basePath: "/workbench"`. Paths passed to Next Router must not include that prefix because the router adds it automatically; browser-level `window.location` redirects must include it. Use `normalizeNextRouterPath` and `withAppBasePath` from `src/lib/app-paths.ts` instead of concatenating `/workbench` manually.
+- A temporary Next redirect maps stale `/workbench/workbench...` URLs back to `/workbench...`, so existing tabs and bookmarks recover instead of rendering the 404 page.
 
 ### SSE Streaming
 - **No regex on SSE text.** Route purely by `event.type`.
@@ -1600,13 +1602,13 @@ PATCH /api/v1/sessions/:sessionId/canvas
 - Download active canvas content as `.pdf` via `POST /api/v1/cases/:caseId/export/pdf`
 - For OA, the exported content is the currently selected OA tab, not the fallback `draft`.
 
-### Login Screen (`components/screens/login-screen.tsx`)
+### Login Screen (`app/login/page.tsx`)
 
 Two-column layout: brand panel left, auth form right. Tabs between Sign in / Register. Calls:
 - `POST /api/auth/login` with `{ identifier, password }`
 - `POST /api/auth/register` with `{ displayName, identifier, password }`
 
-Redirects to `/workbench` on success.
+On success, `next` is normalized to a router-relative path before `router.replace(...)`. For example, `/workbench` becomes `/`, preventing Next from producing `/workbench/workbench` when it reapplies the configured base path.
 
 ---
 

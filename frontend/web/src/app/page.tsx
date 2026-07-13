@@ -8,6 +8,7 @@ import { ChatColumn } from "@/components/agent/chat-column";
 import type { CanvasContent, ChatMsg } from "@/components/agent/chat-types";
 import { buildTranslationDocumentVfs, findLastUnboundDraftReadyMessageId, parseTranslationManifest, selectCanvasDraftFromVfs } from "@/lib/canvas-artifacts";
 import { stripPageBreakMarkers } from "@/lib/page-breaks";
+import { normalizeNextRouterPath } from "@/lib/app-paths";
 import { useI18n } from "@/components/providers/i18n-provider";
 import {
   MessageSquare, BookOpen, FolderOpen, Plus, Activity, LogOut, Bell, Scale, FileText, Loader2,
@@ -1142,7 +1143,7 @@ export default function WorkbenchPage() {
 
   const redirectToLogin = useCallback(() => {
     const next = typeof window !== "undefined"
-      ? `${window.location.pathname}${window.location.search}`
+      ? normalizeNextRouterPath(`${window.location.pathname}${window.location.search}`)
       : "/";
     router.push(`/login?next=${encodeURIComponent(next)}`);
   }, [router]);

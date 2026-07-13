@@ -11,6 +11,7 @@ import type {
   UserDashboard,
   UserInspector
 } from "./contracts";
+import { withAppBasePath } from "./app-paths";
 
 type ApiOptions = {
   method?: "GET" | "POST";
@@ -29,9 +30,10 @@ async function request<T>(path: string, options: ApiOptions = {}): Promise<T> {
   // JWT invalid / expired / secret rotated — silently redirect to login
   // so users never need to manually clear cookies
   if (response.status === 401) {
-    const isLoginPage = window.location.pathname.startsWith("/login");
+    const loginPath = withAppBasePath("/login");
+    const isLoginPage = window.location.pathname.startsWith(loginPath);
     if (!isLoginPage) {
-      window.location.href = "/login";
+      window.location.href = loginPath;
     }
     // Return a never-resolving promise so callers don't blow up mid-render
     return new Promise(() => { }) as Promise<T>;

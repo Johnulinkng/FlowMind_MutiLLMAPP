@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { useI18n } from "@/components/providers/i18n-provider";
+import { normalizeNextRouterPath } from "@/lib/app-paths";
 
 import { Eye, EyeOff } from "lucide-react";
 
@@ -58,14 +59,10 @@ function isValidCode(value: string) {
   return /^\d{4}$/.test(value);
 }
 
-function isSafeInternalNext(value: string | null): value is string {
-  return !!value && value.startsWith("/") && !value.startsWith("//") && !value.includes("\\");
-}
-
 function resolveNextPath() {
   if (typeof window === "undefined") return "/";
   const next = new URLSearchParams(window.location.search).get("next");
-  return isSafeInternalNext(next) ? next : "/";
+  return normalizeNextRouterPath(next);
 }
 
 function mapServerError(

@@ -2,6 +2,7 @@
 
 import { useCallback, useRef, useState } from "react";
 import { OA_OPTIONS_BLOCK_REGEX, OA_OPTIONS_MARKER_REGEX, parseOaOptionsJson } from "@/lib/oa-options";
+import { withAppBasePath } from "@/lib/app-paths";
 
 export interface TranslationSegmentMeta {
     id: string;
@@ -223,7 +224,7 @@ export function useAgentStream() {
                 });
 
                 if (response.status === 401) {
-                    if (typeof window !== "undefined") window.location.href = "/login";
+                    if (typeof window !== "undefined") window.location.href = withAppBasePath("/login");
                     return;
                 }
 

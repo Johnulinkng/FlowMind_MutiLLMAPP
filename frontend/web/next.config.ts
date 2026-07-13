@@ -2,6 +2,15 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   basePath: '/workbench',
+  async redirects() {
+    return [
+      {
+        source: "/workbench/:path*",
+        destination: "/:path*",
+        permanent: false,
+      },
+    ];
+  },
   output: "standalone",
   typescript: {
     ignoreBuildErrors: true,
