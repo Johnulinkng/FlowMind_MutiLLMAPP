@@ -7129,6 +7129,9 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 650;
 }
 
 .fm-dash-greet h1,
@@ -7154,22 +7157,22 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 }
 
 .fm-dash-date {
+  width: fit-content;
   white-space: nowrap;
   color: var(--ink-muted);
   font-size: 0.78rem;
-  background: var(--paper-surface);
-  border: 1px solid var(--paper-line);
-  border-radius: 8px;
-  padding: 7px 10px;
+  background: transparent;
+  border: 0;
+  padding: 0;
 }
 
 .fm-ai-banner {
   display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 18px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 14px;
   align-items: center;
-  min-height: 156px;
-  padding: 26px;
+  min-height: 82px;
+  padding: 16px 18px;
   border: 1px solid rgba(30, 58, 138, 0.12);
   border-radius: 8px;
   background:
@@ -7182,13 +7185,24 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 .fm-ai-banner-kicker {
   display: inline-flex;
   width: fit-content;
-  margin-bottom: 10px;
+  margin-bottom: 4px;
   padding: 4px 8px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.15);
   color: rgba(255, 255, 255, 0.84);
   font-size: 0.72rem;
   font-weight: 800;
+}
+
+.fm-ai-banner-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 0.82rem;
+  line-height: 1.55;
+  text-align: left;
 }
 
 .fm-ai-banner-copy h2 {
@@ -7261,7 +7275,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 
 .fm-flagship-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -7279,6 +7293,20 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 
 .fm-flagship-card {
   padding: 16px;
+}
+
+.fm-flagship-card h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 1rem;
+  line-height: 1.35;
+  letter-spacing: 0;
+}
+
+.fm-flagship-card p {
+  min-height: 42px;
+  margin: 8px 0 12px;
+  line-height: 1.65;
 }
 
 .fm-flagship-icon {
@@ -7329,6 +7357,14 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 .fm-card-metrics,
 .fm-case-meta {
   gap: 8px;
+}
+
+.fm-card-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  color: var(--ink-faint);
+  font-size: 0.72rem;
 }
 
 .fm-card-top,
