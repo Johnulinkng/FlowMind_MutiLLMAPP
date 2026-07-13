@@ -5,7 +5,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { StoreService, type StoredDocument, type StoredFileRegistry } from "../storage/store.service";
+import { StoreService, type StoredCase, type StoredDocument, type StoredFileRegistry } from "../storage/store.service";
 import { AgentClientService } from "../agent/agent.service";
 import { DocumentProcessingCancelledError } from "./ark-file";
 import * as mammoth from "mammoth";
@@ -1111,15 +1111,42 @@ export class DocumentsService {
             });
             console.log(`[DocumentService] Embedded Translation for Document ${docId}`);
         } else if (type === "patent_app") {
-            const update: any = {};
-            if (data.patentNo) update.patentNo = data.patentNo;
-            if (data.name) update.title = data.name; // Use it to auto-update case title if it was generic
+            const update: Partial<StoredCase> = {};
+            if (typeof data.patentNo === "string" && data.patentNo.trim()) update.patentNo = data.patentNo.trim();
+            if (typeof data.name === "string" && data.name.trim()) update.title = data.name.trim();
+            if (typeof data.applicant === "string" && data.applicant.trim()) update.applicant = data.applicant.trim();
+            if (typeof data.filingDate === "string" && data.filingDate.trim()) update.filingDate = data.filingDate.trim();
+            if (typeof data.techField === "string" && data.techField.trim()) update.techField = data.techField.trim();
+            if (typeof data.abstract === "string" && data.abstract.trim()) update.summary = data.abstract.trim();
+            if (typeof data.examiner === "string" && data.examiner.trim()) update.examiner = data.examiner.trim();
+            if (typeof data.issueDate === "string" && data.issueDate.trim()) update.oaIssueDate = data.issueDate.trim();
             if (Object.keys(update).length > 0) {
+                update.updatedAt = new Date().toISOString();
                 await this.store.cases.updateOne({ id: caseId }, { $set: update });
                 console.log(`[DocumentService] Extracted Application Info for Case ${caseId}:`, update);
             }
-        } else if (type === "oa_notice" && Array.isArray(data.opinions)) {
-            const opinions = data.opinions.map((o: any) => ({
+        } else if (type === "oa_notice") {
+            const applicationInfo = data.applicationInfo && typeof data.applicationInfo === "object" ? data.applicationInfo : {};
+            const update: Partial<StoredCase> = {};
+            if (typeof applicationInfo.applicationNo === "string" && applicationInfo.applicationNo.trim()) update.patentNo = applicationInfo.applicationNo.trim();
+            if (typeof applicationInfo.applicant === "string" && applicationInfo.applicant.trim()) update.applicant = applicationInfo.applicant.trim();
+            if (typeof applicationInfo.issueDate === "string" && applicationInfo.issueDate.trim()) update.oaIssueDate = applicationInfo.issueDate.trim();
+            if (typeof applicationInfo.replyDeadline === "string" && applicationInfo.replyDeadline.trim()) {
+                const replyDeadline = applicationInfo.replyDeadline.trim();
+                update.replyDeadline = replyDeadline;
+                const deadlineTime = new Date(replyDeadline).getTime();
+                if (!Number.isNaN(deadlineTime)) update.deadlineAt = new Date(deadlineTime).toISOString();
+            }
+            if (typeof applicationInfo.examiner === "string" && applicationInfo.examiner.trim()) update.examiner = applicationInfo.examiner.trim();
+            if (typeof applicationInfo.examType === "string" && applicationInfo.examType.trim()) update.examType = applicationInfo.examType.trim();
+            if (Object.keys(update).length > 0) {
+                update.status = "active";
+                update.updatedAt = new Date().toISOString();
+                await this.store.cases.updateOne({ id: caseId }, { $set: update });
+                console.log(`[DocumentService] Extracted OA Case Info for Case ${caseId}:`, update);
+            }
+
+            const opinions = (Array.isArray(data.opinions) ? data.opinions : []).map((o: any) => ({
                 id: crypto.randomUUID().replace(/-/g, ""),
                 documentId: docId,
                 opinionType: o.opinionType || "other",

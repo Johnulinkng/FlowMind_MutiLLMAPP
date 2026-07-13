@@ -59,6 +59,14 @@ export interface StoredCase {
   lawyerId: string;
   title: string;
   patentNo?: string;
+  applicant?: string;
+  filingDate?: string;
+  oaIssueDate?: string;
+  replyDeadline?: string;
+  examiner?: string;
+  examType?: string;
+  techField?: string;
+  summary?: string;
   status: "draft" | "active" | "open" | "closed" | "archived";
   deadlineAt?: string;  // OA reply deadline (ISO 8601) — used for sidebar countdown
   createdAt: string;

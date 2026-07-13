@@ -2105,3 +2105,60 @@ test("AgentBus & LegalStreamController: SSE stream re-attachment & cache", async
     });
 });
 
+// ─── 15. Case intelligence persistence ──────────────────────────────────────
+test("DocumentsService persists LLM-extracted patent and OA case fields", async () => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+    const caseUpdates: any[] = [];
+    const insertedOpinions: any[] = [];
+    let extraction: any = null;
+    const store = {
+        cases: {
+            updateOne: async (filter: any, update: any) => {
+                caseUpdates.push({ filter, update });
+                return { modifiedCount: 1 };
+            },
+        },
+        translations: { insertOne: async () => ({ insertedId: "translation_1" }) },
+        oaOpinions: {
+            insertMany: async (items: any[]) => {
+                insertedOpinions.push(...items);
+                return { insertedCount: items.length };
+            },
+        },
+    };
+    const agent = { extractDocumentIntelligence: async () => extraction };
+    const service = new DocumentsService(store as any, agent as any, {} as any);
+
+    extraction = {
+        patentNo: "CN202610000001.2",
+        name: "一种案件结构化方法",
+        applicant: "示例申请人",
+        filingDate: "2026-01-05",
+        techField: "人工智能",
+        abstract: "用于验证案件结构字段落库。",
+        examiner: "张审查员",
+    };
+    await (service as any).extractDocumentIntelligence("doc_patent", "case_1", "patent text", "patent_app");
+
+    extraction = {
+        applicationInfo: {
+            applicationNo: "CN202610000001.2",
+            applicant: "示例申请人",
+            issueDate: "2026-07-01",
+            replyDeadline: "2026-09-01",
+            examiner: "李审查员",
+            examType: "第一次审查意见",
+        },
+        opinions: [{ opinionType: "创造性", claimNo: "1", coreIssue: "缺少显著进步" }],
+    };
+    await (service as any).extractDocumentIntelligence("doc_oa", "case_1", "oa text", "oa_notice");
+
+    assert.strictEqual(caseUpdates.length, 2);
+    assert.strictEqual(caseUpdates[0].update.$set.applicant, "示例申请人");
+    assert.strictEqual(caseUpdates[0].update.$set.techField, "人工智能");
+    assert.strictEqual(caseUpdates[1].update.$set.oaIssueDate, "2026-07-01");
+    assert.strictEqual(caseUpdates[1].update.$set.status, "active");
+    assert.strictEqual(caseUpdates[1].update.$set.deadlineAt, "2026-09-01T00:00:00.000Z");
+    assert.strictEqual(insertedOpinions.length, 1);
+});
+

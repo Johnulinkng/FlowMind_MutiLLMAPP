@@ -496,12 +496,23 @@ List all cases for current user.
     "lawyerId": "user_xyz789",
     "title": "专利侵权案件",
     "patentNo": "CN202310123456.7",  // Auto-extracted from uploaded docs
-    "status": "open",
+    "applicant": "示例申请人",
+    "filingDate": "2024-01-12",
+    "oaIssueDate": "2026-07-01",
+    "replyDeadline": "2026-09-01",
+    "deadlineAt": "2026-09-01T00:00:00.000Z",
+    "examiner": "张审查员",
+    "examType": "第一次审查意见",
+    "techField": "人工智能",
+    "summary": "由专利申请文件提取的技术方案摘要。",
+    "status": "active",
     "createdAt": "2024-03-20T10:00:00.000Z",
     "updatedAt": "2024-03-20T14:30:00.000Z"
   }
 ]
 ```
+
+The optional structured fields are produced by the existing LLM document-intelligence prompts in `backend/services/agent-orchestrator/src/legal/prompts.ts`. Patent-application extraction persists `patentNo`, title, applicant, filing date, technical field, summary, and examiner; OA extraction persists application number, applicant, issue date, reply deadline, examiner, examination round/type, and the normalized `deadlineAt` when the returned deadline is parseable as a date. MongoDB remains the source of truth for these fields.
 
 ### GET /api/v1/cases/:caseId
 Get single case details.
@@ -1483,25 +1494,29 @@ All entity IDs follow the pattern `{prefix}_{uuid}`:
 
 ## 17. UI Component Architecture
 
-### App Shell (`components/screens/agent-workbench-screen.tsx`)
+### Dashboard-First Workbench Shell (`frontend/web/src/app/page.tsx`)
 
-Top-level shell. Manages per-session conversation list, sidebar, topbar, and conditionally renders `ArtifactsPanel` when drafting begins.
+The root authenticated app opens on a dashboard instead of a chat-first workbench. The dashboard summarizes real Mongo-backed cases, sessions, recent AI activity, and pending matter status. The top navigation exposes Dashboard, Case library, File center, and Knowledge base.
+
+Opening a case switches to the legal workbench. The workbench keeps the existing FlowMind visual tokens, but its interaction model is now:
 
 ```
-AgentWorkbenchScreen
-  ├── <aside class="sidebar">     — conversation history + user menu
-  ├── <main class="main-area">
-  │     ├── <div class="topbar">  — current matter title + status badge
-  │     └── <div class="content-pane">
-  │           ├── <ChatColumn>    — always visible
-  │           └── <ArtifactsPanel> — slides in when agentStatus === "drafter" | "done"
+WorkbenchPage
+  |-- <header class="fm-topbar">        top navigation + version + user menu
+  |-- dashboard / case library / file center / knowledge surfaces
+  `-- case workspace
+      |-- <CaseLeftPanel>              structured matter menu: info, files, sessions, artifacts, timeline, tasks
+      |-- <ArtifactsPanel> or home     document/canvas workspace in the center column
+      `-- <ChatColumn>                 AI interaction history and input in the right column
 ```
 
-**Artifacts trigger condition:**
-```typescript
-const hasDraft = !!state.draft || state.agentStatus === "drafter" || state.agentStatus === "done";
-// hasDraft === true => ArtifactsPanel renders with CSS animation panel-slide-in
-```
+`useAgentStream` remains the only frontend stream entrypoint. Chat submissions still call `GET /api/v1/legal/stream` through the frontend `/api/...` proxy and api-gateway; the browser must not call agent-orchestrator directly.
+
+`ArtifactsPanel` no longer appears as a right-side slide-out. Translation canvas, OA canvas, VFS history restore, paragraph edit saving, and export actions are preserved, but the active canvas is rendered as the center workspace. The artifacts tab and the center home list historical `canvasContent` messages and reopen them through the same VFS hydration path. When there is no active canvas, the center workspace shows case context, files, generated documents, and workflow steps.
+
+The dashboard cards and floating AI entry open a case picker for OA drafting, translation, or case Q&A. The floating entry also accepts a free-form task; the frontend forwards that text unchanged after the user selects a case, and the legal-stream LLM performs intent classification. Selecting an existing case starts a new case-scoped session for generation actions; switching cases aborts and clears the previous case session first so a request cannot be appended to another matter's thread. The file center uses existing persisted data by fetching each case's documents through `GET /api/v1/cases/:caseId/documents`. There is no separate global file-center backend endpoint yet.
+
+The first structured case fields are already persisted from the existing patent/OA LLM extraction responses. Further task hints or workflow-state extraction must continue to be added through prompts in `backend/services/agent-orchestrator/src/legal/prompts.ts`; do not implement natural-language routing or extraction with frontend regex or hard-coded prompt matching.
 
 ### ChatColumn (`components/agent/chat-column.tsx`)
 
@@ -1566,7 +1581,7 @@ Historical canvas restore may include hidden assistant-message metadata:
 
 These markers are persistence-only and must never be rendered in normal chat text.
 If the live stream state has been reset by a later non-canvas chat turn, `WorkbenchPage` falls back to the latest historical message that carries `canvasContent` so the canvas panel opens with the last valid artifact instead of an empty shell.
-When the user edits a translation paragraph, the frontend must also PATCH the persisted canvas bundle so history restore keeps the user's changes:
+When the user edits a translation paragraph or changes an OA/general document from the `预览 / 编辑 / Diff` toolbar, the frontend PATCHes the persisted canvas bundle so history restore keeps the user's changes. Translation paragraphs persist on edit completion; OA/general Monaco edits use a short debounce for document-style automatic saving and also retain an explicit save action. The workbench shows `正在保存 / 已保存 / 保存失败` status, and the API gateway updates both session and case timestamps:
 
 ```typescript
 PATCH /api/v1/sessions/:sessionId/canvas

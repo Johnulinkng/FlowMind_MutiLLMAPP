@@ -1,18 +1,17 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import { useAgentStream } from "@/hooks/useAgentStream";
 import { ChatColumn } from "@/components/agent/chat-column";
-import { RunLog } from "@/components/agent/run-log";
-import { Panel, Group as PanelGroup, Separator as PanelResizeHandle } from "react-resizable-panels";
 import type { CanvasContent, ChatMsg } from "@/components/agent/chat-types";
-import { buildTranslationDocumentVfs, extractOaComplianceArtifactFromVfs, findLastUnboundDraftReadyMessageId, parseTranslationManifest, selectCanvasDraftFromVfs } from "@/lib/canvas-artifacts";
+import { buildTranslationDocumentVfs, findLastUnboundDraftReadyMessageId, parseTranslationManifest, selectCanvasDraftFromVfs } from "@/lib/canvas-artifacts";
 import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { useI18n } from "@/components/providers/i18n-provider";
 import {
-  MessageSquare, BookOpen, FolderOpen, Plus, ChevronDown, ChevronRight, Activity, LogOut, Bell, Scale, FileText, Loader2, CheckCircle2
+  MessageSquare, BookOpen, FolderOpen, Plus, Activity, LogOut, Bell, Scale, FileText, Loader2,
+  Languages, Search, Sparkles, ArrowLeft, ArrowRight, FileCheck2, History, ClipboardList, Check, PackageOpen, Save, X
 } from "lucide-react";
 import { ReleaseNotesModal, CURRENT_VERSION, RELEASE_NOTES } from "@/components/ui/ReleaseNotesModal";
 
@@ -66,11 +65,35 @@ interface Case {
   id: string;
   title: string;
   status?: string;
+  patentNo?: string;
+  applicant?: string;
+  filingDate?: string;
+  oaIssueDate?: string;
+  replyDeadline?: string;
+  examiner?: string;
+  examType?: string;
+  techField?: string;
+  summary?: string;
   updatedAt?: string;
   deadlineAt?: string;  // OA reply deadline (ISO 8601)
 }
 
-type SidebarView = "sessions" | "runlog" | "knowledge" | "cases" | "dashboard";
+type ShellView = "dashboard" | "cases" | "filecenter" | "knowledge" | "case";
+type CaseLeftTab = "info" | "files" | "sessions" | "artifacts" | "timeline" | "tasks";
+type CanvasSaveStatus = "idle" | "saving" | "saved" | "error";
+type QuickFlow = "oa" | "translation" | "qa";
+type FlowLauncherMode = "menu" | QuickFlow | "custom";
+
+type CaseDocument = {
+  id: string;
+  caseId: string;
+  filename: string;
+  type?: string;
+  parseStatus?: string;
+  reviewStatus?: string;
+  sizeBytes?: number;
+  uploadedAt?: string;
+};
 
 type StoredMessageAttachment = {
   uri: string;
@@ -328,192 +351,653 @@ function buildTranslationCanvasContents(
   });
 }
 
-function CaseDetailPanel({
-  caseId, caseTitle, sessions, activeSessionId, sessionTaskStatus, onSelectSession, onRenameCase,
-}: {
-  caseId: string;
-  caseTitle: string;
-  sessions: Session[];
-  activeSessionId: string | null;
-  sessionTaskStatus: Record<string, SessionTaskStatus>;
-  onSelectSession: (id: string) => void;
-  onRenameCase: (title: string) => Promise<void>;
-}) {
-  const [docs, setDocs] = useState<{ id: string; filename: string; type: string; parseStatus: string; sizeBytes: number; uploadedAt: string }[]>([]);
-  const [docsExpanded, setDocsExpanded] = useState(false);
-  const [sessExpanded, setSessExpanded] = useState(true);
-  const [renaming, setRenaming] = useState(false);
-  const [renameVal, setRenameVal] = useState(caseTitle);
-
-  useEffect(() => {
-    if (docsExpanded) {
-      fetch(`/api/v1/cases/${caseId}/documents`, { credentials: "include" })
-        .then(r => r.ok ? r.json() : [])
-        .then(setDocs)
-        .catch(() => {});
-    }
-  }, [caseId, docsExpanded]);
-
-  const parseStatusColor = (s: string) =>
-    s === "completed" ? "var(--teal)" : s === "failed" ? "var(--red)" : "var(--amber, #e8a838)";
-
-  return (
-    <div style={{ paddingLeft: 16, paddingBottom: 6, borderLeft: "2px solid var(--border)", marginLeft: 6 }}>
-      {/* Rename */}
-      {renaming ? (
-        <div style={{ display: "flex", gap: 4, alignItems: "center", padding: "4px 0" }}>
-          <input
-            value={renameVal}
-            onChange={e => setRenameVal(e.target.value)}
-            onKeyDown={async e => { if (e.key === "Enter") { await onRenameCase(renameVal); setRenaming(false); } if (e.key === "Escape") setRenaming(false); }}
-            autoFocus
-            style={{ flex: 1, fontSize: "0.78rem", padding: "3px 6px", borderRadius: 4, border: "1px solid var(--border-strong)", background: "var(--bg)", color: "var(--ink)", outline: "none" }}
-          />
-          <button onClick={async () => { await onRenameCase(renameVal); setRenaming(false); }} style={{ fontSize: "0.72rem", padding: "2px 6px", borderRadius: 4, background: "var(--brand)", color: "#fff", border: "none", cursor: "pointer" }}>✓</button>
-          <button onClick={() => setRenaming(false)} style={{ fontSize: "0.72rem", padding: "2px 6px", borderRadius: 4, background: "var(--bg-elevated)", color: "var(--ink-muted)", border: "1px solid var(--border)", cursor: "pointer" }}>✕</button>
-        </div>
-      ) : (
-        <button onClick={() => { setRenameVal(caseTitle); setRenaming(true); }} style={{ fontSize: "0.72rem", color: "var(--ink-muted)", background: "none", border: "none", cursor: "pointer", padding: "2px 0", display: "flex", alignItems: "center", gap: 4 }}>
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
-          重命名
-        </button>
-      )}
-
-      {/* Sessions */}
-      <button onClick={() => setSessExpanded(e => !e)} style={{ display: "flex", alignItems: "center", gap: 4, fontSize: "0.73rem", color: "var(--ink-muted)", background: "none", border: "none", cursor: "pointer", padding: "4px 0", width: "100%" }}>
-        {sessExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-        <span>对话记录 ({sessions.length})</span>
-      </button>
-      {sessExpanded && sessions.length > 0 && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 1, marginBottom: 4 }}>
-          {sessions.map(s => (
-            (() => {
-              const status = sessionTaskStatus[s.id] ?? (s.isActive ? "processing" : undefined);
-              const isCompleted = status === "completed";
-              return (
-            <button key={s.id} onClick={() => onSelectSession(s.id)}
-              style={{ display: "flex", alignItems: "center", gap: 6, padding: "3px 6px", borderRadius: 4, background: s.id === activeSessionId ? "var(--brand-soft)" : isCompleted ? "rgba(246, 181, 105, 0.16)" : "transparent", border: "none", cursor: "pointer", textAlign: "left", fontSize: "0.75rem", color: s.id === activeSessionId ? "var(--brand)" : isCompleted ? "#c46f1c" : "var(--ink-muted)", transition: "background 0.1s" }}>
-              {status === "processing" ? <Loader2 size={11} className="history-status-spinner" /> : isCompleted ? <CheckCircle2 size={11} /> : <MessageSquare size={11} />}
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{s.title}</span>
-            </button>
-              );
-            })()
-          ))}
-        </div>
-      )}
-
-      {/* Documents */}
-      <button onClick={() => setDocsExpanded(e => !e)} style={{ display: "flex", alignItems: "center", gap: 4, fontSize: "0.73rem", color: "var(--ink-muted)", background: "none", border: "none", cursor: "pointer", padding: "4px 0", width: "100%" }}>
-        {docsExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-        <span>案件文件</span>
-      </button>
-      {docsExpanded && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-          {docs.length === 0 ? (
-            <span style={{ fontSize: "0.72rem", color: "var(--ink-faint)", fontStyle: "italic", paddingLeft: 4 }}>暂无文件</span>
-          ) : docs.map(d => (
-            <div key={d.id} style={{ fontSize: "0.72rem", padding: "3px 6px", borderRadius: 4, background: "var(--bg-elevated)", border: "1px solid var(--border)" }}>
-              <div style={{ fontWeight: 500, color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{d.filename}</div>
-              <div style={{ display: "flex", gap: 6, marginTop: 1, color: "var(--ink-muted)" }}>
-                <span style={{ color: parseStatusColor(d.parseStatus) }}>●</span>
-                <span>{d.parseStatus}</span>
-                <span>·</span>
-                <span>{new Date(d.uploadedAt).toLocaleDateString("zh-CN")}</span>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
+function formatDate(value?: string | null): string {
+  if (!value) return "未设置";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "未设置";
+  return date.toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" });
 }
 
-function DashboardInline({ onClose, text }: {
-  onClose: () => void;
-  text: {
-    dashboardTitle: string;
-    loading: string;
-    sessions: string;
-    messages: string;
-    tokens: string;
-    cost: string;
-    noData: string;
-  };
+function formatDateTime(value?: string | null): string {
+  if (!value) return "暂无记录";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "暂无记录";
+  return date.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
+function daysUntil(value?: string | null): number | null {
+  if (!value) return null;
+  const deadline = new Date(value).getTime();
+  if (Number.isNaN(deadline)) return null;
+  return Math.ceil((deadline - Date.now()) / 86400000);
+}
+
+function caseStatusLabel(status?: string): string {
+  const normalized = String(status || "open").toLowerCase();
+  if (normalized === "draft") return "草稿";
+  if (normalized === "active" || normalized === "open") return "进行中";
+  if (normalized === "closed") return "已结案";
+  if (normalized === "archived") return "已归档";
+  return status || "进行中";
+}
+
+function caseTone(caseItem?: Case | null): "urgent" | "normal" | "calm" {
+  const days = daysUntil(caseItem?.deadlineAt || caseItem?.replyDeadline);
+  if (typeof days === "number" && days >= 0 && days <= 7) return "urgent";
+  if (caseItem?.status === "closed" || caseItem?.status === "archived") return "calm";
+  return "normal";
+}
+
+function docTypeLabel(type?: string): string {
+  if (type === "oa_notice") return "OA";
+  if (type === "patent_app") return "申请文件";
+  if (type === "oa_reply") return "答复稿";
+  if (type === "translation") return "翻译";
+  return type || "文件";
+}
+
+function parseStatusLabel(status?: string): string {
+  if (status === "completed") return "已解析";
+  if (status === "processing") return "解析中";
+  if (status === "failed") return "解析失败";
+  return "待解析";
+}
+
+function caseSessions(caseId: string, sessions: Session[]): Session[] {
+  return sessions.filter((session) => session.caseId === caseId);
+}
+
+function recentCases(cases: Case[]): Case[] {
+  return [...cases]
+    .sort((a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime())
+    .slice(0, 6);
+}
+
+function DashboardSurface({
+  userName,
+  cases,
+  sessions,
+  sessionTaskStatus,
+  onNavigate,
+  onOpenCase,
+  onStartFlow,
+}: {
+  userName: string;
+  cases: Case[];
+  sessions: Session[];
+  sessionTaskStatus: Record<string, SessionTaskStatus>;
+  onNavigate: (view: ShellView) => void;
+  onOpenCase: (caseId: string) => void;
+  onStartFlow: (flow: QuickFlow) => void;
 }) {
   const [data, setData] = useState<UserDashboard | null>(null);
-  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    void (async () => {
-      try {
-        const res = await fetch("/api/me/dashboard?days=14", { credentials: "include" });
-        if (res.ok) setData(await res.json());
-      } catch {
-        // non-blocking
-      } finally {
-        setLoading(false);
-      }
-    })();
+    void fetch("/api/me/dashboard?days=14", { credentials: "include" })
+      .then((res) => res.ok ? res.json() : null)
+      .then((payload) => setData(payload))
+      .catch(() => setData(null));
   }, []);
 
-  const statCard = (label: string, value: string | number, accent?: string) => (
-    <div style={{
-      background: "var(--bg-surface)",
-      borderRadius: 8,
-      padding: "10px 12px",
-      border: "1px solid var(--border)",
-      transition: "border-color 0.15s",
-    }}>
-      <div style={{ fontSize: "0.7rem", color: "var(--ink-muted)", marginBottom: 2, letterSpacing: "0.02em" }}>{label}</div>
-      <div style={{ fontSize: "1rem", fontWeight: 700, color: accent || "var(--ink)", letterSpacing: "-0.01em" }}>{value}</div>
-    </div>
-  );
+  const activeSessions = sessions.filter((session) => session.isActive || sessionTaskStatus[session.id] === "processing");
+  const deadlineCases = cases
+    .map((item) => ({ item, days: daysUntil(item.deadlineAt) }))
+    .filter((entry): entry is { item: Case; days: number } => typeof entry.days === "number")
+    .sort((a, b) => a.days - b.days)
+    .slice(0, 4);
+  const hasTodos = activeSessions.length > 0 || deadlineCases.length > 0;
 
   return (
-    <div style={{ padding: "12px 14px", fontSize: "0.78rem", color: "var(--ink)", background: "var(--bg-elevated)", borderRadius: 8, marginTop: 6, border: "1px solid var(--border)" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-        <span style={{ fontWeight: 700, fontSize: "0.82rem" }}>{text.dashboardTitle}</span>
-        <button onClick={onClose} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--ink-muted)", fontSize: "0.85rem", lineHeight: 1, padding: "2px 4px", borderRadius: 4 }}
-          onMouseEnter={(e) => { e.currentTarget.style.color = "var(--ink)"; }}
-          onMouseLeave={(e) => { e.currentTarget.style.color = "var(--ink-muted)"; }}
-        >✕</button>
-      </div>
-      {loading ? (
-        <div style={{ color: "var(--ink-muted)", textAlign: "center", padding: "12px 0" }}>{text.loading}</div>
-      ) : data?.summary ? (
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-          {statCard(text.sessions, data.summary.requestCount ?? 0, "var(--brand)")}
-          {statCard("成功率", `${data.summary.successRate ?? 0}%`, "var(--teal)")}
-          {statCard(text.tokens, (data.summary.totalTokens ?? 0).toLocaleString())}
-          {statCard(text.cost, `$${(data.summary.responseCost ?? 0).toFixed(4)}`)}
+    <main className="fm-page fm-dashboard">
+      <div className="fm-dash-date">{new Date().toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" })}</div>
+      <div className="fm-dash-greet">欢迎回来，{userName || "FlowMind 用户"}</div>
+
+      <button className="fm-ai-banner" onClick={() => onNavigate("cases")}>
+        <span className="fm-pulse-dot" />
+        <span className="fm-ai-banner-copy">
+          <span className="fm-ai-banner-kicker">AI 主动提醒</span>
+          <span>
+            当前有 <b>{cases.length}</b> 个案件、<b>{activeSessions.length}</b> 个进行中的 AI 任务。
+            {deadlineCases[0] ? ` 最近期限为 ${deadlineCases[0].item.title}，剩余 ${deadlineCases[0].days} 天。` : " 你可以从案件库进入任一工作区继续处理。"}
+          </span>
+        </span>
+        <span className="fm-banner-action">查看案件</span>
+      </button>
+
+      <section className="fm-section">
+        <div className="fm-section-title">核心工作台</div>
+        <div className="fm-flagship-grid">
+          <article className="fm-flagship-card">
+            <div className="fm-flagship-icon"><FileCheck2 size={19} /></div>
+            <h2>OA 答复工作台</h2>
+            <p>解析审查意见，比对对比文件，生成可编辑的意见陈述与权利要求修改稿。</p>
+            <div className="fm-card-metrics">
+              <span>{sessions.length} 个对话记录</span>
+              <span>{data?.summary?.successRate ?? 0}% 成功率</span>
+            </div>
+            <button className="fm-primary-btn" onClick={() => onStartFlow("oa")}>开始处理 OA</button>
+          </article>
+          <article className="fm-flagship-card">
+            <div className="fm-flagship-icon"><Languages size={19} /></div>
+            <h2>专利翻译工作台</h2>
+            <p>上传说明书、权利要求或往来文件，生成分段对照译文并保留术语和修改历史。</p>
+            <div className="fm-card-metrics">
+              <span>{(data?.summary?.requestCount ?? 0).toLocaleString()} 次 AI 处理</span>
+              <span>{cases.length} 个案件可继续</span>
+            </div>
+            <button className="fm-secondary-btn" onClick={() => onStartFlow("translation")}>上传或选择案件</button>
+          </article>
         </div>
-      ) : (
-        <div style={{ color: "var(--ink-muted)", textAlign: "center", padding: "12px 0" }}>{text.noData}</div>
-      )}
+      </section>
+
+      <section className="fm-section">
+        <div className="fm-section-title-row">
+          <div className="fm-section-title">待办和状态</div>
+          <button className="fm-link-btn" onClick={() => onNavigate("cases")}>查看案件库</button>
+        </div>
+        <div className="fm-todo-list">
+          {!hasTodos && <div className="fm-empty-line">暂无紧急期限或进行中的任务。</div>}
+          {activeSessions.slice(0, 4).map((session) => (
+            <button key={session.id} className="fm-todo-item" onClick={() => session.caseId && onOpenCase(session.caseId)}>
+              <span className="fm-todo-check active"><Loader2 size={13} /></span>
+              <span className="fm-todo-body">
+                <span className="fm-todo-label">{session.title}</span>
+                <span className="fm-todo-meta">AI 任务进行中 · {formatDateTime(session.updatedAt)}</span>
+              </span>
+              <span className="fm-badge normal">处理中</span>
+            </button>
+          ))}
+          {deadlineCases.map(({ item, days }) => (
+            <button key={item.id} className="fm-todo-item" onClick={() => onOpenCase(item.id)}>
+              <span className="fm-todo-check" />
+              <span className="fm-todo-body">
+                <span className="fm-todo-label">{days < 0 ? "期限已过" : "处理案件期限"}</span>
+                <span className="fm-todo-meta">{item.title} · {formatDate(item.deadlineAt)}</span>
+              </span>
+              <span className={`fm-badge ${days <= 7 ? "urgent" : "normal"}`}>{days < 0 ? "逾期" : `${days} 天`}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section className="fm-section">
+        <div className="fm-section-title-row">
+          <div className="fm-section-title">最近案件</div>
+          <button className="fm-link-btn" onClick={() => onNavigate("cases")}>查看全部</button>
+        </div>
+        <div className="fm-case-grid">
+          {recentCases(cases).map((item) => (
+            <CaseCard key={item.id} item={item} onOpen={() => onOpenCase(item.id)} />
+          ))}
+          {cases.length === 0 && <div className="fm-empty-line">还没有案件，先新建一个工作区。</div>}
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function CaseCard({ item, onOpen }: { item: Case; onOpen: () => void }) {
+  const tone = caseTone(item);
+  const days = daysUntil(item.deadlineAt);
+  return (
+    <button className="fm-case-card" onClick={onOpen}>
+      <span className="fm-card-top">
+        <span className="fm-case-number">{item.id.slice(0, 18)}</span>
+        <span className={`fm-status-pill ${tone}`}>{caseStatusLabel(item.status)}</span>
+      </span>
+      <span className="fm-case-title">{item.title}</span>
+      <span className="fm-case-meta">更新于 {formatDateTime(item.updatedAt)}</span>
+      <span className="fm-card-foot">
+        {typeof days === "number" ? `期限：${days < 0 ? "已过期" : `${days} 天后`}` : "暂未设置期限"}
+      </span>
+    </button>
+  );
+}
+
+function CaseLibrarySurface({
+  cases,
+  onOpenCase,
+  onCreateCase,
+}: {
+  cases: Case[];
+  onOpenCase: (caseId: string) => void;
+  onCreateCase: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("全部");
+  const filters = ["全部", "进行中", "草稿", "已结案", "已归档"];
+  const visible = cases.filter((item) => {
+    const matchesQuery = !query.trim() || `${item.title} ${item.id} ${item.status || ""}`.toLowerCase().includes(query.trim().toLowerCase());
+    const label = caseStatusLabel(item.status);
+    const matchesFilter = filter === "全部" || label === filter;
+    return matchesQuery && matchesFilter;
+  });
+
+  return (
+    <main className="fm-page">
+      <div className="fm-page-head">
+        <div>
+          <h1>案件库</h1>
+          <p>共 {cases.length} 个案件，按最近更新时间排序。</p>
+        </div>
+        <button className="fm-primary-btn" onClick={onCreateCase}><Plus size={15} /> 新建案件</button>
+      </div>
+      <div className="fm-toolbar">
+        <label className="fm-search">
+          <Search size={15} />
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索案号 / 标题 / 状态" />
+        </label>
+        <div className="fm-filter-row">
+          {filters.map((item) => (
+            <button key={item} className={`fm-filter-chip${filter === item ? " active" : ""}`} onClick={() => setFilter(item)}>{item}</button>
+          ))}
+        </div>
+      </div>
+      <div className="fm-case-grid">
+        {visible.map((item) => <CaseCard key={item.id} item={item} onOpen={() => onOpenCase(item.id)} />)}
+        {visible.length === 0 && <div className="fm-empty-line">没有找到匹配的案件。</div>}
+      </div>
+    </main>
+  );
+}
+
+function FileCenterSurface({
+  cases,
+  onOpenCase,
+}: {
+  cases: Case[];
+  onOpenCase: (caseId: string) => void;
+}) {
+  const [documentsByCase, setDocumentsByCase] = useState<Record<string, CaseDocument[]>>({});
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (cases.length === 0) {
+      setDocumentsByCase({});
+      return;
+    }
+    let active = true;
+    setLoading(true);
+    void Promise.all(
+      cases.map(async (item) => {
+        const res = await fetch(`/api/v1/cases/${encodeURIComponent(item.id)}/documents`, { credentials: "include" });
+        const docs = res.ok ? await res.json() as CaseDocument[] : [];
+        return [item.id, docs] as const;
+      })
+    )
+      .then((entries) => {
+        if (!active) return;
+        setDocumentsByCase(Object.fromEntries(entries));
+      })
+      .catch(() => {
+        if (active) setDocumentsByCase({});
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [cases]);
+
+  const totalDocs = Object.values(documentsByCase).reduce((sum, docs) => sum + docs.length, 0);
+
+  return (
+    <main className="fm-page">
+      <div className="fm-page-head">
+        <div>
+          <h1>文件中心</h1>
+          <p>由案件串联的文件入口，点击案件可进入工作区继续处理。</p>
+        </div>
+        <span className="fm-page-count">{loading ? "加载中" : `${totalDocs} 个文件`}</span>
+      </div>
+      <div className="fm-rbac-note">文件访问和编辑权限随所属案件继承。点击文件旁的入口可进入案件工作区继续处理。</div>
+      <div className="fm-file-groups">
+        {cases.map((item) => {
+          const docs = documentsByCase[item.id] ?? [];
+          if (!loading && docs.length === 0) return null;
+          return (
+            <section className="fm-file-group" key={item.id}>
+              <button className="fm-file-group-head" onClick={() => onOpenCase(item.id)}>
+                <span>{item.title}</span>
+                <span>{item.id.slice(0, 18)}</span>
+              </button>
+              {loading && docs.length === 0 ? (
+                <div className="fm-file-row muted">正在加载文件...</div>
+              ) : docs.map((doc) => (
+                <div className="fm-file-row" key={doc.id}>
+                  <FileText size={14} />
+                  <span className="fm-file-name">{doc.filename}</span>
+                  <span className="fm-doc-tag">{docTypeLabel(doc.type)}</span>
+                  <span className={`fm-parse-tag ${doc.parseStatus || "pending"}`}>{parseStatusLabel(doc.parseStatus)}</span>
+                  <button onClick={() => onOpenCase(item.id)}>进入工作区</button>
+                </div>
+              ))}
+            </section>
+          );
+        })}
+        {!loading && totalDocs === 0 && <div className="fm-empty-line">暂无文件。进入案件工作区后可上传 PDF、Word 或文本文件。</div>}
+      </div>
+    </main>
+  );
+}
+
+function GlobalAiEntry({
+  mode,
+  cases,
+  onModeChange,
+  onClose,
+  onLaunch,
+  onCreateCase,
+}: {
+  mode: FlowLauncherMode | null;
+  cases: Case[];
+  onModeChange: (mode: FlowLauncherMode) => void;
+  onClose: () => void;
+  onLaunch: (caseId: string, flow: QuickFlow | "custom", prompt?: string) => void;
+  onCreateCase: () => Promise<Case | null>;
+}) {
+  const [creating, setCreating] = useState(false);
+  const [customPrompt, setCustomPrompt] = useState("");
+  const flowCopy: Record<QuickFlow, { title: string; description: string; icon: ReactNode }> = {
+    oa: { title: "起草 OA 答复", description: "解析案件文件，形成可编辑的意见陈述与权利要求修改稿。", icon: <FileCheck2 size={16} /> },
+    translation: { title: "翻译专利文件", description: "进入案件后上传或选择文件，生成分段对照译文。", icon: <Languages size={16} /> },
+    qa: { title: "案件问答", description: "进入案件工作区，围绕文件和历史继续提问。", icon: <MessageSquare size={16} /> },
+  };
+
+  if (!mode) {
+    return (
+      <button className="fm-ai-fab" onClick={() => onModeChange("menu")} aria-label="打开 AI 助手" title="打开 AI 助手">
+        <Sparkles size={20} />
+      </button>
+    );
+  }
+
+  const selectedFlow = mode === "menu" ? null : mode;
+  const selectedTitle = selectedFlow === "custom" ? "处理自定义任务" : selectedFlow ? flowCopy[selectedFlow].title : "AI 助手";
+  return (
+    <>
+      <button className="fm-ai-fab active" onClick={onClose} aria-label="关闭 AI 助手" title="关闭 AI 助手">
+        <X size={20} />
+      </button>
+      <aside className="fm-ai-drawer" aria-label="AI 助手">
+        <div className="fm-ai-drawer-head">
+          <div>
+            <strong>{selectedTitle}</strong>
+            <span>{selectedFlow ? "选择要处理的案件" : "选择一个工作流开始"}</span>
+          </div>
+          <button onClick={onClose} aria-label="关闭"><X size={16} /></button>
+        </div>
+
+        {!selectedFlow ? (
+          <div className="fm-ai-flow-list">
+            {(Object.keys(flowCopy) as QuickFlow[]).map((flow) => (
+              <button key={flow} onClick={() => onModeChange(flow)}>
+                <span>{flowCopy[flow].icon}</span>
+                <span><strong>{flowCopy[flow].title}</strong><em>{flowCopy[flow].description}</em></span>
+              </button>
+            ))}
+            <form
+              className="fm-ai-freeform"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (customPrompt.trim()) onModeChange("custom");
+              }}
+            >
+              <input
+                value={customPrompt}
+                onChange={(event) => setCustomPrompt(event.target.value)}
+                placeholder="直接描述需要处理的任务"
+                aria-label="描述任务"
+              />
+              <button type="submit" disabled={!customPrompt.trim()} aria-label="选择案件" title="选择案件">
+                <ArrowRight size={16} />
+              </button>
+            </form>
+          </div>
+        ) : (
+          <div className="fm-case-picker">
+            <button
+              className="fm-picker-new"
+              disabled={creating}
+              onClick={() => {
+                setCreating(true);
+                void onCreateCase().finally(() => {
+                  setCreating(false);
+                  onClose();
+                });
+              }}
+            >
+              <Plus size={16} />
+              <span><strong>{creating ? "正在创建..." : "新建案件"}</strong><em>进入工作区后在右侧上传文件</em></span>
+            </button>
+            <div className="fm-picker-divider">已有案件</div>
+            <div className="fm-picker-list">
+              {cases.map((item) => (
+                <button key={item.id} onClick={() => onLaunch(item.id, selectedFlow, selectedFlow === "custom" ? customPrompt.trim() : undefined)}>
+                  <span><strong>{item.title}</strong><em>{item.patentNo || item.id}</em></span>
+                  <span className={`fm-status-pill ${caseTone(item)}`}>{caseStatusLabel(item.status)}</span>
+                </button>
+              ))}
+              {cases.length === 0 && <div className="fm-empty-left">暂无案件，请先新建案件。</div>}
+            </div>
+            <button className="fm-picker-back" onClick={() => onModeChange("menu")}><ArrowLeft size={14} /> 返回工作流</button>
+          </div>
+        )}
+      </aside>
+    </>
+  );
+}
+
+function CaseLeftPanel({
+  activeTab,
+  setActiveTab,
+  activeCase,
+  docs,
+  sessions,
+  artifactMessages,
+  activeSessionId,
+  sessionTaskStatus,
+  onSelectSession,
+  onViewCanvas,
+}: {
+  activeTab: CaseLeftTab;
+  setActiveTab: (tab: CaseLeftTab) => void;
+  activeCase: Case | null;
+  docs: CaseDocument[];
+  sessions: Session[];
+  artifactMessages: ChatMsg[];
+  activeSessionId: string | null;
+  sessionTaskStatus: Record<string, SessionTaskStatus>;
+  onSelectSession: (sessionId: string) => void;
+  onViewCanvas: (messageId: string) => void;
+}) {
+  const tabs: Array<{ id: CaseLeftTab; label: string; icon: ReactNode }> = [
+    { id: "info", label: "案件信息", icon: <FileCheck2 size={15} /> },
+    { id: "files", label: "文件", icon: <FolderOpen size={15} /> },
+    { id: "sessions", label: "会话", icon: <MessageSquare size={15} /> },
+    { id: "artifacts", label: "产物", icon: <PackageOpen size={15} /> },
+    { id: "timeline", label: "时间线", icon: <History size={15} /> },
+    { id: "tasks", label: "任务", icon: <ClipboardList size={15} /> },
+  ];
+
+  return (
+    <aside className="fm-case-left">
+      <div className="fm-left-tabs">
+        {tabs.map((tab) => (
+          <button key={tab.id} className={`fm-left-tab${activeTab === tab.id ? " active" : ""}`} onClick={() => setActiveTab(tab.id)}>
+            {tab.icon}
+            <span>{tab.label}</span>
+          </button>
+        ))}
+      </div>
+      <div className="fm-left-content">
+        {activeTab === "info" && (
+          <div className="fm-info-stack">
+            <InfoRow label="案件标题" value={activeCase?.title || "未选择案件"} />
+            <InfoRow label="案号" value={activeCase?.patentNo || activeCase?.id || "-"} mono />
+            <InfoRow label="申请人" value={activeCase?.applicant || "待 AI 从案件文件提取"} />
+            <InfoRow label="申请日" value={formatDate(activeCase?.filingDate)} mono />
+            <InfoRow label="OA 发文日" value={formatDate(activeCase?.oaIssueDate)} mono />
+            <InfoRow label="审查员" value={activeCase?.examiner || "-"} />
+            <InfoRow label="状态" value={caseStatusLabel(activeCase?.status)} />
+            <InfoRow label="答复期限" value={formatDate(activeCase?.deadlineAt || activeCase?.replyDeadline)} mono />
+            <InfoRow label="最近更新" value={formatDateTime(activeCase?.updatedAt)} />
+          </div>
+        )}
+        {activeTab === "files" && (
+          <div className="fm-info-stack">
+            {docs.map((doc) => (
+              <div className="fm-left-file" key={doc.id}>
+                <FileText size={14} />
+                <span>{doc.filename}</span>
+                <em>{docTypeLabel(doc.type)}</em>
+              </div>
+            ))}
+            {docs.length === 0 && <div className="fm-empty-left">暂无文件，右侧 AI 输入框可拖拽上传。</div>}
+          </div>
+        )}
+        {activeTab === "sessions" && (
+          <div className="fm-info-stack">
+            {sessions.map((session) => {
+              const status = sessionTaskStatus[session.id] ?? (session.isActive ? "processing" : undefined);
+              return (
+                <button key={session.id} className={`fm-left-session${session.id === activeSessionId ? " active" : ""}`} onClick={() => onSelectSession(session.id)}>
+                  {status === "processing" ? <Loader2 size={13} className="history-status-spinner" /> : <MessageSquare size={13} />}
+                  <span>{session.title}</span>
+                </button>
+              );
+            })}
+            {sessions.length === 0 && <div className="fm-empty-left">暂无对话历史。</div>}
+          </div>
+        )}
+        {activeTab === "artifacts" && (
+          <div className="fm-info-stack">
+            {artifactMessages.map((message) => (
+              <button key={message.id} className="fm-left-artifact" onClick={() => onViewCanvas(message.id)}>
+                <PackageOpen size={14} />
+                <span>{message.canvasContent?.title || canvasTitleForIntent(message.canvasContent?.intent || "document_drafting")}</span>
+                <em>打开</em>
+              </button>
+            ))}
+            {artifactMessages.length === 0 && <div className="fm-empty-left">暂无生成产物，可在右侧发起任务。</div>}
+          </div>
+        )}
+        {activeTab === "timeline" && (
+          <div className="fm-timeline">
+            <TimelineRow label="专利申请提交" date={formatDate(activeCase?.filingDate)} active={false} />
+            <TimelineRow label="收到审查意见通知书" date={formatDate(activeCase?.oaIssueDate)} active={false} />
+            <TimelineRow label={docs.length > 0 ? `已上传 ${docs.length} 个文件` : "等待上传文件"} date="当前" active />
+            <TimelineRow label={artifactMessages.length > 0 ? `已生成 ${artifactMessages.length} 份产物` : "等待 AI 生成产物"} date="当前" active={artifactMessages.length > 0} />
+          </div>
+        )}
+        {activeTab === "tasks" && (
+          <div className="fm-info-stack">
+            <TaskRow label="上传案件文件" done={docs.length > 0} />
+            <TaskRow label="AI 解析或生成草稿" done={artifactMessages.length > 0 || sessions.some((session) => sessionTaskStatus[session.id] === "completed")} />
+            <TaskRow label="人工审核 canvas" done={artifactMessages.length > 0} />
+            <TaskRow label="导出提交版本" done={false} />
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+function InfoRow({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+  return (
+    <div className="fm-info-row">
+      <span>{label}</span>
+      <strong className={mono ? "mono" : undefined}>{value}</strong>
     </div>
   );
 }
 
-function groupSessionsByDate(sessions: Session[], labels: { today: string; yesterday: string; earlier: string }): { label: string; items: Session[] }[] {
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const yesterday = today - 86400000;
-  const groups: Record<string, Session[]> = {
-    [labels.today]: [],
-    [labels.yesterday]: [],
-    [labels.earlier]: [],
-  };
+function TimelineRow({ date, label, active }: { date: string; label: string; active?: boolean }) {
+  return (
+    <div className={`fm-timeline-row${active ? " active" : ""}`}>
+      <span />
+      <div>
+        <em>{date}</em>
+        <strong>{label}</strong>
+      </div>
+    </div>
+  );
+}
 
-  for (const s of sessions) {
-    const t = new Date(s.updatedAt).getTime();
-    if (t >= today) groups[labels.today]!.push(s);
-    else if (t >= yesterday) groups[labels.yesterday]!.push(s);
-    else groups[labels.earlier]!.push(s);
-  }
+function TaskRow({ label, done }: { label: string; done: boolean }) {
+  return (
+    <div className={`fm-task-row${done ? " done" : ""}`}>
+      <span>{done ? <Check size={12} /> : null}</span>
+      <strong>{label}</strong>
+    </div>
+  );
+}
 
-  return Object.entries(groups)
-    .filter(([, items]) => items.length > 0)
-    .map(([label, items]) => ({ label, items }));
+function CaseCanvasHome({
+  activeCase,
+  docs,
+  sessions,
+  artifactMessages,
+  onViewCanvas,
+}: {
+  activeCase: Case | null;
+  docs: CaseDocument[];
+  sessions: Session[];
+  artifactMessages: ChatMsg[];
+  onViewCanvas: (messageId: string) => void;
+}) {
+  return (
+    <div className="fm-canvas-home">
+      <div className="fm-home-title">{activeCase?.title || "选择案件后开始工作"}</div>
+      <p>{[activeCase?.applicant, activeCase?.techField, activeCase?.examType].filter(Boolean).join(" · ") || activeCase?.summary || "案件资料尚待 AI 从文件中提取"}</p>
+      <div className="fm-stepper">
+        <Step label="接收材料" done={docs.length > 0} />
+        <Step label="AI 处理" done={artifactMessages.length > 0 || sessions.length > 0} />
+        <Step label="人工审核" done={false} />
+        <Step label="导出提交" done={false} />
+      </div>
+      <div className="fm-panel-box">
+        <div className="fm-panel-title">最近生成的文档</div>
+        {artifactMessages.slice().reverse().slice(0, 5).map((message) => (
+          <button key={message.id} className="fm-doc-entry" onClick={() => onViewCanvas(message.id)}>
+            <PackageOpen size={15} />
+            <span>{message.canvasContent?.title || canvasTitleForIntent(message.canvasContent?.intent || "document_drafting")}</span>
+            <em>打开</em>
+          </button>
+        ))}
+        {artifactMessages.length === 0 && <div className="fm-empty-line">暂无生成文档。</div>}
+      </div>
+      <div className="fm-panel-box">
+        <div className="fm-panel-title">案件文件</div>
+        {docs.slice(0, 6).map((doc) => (
+          <div key={doc.id} className="fm-doc-entry">
+            <FileText size={15} />
+            <span>{doc.filename}</span>
+            <em>{parseStatusLabel(doc.parseStatus)}</em>
+          </div>
+        ))}
+        {docs.length === 0 && <div className="fm-empty-line">暂无文件。</div>}
+      </div>
+    </div>
+  );
+}
+
+function Step({ label, done }: { label: string; done: boolean }) {
+  return (
+    <div className={`fm-step${done ? " done" : ""}`}>
+      <span>{done ? <Check size={12} /> : null}</span>
+      <strong>{label}</strong>
+    </div>
+  );
+}
+
+function friendlyStageLabel(stage?: string | null): string {
+  if (stage === "intent_classifying") return "正在理解任务";
+  if (stage === "file_parsing") return "正在读取文件";
+  if (stage === "business_processing") return "正在整理案件信息";
+  if (stage === "translation") return "正在生成翻译";
+  if (stage === "oa_planning") return "正在分析 OA 策略";
+  if (stage === "reply_generation") return "正在生成回复";
+  return "暂无进行中的任务";
 }
 
 /* ── Knowledge full-width view (renders in main-area) ── */
@@ -615,8 +1099,11 @@ export default function WorkbenchPage() {
   const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
   const [activeCaseDetail, setActiveCaseDetail] = useState<Case | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMsg[]>([]);
-  const [sidebarView, setSidebarView] = useState<SidebarView>("sessions");
-  const [casesExpanded, setCasesExpanded] = useState(true);
+  const [shellView, setShellView] = useState<ShellView>("dashboard");
+  const [caseLeftTab, setCaseLeftTab] = useState<CaseLeftTab>("info");
+  const [activeCaseDocuments, setActiveCaseDocuments] = useState<CaseDocument[]>([]);
+  const [flowLauncherMode, setFlowLauncherMode] = useState<FlowLauncherMode | null>(null);
+  const [canvasSaveStatus, setCanvasSaveStatus] = useState<CanvasSaveStatus>("idle");
   const [userName, setUserName] = useState("User");
   const [userRole, setUserRole] = useState<string>("user");
   const [showUserMenu, setShowUserMenu] = useState(false);
@@ -628,6 +1115,7 @@ export default function WorkbenchPage() {
   const router = useRouter();
   const didInitialActiveSessionSelectRef = useRef(false);
   const pendingSessionIdRef = useRef<string | null>(null);
+  const canvasSaveRequestRef = useRef(0);
 
   // Release Notes State
   const [isReleaseNotesOpen, setIsReleaseNotesOpen] = useState(false);
@@ -641,9 +1129,6 @@ export default function WorkbenchPage() {
     return () => clearTimeout(timer);
   }, []);
 
-  const chatColumnRef = useRef<HTMLDivElement>(null);
-  const [chatHeight, setChatHeight] = useState<number | undefined>(undefined);
-
   const intentCards = [
     { label: text.intent1Label, body: text.intent1Body },
     { label: text.intent2Label, body: text.intent2Body },
@@ -654,11 +1139,6 @@ export default function WorkbenchPage() {
     setCanvasDismissed(true);
     setActiveCanvasMsgId(null);
   }, []);
-
-  const switchSidebarView = useCallback((nextView: SidebarView) => {
-    collapseCanvas();
-    setSidebarView(nextView);
-  }, [collapseCanvas]);
 
   const redirectToLogin = useCallback(() => {
     const next = typeof window !== "undefined"
@@ -763,6 +1243,34 @@ export default function WorkbenchPage() {
   }, [authReady, refreshSessions]);
 
   useEffect(() => {
+    if (!authReady || !activeCaseId) {
+      setActiveCaseDocuments([]);
+      return;
+    }
+    let active = true;
+    void (async () => {
+      try {
+        const [caseRes, docsRes] = await Promise.all([
+          fetch(`/api/v1/cases/${encodeURIComponent(activeCaseId)}`, { credentials: "include" }),
+          fetch(`/api/v1/cases/${encodeURIComponent(activeCaseId)}/documents`, { credentials: "include" }),
+        ]);
+        if (!active) return;
+        if (caseRes.ok) {
+          setActiveCaseDetail(await caseRes.json() as Case);
+        }
+        if (docsRes.ok) {
+          setActiveCaseDocuments(await docsRes.json() as CaseDocument[]);
+        } else {
+          setActiveCaseDocuments([]);
+        }
+      } catch {
+        if (active) setActiveCaseDocuments([]);
+      }
+    })();
+    return () => { active = false; };
+  }, [authReady, activeCaseId]);
+
+  useEffect(() => {
     if (!authReady) return;
     const timer = window.setInterval(() => {
       void refreshSessions(true).catch(() => {});
@@ -833,12 +1341,18 @@ export default function WorkbenchPage() {
     }
   }, [state.sessionId, activeSessionId, activeCaseId, chatMessages, text.newSession]);
 
-  const handleSubmit = useCallback((query: string, caseId?: string) => {
+  const handleSubmit = useCallback((query: string, caseId?: string, forceNewSession = false) => {
     setCanvasDismissed(false);
     setActiveCanvasMsgId(null);
-    setSidebarView("sessions");
+    setShellView("case");
+    setFlowLauncherMode(null);
     if (caseId) setActiveCaseId(caseId);
-    const runSessionId = activeSessionId?.startsWith("pending_") ? undefined : activeSessionId ?? undefined;
+    const targetCaseId = caseId ?? activeCaseId ?? undefined;
+    const selectedSession = sessions.find((session) => session.id === activeSessionId);
+    const sessionMatchesCase = !targetCaseId || selectedSession?.caseId === targetCaseId;
+    const runSessionId = forceNewSession || !sessionMatchesCase || activeSessionId?.startsWith("pending_")
+      ? undefined
+      : activeSessionId ?? undefined;
     const submittedAt = new Date().toISOString();
     const cleanTitle = query.replace(/[\n#*`\-]/g, " ").replace(/\s+/g, " ").trim();
     const title = cleanTitle ? (cleanTitle.length > 20 ? `${cleanTitle.slice(0, 20)}...` : cleanTitle) : text.newSession;
@@ -848,7 +1362,7 @@ export default function WorkbenchPage() {
       setActiveSessionId(pendingSessionId);
       setSessions((prev) => upsertActiveSession(prev.filter((session) => !session.id.startsWith("pending_")), {
         id: pendingSessionId,
-        caseId: caseId ?? activeCaseId ?? undefined,
+        caseId: targetCaseId,
         title,
         updatedAt: submittedAt,
         isActive: true,
@@ -859,7 +1373,7 @@ export default function WorkbenchPage() {
         const existing = prev.find((session) => session.id === runSessionId);
         return upsertActiveSession(prev, {
           id: runSessionId,
-          caseId: caseId ?? existing?.caseId ?? activeCaseId ?? undefined,
+          caseId: targetCaseId ?? existing?.caseId,
           title: existing?.title || title,
           updatedAt: submittedAt,
           isActive: true,
@@ -867,8 +1381,8 @@ export default function WorkbenchPage() {
       });
       setSessionTaskStatus((prev) => ({ ...prev, [runSessionId]: "processing" }));
     }
-    void run(query, runSessionId, caseId ?? activeCaseId ?? undefined);
-  }, [run, activeSessionId, activeCaseId, text.newSession]);
+    void run(query, runSessionId, targetCaseId);
+  }, [run, activeSessionId, activeCaseId, sessions, text.newSession]);
 
   const handleCanvasDiscuss = useCallback((paragraphText: string) => {
     const paragraph = paragraphText.trim();
@@ -896,13 +1410,16 @@ export default function WorkbenchPage() {
     setActiveSessionId(null);
     setChatMessages([]);
     setCanvasContentOverrides({});
+    setCanvasSaveStatus("idle");
   }, [collapseCanvas, abort, reset]);
 
   const handleSelectSession = useCallback(async (sessionId: string) => {
     collapseCanvas();
     abort();
     reset();
+    setShellView("case");
     setActiveSessionId(sessionId);
+    setCanvasSaveStatus("idle");
     setSessionTaskStatus((prev) => {
       if (prev[sessionId] !== "completed") return prev;
       const next = { ...prev };
@@ -1052,7 +1569,7 @@ export default function WorkbenchPage() {
     }
   }, [collapseCanvas, abort, reset, sessions, attachmentOnlyPlaceholder, run]);
 
-  const handleNewCase = useCallback(async () => {
+  const handleNewCase = useCallback(async (): Promise<Case | null> => {
     try {
       const res = await fetch("/api/v1/cases", {
         method: "POST",
@@ -1065,15 +1582,41 @@ export default function WorkbenchPage() {
         setCases((prev) => [newCase, ...prev]);
         setActiveCaseId(newCase.id);
         setActiveCaseDetail(newCase);
+        setActiveCaseDocuments([]);
+        setCaseLeftTab("info");
+        setShellView("case");
+        setFlowLauncherMode(null);
+        pendingSessionIdRef.current = null;
+        setActiveSessionId(null);
+        setChatMessages([]);
+        setCanvasContentOverrides({});
+        abort();
+        reset();
+        return newCase;
       }
     } catch {
       // non-blocking
     }
-  }, [text.newCase]);
+    return null;
+  }, [abort, reset, text.newCase]);
 
   const handleSelectCase = useCallback(async (caseId: string) => {
+    const isChangingCase = caseId !== activeCaseId;
     collapseCanvas();
+    if (isChangingCase) {
+      abort();
+      reset();
+      pendingSessionIdRef.current = null;
+      setActiveSessionId(null);
+      setChatMessages([]);
+      setCanvasContentOverrides({});
+      setCanvasSaveStatus("idle");
+    }
     setActiveCaseId(caseId);
+    setActiveCaseDetail(cases.find((item) => item.id === caseId) ?? null);
+    setCaseLeftTab("info");
+    setShellView("case");
+    setFlowLauncherMode(null);
     try {
       const res = await fetch(`/api/v1/cases/${encodeURIComponent(caseId)}`, { credentials: "include" });
       if (res.ok) {
@@ -1083,18 +1626,16 @@ export default function WorkbenchPage() {
     } catch {
       // non-blocking
     }
-  }, [collapseCanvas]);
+  }, [abort, activeCaseId, cases, collapseCanvas, reset]);
 
-  useEffect(() => {
-    const el = chatColumnRef.current;
-    if (!el) return;
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (entry) setChatHeight(entry.contentRect.height);
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
+  const handleLaunchFlow = useCallback((caseId: string, flow: QuickFlow | "custom", prompt?: string) => {
+    void handleSelectCase(caseId);
+    if (flow === "qa") return;
+    const submittedPrompt = flow === "custom" ? prompt?.trim() : flow === "oa"
+      ? "请基于当前案件文件起草 OA 答复文件；如果还需要先确认答复策略，请先给出可选择的策略。"
+      : "请翻译当前案件中的专利文件。如果没有指定目标语言，请根据原文语言在中文和英文之间翻译，并保持原文结构。";
+    if (submittedPrompt) handleSubmit(submittedPrompt, caseId, true);
+  }, [handleSelectCase, handleSubmit]);
 
 
   const activeCanvasContent = useMemo(() => {
@@ -1174,11 +1715,6 @@ export default function WorkbenchPage() {
       vfsFiles: mergedVfs
     };
   }, [canvasOverride, baseCanvasContent, liveCanvasContent, state.vfsFiles]);
-  const oaComplianceArtifact = extractOaComplianceArtifactFromVfs(
-    canvasPanelContent.vfsFiles ?? state.vfsFiles,
-    canvasPanelContent.intent ?? state.canvasIntent,
-  );
-
   // Lazy loading of source document texts for opened canvas artifacts
   const [fetchingLazyDocs, setFetchingLazyDocs] = useState<Set<string>>(new Set());
   useEffect(() => {
@@ -1254,8 +1790,8 @@ export default function WorkbenchPage() {
     };
   }, [activeSessionId, state.isStreaming, canvasPanelContent?.draftSegments?.__qaStatus?.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleTranslationDraftChange = useCallback((patch: TranslationCanvasPatch) => {
-    if (!currentCanvasKey || !canvasStorageKey) return;
+  const handleCanvasDraftChange = useCallback(async (patch: TranslationCanvasPatch) => {
+    if (!currentCanvasKey || !canvasStorageKey) return false;
 
     setCanvasContentOverrides(prev => {
       const previous = prev[canvasStorageKey] ?? canvasPanelContent;
@@ -1284,8 +1820,15 @@ export default function WorkbenchPage() {
     }));
 
     const sessionIdForPatch = activeSessionId ?? state.sessionId;
-    if (sessionIdForPatch) {
-      void fetch(`/api/v1/sessions/${encodeURIComponent(sessionIdForPatch)}/canvas`, {
+    if (!sessionIdForPatch) {
+      setCanvasSaveStatus("error");
+      return false;
+    }
+
+    const requestId = ++canvasSaveRequestRef.current;
+    setCanvasSaveStatus("saving");
+    try {
+      const res = await fetch(`/api/v1/sessions/${encodeURIComponent(sessionIdForPatch)}/canvas`, {
         method: "PATCH",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -1295,25 +1838,28 @@ export default function WorkbenchPage() {
           draft: patch.draft,
           vfsFiles: patch.vfsFiles,
         }),
-      })
-        .then(async (res) => {
-          if (!res.ok) return null;
-          return res.json() as Promise<{ messageId?: string }>;
-        })
-        .then((payload) => {
-          const persistedMessageId = payload?.messageId;
-          if (!persistedMessageId || !currentCanvasKey) return;
-          setChatMessages(prev => prev.map((message) =>
-            message.id === currentCanvasKey ? { ...message, persistedMessageId } : message
-          ));
-        })
-        .catch(() => {});
+      });
+      if (!res.ok) throw new Error(`canvas_save_${res.status}`);
+      const payload = await res.json() as { messageId?: string };
+      const persistedMessageId = payload?.messageId;
+      if (persistedMessageId && currentCanvasKey) {
+        setChatMessages(prev => prev.map((message) =>
+          message.id === currentCanvasKey ? { ...message, persistedMessageId } : message
+        ));
+      }
+      if (requestId === canvasSaveRequestRef.current) setCanvasSaveStatus("saved");
+      return true;
+    } catch {
+      if (requestId === canvasSaveRequestRef.current) setCanvasSaveStatus("error");
+      return false;
     }
   }, [activeSessionId, state.sessionId, currentCanvasKey, canvasStorageKey, canvasPanelContent, currentCanvasMessage?.persistedMessageId]);
 
   const handleCloseCanvas = collapseCanvas;
 
   const handleViewCanvas = useCallback((msgId: string) => {
+    setShellView("case");
+    setCanvasSaveStatus("idle");
     const target = chatMessages.find((message) => message.id === msgId);
     if (!target?.canvasContent) {
       setActiveCanvasMsgId(msgId);
@@ -1402,380 +1948,224 @@ export default function WorkbenchPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.agentStatus, state.isStreaming, state.draft, state.canvasIntent, state.vfsFiles, state.segments, state.draftSegments, normalizedStateIntent, pendingDraftMarkerId]);
 
-  const sessionGroups = groupSessionsByDate(sessions, {
-    today: text.today,
-    yesterday: text.yesterday,
-    earlier: text.earlier,
-  });
+  const activeCase = activeCaseDetail ?? cases.find((item) => item.id === activeCaseId) ?? null;
+  const activeCaseSessionList = activeCaseId ? caseSessions(activeCaseId, sessions) : [];
+  const activeArtifactMessages = chatMessages.filter((message) => Boolean(message.canvasContent));
+  const navItems: Array<{ id: Exclude<ShellView, "case">; label: string; icon: ReactNode }> = [
+    { id: "dashboard", label: "仪表台", icon: <Activity size={15} /> },
+    { id: "cases", label: "案件库", icon: <FolderOpen size={15} /> },
+    { id: "filecenter", label: "文件中心", icon: <FileText size={15} /> },
+    { id: "knowledge", label: "知识库", icon: <BookOpen size={15} /> },
+  ];
+  const taskPanelText = state.isStreaming
+    ? friendlyStageLabel(state.currentStage?.stage)
+    : state.agentStatus === "done"
+      ? "上一次 AI 任务已完成"
+      : state.agentStatus === "error"
+        ? "AI 任务遇到错误"
+        : "暂无进行中的任务，可在下方发起";
+  const taskPanelMode = state.isStreaming ? "running" : state.agentStatus === "done" ? "done" : state.agentStatus === "error" ? "error" : "idle";
 
-
+  const renderMainSurface = () => {
+    if (shellView === "dashboard") {
+      return (
+        <DashboardSurface
+          userName={userName}
+          cases={cases}
+          sessions={sessions}
+          sessionTaskStatus={sessionTaskStatus}
+          onNavigate={setShellView}
+          onOpenCase={handleSelectCase}
+          onStartFlow={setFlowLauncherMode}
+        />
+      );
+    }
+    if (shellView === "cases") {
+      return <CaseLibrarySurface cases={cases} onOpenCase={handleSelectCase} onCreateCase={handleNewCase} />;
+    }
+    if (shellView === "filecenter") {
+      return <FileCenterSurface cases={cases} onOpenCase={handleSelectCase} />;
+    }
+    if (shellView === "knowledge") {
+      return <KnowledgeFullView />;
+    }
+    return null;
+  };
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div className="sidebar-logo">
-          <div className="logo-mark">FM</div>
-          <span className="logo-text">FlowMind</span>
-          <span className="logo-badge">{text.logoBadge}</span>
-        </div>
-
-        <button className="sidebar-new-chat" onClick={handleNewChat}>
-          <Plus size={14} />
-          {text.newChat}
+    <div className="fm-app">
+      <header className="fm-topbar">
+        <button className="fm-brand" onClick={() => setShellView("dashboard")} aria-label="回到仪表台">
+          <span className="fm-brand-mark">FM</span>
+          <span className="fm-brand-name">FlowMind</span>
+          <span className="fm-brand-badge">{text.logoBadge}</span>
         </button>
-
-        <nav className="sidebar-nav">
-          <button className={`sidebar-nav-btn${sidebarView === "runlog" ? " active" : ""}`} onClick={() => switchSidebarView(sidebarView === "runlog" ? "sessions" : "runlog")} title={text.runLog}>
-            <Activity size={16} />
-            <span>{text.runLog}</span>
-          </button>
-          <button className={`sidebar-nav-btn${sidebarView === "knowledge" ? " active" : ""}`} onClick={() => switchSidebarView(sidebarView === "knowledge" ? "sessions" : "knowledge")} title={text.knowledgeBase}>
-            <BookOpen size={16} />
-            <span style={{ flex: 1 }}>{text.knowledge}</span>
-            {sidebarView === "knowledge"
-              ? <ChevronDown size={13} style={{ opacity: 0.5, flexShrink: 0 }} />
-              : <ChevronRight size={13} style={{ opacity: 0.35, flexShrink: 0 }} />}
-          </button>
-          <button className={`sidebar-nav-btn${sidebarView === "cases" ? " active" : ""}`} onClick={() => switchSidebarView(sidebarView === "cases" ? "sessions" : "cases")} title={text.cases}>
-            <FolderOpen size={16} />
-            <span>{text.cases}</span>
-          </button>
-          <button className={`sidebar-nav-btn${sidebarView === "sessions" ? " active" : ""}`} onClick={() => switchSidebarView("sessions")} title={text.sessionHistory}>
-            <MessageSquare size={16} />
-            <span>{text.history}</span>
-          </button>
+        <nav className="fm-topnav" aria-label="主导航">
+          {navItems.map((item) => {
+            const active = shellView === item.id || (shellView === "case" && item.id === "cases");
+            return (
+              <button key={item.id} className={active ? "active" : ""} onClick={() => setShellView(item.id)}>
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
         </nav>
-
-        <div className="sidebar-divider" />
-
-        <div className="sidebar-panel">
-          {sidebarView === "runlog" && (
-            <RunLog statusEvents={state.statusEvents} toolEvents={state.toolEvents} processingEvents={state.processingEvents} agentStatus={state.agentStatus} isStreaming={state.isStreaming} oaComplianceArtifact={oaComplianceArtifact} text={messages.runLog} />
-          )}
-
-          {/* Knowledge intro card — shows when knowledge engine is expanded */}
-          {sidebarView === "knowledge" && (
-            <div style={{ padding: "16px 12px", display: "flex", flexDirection: "column", gap: 14 }}>
-              <div style={{
-                padding: "18px 16px", borderRadius: 16,
-                background: "linear-gradient(135deg, rgba(252,192,122,0.12) 0%, rgba(249,181,103,0.06) 100%)",
-                border: "1px solid rgba(240,146,45,0.15)",
-              }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
-                  <BookOpen size={15} style={{ color: "var(--brand)" }} />
-                  <span style={{ fontSize: "0.82rem", fontWeight: 700, color: "var(--paper-ink-strong)" }}>知识引擎</span>
-                </div>
-                <p style={{ fontSize: "0.78rem", color: "var(--paper-ink-soft)", lineHeight: 1.65, margin: 0 }}>
-                  您的专属法律知识中枢。管理类案卷宗、专利文献与翻译术语，所有数据将自动向量化索引，为 AI Agent 提供精准的检索上下文。
-                </p>
-              </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                {[
-                  { icon: "⚖️", title: "类案判例库", desc: "民事/刑事卷宗上传与语义检索" },
-                  { icon: "📄", title: "专利参考库", desc: "现有技术文献管理与对比分析" },
-                  { icon: "📖", title: "翻译词典", desc: "双语术语维护，确保译文统一" },
-                  { icon: "📊", title: "RAG 健康监控", desc: "向量集合连通状态实时监测" },
-                ].map((item, i) => (
-                  <div key={i} style={{
-                    display: "flex", alignItems: "center", gap: 10, padding: "8px 10px",
-                    borderRadius: 10, background: "var(--paper-surface)", border: "1px solid var(--paper-line)",
-                    fontSize: "0.78rem", transition: "all 0.15s",
-                  }}>
-                    <span style={{ fontSize: "0.9rem", flexShrink: 0 }}>{item.icon}</span>
-                    <span style={{ display: "flex", flexDirection: "column" }}>
-                      <span style={{ fontWeight: 600, color: "var(--paper-ink-strong)" }}>{item.title}</span>
-                      <span style={{ fontSize: "0.72rem", color: "var(--paper-ink-faint)" }}>{item.desc}</span>
-                    </span>
-                  </div>
-                ))}
-              </div>
-              <p style={{ fontSize: "0.72rem", color: "var(--paper-ink-faint)", lineHeight: 1.5, margin: 0, fontStyle: "italic" }}>
-                点击左侧子导航切换不同知识库模块。上传的文件将自动进入异步解析→向量化→入库全链路。
-              </p>
-            </div>
-          )}
-
-          {sidebarView === "cases" && (
-            <div className="cases-panel">
-              <div className="cases-panel-header">
-                <button className="cases-expand-btn" onClick={() => setCasesExpanded((e) => !e)}>
-                  {casesExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                  <span>{text.cases} ({cases.length})</span>
-                </button>
-                <button className="cases-new-btn" onClick={handleNewCase} title={text.newCase}>
-                  <Plus size={14} />
-                </button>
-              </div>
-              {casesExpanded && (
-                <div className="cases-list">
-                  {cases.length === 0 ? (
-                    <div className="cases-empty">{text.noCases}</div>
-                  ) : (
-                    cases.map((c) => (
-                      <div key={c.id}>
-                        <button
-                          className={`case-item${c.id === activeCaseId ? " active" : ""}`}
-                          onClick={() => handleSelectCase(c.id)}
-                        >
-                          <FolderOpen size={13} />
-                          <span className="case-title">{c.title}</span>
-                          {c.deadlineAt && (() => {
-                            const daysLeft = Math.ceil((new Date(c.deadlineAt).getTime() - Date.now()) / 86400000);
-                            const isUrgent = daysLeft <= 30;
-                            return daysLeft > 0 ? (
-                              <span className={`deadline-badge${isUrgent ? " urgent" : ""}`}>
-                                {isUrgent ? "🚨" : "⏰"} {daysLeft}天
-                              </span>
-                            ) : daysLeft === 0 ? (
-                              <span className="deadline-badge urgent">🚨 今天截止</span>
-                            ) : (
-                              <span className="deadline-badge overdue">⚠️ 已逾期</span>
-                            );
-                          })()}
-                        </button>
-                        {c.id === activeCaseId && (
-                          <CaseDetailPanel
-                            caseId={c.id}
-                            caseTitle={c.title}
-                            sessions={sessions.filter(s => s.caseId === c.id)}
-                            activeSessionId={activeSessionId}
-                            sessionTaskStatus={sessionTaskStatus}
-                            onSelectSession={handleSelectSession}
-                            onRenameCase={async (newTitle) => {
-                              await fetch(`/api/v1/cases/${c.id}/title`, {
-                                method: "PATCH",
-                                headers: { "Content-Type": "application/json" },
-                                credentials: "include",
-                                body: JSON.stringify({ title: newTitle }),
-                              });
-                              setCases(prev => prev.map(x => x.id === c.id ? { ...x, title: newTitle } : x));
-                            }}
-                          />
-                        )}
-                      </div>
-                    ))
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {sidebarView === "sessions" && (
-            <div className="sidebar-history">
-              {isSidebarLoading ? (
-                <div style={{ padding: "12px", display: "flex", flexDirection: "column", gap: "12px" }}>
-                  {[...Array(4)].map((_, i) => (
-                    <div key={i} style={{ height: "36px", background: "var(--paper-line)", borderRadius: "6px", animation: "pulse 1.5s infinite ease-in-out", opacity: 0.5 }} />
-                  ))}
-                </div>
-              ) : sessionGroups.length === 0 ? (
-                <div className="history-empty">{text.noSessions}</div>
-              ) : (
-                sessionGroups.map((group) => (
-                  <div key={group.label} className="history-group">
-                    <div className="history-group-label">{group.label}</div>
-                    {group.items.map((s) => {
-                      const status = sessionTaskStatus[s.id] ?? (s.isActive ? "processing" : undefined);
-                      return (
-                        <button key={s.id} className={`history-item${s.id === activeSessionId ? " active" : ""}${status ? ` ${status}` : ""}`} onClick={() => handleSelectSession(s.id)}>
-                          {status === "processing" ? (
-                            <Loader2 size={13} className="hist-icon history-status-spinner" />
-                          ) : status === "completed" ? (
-                            <CheckCircle2 size={13} className="hist-icon history-completed-icon" />
-                          ) : (
-                            <MessageSquare size={13} className="hist-icon" />
-                          )}
-                          <span className="hist-label">{s.title}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ))
-              )}
-            </div>
-          )}
-        </div>
-
-        <div className="sidebar-footer" style={{ position: "relative" }}>
-          {showUserMenu && (
-            <div style={{ position: "absolute", bottom: "calc(100% + 4px)", left: 12, width: "calc(100% - 24px)", background: "var(--bg-elevated)", border: "1px solid var(--border)", borderRadius: 6, padding: 4, boxShadow: "var(--shadow-md)" }}>
-              <button
-                onClick={handleLogout}
-                style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", padding: "8px 12px", background: "none", border: "none", borderRadius: 4, cursor: "pointer", color: "var(--red)", fontSize: "0.85rem", textAlign: "left", transition: "background 0.1s" }}
-                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "var(--red-soft)"; }}
-                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "transparent"; }}
-              >
-                <LogOut size={14} />
-                {text.logout}
-              </button>
-            </div>
-          )}
-          <div className="sidebar-user-card" onClick={() => setShowUserMenu((prev) => !prev)} style={{ cursor: "pointer" }}>
-            <div className="user-avatar">{userName.slice(0, 2).toUpperCase()}</div>
-            <div className="user-meta">
-              <div className="user-name">{userName}</div>
-              <div className="user-role">{userRole === "user" ? text.patentLawyer : userRole}</div>
-            </div>
-            <button
-              className="sidebar-dashboard-btn"
-              title={text.dashboardBtn}
-              onClick={(e) => { e.stopPropagation(); switchSidebarView("dashboard"); }}
-              style={{
-                marginLeft: "auto",
-                background: sidebarView === "dashboard" ? "var(--brand-soft)" : "rgba(255,255,255,0.04)",
-                border: sidebarView === "dashboard" ? "1px solid var(--brand)" : "1px solid var(--border)",
-                cursor: "pointer",
-                color: sidebarView === "dashboard" ? "var(--brand)" : "var(--ink-muted)",
-                padding: "5px 7px",
-                borderRadius: 6,
-                transition: "all 0.15s ease",
-                display: "flex",
-                alignItems: "center",
-                gap: 4,
-              }}
-              onMouseEnter={(e) => {
-                if (sidebarView !== "dashboard") {
-                  e.currentTarget.style.background = "var(--brand-soft)";
-                  e.currentTarget.style.borderColor = "var(--brand)";
-                  e.currentTarget.style.color = "var(--brand)";
-                  e.currentTarget.style.transform = "scale(1.05)";
-                }
-              }}
-              onMouseLeave={(e) => {
-                if (sidebarView !== "dashboard") {
-                  e.currentTarget.style.background = "rgba(255,255,255,0.04)";
-                  e.currentTarget.style.borderColor = "var(--border)";
-                  e.currentTarget.style.color = "var(--ink-muted)";
-                  e.currentTarget.style.transform = "none";
-                }
-              }}
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" />
-                <rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" />
-              </svg>
-            </button>
-          </div>
-          {sidebarView === "dashboard" && (
-            <DashboardInline
-              onClose={() => switchSidebarView("sessions")}
-              text={{
-                dashboardTitle: text.dashboardTitle,
-                loading: text.loading,
-                sessions: text.sessions,
-                messages: text.messages,
-                tokens: text.tokens,
-                cost: text.cost,
-                noData: text.noData,
-              }}
-            />
-          )}
-        </div>
-      </aside>
-
-      <main className="main-area">
-        {sidebarView === "knowledge" ? (
-          <KnowledgeFullView />
-        ) : (
-          <>
-            <div className="topbar">
-              <span className="topbar-title">{activeCaseDetail ? activeCaseDetail.title : text.defaultTitle}</span>
-              <span className={`topbar-badge ${state.isStreaming ? "streaming" : state.agentStatus === "done" ? "done" : state.agentStatus === "error" ? "error" : "idle"}`}>
-                {state.isStreaming ? text.processing : state.agentStatus === "done" ? text.done : state.agentStatus === "error" ? text.error : text.ready}
+        <div className="fm-top-actions">
+          {state.isStreaming && <button className="fm-danger-btn" onClick={abort}>停止</button>}
+          <button className="fm-version-btn" onClick={() => setIsReleaseNotesOpen(true)} title="版本更新">
+            <Bell size={14} />
+            <span>{CURRENT_VERSION}</span>
+          </button>
+          <div className="fm-user-menu-wrap">
+            <button className="fm-user-pill" onClick={() => setShowUserMenu((value) => !value)}>
+              <span className="fm-user-avatar">{userName.slice(0, 2).toUpperCase()}</span>
+              <span className="fm-user-meta">
+                <strong>{userName}</strong>
+                <em>{userRole === "user" ? text.patentLawyer : userRole}</em>
               </span>
-              {state.isStreaming && <button className="topbar-btn danger" onClick={() => { abort(); }}>{text.stop}</button>}
-              {hasCanvasAvailable && (
-                <button
-                  className="topbar-btn"
-                  onClick={handleToggleCanvas}
-                  style={!canvasDismissed ? { background: "var(--brand-soft)", color: "var(--brand)", borderColor: "rgba(200,147,108,0.4)" } : undefined}
-                >
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: 4, verticalAlign: "middle" }}>
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" />
-                  </svg>
-                  {canvasDismissed ? "打开画板" : "关闭画板"}
-                </button>
+            </button>
+            {showUserMenu && (
+              <div className="fm-user-popover">
+                <button onClick={handleLogout}><LogOut size={14} /> 退出登录</button>
+              </div>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {shellView === "case" ? (
+        <main className="fm-case-view">
+          <div className="fm-case-topbar">
+            <button className="fm-back-btn" onClick={() => setShellView("dashboard")}>
+              <ArrowLeft size={15} />
+              仪表台
+            </button>
+            <div className="fm-crumb">案件库 / <b>{activeCase?.title || "未选择案件"}</b></div>
+            <div className="fm-case-top-spacer" />
+            {activeCase?.deadlineAt && (
+              <span className={`fm-badge ${caseTone(activeCase)}`}>
+                答复期限剩余 {daysUntil(activeCase.deadlineAt) ?? "-"} 天 · {formatDate(activeCase.deadlineAt)}
+              </span>
+            )}
+            <span className={`fm-status-pill ${caseTone(activeCase)}`}>{caseStatusLabel(activeCase?.status)}</span>
+            <button className="fm-case-command" onClick={handleNewChat}><Plus size={14} /> 新会话</button>
+            {hasCanvasAvailable && (
+              <span className={`fm-save-state ${canvasSaveStatus}`}>
+                <Save size={13} />
+                {canvasSaveStatus === "saving" ? "正在保存" : canvasSaveStatus === "error" ? "保存失败" : canvasSaveStatus === "saved" ? "已保存" : "自动保存"}
+              </span>
+            )}
+          </div>
+
+          <div className="fm-case-columns">
+            <CaseLeftPanel
+              activeTab={caseLeftTab}
+              setActiveTab={setCaseLeftTab}
+              activeCase={activeCase}
+              docs={activeCaseDocuments}
+              sessions={activeCaseSessionList}
+              artifactMessages={activeArtifactMessages}
+              activeSessionId={activeSessionId}
+              sessionTaskStatus={sessionTaskStatus}
+              onSelectSession={handleSelectSession}
+              onViewCanvas={handleViewCanvas}
+            />
+
+            <section className="fm-case-middle">
+              {showCanvas ? (
+                <div className="fm-canvas-stage">
+                  <ArtifactsPanel
+                    caseId={activeCaseId}
+                    documentKey={currentCanvasKey}
+                    draft={canvasPanelContent.draft ?? ""}
+                    sources={sourcesContent}
+                    sourceDocText={canvasPanelContent.sourceDocText ?? sourceDocText}
+                    segments={canvasPanelContent.segments ?? state.segments}
+                    draftSegments={canvasPanelContent.draftSegments ?? state.draftSegments}
+                    translationProgress={state.translationProgress}
+                    isGenerating={state.isStreaming}
+                    canvasIntent={normalizeCanvasIntent(canvasPanelContent.intent ?? state.canvasIntent)}
+                    onClose={handleCloseCanvas}
+                    vfsFiles={canvasPanelContent.vfsFiles ?? state.vfsFiles}
+                    onDiscuss={handleCanvasDiscuss}
+                    saveStatus={canvasSaveStatus}
+                    onCanvasDraftChange={handleCanvasDraftChange}
+                    onTranslationDraftChange={handleCanvasDraftChange}
+                  />
+                </div>
+              ) : (
+                <CaseCanvasHome
+                  activeCase={activeCase}
+                  docs={activeCaseDocuments}
+                  sessions={activeCaseSessionList}
+                  artifactMessages={activeArtifactMessages}
+                  onViewCanvas={handleViewCanvas}
+                />
               )}
-              <button className="topbar-btn" onClick={handleNewChat}>{text.newChat}</button>
-              <button
-                className="topbar-version-btn"
-                onClick={() => setIsReleaseNotesOpen(true)}
-                title="版本更新"
-                aria-label="版本更新"
-              >
-                <Bell size={14} />
-                <span>{CURRENT_VERSION}</span>
-              </button>
-            </div>
+            </section>
 
-            <div className="content-pane">
-              <PanelGroup orientation="horizontal">
-                <Panel defaultSize={showCanvas ? 50 : 100} minSize={20}>
-                  <div ref={chatColumnRef} style={{ height: "100%", display: "flex", flexDirection: "column", overflow: "hidden" }}>
-                    <ChatColumn
-                      statusEvents={state.statusEvents}
-                      toolEvents={state.toolEvents}
-                      processingEvents={state.processingEvents}
-                      isStreaming={state.isStreaming}
-                      agentStatus={state.agentStatus}
-                      draft={effectiveDraft}
-                      directReply={state.directReply}
-                      visibleReply={state.visibleReply}
-                      error={state.error}
-                      suggestions={intentCards}
-                      hasDraft={hasCanvasAvailable}
-                      activeConvId={activeSessionId}
-                      activeCaseId={activeCaseId}
-                      messages={chatMessages}
-                      setMessages={setChatMessages}
-                      onSubmit={handleSubmit}
-                      onAbort={abort}
-                      onToggleCanvas={handleToggleCanvas}
-                      onViewCanvas={handleViewCanvas}
-                      canvasDismissed={canvasDismissed}
-                      oaOptions={state.oaOptions}
-                      oaOptionsLoading={state.oaOptionsLoading}
-                      currentStage={state.currentStage}
-                      sessionLoading={isSessionLoading}
-                      text={messages.chatColumn}
-                    />
-                  </div>
-                </Panel>
-
-                {showCanvas && (
-                  <>
-                    <PanelResizeHandle className="custom-resize-handle" />
-                    <Panel defaultSize={50} minSize={20}>
-                      <ArtifactsPanel
-                        caseId={activeCaseId}
-                        draft={canvasPanelContent.draft ?? ""}
-                        sources={sourcesContent}
-                        sourceDocText={canvasPanelContent.sourceDocText ?? sourceDocText}
-                        segments={canvasPanelContent.segments ?? state.segments}
-                        draftSegments={canvasPanelContent.draftSegments ?? state.draftSegments}
-                        translationProgress={state.translationProgress}
-                        isGenerating={state.isStreaming}
-                        syncHeight={chatHeight}
-                        canvasIntent={normalizeCanvasIntent(canvasPanelContent.intent ?? state.canvasIntent)}
-                        onClose={handleCloseCanvas}
-                        vfsFiles={canvasPanelContent.vfsFiles ?? state.vfsFiles}
-                        onDiscuss={handleCanvasDiscuss}
-                        onTranslationDraftChange={handleTranslationDraftChange}
-                      />
-                    </Panel>
-                  </>
+            <aside className="fm-ai-panel">
+              <div className={`fm-task-panel ${taskPanelMode}`}>
+                <span className="fm-task-dot" />
+                <div>
+                  <strong>AI 任务状态</strong>
+                  <p>{taskPanelText}</p>
+                </div>
+                {hasCanvasAvailable && (
+                  <button onClick={handleToggleCanvas}>{canvasDismissed ? "打开画布" : "收起画布"}</button>
                 )}
-              </PanelGroup>
-            </div>
-          </>
-        )}
-      </main>
+              </div>
+              <ChatColumn
+                statusEvents={state.statusEvents}
+                toolEvents={state.toolEvents}
+                processingEvents={state.processingEvents}
+                isStreaming={state.isStreaming}
+                agentStatus={state.agentStatus}
+                draft={effectiveDraft}
+                directReply={state.directReply}
+                visibleReply={state.visibleReply}
+                error={state.error}
+                suggestions={intentCards}
+                hasDraft={hasCanvasAvailable}
+                activeConvId={activeSessionId}
+                activeCaseId={activeCaseId}
+                messages={chatMessages}
+                setMessages={setChatMessages}
+                onSubmit={handleSubmit}
+                onAbort={abort}
+                onToggleCanvas={handleToggleCanvas}
+                onViewCanvas={handleViewCanvas}
+                canvasDismissed={canvasDismissed}
+                oaOptions={state.oaOptions}
+                oaOptionsLoading={state.oaOptionsLoading}
+                currentStage={state.currentStage}
+                sessionLoading={isSessionLoading}
+                text={messages.chatColumn}
+              />
+            </aside>
+          </div>
+        </main>
+      ) : (
+        renderMainSurface()
+      )}
 
-      <ReleaseNotesModal 
-        isOpen={isReleaseNotesOpen} 
-        onClose={() => setIsReleaseNotesOpen(false)} 
-        currentVersion={CURRENT_VERSION} 
-        notes={RELEASE_NOTES} 
+      {shellView !== "case" && (
+        <GlobalAiEntry
+          mode={flowLauncherMode}
+          cases={cases}
+          onModeChange={setFlowLauncherMode}
+          onClose={() => setFlowLauncherMode(null)}
+          onLaunch={handleLaunchFlow}
+          onCreateCase={handleNewCase}
+        />
+      )}
+
+      <ReleaseNotesModal
+        isOpen={isReleaseNotesOpen}
+        onClose={() => setIsReleaseNotesOpen(false)}
+        currentVersion={CURRENT_VERSION}
+        notes={RELEASE_NOTES}
       />
     </div>
   );

@@ -29,6 +29,15 @@ export class CasesService {
         }
     }
 
+    private async touchCaseForSession(sessionId: string, updatedAt: string) {
+        const session = await this.store.sessions.findOne({ id: sessionId });
+        if (!session?.caseId) return;
+        await this.store.cases.updateOne(
+            { id: session.caseId },
+            { $set: { updatedAt } }
+        );
+    }
+
     private updateDraftReadyBlock(content: string, patch: { intent?: string; draft?: string; vfsFiles?: Record<string, string> }): string | null {
         const marker = "__DRAFT_READY__";
         const markerIndex = content.indexOf(marker);
@@ -224,10 +233,12 @@ export class CasesService {
             { id: message.id, sessionId },
             { $set: { content: nextContent } }
         );
+        const updatedAt = new Date().toISOString();
         await this.store.sessions.updateOne(
             { id: sessionId, lawyerId },
-            { $set: { updatedAt: new Date().toISOString() } }
+            { $set: { updatedAt } }
         );
+        await this.touchCaseForSession(sessionId, updatedAt);
         return { id: message.id };
     }
 
@@ -260,10 +271,12 @@ export class CasesService {
             { id: message.id, sessionId },
             { $set: { content: nextContent } }
         );
+        const updatedAt = new Date().toISOString();
         await this.store.sessions.updateOne(
             { id: sessionId },
-            { $set: { updatedAt: new Date().toISOString() } }
+            { $set: { updatedAt } }
         );
+        await this.touchCaseForSession(sessionId, updatedAt);
         return { id: message.id };
     }
 

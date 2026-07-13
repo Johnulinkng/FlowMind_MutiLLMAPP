@@ -282,6 +282,7 @@ type TranslationDraftPatch = {
 
 interface ArtifactsPanelProps {
     caseId?: string | null;
+    documentKey?: string | null;
     draft: string;
     sources: string;
     /** Source document text — populated for translation so left pane shows original */
@@ -303,7 +304,9 @@ interface ArtifactsPanelProps {
     vfsFiles?: Record<string, string>;
     /** Callback when user clicks "Discuss" on a paragraph — sends text to chat input */
     onDiscuss?: (paragraphText: string) => void;
-    onTranslationDraftChange?: (patch: TranslationDraftPatch) => void;
+    saveStatus?: "idle" | "saving" | "saved" | "error";
+    onCanvasDraftChange?: (patch: TranslationDraftPatch) => void | boolean | Promise<void | boolean>;
+    onTranslationDraftChange?: (patch: TranslationDraftPatch) => void | boolean | Promise<void | boolean>;
 }
 
 type ParagraphBlock = { kind: "paragraph"; paragraphIndex: number; text: string };
@@ -368,11 +371,13 @@ function countReadableChars(text: string): number {
     return cjkCount + latinCount;
 }
 
-export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose, vfsFiles, onDiscuss, onTranslationDraftChange }: ArtifactsPanelProps) {
+export function ArtifactsPanel({ caseId, documentKey, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose, vfsFiles, onDiscuss, saveStatus = "idle", onCanvasDraftChange, onTranslationDraftChange }: ArtifactsPanelProps) {
     const MAX_TRANSLATION_EDIT_HEIGHT = 320;
     const [activeTab, setActiveTab] = useState<"document" | "sources">("document");
     const [editorMode, setEditorMode] = useState<"preview" | "monaco" | "diff">("preview");
     const [editedDraft, setEditedDraft] = useState<string>("");
+    const [documentDirty, setDocumentDirty] = useState(false);
+    const editedDraftRef = useRef(editedDraft);
     const [copied, setCopied] = useState(false);
     const [isExpanded, setIsExpanded] = useState(false);
     const previewRef = useRef<HTMLDivElement>(null);
@@ -528,6 +533,18 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     const opinionDoc = oaDocs.opinionResponse;
     const claimsDoc = oaDocs.claimsAmendment;
     const currentOaDoc = oaActiveDoc === "opinion" ? opinionDoc : claimsDoc;
+    const editableDocumentContent = isTranslation
+        ? ""
+        : activeArtifact?.content || (isOaDrafting ? currentOaDoc : draft);
+    const editableDocumentKey = activeArtifact?.id
+        ? `${documentKey || caseId || "local"}:${activeArtifact.id}`
+        : `${documentKey || caseId || "local"}:${canvasIntent || "document"}:${oaActiveDoc}`;
+    useEffect(() => { editedDraftRef.current = editedDraft; }, [editedDraft]);
+    useEffect(() => {
+        setEditorMode("preview");
+        setEditedDraft("");
+        setDocumentDirty(false);
+    }, [editableDocumentKey]);
     useEffect(() => {
         if (oaActiveDoc === "claims" && !claimsDoc) setOaActiveDoc("opinion");
     }, [claimsDoc, oaActiveDoc]);
@@ -2011,13 +2028,93 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
     const sourceBlocks = referenceContent
         ? referenceContent.split("\n\n").filter(Boolean)
         : [];
-    const exportContent = isOaDrafting
-        ? (canvasArtifacts.length > 0 ? (activeArtifact?.content || "") : currentOaDoc)
-        : isTranslation
-            ? translatedParas.join("\n\n")
-            : hasCanvasArtifacts
-                ? (activeArtifact?.content || "")
-                : (editedDraft || draft);
+    const exportContent = documentDirty
+        ? editedDraft
+        : isOaDrafting
+            ? (canvasArtifacts.length > 0 ? (activeArtifact?.content || "") : currentOaDoc)
+            : isTranslation
+                ? translatedParas.join("\n\n")
+                : hasCanvasArtifacts
+                    ? (activeArtifact?.content || "")
+                    : draft;
+
+    function selectDocumentMode(mode: "preview" | "monaco" | "diff") {
+        if (mode !== "preview" && !documentDirty) setEditedDraft(editableDocumentContent);
+        setEditorMode(mode);
+    }
+
+    async function saveEditedDocument(returnToPreview = true) {
+        if (!onCanvasDraftChange || !documentDirty) return;
+        const nextDraft = editedDraft;
+        const nextVfs: Record<string, string> = { ...(vfsFiles ?? {}), "draft.txt": nextDraft };
+
+        if (parsedCanvasArtifacts && activeArtifact) {
+            nextVfs["canvas_artifacts.json"] = JSON.stringify({
+                ...parsedCanvasArtifacts,
+                artifacts: parsedCanvasArtifacts.artifacts.map((artifact) =>
+                    artifact.id === activeArtifact.id ? { ...artifact, content: nextDraft, status: "complete" as const } : artifact
+                ),
+            }, null, 2);
+            if (activeArtifact.kind === "oa_opinion") nextVfs["opinion_response.txt"] = nextDraft;
+            if (activeArtifact.kind === "oa_claims") nextVfs["claims_amendment.txt"] = nextDraft;
+        } else if (isOaDrafting) {
+            nextVfs[oaActiveDoc === "claims" ? "claims_amendment.txt" : "opinion_response.txt"] = nextDraft;
+        }
+
+        const saved = await onCanvasDraftChange({ draft: nextDraft, vfsFiles: nextVfs });
+        if (saved === false) return;
+        if (editedDraftRef.current === nextDraft) {
+            setDocumentDirty(false);
+            if (returnToPreview) setEditorMode("preview");
+        }
+    }
+
+    useEffect(() => {
+        if (!documentDirty || !onCanvasDraftChange || isGenerating || saveStatus === "saving") return;
+        const timeoutId = window.setTimeout(() => {
+            void saveEditedDocument(false);
+        }, 900);
+        return () => window.clearTimeout(timeoutId);
+    }, [documentDirty, editedDraft, editableDocumentKey, isGenerating, onCanvasDraftChange, saveStatus]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    function renderDocumentEditor() {
+        const modified = documentDirty ? editedDraft : editableDocumentContent;
+        return (
+            <div className="canvas-document-editor">
+                {editorMode === "diff" ? (
+                    <MonacoDiffEditor
+                        height="100%"
+                        language="markdown"
+                        original={editableDocumentContent}
+                        modified={modified}
+                        theme="vs-light"
+                        options={{ wordWrap: "on", minimap: { enabled: false }, fontSize: 14, lineHeight: 24, padding: { top: 16 }, renderSideBySide: true, readOnly: false }}
+                        onMount={(editor) => {
+                            editor.getModifiedEditor().onDidChangeModelContent(() => {
+                                const value = editor.getModifiedEditor().getValue();
+                                setEditedDraft(value);
+                                setDocumentDirty(value !== editableDocumentContent);
+                            });
+                        }}
+                    />
+                ) : (
+                    <MonacoEditor
+                        height="100%"
+                        defaultLanguage="markdown"
+                        value={modified}
+                        theme="vs-light"
+                        onChange={(value) => {
+                            const nextValue = value || "";
+                            setEditedDraft(nextValue);
+                            setDocumentDirty(nextValue !== editableDocumentContent);
+                        }}
+                        options={{ wordWrap: "on", minimap: { enabled: false }, fontSize: 14, lineHeight: 24, padding: { top: 16 } }}
+                    />
+                )}
+            </div>
+        );
+    }
+
     async function exportDraftFile(format: ExportFileFormat, patentOffice?: PatentOfficeExportFormat) {
         try {
             const cId = caseId || "temp_export";
@@ -2866,6 +2963,11 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                 </div>
                 <span className="art-name">{canvasDisplayName}</span>
                 <span className={`art-indicator${isGenerating ? " live" : ""}`} title={isGenerating ? "Generating" : "Ready"} />
+                {!isGenerating && (saveStatus !== "idle" || documentDirty) && (
+                    <span className={`canvas-save-indicator ${saveStatus}${documentDirty ? " dirty" : ""}`}>
+                        {saveStatus === "saving" ? "正在保存" : saveStatus === "error" ? "保存失败" : documentDirty ? "有未保存修改" : "已保存"}
+                    </span>
+                )}
 
                 <div className="artifacts-tabs">
                     <button className={`art-tab${activeTab === "document" ? " active" : ""}`} onClick={() => setActiveTab("document")}>
@@ -2982,6 +3084,19 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                     </div>
 
                     <div style={{ flex: 1 }} />
+                    {!isTranslation && editableDocumentContent && !isGenerating && (
+                        <div className="canvas-edit-controls" role="group" aria-label="文档模式">
+                            <button className={editorMode === "preview" ? "active" : ""} onClick={() => selectDocumentMode("preview")}>预览</button>
+                            <button className={editorMode === "monaco" ? "active" : ""} onClick={() => selectDocumentMode("monaco")}>编辑</button>
+                            <button className={editorMode === "diff" ? "active" : ""} onClick={() => selectDocumentMode("diff")}>Diff</button>
+                        </div>
+                    )}
+                    {!isTranslation && documentDirty && (
+                        <button className="art-tool-btn art-tool-btn-accent" onClick={() => void saveEditedDocument()} disabled={saveStatus === "saving"}>
+                            <Check size={12} style={{ marginRight: 6 }} />
+                            {saveStatus === "saving" ? "保存中..." : "保存修改"}
+                        </button>
+                    )}
                     {isTranslation && (
                         <button
                             className={`art-tool-btn${pendingSuggestionCount() > 0 ? " art-tool-btn-accent" : ""}`}
@@ -3010,7 +3125,9 @@ export function ArtifactsPanel({ caseId, draft, sources, sourceDocText, isGenera
                         ))}
                     </div>
                 ) : activeTab === "document" ? (
-                    (isTranslation || isOaDrafting || hasCanvasArtifacts) ? (
+                    (!isTranslation && editorMode !== "preview" && editableDocumentContent) ? (
+                        renderDocumentEditor()
+                    ) : (isTranslation || isOaDrafting || hasCanvasArtifacts) ? (
                         renderContent()
                     ) : (
                     <div className="doc-preview" style={editorMode !== "preview" ? { padding: 0, height: "100%", display: "flex", flexDirection: "column" } : undefined}>
