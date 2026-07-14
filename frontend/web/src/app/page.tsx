@@ -52,7 +52,11 @@ interface Case {
   id: string;
   title: string;
   status?: string;
-  workflowStatus?: "oa_pending" | "translation_review" | "authorized";
+  workflowStatus?: "oa_pending" | "translation_review" | "draft_review" | "authorized";
+  caseStage?: "processing" | "deadline_overdue" | "oa_pending" | "draft_review" | "translation_review" | "authorized" | "cataloging" | "ready" | "empty" | "closed" | "archived";
+  deadlineDays?: number | null;
+  documentCount?: number;
+  artifactCount?: number;
   patentNo?: string;
   applicant?: string;
   filingDate?: string;
@@ -106,14 +110,32 @@ type CaseDocument = {
   reviewStatus?: string;
   sizeBytes?: number;
   uploadedAt?: string;
+  deduplicated?: boolean;
 };
 
 type WorkspaceDocument = {
   key: string;
   messageId: string;
+  sessionId?: string;
+  persistedMessageId?: string;
   artifactId?: string;
   title: string;
   kind: string;
+  createdAt?: string;
+  sessionTitle?: string;
+};
+
+type CaseArtifact = {
+  id: string;
+  caseId: string;
+  sessionId: string;
+  messageId: string;
+  artifactId: string;
+  title: string;
+  kind: string;
+  canvasIntent: string;
+  createdAt: string;
+  sessionTitle: string;
 };
 
 function documentWorkspaceCaseId(document: CaseDocument): string {
@@ -284,7 +306,7 @@ function buildWorkspaceDocuments(messages: ChatMsg[]): WorkspaceDocument[] {
     const artifacts = getVisibleCanvasArtifacts(payload?.artifacts ?? [], payload?.intent ?? intent);
     if (artifacts.length > 0) {
       for (const artifact of artifacts) {
-        const key = `artifact:${artifact.kind}:${artifact.id}`;
+        const key = `artifact:${message.id}:${artifact.kind}:${artifact.id}`;
         if (!documents.has(key)) {
           documents.set(key, {
             key,
@@ -455,13 +477,25 @@ function caseStatusLabel(status?: string): string {
 }
 
 function caseWorkflowLabel(caseItem?: Case | null): string {
+  if (caseItem?.caseStage === "processing") return "AI 处理中";
+  if (caseItem?.caseStage === "deadline_overdue") return "答复已逾期";
+  if (caseItem?.caseStage === "cataloging") return "资料整理中";
+  if (caseItem?.caseStage === "empty") return "待补充文件";
+  if (caseItem?.caseStage === "draft_review") return "文书待复核";
+  if (caseItem?.caseStage === "translation_review") return "译文待复核";
+  if (caseItem?.caseStage === "authorized") return "已授权";
+  if (caseItem?.caseStage === "ready") return "资料就绪";
+  if (caseItem?.caseStage === "closed") return "已结案";
+  if (caseItem?.caseStage === "archived") return "已归档";
   if (caseItem?.workflowStatus === "oa_pending") return "待起草答复";
+  if (caseItem?.workflowStatus === "draft_review") return "文书待复核";
   if (caseItem?.workflowStatus === "translation_review") return "翻译审核中";
   if (caseItem?.workflowStatus === "authorized") return "已授权";
   return caseStatusLabel(caseItem?.status);
 }
 
 function caseTone(caseItem?: Case | null): "urgent" | "normal" | "calm" {
+  if (caseItem?.caseStage === "deadline_overdue") return "urgent";
   const days = daysUntil(caseItem?.deadlineAt || caseItem?.replyDeadline);
   if (typeof days === "number" && days >= 0 && days <= 7) return "urgent";
   if (caseItem?.status === "closed" || caseItem?.status === "archived") return "calm";
@@ -481,6 +515,19 @@ function parseStatusLabel(status?: string): string {
   if (status === "processing") return "解析中";
   if (status === "failed") return "解析失败";
   return "待解析";
+}
+
+function documentTreeStatus(document: CaseDocument): { label: string; detail: string; tone: string } {
+  if (document.catalogStatus === "failed") {
+    return { label: "目录失败", detail: document.catalogError || "可在文件中心重试", tone: "failed" };
+  }
+  if (document.catalogStatus !== "completed") {
+    return { label: document.catalogStatus === "processing" ? "正在提取目录" : "等待目录提取", detail: "轻量读取前 3 页及末页", tone: "processing" };
+  }
+  if (document.parseStatus === "completed" && document.ragStatus === "indexed") {
+    return { label: "全文可用", detail: `${document.extractedMeta?.category || "已分类"} · 已建立检索索引`, tone: "completed" };
+  }
+  return { label: "目录已提取", detail: `${document.extractedMeta?.category || "已分类"} · 全文按需读取`, tone: "catalog" };
 }
 
 function caseSessions(caseId: string, sessions: Session[]): Session[] {
@@ -696,10 +743,30 @@ type CatalogReviewPayload = {
 type BatchImportProgress = {
   index: number;
   filename: string;
-  status: "queued" | "uploading" | "cataloging" | "completed" | "failed";
+  status: "queued" | "uploading" | "password_required" | "cataloging" | "completed" | "failed";
   documentId?: string;
   message?: string;
 };
+
+type ArchiveImportResponse = {
+  status: "password_required" | "completed";
+  importId: string;
+  error?: string;
+  imported?: number;
+  skipped?: number;
+  failed?: number;
+  entries?: Array<{ filename: string; sizeBytes: number; encrypted: boolean; supported: boolean }>;
+  results?: Array<{ filename: string; status: "imported" | "skipped" | "failed"; documentId?: string; deduplicated?: boolean; message?: string }>;
+};
+
+async function readFileAsBase64(file: File): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || "").split(",")[1] || "");
+    reader.onerror = () => reject(reader.error || new Error("文件读取失败"));
+    reader.readAsDataURL(file);
+  });
+}
 
 function FileCenterSurface({
   cases,
@@ -708,6 +775,9 @@ function FileCenterSurface({
   onOpenCase,
   onLinkDocument,
   onBatchImport,
+  onArchiveImport,
+  onArchiveUnlock,
+  onArchiveCancel,
   onPreviewDocument,
   onDeepParse,
   onRetryCatalog,
@@ -719,6 +789,9 @@ function FileCenterSurface({
   onOpenCase: (caseId: string) => void;
   onLinkDocument: (documentId: string, caseId: string) => Promise<boolean>;
   onBatchImport: (caseId: string, files: File[], onProgress: (progress: BatchImportProgress) => void) => Promise<{ succeeded: number; failed: number }>;
+  onArchiveImport: (caseId: string, file: File) => Promise<ArchiveImportResponse>;
+  onArchiveUnlock: (importId: string, password: string) => Promise<ArchiveImportResponse>;
+  onArchiveCancel: (importId: string) => Promise<void>;
   onPreviewDocument: (document: CaseDocument) => void;
   onDeepParse: (documentId: string) => Promise<boolean>;
   onRetryCatalog: (documentId: string) => Promise<boolean>;
@@ -735,6 +808,11 @@ function FileCenterSurface({
   const [importing, setImporting] = useState(false);
   const [importMessage, setImportMessage] = useState("");
   const [importRows, setImportRows] = useState<BatchImportProgress[]>([]);
+  const [pendingArchive, setPendingArchive] = useState<{ importId: string; filename: string; index: number; entries: ArchiveImportResponse["entries"] } | null>(null);
+  const [archivePassword, setArchivePassword] = useState("");
+  const [archivePasswordError, setArchivePasswordError] = useState("");
+  const [archivePasswordBusy, setArchivePasswordBusy] = useState(false);
+  const archivePasswordResolverRef = useRef<((result: ArchiveImportResponse | null) => void) | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   const caseIds = new Set(cases.map((item) => item.id));
   const documentsByCase = new Map<string, CaseDocument[]>();
@@ -796,13 +874,119 @@ function FileCenterSurface({
     setImporting(true);
     setImportRows(files.map((file, index) => ({ index, filename: file.name, status: "queued" })));
     setImportMessage(`正在导入 ${files.length} 份文件并建立轻量目录...`);
+    let succeeded = 0;
+    let failed = 0;
     try {
-      const result = await onBatchImport(importCaseId, files, progress => {
-        setImportRows(current => current.map(row => row.index === progress.index ? progress : row));
+      const indexedFiles = files.map((file, index) => ({ file, index }));
+      const regularFiles = indexedFiles.filter(({ file }) => {
+        const lowerName = file.name.toLowerCase();
+        return !lowerName.endsWith(".zip") && !lowerName.endsWith(".rar");
       });
-      setImportMessage(`已接收 ${result.succeeded} 份${result.failed ? `，${result.failed} 份上传失败` : ""}；每份文件的轻量抽取状态见下方。`);
+      if (regularFiles.length > 0) {
+        const result = await onBatchImport(importCaseId, regularFiles.map(({ file }) => file), progress => {
+          const originalIndex = regularFiles[progress.index]?.index;
+          if (originalIndex === undefined) return;
+          setImportRows(current => current.map(row => row.index === originalIndex ? { ...progress, index: originalIndex } : row));
+        });
+        succeeded += result.succeeded;
+        failed += result.failed;
+      }
+
+      const archives = indexedFiles.filter(({ file }) => {
+        const lowerName = file.name.toLowerCase();
+        return lowerName.endsWith(".zip") || lowerName.endsWith(".rar");
+      });
+      for (const { file, index } of archives) {
+        if (file.size > 30 * 1024 * 1024) {
+          failed += 1;
+          setImportRows(current => current.map(row => row.index === index ? { ...row, status: "failed", message: "压缩包超过 30MB 上传上限" } : row));
+          continue;
+        }
+        setImportRows(current => current.map(row => row.index === index ? { ...row, status: "uploading" } : row));
+        try {
+          const response = await onArchiveImport(importCaseId, file);
+          if (response.status === "password_required") {
+            setImportRows(current => current.map(row => row.index === index ? { ...row, status: "password_required", message: "压缩包需要密码" } : row));
+            setArchivePassword("");
+            setArchivePasswordError(response.error || "");
+            setPendingArchive({ importId: response.importId, filename: file.name, index, entries: response.entries });
+            const unlocked = await new Promise<ArchiveImportResponse | null>(resolve => { archivePasswordResolverRef.current = resolve; });
+            if (unlocked) {
+              succeeded += unlocked.imported || 0;
+              failed += unlocked.failed || 0;
+            } else {
+              failed += 1;
+            }
+          } else {
+            const imported = response.imported || 0;
+            const archiveFailed = response.failed || 0;
+            succeeded += imported;
+            failed += archiveFailed;
+            setImportRows(current => current.map(row => row.index === index ? {
+              ...row,
+              status: imported > 0 ? "completed" : "failed",
+              message: imported > 0
+                ? `已解压并导入 ${imported} 份文件${archiveFailed ? `，${archiveFailed} 份失败` : ""}，轻量目录继续后台提取`
+                : "压缩包内没有成功导入的文件",
+            } : row));
+          }
+        } catch (error: any) {
+          failed += 1;
+          setImportRows(current => current.map(row => row.index === index ? { ...row, status: "failed", message: error?.message || "压缩包导入失败" } : row));
+        }
+      }
+      setImportMessage(`已接收 ${succeeded} 份${failed ? `，${failed} 份处理失败` : ""}；轻量抽取会在后台持续更新。`);
     } finally {
       setImporting(false);
+    }
+  }
+
+  function closeArchivePasswordDialog(result: ArchiveImportResponse | null) {
+    setPendingArchive(null);
+    setArchivePassword("");
+    setArchivePasswordError("");
+    archivePasswordResolverRef.current?.(result);
+    archivePasswordResolverRef.current = null;
+  }
+
+  async function unlockPendingArchive() {
+    if (!pendingArchive || !archivePassword || archivePasswordBusy) return;
+    setArchivePasswordBusy(true);
+    setArchivePasswordError("");
+    try {
+      const response = await onArchiveUnlock(pendingArchive.importId, archivePassword);
+      if (response.status === "password_required") {
+        setArchivePasswordError(response.error || "密码不正确，请重新输入");
+        return;
+      }
+      const imported = response.imported || 0;
+      const archiveFailed = response.failed || 0;
+      setImportRows(current => current.map(row => row.index === pendingArchive.index ? {
+        ...row,
+        status: imported > 0 ? "completed" : "failed",
+        message: imported > 0
+          ? `密码校验成功，已导入 ${imported} 份文件${archiveFailed ? `，${archiveFailed} 份失败` : ""}，轻量目录继续后台提取`
+          : "压缩包内没有成功导入的文件",
+      } : row));
+      closeArchivePasswordDialog(response);
+    } catch (error: any) {
+      setArchivePasswordError(error?.message || "解压失败，请检查密码或压缩包");
+    } finally {
+      setArchivePasswordBusy(false);
+    }
+  }
+
+  async function cancelPendingArchive() {
+    if (!pendingArchive || archivePasswordBusy) return;
+    setArchivePasswordBusy(true);
+    try {
+      await onArchiveCancel(pendingArchive.importId);
+      setImportRows(current => current.map(row => row.index === pendingArchive.index ? { ...row, status: "failed", message: "已取消并清除上传的压缩包" } : row));
+      closeArchivePasswordDialog(null);
+    } catch (error: any) {
+      setArchivePasswordError(error?.message || "临时压缩包清理失败，请稍后重试");
+    } finally {
+      setArchivePasswordBusy(false);
     }
   }
 
@@ -877,16 +1061,12 @@ function FileCenterSurface({
             <p>轻量目录用于归档和检索；只有真正用于任务时才补充全文解析。</p>
           </div>
           <div className="fm-file-import-actions">
-            <select value={importCaseId} onChange={event => setImportCaseId(event.target.value)} disabled={importing || cases.length === 0} aria-label="批量导入目标案件">
-              {cases.length === 0 && <option value="">请先新建案件</option>}
-              {cases.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
-            </select>
             <input
               ref={importInputRef}
               type="file"
               multiple
               hidden
-              accept=".pdf,.doc,.docx,.txt,.md,.csv,.xml,image/*"
+              accept=".pdf,.doc,.docx,.txt,.md,.csv,.xml,.zip,.rar,image/*"
               onChange={event => {
                 const files = Array.from(event.currentTarget.files || []);
                 event.currentTarget.value = "";
@@ -905,7 +1085,7 @@ function FileCenterSurface({
             {importRows.map(row => (
               <div key={`${row.index}-${row.filename}`} className={`fm-import-progress-row ${row.status}`}>
                 <strong>{row.filename}</strong>
-                <span>{row.status === "queued" ? "排队中" : row.status === "uploading" ? "正在上传" : row.status === "cataloging" ? "正在轻量识别前 3 页及末页" : row.status === "completed" ? "轻量目录已归档" : row.message || "处理失败"}</span>
+                <span>{row.message || (row.status === "queued" ? "排队中" : row.status === "uploading" ? "正在上传并校验" : row.status === "password_required" ? "等待输入解压密码" : row.status === "cataloging" ? "正在轻量识别前 3 页及末页" : row.status === "completed" ? "轻量目录已归档" : "处理失败")}</span>
               </div>
             ))}
           </div>
@@ -919,10 +1099,14 @@ function FileCenterSurface({
             if (docs.length === 0) return null;
             return (
               <section className="fm-file-group" key={item.id}>
-                <button className="fm-file-group-head" onClick={() => onOpenCase(item.id)}>
-                  <span>{item.patentNo || item.title}</span>
-                  <span>{item.title} · {docs.length} 份文件</span>
-                </button>
+                <div className="fm-file-group-head">
+                  <span className="fm-file-group-label">
+                    <span className="fm-file-group-id">{item.patentNo || item.id.slice(-6)}</span>
+                    <span className="fm-file-group-name">{item.title}</span>
+                    <span className="fm-file-group-count">{docs.length} 份文件</span>
+                  </span>
+                  <button className="fm-file-group-enter" onClick={() => onOpenCase(item.id)}>进入工作区</button>
+                </div>
                 {docs.map((document) => renderDocumentRow(document, item.id))}
               </section>
             );
@@ -956,6 +1140,21 @@ function FileCenterSurface({
             return ok;
           }}
         />
+      )}
+      {pendingArchive && (
+        <div className="fm-review-backdrop" role="presentation">
+          <form className="fm-review-dialog fm-archive-password-dialog" onSubmit={event => { event.preventDefault(); void unlockPendingArchive(); }}>
+            <header>
+              <div><strong>输入压缩包密码</strong><span>{pendingArchive.filename}</span></div>
+              <button type="button" onClick={() => void cancelPendingArchive()} disabled={archivePasswordBusy} aria-label="取消导入"><X size={16} /></button>
+            </header>
+            <p>文件已上传并确认需要密码。密码只用于本次解压，不会保存；取消后会立即删除服务器上的临时压缩包。</p>
+            {pendingArchive.entries && pendingArchive.entries.length > 0 && <div className="fm-archive-entry-summary">检测到 {pendingArchive.entries.length} 个文件，其中 {pendingArchive.entries.filter(entry => entry.supported).length} 个可进入轻量目录。</div>}
+            <label className="fm-archive-password-field"><span>解压密码</span><input autoFocus type="password" value={archivePassword} onChange={event => setArchivePassword(event.target.value)} autoComplete="off" /></label>
+            {archivePasswordError && <div className="fm-inline-error">{archivePasswordError}</div>}
+            <footer><button type="button" onClick={() => void cancelPendingArchive()} disabled={archivePasswordBusy}>取消并清除</button><button className="fm-primary-btn" type="submit" disabled={archivePasswordBusy || !archivePassword}>{archivePasswordBusy ? <Loader2 size={14} className="spin" /> : <PackageOpen size={14} />} 校验并导入</button></footer>
+          </form>
+        </div>
       )}
     </>
   );
@@ -1219,14 +1418,20 @@ function CaseLeftPanel({
           </div>
         )}
         {activeTab === "files" && (
-          <div className="fm-info-stack">
-            {docs.map((doc) => (
-              <button className="fm-left-file" key={doc.id} onClick={() => onPreviewSource(doc)} title={`预览 ${doc.filename}`}>
-                <FileText size={14} />
-                <span>{doc.filename}</span>
-                <em>预览</em>
-              </button>
-            ))}
+          <div className="fm-info-stack fm-file-tree">
+            {docs.map((doc) => {
+              const status = documentTreeStatus(doc);
+              return (
+                <button className="fm-left-file" key={doc.id} onClick={() => onPreviewSource(doc)} title={`在画布区打开 ${doc.filename}`}>
+                  <span className="fm-file-tree-icon"><FileText size={15} /></span>
+                  <span className="fm-file-tree-copy">
+                    <strong>{doc.filename}</strong>
+                    <em>{status.detail}</em>
+                  </span>
+                  <span className={`fm-file-tree-status ${status.tone}`}>{status.label}</span>
+                </button>
+              );
+            })}
             {docs.length === 0 && <div className="fm-empty-left">暂无文件，右侧 AI 输入框可拖拽上传。</div>}
           </div>
         )}
@@ -1555,6 +1760,7 @@ export default function WorkbenchPage() {
   const [caseLeftTab, setCaseLeftTab] = useState<CaseLeftTab>("info");
   const [activeCaseDocuments, setActiveCaseDocuments] = useState<CaseDocument[]>([]);
   const [workspaceDocuments, setWorkspaceDocuments] = useState<CaseDocument[]>([]);
+  const [caseArtifacts, setCaseArtifacts] = useState<CaseArtifact[]>([]);
   const [workspaceDocumentsLoading, setWorkspaceDocumentsLoading] = useState(true);
   const [flowLauncherMode, setFlowLauncherMode] = useState<FlowLauncherMode | null>(null);
   const [canvasSaveStatus, setCanvasSaveStatus] = useState<CanvasSaveStatus>("idle");
@@ -1721,14 +1927,16 @@ export default function WorkbenchPage() {
   useEffect(() => {
     if (!authReady || !activeCaseId) {
       setActiveCaseDocuments([]);
+      setCaseArtifacts([]);
       return;
     }
     let active = true;
     void (async () => {
       try {
-        const [caseRes, docsRes] = await Promise.all([
+        const [caseRes, docsRes, artifactsRes] = await Promise.all([
           fetch(`/api/v1/cases/${encodeURIComponent(activeCaseId)}`, { credentials: "include" }),
           fetch(`/api/v1/cases/${encodeURIComponent(activeCaseId)}/documents`, { credentials: "include" }),
+          fetch(`/api/v1/cases/${encodeURIComponent(activeCaseId)}/artifacts`, { credentials: "include" }),
         ]);
         if (!active) return;
         if (caseRes.ok) {
@@ -1739,8 +1947,12 @@ export default function WorkbenchPage() {
         } else {
           setActiveCaseDocuments([]);
         }
+        if (artifactsRes.ok) setCaseArtifacts(await artifactsRes.json() as CaseArtifact[]);
       } catch {
-        if (active) setActiveCaseDocuments([]);
+        if (active) {
+          setActiveCaseDocuments([]);
+          setCaseArtifacts([]);
+        }
       }
     })();
     return () => { active = false; };
@@ -1884,7 +2096,10 @@ export default function WorkbenchPage() {
     setCanvasSaveStatus("idle");
   }, [collapseCanvas, abort, reset, clearCanvasParagraphRevision]);
 
-  const handleSelectSession = useCallback(async (sessionId: string) => {
+  const handleSelectSession = useCallback(async (
+    sessionId: string,
+    focusArtifact?: { messageId: string; artifactId?: string }
+  ) => {
     collapseCanvas();
     abort();
     reset();
@@ -2005,6 +2220,7 @@ export default function WorkbenchPage() {
                 role: "assistant",
                 text: plainReply,
                 persistedMessageId: m.id,
+                metadata: m.metadata,
               });
             }
 
@@ -2014,6 +2230,7 @@ export default function WorkbenchPage() {
               text: "__DRAFT_READY__",
               persistedMessageId: m.id,
               canvasContent,
+              metadata: plainReply ? undefined : m.metadata,
             });
             continue;
           }
@@ -2030,7 +2247,16 @@ export default function WorkbenchPage() {
         }
 
         setChatMessages(hydratedMessages);
-        setActiveCanvasMsgId(null);
+        if (focusArtifact) {
+          const target = hydratedMessages.find((message) =>
+            Boolean(message.canvasContent) && message.persistedMessageId === focusArtifact.messageId
+          );
+          setRequestedArtifactId(focusArtifact.artifactId ?? null);
+          setActiveCanvasMsgId(target?.id ?? null);
+          setCanvasDismissed(!target);
+        } else {
+          setActiveCanvasMsgId(null);
+        }
       }
     } catch {
       // non-blocking
@@ -2137,12 +2363,7 @@ export default function WorkbenchPage() {
       }
       try {
         onProgress({ index, filename: file.name, status: "uploading" });
-        const base64Content = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result || "").split(",")[1] || "");
-          reader.onerror = () => reject(reader.error || new Error("文件读取失败"));
-          reader.readAsDataURL(file);
-        });
+        const base64Content = await readFileAsBase64(file);
         const response = await fetch(`/api/v1/cases/${encodeURIComponent(caseId)}/documents`, {
           method: "POST",
           credentials: "include",
@@ -2152,7 +2373,7 @@ export default function WorkbenchPage() {
         if (response.ok) {
           const document = await response.json() as CaseDocument;
           succeeded += 1;
-          onProgress({ index, filename: file.name, status: "cataloging", documentId: document.id });
+          onProgress({ index, filename: file.name, status: "cataloging", documentId: document.id, message: document.deduplicated ? "案件内重复文件，已复用原记录并校验轻量目录" : undefined });
         } else {
           failed += 1;
           const payload = await response.json().catch(() => null) as { message?: string } | null;
@@ -2167,6 +2388,45 @@ export default function WorkbenchPage() {
     if (caseId === activeCaseId) await refreshActiveCaseDocuments(caseId);
     return { succeeded, failed };
   }, [activeCaseId, refreshActiveCaseDocuments, refreshWorkspaceDocuments]);
+
+  const refreshDocumentsAfterArchive = useCallback(async (caseId?: string) => {
+    await refreshWorkspaceDocuments();
+    if (caseId && caseId === activeCaseId) await refreshActiveCaseDocuments(caseId);
+  }, [activeCaseId, refreshActiveCaseDocuments, refreshWorkspaceDocuments]);
+
+  const handleArchiveImport = useCallback(async (caseId: string, file: File): Promise<ArchiveImportResponse> => {
+    const response = await fetch(`/api/v1/cases/${encodeURIComponent(caseId)}/archive-imports`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filename: file.name, base64Content: await readFileAsBase64(file) }),
+    });
+    const payload = await response.json().catch(() => null) as (ArchiveImportResponse & { message?: string }) | null;
+    if (!response.ok || !payload) throw new Error(payload?.message || "压缩包上传或校验失败");
+    if (payload.status === "completed") await refreshDocumentsAfterArchive(caseId);
+    return payload;
+  }, [refreshDocumentsAfterArchive]);
+
+  const handleArchiveUnlock = useCallback(async (importId: string, password: string): Promise<ArchiveImportResponse> => {
+    const response = await fetch(`/api/v1/archive-imports/${encodeURIComponent(importId)}/unlock`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
+    });
+    const payload = await response.json().catch(() => null) as (ArchiveImportResponse & { message?: string }) | null;
+    if (!response.ok || !payload) throw new Error(payload?.message || "密码校验失败");
+    if (payload.status === "completed") await refreshDocumentsAfterArchive(activeCaseId || undefined);
+    return payload;
+  }, [activeCaseId, refreshDocumentsAfterArchive]);
+
+  const handleArchiveCancel = useCallback(async (importId: string) => {
+    const response = await fetch(`/api/v1/archive-imports/${encodeURIComponent(importId)}`, {
+      method: "DELETE",
+      credentials: "include",
+    });
+    if (!response.ok) throw new Error("未能清除临时压缩包，请稍后重试");
+  }, []);
 
   const refreshCasesAfterCatalogChange = useCallback(async () => {
     try {
@@ -2199,6 +2459,24 @@ export default function WorkbenchPage() {
       return false;
     }
   }, []);
+
+  const refreshCaseArtifacts = useCallback(async (caseId: string) => {
+    try {
+      const response = await fetch(`/api/v1/cases/${encodeURIComponent(caseId)}/artifacts`, { credentials: "include" });
+      if (!response.ok) return [];
+      const artifacts = await response.json() as CaseArtifact[];
+      if (caseId === activeCaseId) setCaseArtifacts(artifacts);
+      return artifacts;
+    } catch {
+      return [];
+    }
+  }, [activeCaseId]);
+
+  useEffect(() => {
+    if (!activeCaseId || state.isStreaming || state.agentStatus !== "done") return;
+    const timer = window.setTimeout(() => void refreshCaseArtifacts(activeCaseId), 800);
+    return () => window.clearTimeout(timer);
+  }, [activeCaseId, refreshCaseArtifacts, state.agentStatus, state.isStreaming]);
 
   const handleRetryCatalog = useCallback(async (documentId: string) => {
     try {
@@ -2277,7 +2555,7 @@ export default function WorkbenchPage() {
     return () => window.clearInterval(timer);
   }, [activeCaseId, authReady, hasCatalogWork, refreshActiveCaseDocuments, refreshWorkspaceDocuments]);
 
-  const handleSelectCase = useCallback(async (caseId: string) => {
+  const handleSelectCase = useCallback(async (caseId: string, resumeActiveSession = true) => {
     const isChangingCase = caseId !== activeCaseId;
     collapseCanvas();
     if (isChangingCase) {
@@ -2300,19 +2578,39 @@ export default function WorkbenchPage() {
         const detail: Case = await res.json();
         setActiveCaseDetail(detail);
       }
+      if (resumeActiveSession) {
+        const activeSession = sessions.find((session) => session.caseId === caseId && session.isActive);
+        if (activeSession && activeSession.id !== activeSessionId) {
+          await handleSelectSession(activeSession.id);
+        }
+      }
     } catch {
       // non-blocking
     }
-  }, [abort, activeCaseId, cases, collapseCanvas, reset]);
+  }, [abort, activeCaseId, activeSessionId, cases, collapseCanvas, handleSelectSession, reset, sessions]);
 
   const handleLaunchFlow = useCallback((caseId: string, flow: QuickFlow | "custom", prompt?: string) => {
-    void handleSelectCase(caseId);
-    if (flow === "qa") return;
-    const submittedPrompt = flow === "custom" ? prompt?.trim() : flow === "oa"
-      ? "请基于当前案件文件起草 OA 答复文件；如果还需要先确认答复策略，请先给出可选择的策略。"
-      : "请翻译当前案件中的专利文件。如果没有指定目标语言，请根据原文语言在中文和英文之间翻译，并保持原文结构。";
-    if (submittedPrompt) handleSubmit(submittedPrompt, caseId, true);
+    void (async () => {
+      await handleSelectCase(caseId, false);
+      if (flow === "qa") return;
+      const submittedPrompt = flow === "custom" ? prompt?.trim() : flow === "oa"
+        ? "请基于当前案件文件起草 OA 答复文件；如果还需要先确认答复策略，请先给出可选择的策略。"
+        : "请翻译当前案件中的专利文件。如果没有指定目标语言，请根据原文语言在中文和英文之间翻译，并保持原文结构。";
+      if (submittedPrompt) handleSubmit(submittedPrompt, caseId, true);
+    })();
   }, [handleSelectCase, handleSubmit]);
+
+  const handleCancelTask = useCallback(async () => {
+    const sessionId = state.sessionId || (activeSessionId && !activeSessionId.startsWith("pending_") ? activeSessionId : null);
+    if (sessionId) {
+      await fetch(`/api/v1/legal/sessions/${encodeURIComponent(sessionId)}/cancel`, {
+        method: "POST",
+        credentials: "include",
+      }).catch(() => null);
+    }
+    abort();
+    void refreshSessions(true);
+  }, [abort, activeSessionId, refreshSessions, state.sessionId]);
 
 
   const activeCanvasContent = useMemo(() => {
@@ -2571,9 +2869,16 @@ export default function WorkbenchPage() {
   }, [chatMessages]);
 
   const handleViewDocument = useCallback((document: WorkspaceDocument) => {
+    if (document.sessionId && document.persistedMessageId) {
+      void handleSelectSession(document.sessionId, {
+        messageId: document.persistedMessageId,
+        artifactId: document.artifactId,
+      });
+      return;
+    }
     setRequestedArtifactId(document.artifactId ?? null);
     handleViewCanvas(document.messageId);
-  }, [handleViewCanvas]);
+  }, [handleSelectSession, handleViewCanvas]);
 
   const handlePreviewSource = useCallback((document: CaseDocument) => {
     setShellView("case");
@@ -2648,7 +2953,25 @@ export default function WorkbenchPage() {
     setCanvasParagraphContext(null);
   }, [clearCanvasParagraphRevision]);
   const activeCaseSessionList = activeCaseId ? caseSessions(activeCaseId, sessions) : [];
-  const activeWorkspaceDocuments = useMemo(() => buildWorkspaceDocuments(chatMessages), [chatMessages]);
+  const activeWorkspaceDocuments = useMemo(() => {
+    const indexed = caseArtifacts.map((artifact): WorkspaceDocument => ({
+      key: artifact.id,
+      messageId: artifact.messageId,
+      persistedMessageId: artifact.messageId,
+      sessionId: artifact.sessionId,
+      artifactId: artifact.artifactId,
+      title: `${artifact.title} · ${artifact.sessionTitle} · ${formatDateTime(artifact.createdAt)}`,
+      kind: artifact.kind,
+      createdAt: artifact.createdAt,
+      sessionTitle: artifact.sessionTitle,
+    }));
+    const indexedMessageIds = new Set(indexed.map((item) => item.persistedMessageId));
+    const live = buildWorkspaceDocuments(chatMessages).filter((item) => {
+      const message = chatMessages.find((candidate) => candidate.id === item.messageId);
+      return !message?.persistedMessageId || !indexedMessageIds.has(message.persistedMessageId);
+    });
+    return [...live, ...indexed];
+  }, [caseArtifacts, chatMessages]);
   const navItems: Array<{ id: Exclude<ShellView, "case">; label: string; icon: ReactNode }> = [
     { id: "dashboard", label: "仪表台", icon: <Activity size={15} /> },
     { id: "cases", label: "案件库", icon: <FolderOpen size={15} /> },
@@ -2692,6 +3015,9 @@ export default function WorkbenchPage() {
           onOpenCase={handleSelectCase}
           onLinkDocument={handleWorkspaceDocumentLink}
           onBatchImport={handleBatchDocumentImport}
+          onArchiveImport={handleArchiveImport}
+          onArchiveUnlock={handleArchiveUnlock}
+          onArchiveCancel={handleArchiveCancel}
           onPreviewDocument={handlePreviewSource}
           onDeepParse={handleDeepParse}
           onRetryCatalog={handleRetryCatalog}
@@ -2725,7 +3051,7 @@ export default function WorkbenchPage() {
           })}
         </nav>
         <div className="fm-top-actions">
-          {state.isStreaming && <button className="fm-danger-btn" onClick={abort}>停止</button>}
+          {state.isStreaming && <button className="fm-danger-btn" onClick={() => void handleCancelTask()}>停止</button>}
           <button className="fm-version-btn" onClick={() => setIsReleaseNotesOpen(true)} title="版本更新">
             <Bell size={14} />
             <span>{CURRENT_VERSION}</span>
@@ -2855,7 +3181,7 @@ export default function WorkbenchPage() {
                 setMessages={setChatMessages}
                 onSubmit={(query, caseId, revisionContext) => handleSubmit(query, caseId, false, revisionContext)}
                 onDocumentsChanged={handleDocumentsChanged}
-                onAbort={abort}
+                onAbort={() => void handleCancelTask()}
                 onToggleCanvas={handleToggleCanvas}
                 onViewCanvas={handleViewCanvas}
                 canvasDismissed={canvasDismissed}
