@@ -554,6 +554,23 @@ test("AgentBus: event emission", async (t) => {
             rationale: "表达更严谨。"
         });
     });
+
+    await t.test("emit_canvas_artifact_chunk targets one stable canvas artifact", (_, done) => {
+        bus.once("event", (evt: any) => {
+            assert.strictEqual(evt.type, "canvas_artifact_chunk");
+            assert.strictEqual(evt.data.artifactId, "oa_opinion");
+            assert.strictEqual(evt.data.text, "第一段");
+            assert.strictEqual(evt.data.reset, true);
+            (done as any)();
+        });
+        bus.emit_canvas_artifact_chunk({
+            artifactId: "oa_opinion",
+            title: "意见陈述书",
+            kind: "oa_opinion",
+            text: "第一段",
+            reset: true,
+        });
+    });
 });
 
 test("propose_oa_strategies emits live cards and replay marker", async () => {
@@ -662,6 +679,19 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         const draftPrompt = buildUnifiedAgentPrompt({ classifiedIntent: "patent_oa_draft", attachmentDocIds: ["doc_1"] });
         assert.ok(draftPrompt.includes("[ROUTING DECISION]"));
         assert.ok(draftPrompt.includes("draft_oa_reply"));
+    });
+
+    await t.test("injects a selected canvas paragraph without forcing revision", () => {
+        const prompt = buildUnifiedAgentPrompt({
+            canvasParagraphContext: {
+                mode: "oa",
+                documentTitle: "意见陈述书",
+                paragraphText: "本申请具备创造性。",
+            },
+        });
+        assert.ok(prompt.includes("[SELECTED CANVAS PARAGRAPH]"));
+        assert.ok(prompt.includes("本申请具备创造性"));
+        assert.ok(prompt.includes("Only rewrite the paragraph when the user actually asks for an edit"));
     });
 
     await t.test("translation prompt expands ja/ko target language names", () => {

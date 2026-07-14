@@ -23,5 +23,7 @@ export type ChatMsg = {
   metadata?: {
     processingEvents?: any[];
     toolEvents?: any[];
+    canvasContext?: CanvasParagraphContext;
   };
 };
+import type { CanvasParagraphContext } from "@/lib/canvas-revision";

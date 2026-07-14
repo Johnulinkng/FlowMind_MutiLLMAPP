@@ -669,15 +669,19 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
       setMessages((prev) => {
         const replyId = currentReplyRef.current ? `${currentReplyRef.current}_reply` : `reply_${Date.now()}`;
         const already = prev.some((m) => m.id === replyId);
-        if (already) return prev.map((m) => (m.id === replyId ? { ...m, text: replyToCommit } : m));
+        const metadata = {
+          processingEvents: processingEvents.map((event) => ({ ...event })),
+          toolEvents: toolEvents.map((event) => ({ ...event })),
+        };
+        if (already) return prev.map((m) => (m.id === replyId ? { ...m, text: replyToCommit, metadata } : m));
         if (!currentReplyRef.current) {
           const normalizedReply = normalizeAssistantVisibleText(replyToCommit);
           if (hasReplyAfterLatestUser(prev, normalizedReply)) return prev;
         }
-        return [...prev, { id: replyId, role: "assistant", text: replyToCommit }];
+        return [...prev, { id: replyId, role: "assistant", text: replyToCommit, metadata }];
       });
     }
-  }, [agentStatus, isStreaming, directReply, displayReply, setMessages]);
+  }, [agentStatus, isStreaming, directReply, displayReply, processingEvents, setMessages, toolEvents]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -867,6 +871,7 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
       role: "user",
       text: input.trim() || text.filesAttached,
       files: uploadedFiles.length > 0 ? uploadedFiles.map((f) => f.file.name) : undefined,
+      metadata: canvasParagraphContext ? { canvasContext: canvasParagraphContext } : undefined,
     };
     setMessages((prev) => [...prev, userMsg]);
     setThought(null);
@@ -898,6 +903,7 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
     setUploadedFiles([]);
 
     if (submittedCanvasContext) {
+      onClearCanvasParagraphContext?.();
       onSubmit(queryWithContext, usedCaseId, submittedCanvasContext);
       return;
     }
@@ -1286,6 +1292,15 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
 
                         return (
                           <>
+                          {msg.role === "user" && msg.metadata?.canvasContext && (
+                            <div className="message-canvas-reference">
+                              <Sparkles size={13} />
+                              <span>
+                                <strong>{msg.metadata.canvasContext.documentTitle || "画布段落"}</strong>
+                                <em>{msg.metadata.canvasContext.paragraphText}</em>
+                              </span>
+                            </div>
+                          )}
                           <div className="msg-bubble msg-markdown" style={{ maxWidth: "100%" }}>
                             <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ code: MarkdownCodeBlock }}>{preprocessMarkdownMath(cleanText)}</ReactMarkdown>
                           </div>
@@ -1376,7 +1391,7 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
               </div>
             ))}
 
-            {isStreaming && !isSubmittingOaSelection && (
+            {isStreaming && !isSubmittingOaSelection && !displayReply && (
               <ExecutionTrace
                 processingEvents={processingEvents}
                 toolEvents={toolEvents}

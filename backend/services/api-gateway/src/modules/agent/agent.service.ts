@@ -121,7 +121,14 @@ export class AgentClientService implements OnModuleDestroy {
 
   streamLegalRequest(threadId: string, userQuery: string, promptContext: any, bus: any): { promise: Promise<void>, unsubscribe: () => void } {
     let sub: any = null;
+    let settle: (() => void) | null = null;
+    let settled = false;
     const promise = new Promise<void>((resolve, reject) => {
+      settle = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
       console.log(`[AgentClient] Sending agent.legal.stream for thread=${threadId}, query length=${userQuery?.length ?? 0}`);
       const obs = this.client.send("agent.legal.stream", { threadId, userQuery, promptContext });
       let eventCount = 0;
@@ -135,6 +142,8 @@ export class AgentClientService implements OnModuleDestroy {
           bus.emit("event", event);
         },
         error: (err: any) => {
+          if (settled) return;
+          settled = true;
           console.error(`[AgentClient] TCP stream error for thread=${threadId}:`, err.message || err);
           bus.emit_status("system", "error", err.message || "TCP stream error");
           bus.emit_done();
@@ -145,11 +154,17 @@ export class AgentClientService implements OnModuleDestroy {
           if (eventCount === 0) {
             console.warn(`[AgentClient] WARNING: Observable completed with ZERO events — orchestrator may not be processing.`);
           }
-          resolve();
+          settle?.();
         }
       });
     });
-    return { promise, unsubscribe: () => { if (sub) sub.unsubscribe(); } };
+    return {
+      promise,
+      unsubscribe: () => {
+        if (sub) sub.unsubscribe();
+        settle?.();
+      }
+    };
   }
 
   async extractDocumentIntelligence(payload: {

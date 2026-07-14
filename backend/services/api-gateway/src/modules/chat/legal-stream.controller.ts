@@ -128,6 +128,29 @@ function cleanMessageContent(content: string): string {
     return cleanIntentHistoryContent(content, 4_000);
 }
 
+function readCanvasParagraphContext(query: string): { displayQuery: string; context?: Record<string, unknown> } {
+    const marker = "[Canvas paragraph revision context]";
+    const markerIndex = query.indexOf(marker);
+    if (markerIndex < 0) return { displayQuery: query };
+    const beforeMarker = query.slice(0, markerIndex).trim();
+    const displayQuery = beforeMarker.startsWith("Latest user request:")
+        ? beforeMarker.slice("Latest user request:".length).trim()
+        : beforeMarker;
+    const payloadStart = markerIndex + marker.length;
+    const payloadAndAttachments = query.slice(payloadStart).trimStart();
+    const firstLineBreak = payloadAndAttachments.indexOf("\n");
+    const payloadLine = (firstLineBreak >= 0 ? payloadAndAttachments.slice(0, firstLineBreak) : payloadAndAttachments).trim();
+    const trailingAttachments = firstLineBreak >= 0 ? payloadAndAttachments.slice(firstLineBreak + 1).trim() : "";
+    const persistedDisplayQuery = trailingAttachments ? `${displayQuery}\n\n${trailingAttachments}` : displayQuery;
+    try {
+        const parsed = JSON.parse(payloadLine);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { displayQuery: persistedDisplayQuery };
+        return { displayQuery: persistedDisplayQuery, context: parsed as Record<string, unknown> };
+    } catch {
+        return { displayQuery: persistedDisplayQuery };
+    }
+}
+
 @Controller("api/v1/legal")
 export class LegalStreamController {
     private activeStreams = new Map<string, {
@@ -191,7 +214,7 @@ export class LegalStreamController {
                         userId: user.id,
                         slotIndex: i,
                         threadId,
-                        updatedAt: new Date().toISOString()
+                        updatedAt: new Date()
                     });
                     success = true;
                     slotIndex = i;
@@ -206,6 +229,7 @@ export class LegalStreamController {
         }
 
         const normalizedQuery = (query || "").trim();
+        const canvasRequest = readCanvasParagraphContext(normalizedQuery);
         let isNewSession = false;
         let fallbackSessionTitle = "新对话";
 
@@ -213,7 +237,7 @@ export class LegalStreamController {
             // Auto-create case and session if missing before flushing headers
             if (!currentSessionId) {
                 isNewSession = true;
-                const rawTitle = buildFallbackSessionTitle(normalizedQuery);
+                const rawTitle = buildFallbackSessionTitle(canvasRequest.displayQuery || normalizedQuery);
                 const caseTitle = rawTitle || "新案件";
                 const targetCaseId = caseId ?? (await this.casesService.createCase(user.orgId, user.id, caseTitle)).id;
                 workspaceCaseId = targetCaseId;
@@ -221,6 +245,9 @@ export class LegalStreamController {
                 currentSessionId = (await this.casesService.createSession(targetCaseId, user.id, fallbackSessionTitle, threadId)).id;
             }
         } catch (err: any) {
+            if (slotIndex !== -1) {
+                await this.storeService.activeStreams.deleteOne({ threadId }).catch(() => {});
+            }
             return reply.status(500).send({ error: "Failed to initialize session: " + err.message });
         }
 
@@ -262,18 +289,17 @@ export class LegalStreamController {
             };
             bus.on("event", onEvent);
 
+            let reattachedClientConnected = true;
             request.raw.on("close", () => {
+                reattachedClientConnected = false;
                 bus.off("event", onEvent);
-                if (bus.listenerCount("event") === 0) {
-                    destroyBus(threadId);
-                }
             });
 
             const localHeartbeat = setInterval(() => {
                 try {
-                    reply.raw.write(`data: ${JSON.stringify({ type: "heartbeat", data: {} })}\n\n`);
+                    if (reattachedClientConnected) reply.raw.write(`data: ${JSON.stringify({ type: "heartbeat", data: {} })}\n\n`);
                 } catch {
-                    // Client gone
+                    reattachedClientConnected = false;
                 }
             }, 8000);
 
@@ -282,9 +308,6 @@ export class LegalStreamController {
             } finally {
                 clearInterval(localHeartbeat);
                 bus.off("event", onEvent);
-                if (bus.listenerCount("event") === 0) {
-                    destroyBus(threadId);
-                }
                 reply.raw.end();
             }
             return;
@@ -292,12 +315,11 @@ export class LegalStreamController {
 
         const bus = createBus(threadId);
         
+        let clientConnected = true;
         request.raw.on("close", () => {
-            // Main connection close handler
-            bus.off("event", onEvent);
-            if (bus.listenerCount("event") === 0) {
-                destroyBus(threadId);
-            }
+            // Detach only the browser transport. The collector must keep running so
+            // a background task still persists its final reply and canvas artifacts.
+            clientConnected = false;
         });
 
         const write = (event: { type: string; data: any }) => {
@@ -339,31 +361,41 @@ export class LegalStreamController {
                     finalDraftBuffer = event.data.text;
                     finalVfsFiles["draft.txt"] = event.data.text;
                 }
-                reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+                if (clientConnected) reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
             } catch {
-                // Client disconnected
+                clientConnected = false;
             }
         };
 
-        // Send an immediate connected event so client/proxy see real SSE data
-        write({ type: "connected", data: { threadId, ts: Date.now() } });
+        // Early events are cached for re-attachment and also written directly because
+        // the collector listener is installed after session/context preparation.
+        const writeEarly = (event: { type: string; data: any }) => {
+            write(event);
+            writeToRawReply(event);
+        };
+        writeEarly({ type: "connected", data: { threadId, ts: Date.now() } });
         if (currentSessionId) {
-            write({ type: "session_created", data: { sessionId: currentSessionId } });
+            writeEarly({ type: "session_created", data: { sessionId: currentSessionId } });
         }
 
         const isOaSelectedOption = normalizedQuery.includes("oa_selected_option");
         if (isOaSelectedOption) {
-            write({ type: "canvas_intent", data: { intent: "oa_drafting" } });
+            writeEarly({ type: "canvas_intent", data: { intent: "oa_drafting" } });
         }
 
         try {
             // Always save user's current query
-            await this.casesService.saveMessage(currentSessionId, "user", normalizedQuery);
+            await this.casesService.saveMessage(
+                currentSessionId,
+                "user",
+                canvasRequest.displayQuery || normalizedQuery,
+                canvasRequest.context ? { canvasContext: canvasRequest.context } : undefined
+            );
 
             if (isNewSession && currentSessionId) {
                 const sessionIdForTitle = currentSessionId;
                 void this.agentClientService
-                    .generateSessionTitle(normalizedQuery)
+                    .generateSessionTitle(canvasRequest.displayQuery || normalizedQuery)
                     .then((result) => sanitizeSessionTitle(result?.title || "", fallbackSessionTitle))
                     .then((title) => this.casesService.updateSessionTitle(sessionIdForTitle, user.id, title))
                     .catch((err: any) => {
@@ -373,8 +405,12 @@ export class LegalStreamController {
                     });
             }
         } catch (err: any) {
-            write({ type: "agent_status", data: { agent: "system", status: "error", code: "SESSION_INIT_FAILED", message: err.message, ts: Date.now() } });
-            write({ type: "done", data: {} });
+            writeEarly({ type: "agent_status", data: { agent: "system", status: "error", code: "SESSION_INIT_FAILED", message: err.message, ts: Date.now() } });
+            writeEarly({ type: "done", data: {} });
+            if (slotIndex !== -1) {
+                await this.storeService.activeStreams.deleteOne({ threadId }).catch(() => {});
+            }
+            destroyBus(threadId);
             reply.raw.end();
             return;
         }
@@ -419,12 +455,13 @@ export class LegalStreamController {
         let lastRunningProcessingStage: string | null = null;
         let didEmitReplyGenerationStage = false;
         const emitProcessingStage = (stage: string, status: "running" | "done" | "error", extra?: { done?: number; total?: number }) => {
-            if (!shouldEmitStages) return;
+            if (!shouldEmitStages || this.activeStreams.get(threadId)?.isCancelled) return;
             if (status === "running") lastRunningProcessingStage = stage;
             write({ type: "processing_stage", data: { stage, status, ...extra, ts: Date.now() } });
         };
 
         const onEvent = (event: any) => {
+            if (this.activeStreams.get(threadId)?.isCancelled && event.data?.cancelled !== true) return;
 
             if (event.type === "tool_execution") {
                 const toolName = event.data?.tool_name;
@@ -461,7 +498,11 @@ export class LegalStreamController {
         // Start heartbeat IMMEDIATELY using data: format (not SSE comment)
         // so that proxies and browsers treat it as real traffic.
         let sseHeartbeat: ReturnType<typeof setInterval> | undefined = setInterval(() => {
-            try { reply.raw.write(`data: ${JSON.stringify({ type: "heartbeat", data: {} })}\n\n`); } catch { /* client gone */ }
+            try {
+                if (clientConnected) reply.raw.write(`data: ${JSON.stringify({ type: "heartbeat", data: {} })}\n\n`);
+            } catch {
+                clientConnected = false;
+            }
         }, 8_000);
 
         const runPromise = (async () => {
@@ -973,6 +1014,7 @@ export class LegalStreamController {
                 availableDocuments,
                 canvasWorkspace,
                 sessionWorkflow,
+                canvasParagraphContext: canvasRequest.context,
             };
 
             if (
@@ -999,12 +1041,15 @@ export class LegalStreamController {
             // Document processing done — keep the heartbeat running during LLM execution
             // to prevent Caddy/NAT from dropping the connection during long generation pauses.
 
+            if (this.activeStreams.get(threadId)?.isCancelled) return;
+
             const agentRes = this.agentClientService.streamLegalRequest(threadId, expandedQuery, promptContext, bus);
             const streamInfo = this.activeStreams.get(threadId);
             if (streamInfo) {
                 streamInfo.unsubscribe = agentRes.unsubscribe;
             }
             await agentRes.promise;
+            if (this.activeStreams.get(threadId)?.isCancelled) return;
 
             // Persist the agent's finalized answer back into MongoDB
             let finalMsgToSave = finalReplyBuffer.trim();
@@ -1046,8 +1091,8 @@ export class LegalStreamController {
             if (finalMsgToSave) {
                 const streamInfo = this.activeStreams.get(threadId);
                 if (!streamInfo?.isCancelled) {
-                    const processingEvents = bus.eventCache.filter(e => e.type === "agent_status");
-                    const toolEvents = bus.eventCache.filter(e => e.type === "tool_execution");
+                    const processingEvents = bus.eventCache.filter(e => e.type === "processing_stage").map(e => e.data);
+                    const toolEvents = bus.eventCache.filter(e => e.type === "tool_execution").map(e => e.data);
                     await this.casesService.saveMessage(currentSessionId, "assistant", finalMsgToSave.trim(), { processingEvents, toolEvents }, threadId);
                 }
             }
@@ -1106,9 +1151,6 @@ export class LegalStreamController {
         } finally {
             if (sseHeartbeat) clearInterval(sseHeartbeat);
             bus.off("event", onEvent);
-            if (bus.listenerCount("event") === 0) {
-                destroyBus(threadId);
-            }
             reply.raw.end();
 
             // Cleanup Gemini File API uploads in background (fire-and-forget)
@@ -1125,7 +1167,7 @@ export class LegalStreamController {
             dbHeartbeat = setInterval(() => {
                 this.storeService.activeStreams.updateOne(
                     { threadId },
-                    { $set: { updatedAt: new Date().toISOString() } }
+                    { $set: { updatedAt: new Date() } }
                 ).catch(() => {});
             }, 30000);
         }
@@ -1135,6 +1177,7 @@ export class LegalStreamController {
         } finally {
             if (dbHeartbeat) clearInterval(dbHeartbeat);
             this.activeStreams.delete(threadId);
+            destroyBus(threadId);
             if (slotIndex !== -1) {
                 this.storeService.activeStreams.deleteOne({ threadId }).catch(() => {});
             }
@@ -1172,21 +1215,28 @@ export class LegalStreamController {
                 stream.isCancelled = true;
                 
                 // Save the trace metadata immediately before switching the session's active thread ID
-                const processingEvents = stream.bus.eventCache.filter((e: any) => e.type === "agent_status");
-                const toolEvents = stream.bus.eventCache.filter((e: any) => e.type === "tool_execution");
-                this.casesService.saveMessage(sessionId, "assistant", "已取消", {
+                const processingEvents = stream.bus.eventCache
+                    .filter((event: any) => event.type === "processing_stage")
+                    .map((event: any) => event.data);
+                const toolEvents = stream.bus.eventCache
+                    .filter((event: any) => event.type === "tool_execution")
+                    .map((event: any) => event.data);
+                await this.casesService.saveMessage(sessionId, "assistant", "已取消", {
                     processingEvents,
                     toolEvents,
-                    isCancelled: true // This grants physical read access even if threadId mismatch
+                    isCancelled: true
                 }, targetThreadId).catch(() => {});
 
                 // Stop downstream processing
                 stream.unsubscribe();
+                stream.bus.emit("event", {
+                    type: "agent_status",
+                    data: { agent: "system", status: "done", message: "任务已取消", cancelled: true, ts: Date.now() }
+                });
+                stream.bus.emit("event", { type: "done", data: { cancelled: true, ts: Date.now() } });
 
-                // Destroy bus so no further events are sent to connected clients
-                destroyBus(targetThreadId);
-                // Evict from activeStreams so slot is freed immediately
-                this.activeStreams.delete(targetThreadId);
+                // The Mongo slot can be released immediately. Keep the local cancellation
+                // marker until runPromise exits so no late result can be persisted.
                 this.storeService.activeStreams.deleteOne({ threadId: targetThreadId }).catch(() => {});
             }
         }

@@ -68,7 +68,7 @@ export interface StoredCase {
   techField?: string;
   summary?: string;
   status: "draft" | "active" | "open" | "closed" | "archived";
-  workflowStatus?: "oa_pending" | "translation_review" | "authorized";
+  workflowStatus?: "oa_pending" | "translation_review" | "draft_review" | "authorized";
   deadlineAt?: string;  // OA reply deadline (ISO 8601) — used for sidebar countdown
   createdAt: string;
   updatedAt: string;
@@ -101,6 +101,7 @@ export interface StoredMessage {
     processingEvents?: any[];
     toolEvents?: any[];
     isCancelled?: boolean;
+    canvasContext?: Record<string, unknown>;
   };
   threadId?: string;
 }
@@ -109,7 +110,7 @@ export interface StoredActiveStream {
   userId: string;
   slotIndex: number;
   threadId: string;
-  updatedAt: string;
+  updatedAt: Date;
 }
 
 export interface StoredUserPreference {
@@ -154,6 +155,34 @@ export interface StoredDocument {
   uploadedAt: string;
   geminiFileUri?: string;
   geminiFileUploadedAt?: number;
+}
+
+export interface StoredCaseArtifact {
+  id: string;
+  caseId: string;
+  sessionId: string;
+  messageId: string;
+  artifactId: string;
+  title: string;
+  kind: string;
+  canvasIntent: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StoredArchiveImport {
+  id: string;
+  caseId: string;
+  lawyerId: string;
+  filename: string;
+  archiveType: "zip" | "rar";
+  archivePath: string;
+  status: "password_required" | "extracting" | "completed" | "failed";
+  entries: Array<{ filename: string; sizeBytes: number; encrypted: boolean; supported: boolean }>;
+  createdAt: string;
+  updatedAt: string;
+  expiresAt: Date;
+  error?: string;
 }
 
 export interface ExtractedCaseField {
@@ -266,6 +295,8 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
   public cases!: Collection<StoredCase>;
   public sessions!: Collection<StoredSession>;
   public messages!: Collection<StoredMessage>;
+  public caseArtifacts!: Collection<StoredCaseArtifact>;
+  public archiveImports!: Collection<StoredArchiveImport>;
   public userPreferences!: Collection<StoredUserPreference>;
   public documents!: Collection<StoredDocument>;
   public documentTextChunks!: Collection<StoredDocumentTextChunk>;
@@ -291,6 +322,8 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
     this.cases = db.collection<StoredCase>("cases");
     this.sessions = db.collection<StoredSession>("sessions");
     this.messages = db.collection<StoredMessage>("messages");
+    this.caseArtifacts = db.collection<StoredCaseArtifact>("case_artifacts");
+    this.archiveImports = db.collection<StoredArchiveImport>("archive_imports");
     this.userPreferences = db.collection<StoredUserPreference>("user_preferences");
     this.documents = db.collection<StoredDocument>("documents");
     this.documentTextChunks = db.collection<StoredDocumentTextChunk>("document_text_chunks");
@@ -299,6 +332,10 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
     this.terms = db.collection<StoredTerm>("terms");
     this.fileRegistry = db.collection<StoredFileRegistry>("file_registry");
     this.activeStreams = db.collection<StoredActiveStream>("active_streams");
+
+    // Older builds stored this TTL field as an ISO string, which MongoDB cannot
+    // expire. Those rows cannot represent a live task after this process starts.
+    await this.activeStreams.deleteMany({ updatedAt: { $type: "string" } } as any);
 
     await this.normalizeLegacyUserIdentifiers();
     await Promise.all([
@@ -320,6 +357,14 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
 
       this.messages.createIndex({ id: 1 }, { unique: true }),
       this.messages.createIndex({ sessionId: 1, createdAt: 1 }),
+
+      this.caseArtifacts.createIndex({ id: 1 }, { unique: true }),
+      this.caseArtifacts.createIndex({ caseId: 1, createdAt: -1 }),
+      this.caseArtifacts.createIndex({ messageId: 1, artifactId: 1 }, { unique: true }),
+
+      this.archiveImports.createIndex({ id: 1 }, { unique: true }),
+      this.archiveImports.createIndex({ lawyerId: 1, createdAt: -1 }),
+      this.archiveImports.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
 
       this.userPreferences.createIndex({ id: 1 }, { unique: true }),
       this.userPreferences.createIndex({ lawyerId: 1 }, { unique: true }),

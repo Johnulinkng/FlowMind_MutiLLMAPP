@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException, ForbiddenException } from "@nestjs/common";
 import * as crypto from "node:crypto";
-import { StoreService, type StoredCase, type StoredSession, type StoredMessage, type StoredUserPreference } from "../storage/store.service";
+import { StoreService, type StoredCase, type StoredSession, type StoredMessage, type StoredUserPreference, type StoredCaseArtifact } from "../storage/store.service";
 
 const SIDEBAR_LIST_LIMIT = 100;
 
@@ -27,6 +27,181 @@ export class CasesService {
         } catch {
             return {};
         }
+    }
+
+    private readCanvasEnvelope(content: string): { intent: string; files: Record<string, string> } | null {
+        const markerIndex = content.indexOf("__DRAFT_READY__");
+        if (markerIndex < 0) return null;
+        const lines = content.slice(markerIndex).split(/\r?\n/);
+        let intent = "document_drafting";
+        let encodedFiles = "";
+        for (const line of lines.slice(1)) {
+            if (line.startsWith("__INTENT__:")) intent = line.slice("__INTENT__:".length).trim() || intent;
+            else if (line.startsWith("__VFS_FILES__:")) encodedFiles = line.slice("__VFS_FILES__:".length).trim();
+            else if (!line.startsWith("__DOC_ID__:") && line.trim() !== "") break;
+        }
+        return { intent, files: encodedFiles ? this.decodeCanvasFiles(encodedFiles) : {} };
+    }
+
+    private canvasArtifactDescriptors(content: string): Array<{ artifactId: string; title: string; kind: string; canvasIntent: string }> {
+        const envelope = this.readCanvasEnvelope(content);
+        if (!envelope) return [];
+        const descriptors: Array<{ artifactId: string; title: string; kind: string; canvasIntent: string }> = [];
+        const canvasPayload = envelope.files["canvas_artifacts.json"];
+        if (canvasPayload) {
+            try {
+                const parsed = JSON.parse(canvasPayload);
+                const artifacts = Array.isArray(parsed?.artifacts) ? parsed.artifacts : [];
+                for (let index = 0; index < artifacts.length; index += 1) {
+                    const artifact = artifacts[index];
+                    const title = typeof artifact?.title === "string" ? artifact.title.trim() : "";
+                    if (!title) continue;
+                    descriptors.push({
+                        artifactId: String(artifact?.id || `artifact_${index + 1}`),
+                        title,
+                        kind: String(artifact?.kind || "document"),
+                        canvasIntent: String(parsed?.intent || envelope.intent),
+                    });
+                }
+            } catch {
+                // Fall through to the generic canvas descriptor below.
+            }
+        }
+
+        const translationManifest = envelope.files["translation_manifest.json"];
+        if (translationManifest) {
+            try {
+                const parsed = JSON.parse(translationManifest);
+                const documents = Array.isArray(parsed?.documents) ? parsed.documents : [];
+                for (let index = 0; index < documents.length; index += 1) {
+                    const document = documents[index];
+                    const artifactId = String(document?.id || `translation_${index + 1}`);
+                    if (descriptors.some((item) => item.artifactId === artifactId)) continue;
+                    descriptors.push({
+                        artifactId,
+                        title: String(document?.title || `译文 ${index + 1}`),
+                        kind: "translation",
+                        canvasIntent: "translation",
+                    });
+                }
+            } catch {
+                // A malformed optional manifest should not hide a usable draft.
+            }
+        }
+
+        if (descriptors.length > 0) return descriptors;
+        const fallbackTitle = envelope.intent === "translation"
+            ? "译文"
+            : envelope.intent === "oa_drafting" ? "OA 答复文书" : "文书草稿";
+        return [{ artifactId: "primary", title: fallbackTitle, kind: envelope.intent, canvasIntent: envelope.intent }];
+    }
+
+    private async indexCanvasMessage(message: StoredMessage): Promise<void> {
+        if (message.role !== "assistant") return;
+        const descriptors = this.canvasArtifactDescriptors(message.content);
+        if (descriptors.length === 0) return;
+        const session = await this.store.sessions.findOne({ id: message.sessionId });
+        if (!session?.caseId) return;
+
+        const artifactIds: string[] = [];
+        const indexedAt = new Date().toISOString();
+        for (const descriptor of descriptors) {
+            const id = `artifact_${crypto.createHash("sha256").update(`${message.id}:${descriptor.artifactId}`).digest("hex").slice(0, 32)}`;
+            artifactIds.push(descriptor.artifactId);
+            const artifact: StoredCaseArtifact = {
+                id,
+                caseId: session.caseId,
+                sessionId: session.id,
+                messageId: message.id,
+                artifactId: descriptor.artifactId,
+                title: descriptor.title,
+                kind: descriptor.kind,
+                canvasIntent: descriptor.canvasIntent,
+                createdAt: message.createdAt,
+                updatedAt: indexedAt,
+            };
+            await this.store.caseArtifacts.updateOne(
+                { messageId: message.id, artifactId: descriptor.artifactId },
+                { $set: artifact },
+                { upsert: true }
+            );
+        }
+        await this.store.caseArtifacts.deleteMany({ messageId: message.id, artifactId: { $nin: artifactIds } });
+
+        const hasOaDraft = descriptors.some((item) => item.canvasIntent === "oa_drafting" || item.kind.startsWith("oa_"));
+        const hasTranslation = descriptors.some((item) => item.canvasIntent === "translation" || item.kind === "translation");
+        if (hasOaDraft || hasTranslation) {
+            await this.store.cases.updateOne(
+                { id: session.caseId, status: { $nin: ["closed", "archived"] } },
+                { $set: { status: "active", workflowStatus: hasOaDraft ? "draft_review" : "translation_review", updatedAt: indexedAt } }
+            );
+        }
+    }
+
+    private async backfillCaseArtifactsForCases(caseIds: string[], lawyerId: string): Promise<void> {
+        if (caseIds.length === 0) return;
+        const sessions = await this.store.sessions.find({ caseId: { $in: caseIds }, lawyerId }).project({ id: 1 }).toArray();
+        const sessionIds = sessions.map((session) => session.id);
+        if (sessionIds.length === 0) return;
+        const indexedMessageIds = new Set((await this.store.caseArtifacts.find({ caseId: { $in: caseIds } }).project({ messageId: 1 }).toArray()).map((item) => item.messageId));
+        const messages = await this.store.messages.find({
+            sessionId: { $in: sessionIds },
+            role: "assistant",
+            content: { $regex: "__DRAFT_READY__" },
+        }).toArray();
+        for (const message of messages) {
+            if (!indexedMessageIds.has(message.id)) await this.indexCanvasMessage(message);
+        }
+    }
+
+    private async backfillCaseArtifacts(caseId: string, lawyerId: string): Promise<void> {
+        await this.backfillCaseArtifactsForCases([caseId], lawyerId);
+    }
+
+    private async decorateCases(cases: StoredCase[]) {
+        if (cases.length === 0) return [];
+        const caseIds = cases.map((item) => item.id);
+        const [documents, sessions, activeStreams, artifactCounts] = await Promise.all([
+            this.store.documents.find({
+                $or: [
+                    { caseId: { $in: caseIds } },
+                    { workspaceCaseId: { $in: caseIds } },
+                ],
+            }).project({ caseId: 1, workspaceCaseId: 1, catalogStatus: 1 }).toArray(),
+            this.store.sessions.find({ caseId: { $in: caseIds } }).project({ caseId: 1, threadId: 1 }).toArray(),
+            this.store.activeStreams.find({}).project({ threadId: 1 }).toArray(),
+            this.store.caseArtifacts.aggregate<{ _id: string; count: number }>([
+                { $match: { caseId: { $in: caseIds } } },
+                { $group: { _id: "$caseId", count: { $sum: 1 } } },
+            ]).toArray(),
+        ]);
+        const activeThreadIds = new Set(activeStreams.map((item) => item.threadId));
+        const activeCaseIds = new Set(sessions.filter((item) => activeThreadIds.has(item.threadId)).map((item) => item.caseId));
+        const docsByCase = new Map<string, typeof documents>();
+        for (const document of documents) {
+            const documentCaseId = document.workspaceCaseId || document.caseId;
+            docsByCase.set(documentCaseId, [...(docsByCase.get(documentCaseId) ?? []), document]);
+        }
+        const artifactsByCase = new Map(artifactCounts.map((item) => [item._id, item.count]));
+
+        return cases.map((item) => {
+            const caseDocuments = docsByCase.get(item.id) ?? [];
+            const deadline = item.deadlineAt || item.replyDeadline;
+            const deadlineDays = deadline ? Math.ceil((Date.parse(deadline) - Date.now()) / 86_400_000) : null;
+            let caseStage = "ready";
+            if (item.status === "archived") caseStage = "archived";
+            else if (item.status === "closed") caseStage = "closed";
+            else if (activeCaseIds.has(item.id)) caseStage = "processing";
+            else if (deadlineDays !== null && deadlineDays < 0 && item.workflowStatus === "oa_pending") caseStage = "deadline_overdue";
+            else if (item.workflowStatus === "oa_pending") caseStage = "oa_pending";
+            else if (item.workflowStatus === "draft_review") caseStage = "draft_review";
+            else if (item.workflowStatus === "translation_review") caseStage = "translation_review";
+            else if (item.workflowStatus === "authorized") caseStage = "authorized";
+            else if (caseDocuments.length === 0) caseStage = "empty";
+            else if (caseDocuments.some((document) => document.catalogStatus !== "completed")) caseStage = "cataloging";
+            else if ((artifactsByCase.get(item.id) ?? 0) > 0) caseStage = "draft_review";
+            return { ...item, caseStage, deadlineDays, documentCount: caseDocuments.length, artifactCount: artifactsByCase.get(item.id) ?? 0 };
+        });
     }
 
     private async touchCaseForSession(sessionId: string, updatedAt: string) {
@@ -94,7 +269,9 @@ export class CasesService {
     }
 
     async listCases(orgId: string, lawyerId: string) {
-        return this.store.cases.find({ orgId, lawyerId }).sort({ updatedAt: -1 }).limit(SIDEBAR_LIST_LIMIT).toArray();
+        const cases = await this.store.cases.find({ orgId, lawyerId }).sort({ updatedAt: -1 }).limit(SIDEBAR_LIST_LIMIT).toArray();
+        await this.backfillCaseArtifactsForCases(cases.map((item) => item.id), lawyerId);
+        return this.decorateCases(cases);
     }
 
     async updateCase(id: string, orgId: string, lawyerId: string, title: string): Promise<void> {
@@ -136,7 +313,18 @@ export class CasesService {
     async getCase(id: string, orgId: string, lawyerId: string) {
         const c = await this.store.cases.findOne({ id, orgId, lawyerId });
         if (!c) throw new NotFoundException("Case not found");
-        return c;
+        await this.backfillCaseArtifacts(id, lawyerId);
+        return (await this.decorateCases([c]))[0]!;
+    }
+
+    async listCaseArtifacts(caseId: string, orgId: string, lawyerId: string) {
+        await this.getCase(caseId, orgId, lawyerId);
+        await this.backfillCaseArtifacts(caseId, lawyerId);
+        const artifacts = await this.store.caseArtifacts.find({ caseId }).sort({ createdAt: -1 }).toArray();
+        const sessionIds = Array.from(new Set(artifacts.map((item) => item.sessionId)));
+        const sessions = await this.store.sessions.find({ id: { $in: sessionIds }, lawyerId }).project({ id: 1, title: 1 }).toArray();
+        const sessionTitles = new Map(sessions.map((session) => [session.id, session.title]));
+        return artifacts.map((artifact) => ({ ...artifact, sessionTitle: sessionTitles.get(artifact.sessionId) || "历史会话" }));
     }
 
     // --- Sessions ---
@@ -226,6 +414,7 @@ export class CasesService {
             ...(threadId ? { threadId } : {})
         };
         await this.store.messages.insertOne(msg);
+        await this.indexCanvasMessage(msg);
 
         // Update session and case updatedAt timestamps to sort the active thread at the top
         const now = msg.createdAt;
@@ -285,6 +474,7 @@ export class CasesService {
             { id: sessionId, lawyerId },
             { $set: { updatedAt } }
         );
+        await this.indexCanvasMessage({ ...message, content: nextContent });
         await this.touchCaseForSession(sessionId, updatedAt);
         return { id: message.id };
     }
@@ -323,6 +513,7 @@ export class CasesService {
             { id: sessionId },
             { $set: { updatedAt } }
         );
+        await this.indexCanvasMessage({ ...message, content: nextContent });
         await this.touchCaseForSession(sessionId, updatedAt);
         return { id: message.id };
     }

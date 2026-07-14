@@ -74,6 +74,10 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
         this.catalogWorker.on("failed", (job, err) => {
             console.error(`[DocumentProcessor] Catalog job ${job?.id} failed:`, err.message);
         });
+
+        void this.documentsService.recoverPendingCatalogJobs().catch((error: any) => {
+            console.error(`[DocumentProcessor] Failed to recover catalog jobs: ${error?.message || error}`);
+        });
     }
 
     async onModuleDestroy() {
@@ -105,6 +109,8 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
         const stableJobId = `catalog_${Buffer.from(data.docId, "utf8").toString("base64url")}`;
         await this.catalogQueue.add("catalog-doc", { ...data, forceCatalog: options?.force === true }, {
             jobId: options?.force ? `${stableJobId}_${Date.now()}` : stableJobId,
+            attempts: 3,
+            backoff: { type: "exponential", delay: 5_000 },
             removeOnComplete: true,
             removeOnFail: 100,
         });

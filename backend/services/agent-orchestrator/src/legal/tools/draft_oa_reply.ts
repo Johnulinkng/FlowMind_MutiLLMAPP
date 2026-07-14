@@ -1526,6 +1526,13 @@ export const draft_oa_reply = {
 
             bus?.emit_status("drafter", "working", "正在起草 OA 争辩理由...");
             bus?.emit_draft_snapshot("");
+            bus?.emit_canvas_artifact_chunk({
+                artifactId: "oa_opinion",
+                title: "意见陈述书",
+                kind: "oa_opinion",
+                text: "",
+                reset: true,
+            });
             const argumentText = await runTextStage(
                 "argument_draft",
                 isIncrementalEdit
@@ -1540,7 +1547,10 @@ export const draft_oa_reply = {
                     originalEvidenceContext: downstreamOriginalEvidenceContext.argument_draft,
                 },
                 getTextStageMaxTokens("argument_draft"),
-                (text: string) => bus?.emit_chunk(text)
+                (text: string) => {
+                    bus?.emit_chunk(text);
+                    bus?.emit_canvas_artifact_chunk({ artifactId: "oa_opinion", title: "意见陈述书", kind: "oa_opinion", text });
+                }
             );
             const argumentDraft = buildArgumentDraftFromText(argumentText);
             if (!argumentDraft) {
@@ -1563,6 +1573,13 @@ export const draft_oa_reply = {
 
             bus?.emit_status("drafter", "working", "正在核查权利要求修改方案...");
             bus?.emit_draft_snapshot("");
+            bus?.emit_canvas_artifact_chunk({
+                artifactId: "oa_claims",
+                title: "权利要求书替换页",
+                kind: "oa_claims",
+                text: "",
+                reset: true,
+            });
             const claimAmendmentText = await runTextStage(
                 "claim_amendment",
                 isIncrementalEdit
@@ -1574,7 +1591,10 @@ export const draft_oa_reply = {
                     argumentDraft,
                 },
                 getTextStageMaxTokens("claim_amendment"),
-                (text: string) => bus?.emit_chunk(text)
+                (text: string) => {
+                    bus?.emit_chunk(text);
+                    bus?.emit_canvas_artifact_chunk({ artifactId: "oa_claims", title: "权利要求书替换页", kind: "oa_claims", text });
+                }
             );
             const amendmentPlan = buildClaimAmendmentFromText(claimAmendmentText);
             globalVFS.write("oa_claim_amendment.md", claimAmendmentText);

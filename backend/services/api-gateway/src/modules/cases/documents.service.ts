@@ -208,7 +208,7 @@ export class DocumentsService {
         filename: string,
         base64Content: string,
         intent: UploadIntent = "agent_read"
-    ): Promise<StoredDocument> {
+    ): Promise<StoredDocument & { deduplicated?: boolean }> {
 
         // Ensure case exists for persistent cases
         if (!caseId.startsWith("temp_") && !caseId.startsWith("session_") && !caseId.startsWith("kb_")) {
@@ -233,16 +233,20 @@ export class DocumentsService {
             id = this.createId("doc");
         }
 
-        const ext = path.extname(filename);
+        const effectiveFilename = isDuplicate && existingRegistry?.original_filename
+            ? existingRegistry.original_filename
+            : filename;
+        const ext = path.extname(effectiveFilename);
         const diskFilename = `${id}${ext}`;
-        const storagePath = path.join(this.uploadDir, diskFilename);
-        const txtPath = `${storagePath}.txt`;
+        const storagePath = isDuplicate && existingRegistry?.storage_path
+            ? existingRegistry.storage_path
+            : path.join(this.uploadDir, diskFilename);
 
         if (!isDuplicate) {
             await fs.writeFile(storagePath, buffer);
         }
 
-        const docType = this.inferTypeFromFilename(filename);
+        const docType = this.inferTypeFromFilename(effectiveFilename);
         const hasCachedDefaultText = (await this.readCachedText(this.getTextCachePath(storagePath, "default"))).length > 0;
         const hasCachedExactText = (await this.readCachedText(this.getTextCachePath(storagePath, "exact"))).length > 0;
         const initialStatusByMode: ParseStatusByMode = {
@@ -257,7 +261,7 @@ export class DocumentsService {
             id,
             caseId,
             lawyerId,
-            filename,
+            filename: effectiveFilename,
             type: docType,
             parseStatusByMode: initialStatusByMode,
             parseErrorByMode: initialErrorByMode,
@@ -279,7 +283,7 @@ export class DocumentsService {
                 { id, caseId },
                 {
                     $set: {
-                        filename,
+                        filename: effectiveFilename,
                         type: docType,
                         sizeBytes: buffer.length,
                         storagePath,
@@ -301,7 +305,7 @@ export class DocumentsService {
                 rag_status: "not_indexed",
                 rag_namespace: caseId,
                 storage_path: storagePath,
-                original_filename: filename
+                original_filename: effectiveFilename
               });
 
         }
@@ -328,7 +332,7 @@ export class DocumentsService {
             }
 
             this.documentProcessor.addEmbeddingJob({
-                docId: id, caseId, storagePath, filename, docType, parseMode: "default", indexForRag: true
+                docId: id, caseId, storagePath, filename: effectiveFilename, docType, parseMode: "default", indexForRag: true
             }).catch((err: any) => {
                 console.error(`Failed to process document ${id}`, err);
                 this.setRagStatus(id, "not_indexed").catch(() => { });
@@ -340,8 +344,32 @@ export class DocumentsService {
             console.error(`[DocumentService] Failed to queue catalog extraction for ${id}:`, err?.message || err);
         });
         const finalDoc = await this.store.documents.findOne({ id, caseId });
-        if (finalDoc) return finalDoc;
-        return doc;
+        if (finalDoc) return { ...finalDoc, deduplicated: isDuplicate };
+        return { ...doc, deduplicated: isDuplicate };
+    }
+
+    async recoverPendingCatalogJobs(): Promise<number> {
+        const staleBefore = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+        const candidates = await this.store.documents.find({
+            $or: [
+                { catalogStatus: { $exists: false } },
+                { catalogStatus: "pending" },
+                { catalogStatus: "processing", catalogUpdatedAt: { $lt: staleBefore } },
+                { catalogStatus: "processing", catalogUpdatedAt: { $exists: false } },
+            ],
+        }).sort({ uploadedAt: 1 }).limit(500).toArray();
+
+        await Promise.allSettled(candidates.map(async (document) => {
+            if (document.catalogStatus === "processing") {
+                await this.store.documents.updateOne(
+                    { id: document.id, catalogStatus: "processing" },
+                    { $set: { catalogStatus: "pending", catalogUpdatedAt: new Date().toISOString() }, $unset: { catalogError: "" } }
+                );
+            }
+            await this.queueDocumentCatalog(document.id);
+        }));
+        if (candidates.length > 0) console.log(`[DocumentService] Recovered ${candidates.length} pending catalog jobs`);
+        return candidates.length;
     }
 
     private inferTypeFromFilename(filename: string): string {
@@ -1685,7 +1713,12 @@ export class DocumentsService {
                 { workspaceCaseId: caseId }
             ]
         }).sort({ uploadedAt: -1 }).toArray();
-        const missingCatalog = documents.filter(document => !document.catalogStatus);
+        const staleBefore = Date.now() - 15 * 60 * 1000;
+        const missingCatalog = documents.filter(document =>
+            !document.catalogStatus ||
+            document.catalogStatus === "pending" ||
+            (document.catalogStatus === "processing" && (!document.catalogUpdatedAt || Date.parse(document.catalogUpdatedAt) < staleBefore))
+        );
         if (missingCatalog.length > 0) {
             await Promise.allSettled(missingCatalog.map(document => this.queueDocumentCatalog(document.id)));
             return this.store.documents.find({
@@ -1753,7 +1786,7 @@ export class DocumentsService {
     }
 
     async listWorkspaceDocuments(lawyerId: string) {
-        return this.store.documents
+        const documents = await this.store.documents
             .find({ lawyerId })
             .project({
                 _id: 0,
@@ -1779,6 +1812,16 @@ export class DocumentsService {
             .sort({ uploadedAt: -1 })
             .limit(WORKSPACE_DOCUMENT_LIST_LIMIT)
             .toArray();
+        const staleBefore = Date.now() - 15 * 60 * 1000;
+        const recoverable = documents.filter(document =>
+            !document.catalogStatus ||
+            document.catalogStatus === "pending" ||
+            (document.catalogStatus === "processing" && (!document.catalogUpdatedAt || Date.parse(document.catalogUpdatedAt) < staleBefore))
+        );
+        if (recoverable.length > 0) {
+            await Promise.allSettled(recoverable.map(document => this.queueDocumentCatalog(document.id)));
+        }
+        return documents;
     }
 
     async listDocumentCatalog(caseId: string, lawyerId: string) {

@@ -59,6 +59,7 @@ export interface PromptContext {
       canvasIntent?: string;
       artifactTitles?: string[];
    } | null;
+   canvasParagraphContext?: Record<string, unknown>;
 }
 
 export type SupportedTranslationLanguage = "zh" | "en" | "ja" | "ko";
@@ -143,6 +144,10 @@ function injectContext(basePrompt: string, ctx?: PromptContext): string {
 
    if (ctx?.canvasWorkspace?.artifacts?.length) {
       prompt += `\n\n[CANVAS WORKSPACE]\n${ctx.canvasWorkspace.artifacts.map((artifact) => `- ${artifact.title} (${artifact.id}, ${artifact.status}, ${artifact.contentChars} chars)`).join("\n")}\nCanvas bodies are intentionally omitted. Read only the draft needed for the current request.`;
+   }
+
+   if (ctx?.canvasParagraphContext) {
+      prompt += `\n\n[SELECTED CANVAS PARAGRAPH]\n${JSON.stringify(ctx.canvasParagraphContext)}\nThe latest request refers to this paragraph. Answer from it directly when sufficient; otherwise read the current canvas or a relevant case file on demand before answering. Only rewrite the paragraph when the user actually asks for an edit.`;
    }
 
    return prompt;

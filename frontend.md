@@ -530,6 +530,8 @@ List all cases for current user.
 
 The optional structured fields are produced by the existing LLM document-intelligence prompts in `backend/services/agent-orchestrator/src/legal/prompts.ts`. Patent-application extraction persists `patentNo`, title, applicant, filing date, technical field, summary, and examiner; OA extraction persists application number, applicant, issue date, reply deadline, examiner, examination round/type, and the normalized `deadlineAt` when the returned deadline is parseable as a date. MongoDB remains the source of truth for these fields.
 
+Case responses also include derived presentation fields: `caseStage`, `deadlineDays`, `documentCount`, and `artifactCount`. `caseStage` is computed from active background work, overdue/OA workflow, generated draft/translation review, authorization/closure, and persisted file-catalog state instead of mapping every legacy `open` case to “进行中”.
+
 ### PATCH /api/v1/cases/:caseId/timeline
 Update the two user-editable patent milestones without replacing AI-extracted case metadata. The response is the updated Mongo-backed case.
 
@@ -581,6 +583,8 @@ List all sessions for current user (across all cases).
 
 `isActive` indicates a background/reattachable legal stream is still running for that session. The workbench sidebar should show an inline loading state while true, then a warm completed reminder after the session transitions back to inactive until the user opens that session.
 
+Opening an active session calls the legal stream with an empty query and the existing `sessionId`; api-gateway replays the cached events and attaches to the same in-memory task. It must not create or execute a second task. Closing or navigating away only detaches that browser transport: the gateway collector continues building the final reply/VFS bundle and persists it to MongoDB. `POST /api/v1/legal/sessions/:sessionId/cancel` is the explicit stop operation; it cancels the downstream stream, persists an `已取消` assistant message with the trace collected so far, releases the active slot, and rotates the session thread id.
+
 ### GET /api/v1/sessions/:sessionId/messages
 Get message history for a session.
 
@@ -603,6 +607,11 @@ Get message history for a session.
   }
 ]
 ```
+
+Assistant message `metadata.processingEvents` and `metadata.toolEvents` are persisted per message. History rendering must read those arrays from each message, so starting a later turn never erases the earlier reply's execution trace. User message `metadata.canvasContext` carries the selected paragraph card shown with that sent message.
+
+### GET /api/v1/cases/:caseId/artifacts
+Returns the generated-artifact directory for the whole case, aggregated across all sessions. Legacy assistant messages containing `__DRAFT_READY__` are indexed lazily into `case_artifacts`; each row includes `sessionId`, `messageId`, stable `artifactId`, title, kind, creation time, and `sessionTitle`. The frontend disambiguates repeated formal titles with session title plus time, then opens the exact source session/message/artifact.
 
 ---
 
@@ -633,9 +642,12 @@ Content-Type: application/json
   "mimeType": "application/octet-stream",
   "storagePath": "/uploads/doc_abc123def456.pdf",
   "sizeBytes": 245760,
-  "uploadedAt": "2024-03-20T10:00:00.000Z"
+  "uploadedAt": "2024-03-20T10:00:00.000Z",
+  "deduplicated": false
 }
 ```
+
+Deduplication is scoped to the same case and hashes the original bytes plus `caseId`. A repeated file reuses the original document/storage record and returns `deduplicated: true`; files are not shared across cases because case ownership and access boundaries take priority over cross-case storage reuse.
 
 **Catalog extraction contract:**
 
@@ -670,6 +682,25 @@ type DocumentCatalog = {
 };
 ```
 
+### F.1. `canvas_artifact_chunk`
+Streams one stable OA artifact directly into `canvas_artifacts.json` while the drafting model is still writing. This is separate from generic chat/content chunks so the correct canvas tab receives the typewriter text.
+
+```typescript
+type CanvasArtifactChunkEvent = {
+  type: "canvas_artifact_chunk";
+  data: {
+    artifactId: "oa_opinion" | "oa_claims" | string;
+    title: string;
+    kind: string;
+    text: string;
+    reset?: boolean;
+    ts: number;
+  };
+};
+```
+
+The final `vfs_update` snapshot remains authoritative and replaces any in-progress artifact state.
+
 Verified case fields fill missing `cases` values. Human-reviewed fields use `reviewed: true` and may replace a previously extracted value. Unverified or evidence-free fields remain in `extractedMeta` for review and never overwrite case data. Unknown/non-patent documents keep their natural category and flexible `additionalFields`; they are not forced into a patent schema or marked for review merely because they have no patent number.
 
 **Document Processing Tracks:**
@@ -679,6 +710,7 @@ Verified case fields fill missing `cases` values. Human-reviewed fields use `rev
 4. Subsequent agent requests receive only the case file catalog (`docId`, category, summary, key content, cited references, review/fullness flags). The model calls `read_document_section(docId)` when it needs original text; that call waits for on-demand parsing instead of injecting every case file body.
 5. A verified `workflowSignal` can drive `cases.workflowStatus`: OA notice -> `oa_pending`, translation deliverable -> `translation_review`, authorization notice -> `authorized`. `oa_pending` outranks translation review, and an authorized case is not reopened by older files. Unverified or review-required signals never change the case state.
 6. Canvas source text: `source.txt` is persisted in `__VFS_FILES__` when available so live and historical translation/OA canvases keep original and generated content separated.
+7. On API startup, missing/pending catalogs and catalog jobs left in `processing` for more than 15 minutes are re-queued. Catalog jobs retry with exponential backoff, and the file-center polling loop reflects the persisted result.
 
 **Supported file types:** `.pdf`, `.doc`, `.docx`, `.txt`, `.md`, `.csv`, `.xml`, `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.tif`, `.tiff`
 
@@ -791,7 +823,38 @@ Authenticated lazy deep-processing endpoint. It verifies document ownership, que
 Authenticated human-review endpoint for a low-confidence catalog. The payload may include `category`, `summary`, `notes`, and optional `caseFields` (`caseNumber`, `caseTitle`, `applicant`, `filingDate`, `oaIssueDate`, `replyDeadline`, `examiner`, `examinationRound`). Empty fields are not required for unrelated/non-patent documents. Confirmed fields are stored with `evidence: "用户人工核对"`, `verified: true`, and `reviewed: true`; `needsReview` is cleared and verified case fields are applied to the filed case.
 
 ### File-center batch import
-The file center lets the user choose a case and select multiple supported files. The frontend uploads them sequentially through the existing `POST /api/v1/cases/:caseId/documents` endpoint with `intent: "agent_read"`; each file follows the lightweight catalog path. Each selected file has a real state row (`queued`, `uploading`, `cataloging`, `completed`, `failed`). The UI polls while catalog or explicitly requested deep work is pending/processing and refreshes both the file catalog and case information when extraction completes. Every row exposes an independent preview overlay; failed catalogs can be retried, `needsReview` catalogs can be manually confirmed, and light-only files can explicitly enter deep processing. Full-text completion and Qdrant index completion are displayed separately so an index failure never appears as a fully completed deep task.
+The file center lets the user choose a case and select multiple supported files. Ordinary files use `POST /api/v1/cases/:caseId/documents` with `intent: "agent_read"`; ZIP/RAR files use the two-stage archive endpoints below. Each imported child enters the same lightweight catalog path. Each selected item has a real state row (`queued`, `uploading`, `password_required`, `cataloging`, `completed`, `failed`). The UI polls while catalog or explicitly requested deep work is pending/processing and refreshes both the file catalog and case information when extraction completes. Every row exposes an independent preview overlay; failed catalogs can be retried, `needsReview` catalogs can be manually confirmed, and light-only files can explicitly enter deep processing. Full-text completion and Qdrant index completion are displayed separately so an index failure never appears as a fully completed deep task.
+
+### POST /api/v1/cases/:caseId/archive-imports
+Upload and validate one `.zip` or `.rar` archive. The gateway validates signature, paths, duplicate names, entry count, per-file size, total expanded size, and compression ratio before creating document records. Supported children are PDF, Word, text/XML/CSV, and common image formats. The archive limit is 30MB, at most 100 entries, at most 35MB per child, and at most 120MB expanded.
+
+```typescript
+// Request
+{ "filename": "案件材料.zip", "base64Content": "..." }
+
+// No password required: extraction and child uploads finish before this response.
+{
+  "status": "completed",
+  "importId": "archive_abc",
+  "imported": 3,
+  "skipped": 1,
+  "failed": 0,
+  "results": [{ "filename": "OA.pdf", "status": "imported", "documentId": "doc_abc", "deduplicated": false }]
+}
+
+// Encrypted archive: no child document has been created yet.
+{
+  "status": "password_required",
+  "importId": "archive_abc",
+  "entries": [{ "filename": "OA.pdf", "sizeBytes": 120000, "encrypted": true, "supported": true }]
+}
+```
+
+### POST /api/v1/archive-imports/:importId/unlock
+Submit `{ "password": "..." }`. A wrong password returns `status: "password_required"` with a retryable error and does not create child records. A correct password returns the same `completed` result as archive creation. The password is never persisted.
+
+### DELETE /api/v1/archive-imports/:importId
+Cancel a password-waiting import. The temporary archive and Mongo import record are removed immediately. The frontend must call this endpoint when the password dialog is cancelled.
 
 ### GET /api/v1/cases/:caseId/translations
 List translations generated for documents in a case.
@@ -1652,6 +1715,8 @@ Handles all user interaction. Consumes `useAgentStream` state to display inline 
 | Empty state | `<EmptyState>` with 4 suggestion cards + 1 translation drop zone card |
 | Translation drop zone (auto-send) | Drop files onto "法务翻译" card → auto-upload + auto-send translation request via `onTranslationDrop`. No manual send needed. Prompt: "请翻译附件中的文档，并输出中英双语对照版本。" |
 
+The live execution trace is shown only before visible reply text starts. When a reply completes, its processing/tool snapshot is attached to that assistant message and rendered as that message's collapsible historical trace; a later turn never replaces it and no stale “处理中” block remains below completed answer text.
+
 **ThinkingTrace** defaults to collapsed. Tool calls are deduplicated by name — shows `search_laws ×3 ✓` instead of 3 separate rows. Expands on click to show step tracker + tool summary.
 
 **Tool call row format** (deduplicated from `tool_execution` SSE events):
@@ -1680,14 +1745,15 @@ Only true OA / Office Action reply workflows should use the OA two-tab canvas. G
 Before formal OA canvas drafting, the backend runs a Stage 0 legal reasoning extraction step. Strategy cards are emitted live as `oa_options` SSE events and mirrored into a hidden `json:oa_options` reply block for history replay. Strategy-card clicks submit the full selected option as a `json:oa_selected_option` block; `draft_oa_reply` then uses Gemini File API references when available to produce a structured reasoning report. The two writing calls receive the Stage 0 report, RAG snippets, and a bounded `originalEvidenceContext` original-text evidence slice, so they can verify facts against source text without blowing the drafting model's context budget.
 After Stage 0, the first writing call produces the complete formal `意见陈述书`; a second, independent call produces the optional `权利要求书替换页`. The backend does not ask a later model pass to rewrite the entire opinion or run repeated density expansion. A deterministic quality review records missing structure/evidence signals for human review without silently replacing the generated document. The backend assembles `canvas_artifacts.json`, `opinion_response.txt`, and `claims_amendment.txt` from those prose stages, so the user-facing OA tabs contain document text rather than raw JSON. Progressive OA drafting opens and updates stable artifact ids:
 - after Stage 0, emit `canvas_intent: "oa_drafting"` plus a `canvas_artifacts.json` snapshot containing a streaming `意见陈述书` tab, even if `content` is still empty;
+- while the opinion and claims calls run, emit `canvas_artifact_chunk` into stable `oa_opinion` and `oa_claims` ids so visible canvas text appears incrementally rather than waiting for the final VFS bundle;
 - after the opinion call, update that same tab with the complete formal prose and add a streaming `权利要求书替换页` tab;
 - after the claim-amendment call, mark available formal artifacts complete and write the compliance/self-check metadata.
 For diagnostics and historical canvas replay, OA drafting persists `oa_stage0_reasoning_report.json`, `oa_stage0_context.json`, and `oa_final_quality_review.json` in the hidden VFS metadata alongside `canvas_artifacts.json`; these files are not rendered as user-facing tabs. `oa_final_quality_review.json` records the deterministic quality assessment and never triggers a hidden whole-document rewrite.
 
 OA and translation paragraph actions are click-activated, not hover-activated:
 - The first click selects and aligns the paragraph and shows `询问 AI` plus `编辑`; a second click enters the Tiptap paragraph editor.
-- `询问 AI` pins the paragraph above the right-side composer. It never submits automatically, and the context remains pinned across discussion turns until the user closes it or resolves a proposed change.
-- The user's visible chat message contains only their own instruction. The submitted legal-stream query also carries structured paragraph context so the LLM can decide between ordinary discussion and `canvas_paragraph_revision`.
+- `询问 AI` pins the paragraph above the right-side composer and never submits automatically. Sending moves the reference card onto that user message and clears the composer chip, so the next turn does not accidentally reuse stale paragraph context.
+- The submitted legal-stream query carries structured paragraph context and the persisted user message stores the same object in `metadata.canvasContext`. The LLM decides whether this is ordinary discussion or `canvas_paragraph_revision`; ordinary questions may answer from the paragraph, call `read_canvas_draft`, or use `read_document_section` to fetch a relevant original file on demand.
 - A revision renders the current paragraph as a red strike-through block and the proposed replacement as a green block with `保留原文 / 接受修改`. Accept uses the existing canvas/VFS save path; reject leaves all persisted files unchanged.
 - OA `星标` remains local UI state and does not call the agent.
 

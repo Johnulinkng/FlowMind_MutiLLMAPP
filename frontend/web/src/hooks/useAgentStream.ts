@@ -535,6 +535,41 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any; id
         case "oa_options": {
             return { ...prev, oaOptions: event.data, oaOptionsLoading: false };
         }
+        case "canvas_artifact_chunk": {
+            const artifactId = String(event.data?.artifactId || "").trim();
+            if (!artifactId) return prev;
+            const rawPayload = prev.vfsFiles["canvas_artifacts.json"];
+            let payload: any = { intent: "oa_drafting", artifacts: [] };
+            try {
+                const parsed = rawPayload ? JSON.parse(rawPayload) : null;
+                if (parsed && typeof parsed === "object" && Array.isArray(parsed.artifacts)) payload = parsed;
+            } catch {
+                // Continue with a clean streaming payload; the final VFS snapshot remains authoritative.
+            }
+            const artifacts = [...payload.artifacts];
+            const index = artifacts.findIndex((artifact: any) => String(artifact?.id || "") === artifactId);
+            const current = index >= 0 ? artifacts[index] : null;
+            const text = String(event.data?.text || "");
+            const nextArtifact = {
+                ...(current || {}),
+                id: artifactId,
+                title: String(event.data?.title || current?.title || "生成中的文书"),
+                kind: String(event.data?.kind || current?.kind || "document"),
+                content: event.data?.reset ? text : `${String(current?.content || "")}${text}`,
+                status: "streaming",
+                progressLabel: "正在生成正文...",
+            };
+            if (index >= 0) artifacts[index] = nextArtifact;
+            else artifacts.push(nextArtifact);
+            return {
+                ...prev,
+                canvasIntent: "oa_drafting",
+                vfsFiles: {
+                    ...prev.vfsFiles,
+                    "canvas_artifacts.json": JSON.stringify({ ...payload, intent: "oa_drafting", artifacts }),
+                },
+            };
+        }
         case "canvas_paragraph_revision": {
             const revisedText = typeof event.data?.revisedText === "string" ? event.data.revisedText.trim() : "";
             if (!revisedText) return prev;

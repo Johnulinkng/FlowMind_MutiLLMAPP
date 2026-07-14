@@ -2474,9 +2474,14 @@ export default function WorkbenchPage() {
 
   useEffect(() => {
     if (!activeCaseId || state.isStreaming || state.agentStatus !== "done") return;
-    const timer = window.setTimeout(() => void refreshCaseArtifacts(activeCaseId), 800);
+    const timer = window.setTimeout(() => {
+      void Promise.allSettled([
+        refreshCaseArtifacts(activeCaseId),
+        refreshCasesAfterCatalogChange(),
+      ]);
+    }, 800);
     return () => window.clearTimeout(timer);
-  }, [activeCaseId, refreshCaseArtifacts, state.agentStatus, state.isStreaming]);
+  }, [activeCaseId, refreshCaseArtifacts, refreshCasesAfterCatalogChange, state.agentStatus, state.isStreaming]);
 
   const handleRetryCatalog = useCallback(async (documentId: string) => {
     try {

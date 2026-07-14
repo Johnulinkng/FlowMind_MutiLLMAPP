@@ -4,6 +4,7 @@ import { AuthService } from "../auth/auth.service";
 import { CasesService } from "./cases.service";
 import { DocumentsService } from "./documents.service";
 import { ExportService, type PatentOfficeExportFormat } from "./export.service";
+import { ArchiveImportService } from "./archive-import.service";
 
 @Controller("api/v1")
 export class CasesController {
@@ -11,7 +12,8 @@ export class CasesController {
         private readonly authService: AuthService,
         private readonly casesService: CasesService,
         private readonly documentsService: DocumentsService,
-        private readonly exportService: ExportService
+        private readonly exportService: ExportService,
+        private readonly archiveImportService: ArchiveImportService
     ) { }
 
     @Post("cases")
@@ -153,6 +155,39 @@ export class CasesController {
             await this.casesService.getSession(caseId, user.id);
         }
         return this.documentsService.listDocuments(caseId, user.id);
+    }
+
+    @Get("cases/:caseId/artifacts")
+    async listCaseArtifacts(@Req() request: FastifyRequest, @Param("caseId") caseId: string) {
+        const user = await this.authService.requireAuth(request);
+        return this.casesService.listCaseArtifacts(caseId, user.orgId, user.id);
+    }
+
+    @Post("cases/:caseId/archive-imports")
+    async createArchiveImport(
+        @Req() request: FastifyRequest,
+        @Param("caseId") caseId: string,
+        @Body() body: { filename: string; base64Content: string }
+    ) {
+        const user = await this.authService.requireAuth(request);
+        await this.casesService.getCase(caseId, user.orgId, user.id);
+        return this.archiveImportService.createImport(caseId, user.id, body.filename, body.base64Content);
+    }
+
+    @Post("archive-imports/:importId/unlock")
+    async unlockArchiveImport(
+        @Req() request: FastifyRequest,
+        @Param("importId") importId: string,
+        @Body() body: { password: string }
+    ) {
+        const user = await this.authService.requireAuth(request);
+        return this.archiveImportService.unlockImport(importId, user.id, body.password);
+    }
+
+    @Delete("archive-imports/:importId")
+    async cancelArchiveImport(@Req() request: FastifyRequest, @Param("importId") importId: string) {
+        const user = await this.authService.requireAuth(request);
+        return this.archiveImportService.cancelImport(importId, user.id);
     }
 
     @Get("documents")

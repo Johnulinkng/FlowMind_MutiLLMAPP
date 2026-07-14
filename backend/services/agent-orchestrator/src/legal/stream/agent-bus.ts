@@ -70,6 +70,13 @@ export class AgentBus extends EventEmitter {
         });
     }
 
+    emit_canvas_artifact_chunk(payload: { artifactId: string; title: string; kind: string; text: string; reset?: boolean }) {
+        this.emit("event", {
+            type: "canvas_artifact_chunk",
+            data: { ...payload, ts: Date.now() },
+        });
+    }
+
     emit_done() {
         this.emit("event", { type: "done", data: { ts: Date.now() } });
         this.removeAllListeners();
