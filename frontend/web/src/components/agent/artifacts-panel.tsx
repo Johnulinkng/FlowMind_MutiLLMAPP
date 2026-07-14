@@ -300,6 +300,7 @@ interface ArtifactsPanelProps {
     saveStatus?: "idle" | "saving" | "saved" | "error";
     onCanvasDraftChange?: (patch: TranslationDraftPatch) => void | boolean | Promise<void | boolean>;
     onTranslationDraftChange?: (patch: TranslationDraftPatch) => void | boolean | Promise<void | boolean>;
+    onSelectTranslationDoc?: (docId: string) => void;
 }
 
 type ParagraphBlock = { kind: "paragraph"; paragraphIndex: number; text: string };
@@ -364,7 +365,7 @@ function countReadableChars(text: string): number {
     return cjkCount + latinCount;
 }
 
-export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose, vfsFiles, onDiscuss, paragraphRevision, onDismissParagraphRevision, saveStatus = "idle", onCanvasDraftChange, onTranslationDraftChange }: ArtifactsPanelProps) {
+export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose, vfsFiles, onDiscuss, paragraphRevision, onDismissParagraphRevision, saveStatus = "idle", onCanvasDraftChange, onTranslationDraftChange, onSelectTranslationDoc }: ArtifactsPanelProps) {
     const MAX_TRANSLATION_EDIT_HEIGHT = 320;
     const [activeTab, setActiveTab] = useState<"document" | "sources">("document");
     const [copied, setCopied] = useState(false);
@@ -505,6 +506,12 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
             return "";
         }
     }, [vfsFiles]);
+    const translationManifest = useMemo(() => {
+        if (!isTranslation) return null;
+        try {
+            return JSON.parse(vfsFiles?.["translation_manifest.json"] || "null");
+        } catch { return null; }
+    }, [isTranslation, vfsFiles]);
     const canvasDisplayName = useMemo(() => {
         const clip = (value: string) => {
             const clean = value.replace(/\s+/g, " ").trim();
@@ -3059,6 +3066,26 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                     <span className={`canvas-save-indicator ${saveStatus}`}>
                         {saveStatus === "saving" ? "正在保存" : saveStatus === "error" ? "保存失败" : "已保存"}
                     </span>
+                )}
+
+                {translationManifest && translationManifest.documents && translationManifest.documents.length > 1 && (
+                    <div className="oa-tab-bar" style={{ display: "flex", overflowX: "auto", marginLeft: 16 }}>
+                        {translationManifest.documents.map((doc: any) => {
+                            const isActive = doc.title === translationActiveDocTitle;
+                            return (
+                                <button
+                                    key={doc.id}
+                                    className={`oa-tab ${isActive ? "active" : ""}`}
+                                    onClick={() => onSelectTranslationDoc?.(doc.id)}
+                                    style={{ flexShrink: 0, height: 28, padding: "0 10px", fontSize: "0.78rem" }}
+                                    title={doc.title}
+                                >
+                                    <FileText size={13} />
+                                    <span>{doc.title}</span>
+                                </button>
+                            );
+                        })}
+                    </div>
                 )}
 
                 <div className="artifacts-tabs">

@@ -1,5 +1,5 @@
-/* ===================================================================
- * FlowMind Legal AI 鈥?Premium Design System
+﻿/* ===================================================================
+ * FlowMind Legal AI 閳?Premium Design System
  * Light-mode professional legal workflow interface
  * =================================================================== */
 
@@ -24,7 +24,7 @@
   --border-strong:    rgba(0,0,0,0.14);
   --border-focus:     rgba(30,58,138,0.45);
 
-  /* Brand 鈥?Deep Navy (legal authority) */
+  /* Brand 閳?Deep Navy (legal authority) */
   --brand:            #1e3a8a;
   --brand-soft:       rgba(30,58,138,0.10);
   --brand-glow:       rgba(30,58,138,0.25);
@@ -101,7 +101,7 @@
   --t-mid:    220ms;
   --t-slow:   380ms;
 
-  /* ─── Type Scale ───────────────────────────────────────────── */
+  /* 鈹€鈹€鈹€ Type Scale 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
   --text-2xs:  0.65rem;
   --text-xs:   0.72rem;
   --text-sm:   0.78rem;
@@ -115,18 +115,18 @@
   --lh-normal:  1.4;
   --lh-relaxed: 1.6;
 
-  /* ─── Surface Hierarchy (replaces scattered rgba(255,255,255,0.x)) */
+  /* 鈹€鈹€鈹€ Surface Hierarchy (replaces scattered rgba(255,255,255,0.x)) */
   --surface-0: #fffdf9;   /* warm paper base */
   --surface-1: #ffffff;   /* card / panel    */
   --surface-2: #fcfaf5;   /* secondary container */
   --surface-3: #f5f2eb;   /* hover / non-active  */
   --surface-4: #e8e4da;   /* divider / border    */
 
-  /* ─── Elevation Ladder (semantic names → common shadow tokens) */
-  /* Level 0 Flat   → shadow: none                               */
-  /* Level 1 Hover  → --shadow-sm                                */
-  /* Level 2 Select → --shadow-md                                */
-  /* Level 3 Modal  → --shadow-lg                                */
+  /* 鈹€鈹€鈹€ Elevation Ladder (semantic names 鈫?common shadow tokens) */
+  /* Level 0 Flat   鈫?shadow: none                               */
+  /* Level 1 Hover  鈫?--shadow-sm                                */
+  /* Level 2 Select 鈫?--shadow-md                                */
+  /* Level 3 Modal  鈫?--shadow-lg                                */
 }
 
 /* ---------- Reset ---------- */
@@ -769,7 +769,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 }
 
 /* ===================================================================
- * EMPTY STATE — Premium Landing Panel
+ * EMPTY STATE 鈥?Premium Landing Panel
  * =================================================================== */
 .chat-empty {
   flex: 1;
@@ -811,7 +811,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   width: 100%;
 }
 
-/* ── Logo mark ── */
+/* 鈹€鈹€ Logo mark 鈹€鈹€ */
 .chat-empty-logo {
   width: 52px;
   height: 52px;
@@ -836,7 +836,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   to   { opacity: 1; transform: scale(1) translateY(0); }
 }
 
-/* ── Heading ── */
+/* 鈹€鈹€ Heading 鈹€鈹€ */
 .chat-empty h2 {
   font-size: 1.55rem;
   font-weight: 700;
@@ -859,7 +859,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   animation: empty-text-in 0.5s 0.14s var(--ease-out) both;
 }
 
-/* ── Workflow diagram ── */
+/* 鈹€鈹€ Workflow diagram 鈹€鈹€ */
 .chat-empty-flow {
   display: flex;
   align-items: center;
@@ -967,7 +967,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   100% { left: calc(100% + 4px); opacity: 0; }
 }
 
-/* ── Suggestion grid (action cards) ── */
+/* 鈹€鈹€ Suggestion grid (action cards) 鈹€鈹€ */
 .suggestion-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -1291,7 +1291,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ===================================================================
- * EXECUTION TRACE v2 — Premium glassmorphism card design
+ * EXECUTION TRACE v2 鈥?Premium glassmorphism card design
  * =================================================================== */
 .exec-trace-card {
   max-width: 820px;
@@ -1305,7 +1305,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   to   { opacity: 1; transform: translateY(0); }
 }
 
-/* ── Card Header ── */
+/* 鈹€鈹€ Card Header 鈹€鈹€ */
 .exec-trace-card-header {
   display: flex;
   align-items: center;
@@ -1371,7 +1371,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   opacity: 0.8;
 }
 
-/* ── Status badges ── */
+/* 鈹€鈹€ Status badges 鈹€鈹€ */
 .exec-badge {
   display: inline-flex;
   align-items: center;
@@ -1406,7 +1406,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   flex-shrink: 0;
 }
 
-/* ── Card Body ── */
+/* 鈹€鈹€ Card Body 鈹€鈹€ */
 .exec-trace-card-body {
   margin-top: 4px;
   padding: 6px 12px 8px;
@@ -1420,7 +1420,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   gap: 0;
 }
 
-/* ── Stage rows ── */
+/* 鈹€鈹€ Stage rows 鈹€鈹€ */
 .exec-stage-row {
   display: flex;
   align-items: flex-start;
@@ -1544,7 +1544,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   padding-left: 0;
 }
 
-/* ── Animated dot ellipsis for "initializing" state ── */
+/* 鈹€鈹€ Animated dot ellipsis for "initializing" state 鈹€鈹€ */
 .exec-dot-anim {
   display: inline-flex;
   gap: 3px;
@@ -1568,7 +1568,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   40% { transform: translateY(-4px); opacity: 1; }
 }
 
-/* ── Tools list (expanded) ── */
+/* 鈹€鈹€ Tools list (expanded) 鈹€鈹€ */
 .exec-tools-list {
   margin-top: 5px;
   padding: 7px 10px;
@@ -1620,7 +1620,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   flex-shrink: 0;
 }
 
-/* ── File parsing progress bar ── */
+/* 鈹€鈹€ File parsing progress bar 鈹€鈹€ */
 .exec-file-progress {
   display: flex;
   align-items: center;
@@ -2355,7 +2355,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   color: var(--ink);
 }
 
-/* Expand / collapse button — warm pill style */
+/* Expand / collapse button 鈥?warm pill style */
 .art-expand-btn {
   display: flex;
   align-items: center;
@@ -2394,7 +2394,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 }
 
 /* ===================================================================
- * ARTIFACTS PANEL 鈥?EXPANDED (fullscreen overlay, Claude-style)
+ * ARTIFACTS PANEL 閳?EXPANDED (fullscreen overlay, Claude-style)
  * =================================================================== */
 .artifacts-panel {
   transition: border-radius var(--t-slow) var(--ease-out);
@@ -2536,7 +2536,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 .doc-preview p + p { margin-top: 10px; }
 
 /* ===================================================================
- * MARKDOWN TYPOGRAPHY 鈥?chat bubbles + canvas doc
+ * MARKDOWN TYPOGRAPHY 閳?chat bubbles + canvas doc
  * =================================================================== */
 .msg-markdown,
 .doc-markdown {
@@ -2990,7 +2990,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 }
 
 /* ===================================================================
- * APP SHELL 鈥?canvas column (handled by flex inside main-area, no grid change needed)
+ * APP SHELL 閳?canvas column (handled by flex inside main-area, no grid change needed)
  * =================================================================== */
 @media (min-width: 901px) {
   .app-shell {
@@ -2998,7 +2998,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   }
 }
 /* NOTE: canvas panel is a flex child of .content-pane inside .main-area.
-   Do NOT change app-shell grid columns when canvas is shown 鈥?it creates a 3rd empty column. */
+   Do NOT change app-shell grid columns when canvas is shown 閳?it creates a 3rd empty column. */
 
 /* ===================================================================
  * SIDEBAR NAV
@@ -4555,7 +4555,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   color: var(--paper-accent);
 }
 
-/* Drop-zone translation card 鈥?inset sunken style */
+/* Drop-zone translation card 閳?inset sunken style */
 .drop-zone-card {
   cursor: default;
   display: flex;
@@ -5436,7 +5436,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 }
 
 /* ===================================================================
- * OA OPTIONS SKELETON — shown while JSON block is streaming
+ * OA OPTIONS SKELETON 鈥?shown while JSON block is streaming
  * Animated shimmer cards matching the warm paper aesthetic
  * =================================================================== */
 .oa-options-skeleton {
@@ -5530,7 +5530,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 .oa-skeleton-line.narrow { width: 40%; }
 
 /* ===================================================================
- * Translation Canvas — Inline Diffs & Term Suggestion UI
+ * Translation Canvas 鈥?Inline Diffs & Term Suggestion UI
  * =================================================================== */
 
 .diff-deleted {
@@ -5892,7 +5892,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 }
 
 /* ===================================================================
- * STREAMING TEXT ANIMATION — smooth paragraph-level fade-in
+ * STREAMING TEXT ANIMATION 鈥?smooth paragraph-level fade-in
  * =================================================================== */
 @keyframes stream-para-in {
   from {
@@ -5912,7 +5912,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 }
 
 /* ===================================================================
- * CHAT SCROLLBAR — render at page bottom with adequate size
+ * CHAT SCROLLBAR 鈥?render at page bottom with adequate size
  * =================================================================== */
 .chat-col::-webkit-scrollbar {
   width: 6px;
@@ -5935,7 +5935,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 
 
 /* ============================================================
-   History session loading skeleton — premium chat-like design
+   History session loading skeleton 鈥?premium chat-like design
    ============================================================ */
 .chat-history-skeleton {
   display: flex;
@@ -6054,7 +6054,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 }
 
 /* ============================================================
-   Draft-ready canvas entry card — premium brand-aligned v3
+   Draft-ready canvas entry card 鈥?premium brand-aligned v3
    Navy + Amber theme matching FlowMind design system
    ============================================================ */
 .draft-ready-card {
@@ -6086,7 +6086,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   to   { opacity: 1; transform: translateY(0) scale(1); }
 }
 
-/* Ambient shimmer — warm amber sweep */
+/* Ambient shimmer 鈥?warm amber sweep */
 .draft-ready-glow {
   position: absolute;
   inset: -1px;
@@ -6109,7 +6109,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   100% { background-position: 130% 0; }
 }
 
-/* Left accent strip — deep navy gradient */
+/* Left accent strip 鈥?deep navy gradient */
 .draft-ready-card::before {
   content: "";
   position: absolute;
@@ -6206,7 +6206,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   gap: 5px;
 }
 
-/* CTA button — navy primary with amber shimmer */
+/* CTA button 鈥?navy primary with amber shimmer */
 .draft-ready-cta-btn {
   display: inline-flex;
   align-items: center;
@@ -6264,7 +6264,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 }
 
 /* ============================================================
-   "Open canvas" inline button under assistant messages — v3
+   "Open canvas" inline button under assistant messages 鈥?v3
    Brand-aligned: navy border + warm amber icon accent
    ============================================================ */
 .canvas-open-btn {
@@ -6665,7 +6665,7 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 }
 
 /* ============================================================
-   File preview modal — premium document viewer
+   File preview modal 鈥?premium document viewer
    ============================================================ */
 .file-preview-overlay {
   position: absolute;
@@ -8809,7 +8809,7 @@ button.fm-doc-entry {
   grid-template-columns: 250px minmax(460px, 1fr) minmax(360px, 400px);
 }
 
-.fm-case-middle { background: #fdf9f3; }
+.fm-case-middle { background: #fdf9f3; border-right: 1px solid var(--surface-4); }
 .fm-canvas-stage .artifacts-panel { background: #fffdf9; }
 
 .fm-canvas-stage .doc-markdown,
@@ -9432,12 +9432,12 @@ button.fm-doc-entry {
 }
 
 /* ====================================================================
- * FlowMind Dev — UI Upgrade Patch
- * Follows: professional · restrained · precise
+ * FlowMind Dev 鈥?UI Upgrade Patch
+ * Follows: professional 路 restrained 路 precise
  * (No glow, no noise, no decorative arcs. One signal moment only.)
  * ==================================================================== */
 
-/* ─── Utility: Tabular Numbers ───────────────────────────────────── */
+/* 鈹€鈹€鈹€ Utility: Tabular Numbers 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
 .tabular-nums,
 .fm-case-number,
 .fm-page-count,
@@ -9447,13 +9447,13 @@ button.fm-doc-entry {
   font-feature-settings: "tnum";
 }
 
-/* ─── Global: Focus-visible ring ─────────────────────────────────── */
+/* 鈹€鈹€鈹€ Global: Focus-visible ring 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
 :focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 1px;
 }
 
-/* ─── Global: Buttons — unified hover / active feedback ─────────── */
+/* 鈹€鈹€鈹€ Global: Buttons 鈥?unified hover / active feedback 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
 .fm-primary-btn,
 .fm-secondary-btn,
 .fm-back-btn,
@@ -9482,7 +9482,7 @@ button.fm-doc-entry {
   box-shadow: none;
 }
 
-/* ─── Shell Navigation ───────────────────────────────────────────── */
+/* 鈹€鈹€鈹€ Shell Navigation 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
 /* Assumes .fm-shell-nav wraps the full-height sidebar */
 .fm-shell-nav {
   display: flex;
@@ -9492,7 +9492,7 @@ button.fm-doc-entry {
 }
 
 .fm-shell-nav-logo {
-  /* Clean logo mark — no glow */
+  /* Clean logo mark 鈥?no glow */
   padding: 18px 16px 14px;
   border-bottom: 1px solid var(--surface-4);
 }
@@ -9530,7 +9530,7 @@ button.fm-doc-entry {
   color: var(--brand);
   font-weight: 700;
 }
-/* Left 3px indicator strip — primary signal of current location */
+/* Left 3px indicator strip 鈥?primary signal of current location */
 .fm-shell-nav-item.active::before {
   content: "";
   position: absolute;
@@ -9542,7 +9542,7 @@ button.fm-doc-entry {
   background: var(--brand);
 }
 
-/* Bottom user block — no backdrop-filter, plain surface */
+/* Bottom user block 鈥?no backdrop-filter, plain surface */
 .fm-shell-nav-user {
   margin: 8px;
   padding: 8px 10px;
@@ -9554,7 +9554,7 @@ button.fm-doc-entry {
   gap: 9px;
 }
 
-/* ─── Dashboard: Flagship Cards ──────────────────────────────────── */
+/* 鈹€鈹€鈹€ Dashboard: Flagship Cards 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
 .fm-flagship-card {
   background: var(--surface-1);
   transition:
@@ -9573,7 +9573,7 @@ button.fm-doc-entry {
   box-shadow: 0 1px 4px rgba(30, 58, 138, 0.08);
 }
 
-/* ─── Dashboard: Case Grid — ID truncation ───────────────────────── */
+/* 鈹€鈹€鈹€ Dashboard: Case Grid 鈥?ID truncation 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
 .fm-case-number {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -9595,7 +9595,7 @@ button.fm-doc-entry {
   transform: translateY(-1px);
 }
 
-/* ─── Case Workspace Left: Tab active + info divide-y ────────────── */
+/* 鈹€鈹€鈹€ Case Workspace Left: Tab active + info divide-y 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
 .fm-left-tab {
   transition:
     background var(--t-fast) var(--ease-standard),
@@ -9621,7 +9621,7 @@ button.fm-doc-entry {
   border-bottom: none;
 }
 
-/* ─── Case Workspace Right: Canvas home padding + empty state ─────── */
+/* 鈹€鈹€鈹€ Case Workspace Right: Canvas home padding + empty state 鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
 .fm-canvas-home {
   padding: 20px;
   display: flex;
@@ -9648,7 +9648,7 @@ button.fm-doc-entry {
   color: var(--ink-faint);
 }
 
-/* ─── OA Skeleton: shimmer loading ───────────────────────────────── */
+/* 鈹€鈹€鈹€ OA Skeleton: shimmer loading 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
 @keyframes fm-shimmer {
   0%   { background-position: -400px 0; }
   100% { background-position: 400px 0; }
@@ -9704,7 +9704,7 @@ button.fm-doc-entry {
 .oa-skeleton-line.medium { width: 52%; }
 .oa-skeleton-line.narrow { width: 36%; }
 
-/* ─── OA Strategy Cards ──────────────────────────────────────────── */
+/* 鈹€鈹€鈹€ OA Strategy Cards 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
 .oa-option-card {
   transition:
     border-color var(--t-fast) var(--ease-standard),
@@ -9718,7 +9718,7 @@ button.fm-doc-entry {
   transform: scale(0.99);
 }
 
-/* ─── OA Selected: THE single signal moment ──────────────────────── */
+/* 鈹€鈹€鈹€ OA Selected: THE single signal moment 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
 /* This is the only "highlight" animation in the entire UI.
    It communicates "AI has committed to this strategy." */
 @keyframes fm-select-pulse {
@@ -9735,7 +9735,7 @@ button.fm-doc-entry {
   transform: translateY(-1px);
 }
 
-/* ─── Run Log ─────────────────────────────────────────────────────── */
+/* 鈹€鈹€鈹€ Run Log 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
 .runlog-list {
   display: flex;
   flex-direction: column;
@@ -9819,7 +9819,7 @@ button.fm-doc-entry {
   50%       { opacity: 0.3; }
 }
 
-/* ─── Term Suggestion Popover ─────────────────────────────────────── */
+/* 鈹€鈹€鈹€ Term Suggestion Popover 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
 .term-suggestion-popover {
   border-radius: 9px;
   border: 1px solid var(--surface-4);
@@ -9851,14 +9851,14 @@ button.fm-doc-entry {
   gap: 6px;
   font-size: var(--text-sm);
 }
-/* Downplay the arrow — it's connective tissue, not content */
+/* Downplay the arrow 鈥?it's connective tissue, not content */
 .term-flow-arrow {
   color: var(--ink-faint);
   font-size: var(--text-2xs);
   flex-shrink: 0;
 }
 
-/* ─── Terminology Preflight Modal ────────────────────────────────── */
+/* 鈹€鈹€鈹€ Terminology Preflight Modal 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
 .terminology-preflight-overlay {
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
@@ -9876,7 +9876,7 @@ button.fm-doc-entry {
 }
 /* Input focus is handled globally by :focus-visible above */
 
-/* ─── File Preview Modal ──────────────────────────────────────────── */
+/* 鈹€鈹€鈹€ File Preview Modal 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
 /* Control bar contrast strip */
 .file-preview-header {
   background: #1e2a3a; /* deep navy to contrast with white doc body */
@@ -9900,7 +9900,7 @@ button.fm-doc-entry {
   letter-spacing: 0.05em;
 }
 
-/* Attachment ring spinner — smooth continuous rotation */
+/* Attachment ring spinner 鈥?smooth continuous rotation */
 @keyframes fm-ring-spin {
   from { transform: rotate(0deg); }
   to   { transform: rotate(360deg); }
@@ -9910,10 +9910,10 @@ button.fm-doc-entry {
   will-change: transform;
 }
 
-/* ─── Density Rules ────────────────────────────────────────────────
+/* 鈹€鈹€鈹€ Density Rules 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
    Entry / showcase surfaces (Dashboard, Banner): generous spacing.
    Expert work surfaces (workspace, run-log, term lists): compact.
-   ─────────────────────────────────────────────────────────────────*/
+   鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€*/
 .fm-dashboard { gap: 20px; }
 .fm-ai-banner { padding: 22px 20px; }
 
@@ -9922,15 +9922,15 @@ button.fm-doc-entry {
 .runlog-list,
 .fm-info-stack,
 .fm-todo-list {
-  /* Retain their existing tight gaps — do NOT over-space expert surfaces */
+  /* Retain their existing tight gaps 鈥?do NOT over-space expert surfaces */
 }
 
-/* ─── Responsive: < 1200px — pure stacking (no JS, no :hover tricks) */
+/* 鈹€鈹€鈹€ Responsive: < 1200px 鈥?pure stacking (no JS, no :hover tricks) */
 @media (max-width: 1200px) {
   .fm-case-columns {
     /* Switch from fixed 3-col grid to stacked flow:
-       Left info bar → top horizontal strip
-       Right canvas   → below chat, scroll to view   */
+       Left info bar 鈫?top horizontal strip
+       Right canvas   鈫?below chat, scroll to view   */
     grid-template-columns: 1fr;
     grid-template-rows: auto 1fr auto;
   }
@@ -9952,7 +9952,7 @@ button.fm-doc-entry {
     padding: 6px 8px;
   }
   .fm-left-content {
-    display: none; /* collapsed in narrow view — chat area is primary */
+    display: none; /* collapsed in narrow view 鈥?chat area is primary */
   }
   .fm-canvas-home {
     /* Right canvas goes below chat */
@@ -9963,7 +9963,7 @@ button.fm-doc-entry {
   }
 }
 
-/* ─── @media (prefers-reduced-motion) ────────────────────────────── */
+/* 鈹€鈹€鈹€ @media (prefers-reduced-motion) 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
 @media (prefers-reduced-motion: reduce) {
   .oa-skeleton-line,
   .runlog-dot.pulse,
@@ -9978,12 +9978,13 @@ button.fm-doc-entry {
 
 
 /* ====================================================================
- * hans1 — Visual Upgrade Patch
+ * hans1 鈥?Visual Upgrade Patch
  * ==================================================================== */
 
 /* 1. Scrollbar Fix */
 .fm-page {
-  overflow: visible;
+  overflow-y: auto;
+  overflow-x: hidden;
   min-height: 0;
   padding: 28px clamp(20px, 3vw, 40px) 48px;
 }
@@ -10021,7 +10022,7 @@ button.fm-doc-entry {
 .fm-search:focus-within { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(30,58,138,0.08); }
 .fm-search input { font-size: var(--text-sm); }
 .fm-filter-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.fm-filter-row::before { content: "排序：最近更新"; flex-shrink: 0; font-size: var(--text-2xs); color: var(--ink-faint); font-weight: 700; letter-spacing: 0.04em; padding-right: 8px; border-right: 1px solid var(--surface-4); margin-right: 4px; }
+.fm-filter-row::before { content: "鎺掑簭锛氭渶杩戞洿鏂?; flex-shrink: 0; font-size: var(--text-2xs); color: var(--ink-faint); font-weight: 700; letter-spacing: 0.04em; padding-right: 8px; border-right: 1px solid var(--surface-4); margin-right: 4px; }
 .fm-filter-chip { min-height: 28px; font-size: var(--text-2xs); font-weight: 700; border-radius: 6px; padding: 0 10px; letter-spacing: 0.02em; transition: background var(--t-fast) var(--ease-standard), border-color var(--t-fast) var(--ease-standard), color var(--t-fast) var(--ease-standard); }
 .fm-filter-chip.active { background: var(--brand); color: white; border-color: var(--brand); }
 
@@ -10054,6 +10055,40 @@ button.fm-doc-entry {
 .fm-unfiled-group .fm-file-group-id { color: var(--amber); }
 .fm-unfiled-group .fm-file-group-name { color: var(--amber); }
 
-/* 5. In-row archive select — styled ghost */
+/* 5. In-row archive select 鈥?styled ghost */
 .fm-file-actions > select { appearance: none; background: var(--surface-3); border: 1px solid var(--surface-4); border-radius: 6px; color: var(--ink-muted); font-size: var(--text-xs); font-weight: 600; padding: 0 28px 0 10px; cursor: pointer; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 8px center; transition: border-color var(--t-fast) var(--ease-standard); }
 .fm-file-actions > select:hover { border-color: var(--brand); color: var(--brand); }
+
+@keyframes pulse-running {
+  0% { box-shadow: 0 0 0 0 rgba(30,58,138,0.4); }
+  70% { box-shadow: 0 0 0 6px rgba(30,58,138,0); }
+  100% { box-shadow: 0 0 0 0 rgba(30,58,138,0); }
+}
+@keyframes pulse-waiting {
+  0% { box-shadow: 0 0 0 0 rgba(245,158,11,0.4); background: rgba(245,158,11,0.05); }
+  50% { box-shadow: 0 0 0 4px rgba(245,158,11,0); background: rgba(245,158,11,0.15); }
+  100% { box-shadow: 0 0 0 0 rgba(245,158,11,0); background: rgba(245,158,11,0.05); }
+}
+.fm-task-panel.running {
+  animation: pulse-running 2s infinite;
+  border-color: var(--brand);
+}
+.fm-task-panel.waiting {
+  animation: pulse-waiting 2s infinite;
+  border-color: #f59e0b;
+}
+.translation-paragraph-block::before,
+.translation-source-block::before {
+  font-variant-numeric: tabular-nums;
+}
+.fm-filter-row::before {
+  content: "排序：最近更新";
+  flex-shrink: 0;
+  font-size: var(--text-2xs);
+  color: var(--ink-faint);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding-right: 8px;
+  border-right: 1px solid var(--surface-4);
+  margin-right: 4px;
+}
