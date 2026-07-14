@@ -19,13 +19,11 @@ async function migrateCaseArtifactIndex(): Promise<void> {
     const artifacts = db.collection<StoredCaseArtifact>("case_artifacts");
     const messages = db.collection<StoredMessage>("messages");
     const sessions = db.collection<StoredSession>("sessions");
-    const legacyMessageIds = await artifacts.distinct("messageId", {
-      indexVersion: { $ne: CASE_ARTIFACT_INDEX_VERSION },
-    });
+    const indexedMessageIds = await artifacts.distinct("messageId");
 
     let migrated = 0;
     let removed = 0;
-    for (const messageId of legacyMessageIds) {
+    for (const messageId of indexedMessageIds) {
       const message = await messages.findOne({ id: messageId });
       if (!message) {
         const result = await artifacts.deleteMany({ messageId });
@@ -71,7 +69,7 @@ async function migrateCaseArtifactIndex(): Promise<void> {
       });
       removed += result.deletedCount;
     }
-    process.stdout.write(JSON.stringify({ legacyMessages: legacyMessageIds.length, migrated, removed }) + "\n");
+    process.stdout.write(JSON.stringify({ indexedMessages: indexedMessageIds.length, migrated, removed }) + "\n");
   } finally {
     await client.close();
   }

@@ -1860,6 +1860,7 @@ When `canvasIntent === "translation"`, the dual-pane translation view supports p
 - **Case Library** is the case-cluster catalog. Each case aggregates its related files, conversations, artifacts, deadlines, and workflow state.
 - **Case artifacts** include only completed user-facing documents with real body content. Empty pipeline placeholders and internal compliance/strategy notes are not counted or shown; legacy records are upgraded by the versioned artifact migration outside the user request path.
 - **Case Workspace** remains a three-surface interaction on desktop: case navigation and file tree on the left, source/artifact canvas in the middle, and AI conversation on the right.
+- File and case list endpoints are read-only. Upload and batch-import commands enqueue lightweight catalog extraction; the Redis-backed worker recovers pending/stale catalog jobs on service startup instead of list views silently creating work.
 - Before reconnecting an interrupted SSE task, the frontend must confirm the session ID with `GET /api/v1/legal/sessions/active`. `GET /api/v1/sessions` can include a short-lived MongoDB concurrency lease and must not by itself trigger reconnection.
 
 ---

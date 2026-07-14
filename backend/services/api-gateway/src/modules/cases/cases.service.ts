@@ -105,6 +105,7 @@ export function extractCaseArtifactDescriptors(content: string): CaseArtifactDes
     }
 
     if (descriptors.length > 0) return descriptors;
+    if (canvasPayload || translationManifest) return [];
     const hasFallbackContent = [
         envelope.files["draft.txt"],
         envelope.files["opinion_response.txt"],

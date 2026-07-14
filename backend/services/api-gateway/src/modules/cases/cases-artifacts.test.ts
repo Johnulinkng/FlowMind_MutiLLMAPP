@@ -16,7 +16,8 @@ test("does not archive empty OA placeholders or internal compliance notes", () =
         { id: "quality_memo", title: "一致性与形式合规自查", kind: "oa_compliance", content: "internal" },
       ],
     }),
-  });
+    "draft.txt": "pipeline summary is not a completed artifact",
+  }, "legacy fallback must not override a structured artifact list");
 
   assert.deepEqual(extractCaseArtifactDescriptors(content), []);
 });
@@ -61,7 +62,7 @@ test("requires actual translated draft content before archiving a manifest docum
   }]);
 });
 
-test("keeps a legacy message when it contains a real fallback draft", () => {
+test("keeps a legacy message without a structured manifest when it contains a real fallback draft", () => {
   assert.deepEqual(extractCaseArtifactDescriptors(canvasMessage({}, "legacy draft")), [{
     artifactId: "primary",
     title: "OA 答复文书",

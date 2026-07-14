@@ -1706,27 +1706,13 @@ export class DocumentsService {
     }
 
     async listDocuments(caseId: string, lawyerId: string) {
-        const documents = await this.store.documents.find({
+        return this.store.documents.find({
             lawyerId,
             $or: [
                 { caseId },
                 { workspaceCaseId: caseId }
             ]
         }).sort({ uploadedAt: -1 }).toArray();
-        const staleBefore = Date.now() - 15 * 60 * 1000;
-        const missingCatalog = documents.filter(document =>
-            !document.catalogStatus ||
-            document.catalogStatus === "pending" ||
-            (document.catalogStatus === "processing" && (!document.catalogUpdatedAt || Date.parse(document.catalogUpdatedAt) < staleBefore))
-        );
-        if (missingCatalog.length > 0) {
-            await Promise.allSettled(missingCatalog.map(document => this.queueDocumentCatalog(document.id)));
-            return this.store.documents.find({
-                lawyerId,
-                $or: [{ caseId }, { workspaceCaseId: caseId }]
-            }).sort({ uploadedAt: -1 }).toArray();
-        }
-        return documents;
     }
 
     private async getPdfPageCount(pdfPath: string): Promise<number> {
@@ -1812,15 +1798,6 @@ export class DocumentsService {
             .sort({ uploadedAt: -1 })
             .limit(WORKSPACE_DOCUMENT_LIST_LIMIT)
             .toArray();
-        const staleBefore = Date.now() - 15 * 60 * 1000;
-        const recoverable = documents.filter(document =>
-            !document.catalogStatus ||
-            document.catalogStatus === "pending" ||
-            (document.catalogStatus === "processing" && (!document.catalogUpdatedAt || Date.parse(document.catalogUpdatedAt) < staleBefore))
-        );
-        if (recoverable.length > 0) {
-            await Promise.allSettled(recoverable.map(document => this.queueDocumentCatalog(document.id)));
-        }
         return documents;
     }
 
