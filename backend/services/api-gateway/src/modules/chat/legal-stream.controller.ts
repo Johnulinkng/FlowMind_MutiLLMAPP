@@ -159,6 +159,7 @@ export class LegalStreamController {
         const user = await this.authService.requireUser(request);
 
         let currentSessionId = sessionId;
+        let workspaceCaseId = caseId;
         let threadId = `thread_${crypto.randomUUID().replace(/-/g, "")}`;
         const startMs = Date.now();
 
@@ -168,6 +169,7 @@ export class LegalStreamController {
                 if (session?.threadId) {
                     threadId = session.threadId;
                 }
+                if (session?.caseId) workspaceCaseId = session.caseId;
             } catch (err) {
                 // Ignore and use generated threadId
             }
@@ -214,6 +216,7 @@ export class LegalStreamController {
                 const rawTitle = buildFallbackSessionTitle(normalizedQuery);
                 const caseTitle = rawTitle || "新案件";
                 const targetCaseId = caseId ?? (await this.casesService.createCase(user.orgId, user.id, caseTitle)).id;
+                workspaceCaseId = targetCaseId;
                 fallbackSessionTitle = rawTitle || "新对话";
                 currentSessionId = (await this.casesService.createSession(targetCaseId, user.id, fallbackSessionTitle, threadId)).id;
             }
@@ -905,6 +908,33 @@ export class LegalStreamController {
                 : "";
 
             const boundedTextDocBlocks = limitDocumentContextBlocks(textDocBlocks, MAX_TOTAL_DOCUMENT_CHARS);
+            const caseCatalogRecords = workspaceCaseId
+                ? await this.documentsService.listDocumentCatalog(workspaceCaseId, user.id)
+                : [];
+            const catalogById = new Map(caseCatalogRecords.map((document: any) => [document.id, document]));
+            const availableDocuments = classifierDocuments.map(document => {
+                const catalog = catalogById.get(document.docId) as any;
+                return {
+                    ...document,
+                    category: catalog?.extractedMeta?.category,
+                    summary: catalog?.extractedMeta?.summary,
+                    keyContent: catalog?.extractedMeta?.keyContent,
+                    catalogStatus: catalog?.catalogStatus,
+                };
+            });
+            const availableIds = new Set(availableDocuments.map(document => document.docId));
+            for (const catalog of caseCatalogRecords as any[]) {
+                if (availableIds.has(catalog.id)) continue;
+                availableDocuments.push({
+                    docId: catalog.id,
+                    filename: catalog.filename || catalog.id,
+                    scope: "case" as any,
+                    category: catalog.extractedMeta?.category,
+                    summary: catalog.extractedMeta?.summary,
+                    keyContent: catalog.extractedMeta?.keyContent,
+                    catalogStatus: catalog.catalogStatus,
+                });
+            }
             const promptContext: Record<string, any> = {
                 structuredHistory,
                 inlineDocumentBlocks: boundedTextDocBlocks,
@@ -934,7 +964,7 @@ export class LegalStreamController {
                 userId: user.id,
                 previousVfsFiles,
                 vfsFilesList: Object.keys(previousVfsFiles),
-                availableDocuments: classifierDocuments,
+                availableDocuments,
                 canvasWorkspace,
                 sessionWorkflow,
             };
@@ -952,7 +982,7 @@ export class LegalStreamController {
             }
 
             console.log(
-                `[LegalStream] promptContext intent=${classifiedIntent} attachments=${promptContext.attachmentDocIds?.length ?? 0} availableDocs=${classifierDocuments.length} inlineBlocks=${boundedTextDocBlocks.length} inlineChars=${boundedTextDocBlocks.reduce((sum, block) => sum + String(block || "").length, 0)}`
+                `[LegalStream] promptContext intent=${classifiedIntent} attachments=${promptContext.attachmentDocIds?.length ?? 0} availableDocs=${availableDocuments.length} inlineBlocks=${boundedTextDocBlocks.length} inlineChars=${boundedTextDocBlocks.reduce((sum, block) => sum + String(block || "").length, 0)}`
             );
 
             // Pass Gemini File API references for real-time inference

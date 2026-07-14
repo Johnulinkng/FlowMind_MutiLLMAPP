@@ -440,6 +440,7 @@ test("DocumentsService.uploadDocumentBase64: duplicate without txt cache is pend
     const { DocumentsService } = await import("./src/modules/cases/documents.service");
 
     let enqueued = 0;
+    let catalogEnqueued = 0;
     const docs = new Map<string, any>();
     const store: any = {
         cases: { findOne: async () => null },
@@ -478,7 +479,8 @@ test("DocumentsService.uploadDocumentBase64: duplicate without txt cache is pend
     };
 
     const processor: any = {
-        addEmbeddingJob: async () => { enqueued += 1; }
+        addEmbeddingJob: async () => { enqueued += 1; },
+        addCatalogJob: async () => { catalogEnqueued += 1; },
     };
 
     const svc = new DocumentsService(store, {} as any, processor);
@@ -493,9 +495,36 @@ test("DocumentsService.uploadDocumentBase64: duplicate without txt cache is pend
     assert.strictEqual(result.id, "doc_dup");
     assert.strictEqual(result.parseStatus, "pending");
     assert.strictEqual(enqueued, 1);
+    assert.strictEqual(catalogEnqueued, 1);
 });
 
 // ─── 6. Ark OCR provider lifecycle ────────────────────────────────────────────
+test("DocumentProcessor.addCatalogJob: force retry uses a fresh job id", async () => {
+    const { DocumentProcessor } = await import("./src/modules/cases/document.processor");
+    const jobIds: string[] = [];
+    const processor = Object.create(DocumentProcessor.prototype) as any;
+    processor.catalogQueue = {
+        add: async (_name: string, _data: unknown, options: { jobId: string }) => {
+            jobIds.push(options.jobId);
+        },
+    };
+    const job = {
+        docId: "doc_catalog_retry",
+        caseId: "case_1",
+        storagePath: "/tmp/retry.pdf",
+        filename: "retry.pdf",
+        docType: "document",
+        parseMode: "default",
+    } as const;
+
+    await processor.addCatalogJob(job);
+    await processor.addCatalogJob(job, { force: true });
+
+    assert.strictEqual(jobIds.length, 2);
+    assert.ok(jobIds[1]!.startsWith(`${jobIds[0]}_`));
+    assert.notStrictEqual(jobIds[0], jobIds[1]);
+});
+
 test("ArkFile: extractTextWithArk upload -> responses -> delete", async (t) => {
     const { extractTextWithArk } = await import("./src/modules/cases/ark-file");
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ark-file-success-"));
@@ -2106,59 +2135,65 @@ test("AgentBus & LegalStreamController: SSE stream re-attachment & cache", async
 });
 
 // ─── 15. Case intelligence persistence ──────────────────────────────────────
-test("DocumentsService persists LLM-extracted patent and OA case fields", async () => {
+test("DocumentsService persists flexible catalog metadata and only verified case fields", async () => {
     const { DocumentsService } = await import("./src/modules/cases/documents.service");
     const caseUpdates: any[] = [];
-    const insertedOpinions: any[] = [];
-    let extraction: any = null;
+    const documentUpdates: any[] = [];
     const store = {
         cases: {
+            findOne: async () => ({ id: "case_1", title: "新建案件", status: "open" }),
             updateOne: async (filter: any, update: any) => {
                 caseUpdates.push({ filter, update });
                 return { modifiedCount: 1 };
             },
         },
-        translations: { insertOne: async () => ({ insertedId: "translation_1" }) },
-        oaOpinions: {
-            insertMany: async (items: any[]) => {
-                insertedOpinions.push(...items);
-                return { insertedCount: items.length };
+        documents: {
+            findOne: async () => ({ id: "doc_oa", caseId: "case_1" }),
+            updateOne: async (filter: any, update: any) => {
+                documentUpdates.push({ filter, update });
+                return { modifiedCount: 1 };
             },
         },
     };
-    const agent = { extractDocumentIntelligence: async () => extraction };
+    const agent = {
+        extractDocumentIntelligence: async () => ({
+            documentKind: "office_action",
+            category: "审查意见通知书",
+            summary: "第三次审查意见，要求在明确期限内答复。",
+            keyContent: ["涉及创造性问题"],
+            caseFields: {
+                caseNumber: { value: "CN202610000001.2", evidence: "申请号 CN202610000001.2", verified: true },
+                caseTitle: { value: "一种案件结构化方法", evidence: "发明名称：一种案件结构化方法", verified: true },
+                applicant: { value: "不可靠申请人", evidence: "", verified: true },
+                oaIssueDate: { value: "2026-07-01", evidence: "发文日 2026-07-01", verified: true },
+                replyDeadline: { value: "2026-09-01", evidence: "答复截止日 2026-09-01", verified: true },
+                examiner: { value: "李审查员", evidence: "审查员 李某", verified: true },
+                examinationRound: { value: "第三次审查意见", evidence: "第三次审查意见通知书", verified: true },
+            },
+            additionalFields: [{ label: "引用文件", value: "D1" }],
+            notes: "",
+            needsReview: false,
+        }),
+    };
     const service = new DocumentsService(store as any, agent as any, {} as any);
 
-    extraction = {
-        patentNo: "CN202610000001.2",
-        name: "一种案件结构化方法",
-        applicant: "示例申请人",
-        filingDate: "2026-01-05",
-        techField: "人工智能",
-        abstract: "用于验证案件结构字段落库。",
-        examiner: "张审查员",
-    };
-    await (service as any).extractDocumentIntelligence("doc_patent", "case_1", "patent text", "patent_app");
+    await (service as any).extractAndPersistDocumentIntelligence(
+        "doc_oa",
+        "case_1",
+        "第三次审查意见通知书.pdf",
+        "oa text",
+        "catalog"
+    );
 
-    extraction = {
-        applicationInfo: {
-            applicationNo: "CN202610000001.2",
-            applicant: "示例申请人",
-            issueDate: "2026-07-01",
-            replyDeadline: "2026-09-01",
-            examiner: "李审查员",
-            examType: "第一次审查意见",
-        },
-        opinions: [{ opinionType: "创造性", claimNo: "1", coreIssue: "缺少显著进步" }],
-    };
-    await (service as any).extractDocumentIntelligence("doc_oa", "case_1", "oa text", "oa_notice");
-
-    assert.strictEqual(caseUpdates.length, 2);
-    assert.strictEqual(caseUpdates[0].update.$set.applicant, "示例申请人");
-    assert.strictEqual(caseUpdates[0].update.$set.techField, "人工智能");
-    assert.strictEqual(caseUpdates[1].update.$set.oaIssueDate, "2026-07-01");
-    assert.strictEqual(caseUpdates[1].update.$set.status, "active");
-    assert.strictEqual(caseUpdates[1].update.$set.deadlineAt, "2026-09-01T00:00:00.000Z");
-    assert.strictEqual(insertedOpinions.length, 1);
+    const persistedDocument = documentUpdates.find(item => item.update.$set?.extractedMeta);
+    assert.strictEqual(persistedDocument.update.$set.type, "office_action");
+    assert.strictEqual(persistedDocument.update.$set.caseNumber, "CN202610000001.2");
+    assert.strictEqual(persistedDocument.update.$set.extractedMeta.additionalFields[0].label, "引用文件");
+    assert.strictEqual(caseUpdates.length, 1);
+    assert.strictEqual(caseUpdates[0].update.$set.title, "一种案件结构化方法");
+    assert.strictEqual(caseUpdates[0].update.$set.applicant, undefined);
+    assert.strictEqual(caseUpdates[0].update.$set.oaIssueDate, "2026-07-01");
+    assert.strictEqual(caseUpdates[0].update.$set.status, "active");
+    assert.strictEqual(caseUpdates[0].update.$set.deadlineAt, "2026-09-01T00:00:00.000Z");
 });
 

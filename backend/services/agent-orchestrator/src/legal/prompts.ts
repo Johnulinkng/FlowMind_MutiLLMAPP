@@ -33,7 +33,11 @@ export interface PromptContext {
    availableDocuments?: Array<{
       docId: string;
       filename: string;
-      scope: "current" | "previous";
+      scope: "current" | "previous" | "case";
+      category?: string;
+      summary?: string;
+      keyContent?: string[];
+      catalogStatus?: "pending" | "processing" | "completed" | "failed";
    }>;
    canvasWorkspace?: {
       intent?: string;
@@ -94,7 +98,14 @@ function injectContext(basePrompt: string, ctx?: PromptContext): string {
    const hasGeminiFiles = (ctx?.geminiFileRefs ?? []).length > 0;
    if (attachmentCount > 0 || hasGeminiFiles || availableDocuments.length > 0) {
       const documentRows = availableDocuments.length > 0
-         ? availableDocuments.map((document) => `- ${document.filename} (${document.docId}, ${document.scope})`).join("\n")
+         ? availableDocuments.map((document) => {
+            const details = [
+               document.category,
+               document.summary,
+               ...(document.keyContent ?? []).slice(0, 3),
+            ].filter(Boolean).join("; ");
+            return `- ${document.filename} (${document.docId}, ${document.scope})${details ? `: ${details}` : ""}`;
+         }).join("\n")
          : `${attachmentCount} current file(s)`;
       prompt += `\n\n[DOCUMENT WORKSPACE]\n${documentRows}\nUse inline excerpts first. Read a named document section on demand when the needed passage is absent.`;
    } else {
@@ -368,6 +379,31 @@ export const buildPatentExtractionPrompt = () =>
      "issueDate": "通知书发文日期（如有）"
    }
    如果某个字段没有找到，请使用空字符串。严禁输出 markdown 格式。`;
+
+export const buildDocumentCatalogExtractionPrompt = () =>
+   `你在帮用户整理文件柜。先判断文件本身是什么，再提取真正出现的信息；专利文件可识别案号、申请人等案件字段，审查意见通知书再补答复期限和审查轮次，其他文件不要硬套专利 schema，而是自由记录类别、备注和关键内容。
+
+   只返回纯 JSON：
+   {
+     "documentKind": "模型判断的稳定英文类别",
+     "category": "给用户看的文件类别",
+     "summary": "一两句话说明文件是什么、最重要的内容是什么",
+     "keyContent": ["关键内容"],
+     "caseFields": {
+       "caseNumber": {"value": "", "evidence": "原文依据", "verified": false},
+       "caseTitle": {"value": "", "evidence": "原文依据", "verified": false},
+       "applicant": {"value": "", "evidence": "原文依据", "verified": false},
+       "filingDate": {"value": "YYYY-MM-DD", "evidence": "原文依据", "verified": false},
+       "oaIssueDate": {"value": "YYYY-MM-DD", "evidence": "原文依据", "verified": false},
+       "replyDeadline": {"value": "YYYY-MM-DD", "evidence": "原文依据", "verified": false},
+       "examiner": {"value": "", "evidence": "原文依据", "verified": false},
+       "examinationRound": {"value": "", "evidence": "原文依据", "verified": false}
+     },
+     "additionalFields": [{"label": "字段名", "value": "字段值"}],
+     "notes": "不确定性或与当前案件的关系",
+     "needsReview": false
+   }
+   只有原文明确支持时才保留 caseFields 项并设 verified=true；不要根据发文日猜答复期限，无法判断就留空。字段数量可多可少。`;
 
 export const buildOANoticeExtractionPrompt = () =>
    `你是一位拥有15年以上经验的资深专利代理人级别的审查意见分析算法（OA Extraction AI）。精准阅读中文审查意见通知书（OA），逐层拆解审查员观点并提取结构化信息。

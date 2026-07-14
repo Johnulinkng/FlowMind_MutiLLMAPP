@@ -5,7 +5,14 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { StoreService, type StoredCase, type StoredDocument, type StoredFileRegistry } from "../storage/store.service";
+import {
+    StoreService,
+    type ExtractedCaseField,
+    type StoredCase,
+    type StoredDocument,
+    type StoredDocumentExtractedMeta,
+    type StoredFileRegistry,
+} from "../storage/store.service";
 import { AgentClientService } from "../agent/agent.service";
 import { DocumentProcessingCancelledError } from "./ark-file";
 import * as mammoth from "mammoth";
@@ -23,6 +30,9 @@ const PAGE_SEPARATOR_PREFIX = "<§§FM_PAGE";
 const EXACT_PAGED_OCR_CONCURRENCY = Number(process.env.EXACT_PAGED_OCR_CONCURRENCY || 8);
 const EXACT_PAGE_FAILED_PLACEHOLDER = "[PAGE_OCR_FAILED]";
 const WORKSPACE_DOCUMENT_LIST_LIMIT = 500;
+const CATALOG_HEAD_CHARS = 30_000;
+const CATALOG_TAIL_CHARS = 12_000;
+const DOCUMENT_TEXT_CHUNK_CHARS = 500_000;
 
 async function retryWithBackoff<T>(
     fn: () => Promise<T>,
@@ -175,6 +185,8 @@ function sleep(ms: number): Promise<void> {
 export class DocumentsService {
     private readonly uploadDir = path.join(process.cwd(), "uploads");
     private readonly previewWarmups = new Set<string>();
+    private readonly catalogQueueing = new Set<string>();
+    private readonly catalogExtractions = new Map<string, Promise<void>>();
 
     constructor(
         private readonly store: StoreService,
@@ -251,6 +263,7 @@ export class DocumentsService {
             parseErrorByMode: initialErrorByMode,
             parseStatus: initialStatus,
             parseError: initialParseError,
+            catalogStatus: "pending",
             mimeType: "application/octet-stream", // simplify MIME
             storagePath: storagePath,
             sizeBytes: buffer.length,
@@ -321,20 +334,17 @@ export class DocumentsService {
             });
         }
 
+        await this.queueDocumentCatalog(id).catch((err: any) => {
+            console.error(`[DocumentService] Failed to queue catalog extraction for ${id}:`, err?.message || err);
+        });
         const finalDoc = await this.store.documents.findOne({ id, caseId });
         if (finalDoc) return finalDoc;
         return doc;
     }
 
     private inferTypeFromFilename(filename: string): string {
-        const lower = filename.toLowerCase();
-        if (lower.includes("oa") || lower.includes("审查意见") || lower.includes("office action")) {
-            return "oa_notice";
-        }
-        if (lower.includes("申") || lower.includes("app") || lower.includes("请求")) {
-            return "patent_app";
-        }
-        return "translation";
+        void filename;
+        return "document";
     }
 
     private async readCachedText(txtPath: string): Promise<string> {
@@ -348,6 +358,33 @@ export class DocumentsService {
 
     private getTextCachePath(storagePath: string, parseMode: ParseMode): string {
         return parseMode === "exact" ? `${storagePath}.exact.txt` : `${storagePath}.txt`;
+    }
+
+    private async readArchivedText(docId: string, parseMode: ParseMode): Promise<string> {
+        if (!this.store.documentTextChunks) return "";
+        const chunks = await this.store.documentTextChunks
+            .find({ docId, parseMode })
+            .sort({ chunkIndex: 1 })
+            .toArray();
+        return chunks.map(chunk => chunk.text).join("");
+    }
+
+    private async persistArchivedText(docId: string, parseMode: ParseMode, text: string): Promise<void> {
+        if (!this.store.documentTextChunks || !text.trim()) return;
+        const updatedAt = new Date().toISOString();
+        const chunks = [];
+        for (let offset = 0, chunkIndex = 0; offset < text.length; offset += DOCUMENT_TEXT_CHUNK_CHARS, chunkIndex += 1) {
+            chunks.push({
+                id: `${docId}:${parseMode}:${chunkIndex}`,
+                docId,
+                parseMode,
+                chunkIndex,
+                text: text.slice(offset, offset + DOCUMENT_TEXT_CHUNK_CHARS),
+                updatedAt,
+            });
+        }
+        await this.store.documentTextChunks.deleteMany({ docId, parseMode });
+        if (chunks.length > 0) await this.store.documentTextChunks.insertMany(chunks);
     }
 
     private getModeStatus(doc: StoredDocument, parseMode: ParseMode): ParseStatus {
@@ -382,9 +419,15 @@ export class DocumentsService {
         const requested = await this.readCachedText(this.getTextCachePath(doc.storagePath, parseMode));
         if (requested && hasMeaningfulExtractedText(requested)) return { text: requested, sourceParseMode: parseMode };
 
+        const archived = await this.readArchivedText(doc.id, parseMode);
+        if (archived && hasMeaningfulExtractedText(archived)) return { text: archived, sourceParseMode: parseMode };
+
         if (parseMode === "default") {
             const exact = await this.readCachedText(this.getTextCachePath(doc.storagePath, "exact"));
             if (exact && hasMeaningfulExtractedText(exact)) return { text: exact, sourceParseMode: "exact" };
+
+            const archivedExact = await this.readArchivedText(doc.id, "exact");
+            if (archivedExact && hasMeaningfulExtractedText(archivedExact)) return { text: archivedExact, sourceParseMode: "exact" };
         }
 
         return { text: "", sourceParseMode: parseMode };
@@ -478,6 +521,78 @@ export class DocumentsService {
     private async setModeFailed(docId: string, parseMode: ParseMode, reason: string): Promise<void> {
         await this.setModeStatus(docId, parseMode, "failed");
         await this.setModeError(docId, parseMode, reason);
+    }
+
+    private async setCatalogStatus(
+        docId: string,
+        status: NonNullable<StoredDocument["catalogStatus"]>
+    ): Promise<void> {
+        await this.store.documents.updateOne(
+            { id: docId },
+            {
+                $set: { catalogStatus: status, catalogUpdatedAt: new Date().toISOString() },
+                ...(status === "failed" ? {} : { $unset: { catalogError: "" } }),
+            }
+        );
+    }
+
+    private async setCatalogFailed(docId: string, reason: string): Promise<void> {
+        await this.store.documents.updateOne(
+            { id: docId },
+            {
+                $set: {
+                    catalogStatus: "failed",
+                    catalogError: reason,
+                    catalogUpdatedAt: new Date().toISOString(),
+                },
+            }
+        );
+    }
+
+    async queueDocumentCatalog(docId: string, force = false): Promise<void> {
+        if (this.catalogQueueing.has(docId)) return;
+        this.catalogQueueing.add(docId);
+        try {
+            const doc = await this.store.documents.findOne({ id: docId });
+            if (!doc) throw new NotFoundException("Document not found");
+            if (!force && doc.catalogStatus === "completed" && doc.extractedMeta) return;
+            if (!force && (doc.catalogStatus === "pending" || doc.catalogStatus === "processing")) {
+                const queuedJob = await this.documentProcessor?.addCatalogJob?.({
+                    docId: doc.id,
+                    caseId: doc.workspaceCaseId || doc.caseId,
+                    storagePath: doc.storagePath,
+                    filename: doc.filename,
+                    docType: doc.type || "document",
+                    parseMode: "default",
+                }).then(() => true).catch((err: any) => {
+                    const message = String(err?.message || "").toLowerCase();
+                    if (message.includes("job") && message.includes("exists")) return false;
+                    throw err;
+                });
+                if (queuedJob !== undefined) return;
+            }
+
+            await this.setCatalogStatus(docId, "pending");
+            await this.documentProcessor.addCatalogJob(
+                {
+                    docId: doc.id,
+                    caseId: doc.workspaceCaseId || doc.caseId,
+                    storagePath: doc.storagePath,
+                    filename: doc.filename,
+                    docType: doc.type || "document",
+                    parseMode: "default",
+                },
+                { force }
+            );
+        } catch (err: any) {
+            const message = String(err?.message || "").toLowerCase();
+            if (!(message.includes("job") && message.includes("exists"))) {
+                await this.setCatalogFailed(docId, err?.message || "Failed to enqueue catalog extraction").catch(() => {});
+                throw err;
+            }
+        } finally {
+            this.catalogQueueing.delete(docId);
+        }
     }
 
     private async isCancellationRequested(docId: string, parseMode: ParseMode): Promise<boolean> {
@@ -659,6 +774,18 @@ export class DocumentsService {
             const stderr = String(err?.stderr || "").trim();
             const suffix = stderr ? `: ${stderr}` : "";
             throw new Error(`${context} failed (${command})${suffix}`);
+        }
+    }
+
+    private async runCommandOutput(command: string, args: string[], context: string): Promise<string> {
+        try {
+            const result = await globalSubprocessLimiter.run(command, () =>
+                execFileAsync(command, args, { windowsHide: true, maxBuffer: 10 * 1024 * 1024 })
+            );
+            return String(result.stdout || "");
+        } catch (err: any) {
+            const stderr = String(err?.stderr || "").trim();
+            throw new Error(`${context} failed (${command})${stderr ? `: ${stderr}` : ""}`);
         }
     }
 
@@ -899,6 +1026,73 @@ export class DocumentsService {
         return result.value || "";
     }
 
+    private buildCatalogSample(text: string): string {
+        const pageParts = text.split(PAGE_SEPARATOR_PREFIX);
+        if (pageParts.length > 1) {
+            const pages = pageParts.slice(1).map(part => `${PAGE_SEPARATOR_PREFIX}${part}`);
+            const selected = [...pages.slice(0, 3), ...(pages.length > 3 ? [pages[pages.length - 1]!] : [])];
+            return selected.join("\n\n").slice(0, CATALOG_HEAD_CHARS + CATALOG_TAIL_CHARS);
+        }
+        if (text.length <= CATALOG_HEAD_CHARS + CATALOG_TAIL_CHARS) return text;
+        return `${text.slice(0, CATALOG_HEAD_CHARS)}\n\n[...中间内容在目录级抽取中省略...]\n\n${text.slice(-CATALOG_TAIL_CHARS)}`;
+    }
+
+    private async extractCatalogSource(docId: string, filePath: string, filename: string): Promise<string> {
+        const defaultText = await this.readCachedText(this.getTextCachePath(filePath, "default"));
+        if (defaultText) {
+            await this.persistArchivedText(docId, "default", defaultText);
+            return this.buildCatalogSample(defaultText);
+        }
+        const exactText = await this.readCachedText(this.getTextCachePath(filePath, "exact"));
+        if (exactText) {
+            await this.persistArchivedText(docId, "exact", exactText);
+            return this.buildCatalogSample(exactText);
+        }
+
+        const ext = path.extname(filename).toLowerCase();
+        if (ext === ".txt" || ext === ".md" || ext === ".csv") {
+            return this.buildCatalogSample(await fs.readFile(filePath, "utf-8"));
+        }
+        if (ext === ".xml") {
+            return this.buildCatalogSample(await this.parseXmlNatively(filePath, filename));
+        }
+        if (ext === ".docx") {
+            return this.buildCatalogSample(await this.extractDocxRawText(filePath, filename));
+        }
+        if (ext === ".pdf") {
+            return this.buildCatalogSample(await this.extractPdfCatalogText(filePath, filename));
+        }
+        if ([".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".tif", ".tiff"].includes(ext)) {
+            return this.buildCatalogSample(await extractTextWithDocumentOcr(filePath, filename));
+        }
+        if ([".doc", ".ppt", ".pptx", ".xls", ".xlsx", ".rtf"].includes(ext)) {
+            const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), `flowmind-catalog-office-${docId}-`));
+            try {
+                const pdfPath = await this.convertOfficeToPdf(filePath, tempDir);
+                return this.buildCatalogSample(await this.extractPdfCatalogText(pdfPath, filename));
+            } finally {
+                await fs.rm(tempDir, { recursive: true, force: true });
+            }
+        }
+        return this.buildCatalogSample(await extractTextWithDocumentOcr(filePath, filename));
+    }
+
+    async processDocumentCatalog(docId: string, caseId: string, filePath: string, filename: string): Promise<void> {
+        const existing = await this.store.documents.findOne({ id: docId });
+        if (!existing) throw new NotFoundException("Document not found");
+        if (existing.catalogStatus === "completed" && existing.extractedMeta) return;
+
+        await this.setCatalogStatus(docId, "processing");
+        try {
+            const text = await this.extractCatalogSource(docId, filePath, filename);
+            if (!hasMeaningfulExtractedText(text)) throw new Error("Catalog text extraction is empty");
+            await this.extractAndPersistDocumentIntelligence(docId, caseId, filename, text, "catalog");
+        } catch (err: any) {
+            await this.setCatalogFailed(docId, err?.message || "Document catalog extraction failed");
+            throw err;
+        }
+    }
+
     private isLikelyTofuCorruption(text: string): boolean {
         const sample = (text || "").slice(0, 200_000);
         const visibleChars = sample.replace(/\s+/g, "");
@@ -959,6 +1153,7 @@ export class DocumentsService {
                 throw new Error("Failed to persist non-empty text cache");
             }
             text = persisted;
+            await this.persistArchivedText(docId, parseMode, text);
         } catch (err: any) {
             const reason = err?.message || "Document text extraction failed";
             await this.setModeFailed(docId, parseMode, reason);
@@ -966,10 +1161,21 @@ export class DocumentsService {
         }
 
         await this.throwIfCancelled(docId, parseMode);
+        const catalogPromise = this.extractAndPersistDocumentIntelligence(
+            docId,
+            caseId,
+            filename,
+            text,
+            "full"
+        ).catch(async (err: any) => {
+            console.error(`[DocumentService] Catalog extraction failed for ${filename}:`, err?.message || err);
+            await this.setCatalogFailed(docId, err?.message || "Document catalog extraction failed");
+        });
 
         if (parseMode === "exact") {
             await this.setModeStatus(docId, "exact", "completed");
             await this.clearModeError(docId, "exact");
+            await catalogPromise;
             return;
         }
 
@@ -978,6 +1184,7 @@ export class DocumentsService {
         if (!indexForRag) {
             await this.setModeStatus(docId, "default", "completed");
             await this.clearModeError(docId, "default");
+            await catalogPromise;
             return;
         }
 
@@ -1072,103 +1279,252 @@ export class DocumentsService {
             await this.setRagStatus(docId, "not_indexed");
         }
 
-        try {
-            await this.throwIfCancelled(docId, "default");
-            await this.extractDocumentIntelligence(docId, caseId, text, docType);
-            await this.setModeStatus(docId, "default", "completed");
-            await this.clearModeError(docId, "default");
-        } catch (err: any) {
-            console.error(`[DocumentService] Intelligent Extraction failed for ${filename}`, err);
-            await this.setModeFailed(docId, "default", err?.message || "Document intelligence extraction failed");
-            throw err;
-        }
+        void docType;
+        await this.setModeStatus(docId, "default", "completed");
+        await this.clearModeError(docId, "default");
+        await catalogPromise;
     }
 
-    private async extractDocumentIntelligence(docId: string, caseId: string, text: string, type: string) {
-        let data: any = null;
-        try {
-            data = await this.agentClientService.extractDocumentIntelligence(type, text);
-        } catch (err) {
-            console.error(`[DocumentsService] Extraction call failed for ${docId}:`, err);
-            throw err;
+    private normalizeCatalogText(value: unknown, maxChars = 2_000): string {
+        return typeof value === "string" ? value.trim().slice(0, maxChars) : "";
+    }
+
+    private normalizeExtractedCaseField(value: unknown): ExtractedCaseField | undefined {
+        if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+        const item = value as Record<string, unknown>;
+        const normalized: ExtractedCaseField = {
+            value: this.normalizeCatalogText(item.value, 500),
+            evidence: this.normalizeCatalogText(item.evidence, 1_000),
+            verified: item.verified === true,
+        };
+        if (!normalized.value) return undefined;
+        if (!normalized.evidence) normalized.verified = false;
+        return normalized;
+    }
+
+    private normalizeExtractedMeta(
+        data: unknown,
+        sourceScope: "catalog" | "full"
+    ): StoredDocumentExtractedMeta {
+        const raw = data && typeof data === "object" && !Array.isArray(data)
+            ? data as Record<string, any>
+            : {};
+        const rawCaseFields = raw.caseFields && typeof raw.caseFields === "object" && !Array.isArray(raw.caseFields)
+            ? raw.caseFields as Record<string, unknown>
+            : {};
+        const fieldNames = [
+            "caseNumber",
+            "caseTitle",
+            "applicant",
+            "filingDate",
+            "oaIssueDate",
+            "replyDeadline",
+            "examiner",
+            "examinationRound",
+        ] as const;
+        const caseFields: StoredDocumentExtractedMeta["caseFields"] = {};
+        for (const name of fieldNames) {
+            const field = this.normalizeExtractedCaseField(rawCaseFields[name]);
+            if (field) caseFields[name] = field;
         }
 
-        if (!data) return;
+        const keyContent = Array.isArray(raw.keyContent)
+            ? raw.keyContent.map((item: unknown) => this.normalizeCatalogText(item, 1_000)).filter(Boolean).slice(0, 20)
+            : [];
+        const additionalFields = Array.isArray(raw.additionalFields)
+            ? raw.additionalFields.map((item: any) => ({
+                label: this.normalizeCatalogText(item?.label, 200),
+                value: this.normalizeCatalogText(item?.value, 2_000),
+            })).filter((item: { label: string; value: string }) => item.label && item.value).slice(0, 30)
+            : [];
 
-        if (type === "translation" && Array.isArray(data.sections)) {
-            const sections = data.sections.map((s: any, i: number) => ({
-                id: i.toString(),
-                source: s.source,
-                target: s.target,
-                status: 'translated'
-            }));
-            await this.store.translations.insertOne({
-                id: crypto.randomUUID().replace(/-/g, ""),
-                documentId: docId,
-                srcLang: "auto",
-                tgtLang: "zh",
-                sections: sections,
-                version: 1
+        return {
+            schemaVersion: 1,
+            sourceScope,
+            documentKind: this.normalizeCatalogText(raw.documentKind, 100) || "other",
+            category: this.normalizeCatalogText(raw.category, 200) || "其他文件",
+            summary: this.normalizeCatalogText(raw.summary, 2_000),
+            keyContent,
+            caseFields,
+            additionalFields,
+            notes: this.normalizeCatalogText(raw.notes, 2_000),
+            needsReview: raw.needsReview === true,
+            extractedAt: new Date().toISOString(),
+        };
+    }
+
+    private verifiedCaseValue(
+        meta: StoredDocumentExtractedMeta,
+        name: keyof StoredDocumentExtractedMeta["caseFields"]
+    ): string {
+        const field = meta.caseFields[name];
+        return field?.verified ? field.value : "";
+    }
+
+    private async applyExtractedMetaToCase(caseId: string, meta: StoredDocumentExtractedMeta): Promise<void> {
+        const current = await this.store.cases.findOne({ id: caseId });
+        if (!current) return;
+
+        const update: Partial<StoredCase> = {};
+        const caseNumber = this.verifiedCaseValue(meta, "caseNumber");
+        const caseTitle = this.verifiedCaseValue(meta, "caseTitle");
+        const applicant = this.verifiedCaseValue(meta, "applicant");
+        const filingDate = this.verifiedCaseValue(meta, "filingDate");
+        const oaIssueDate = this.verifiedCaseValue(meta, "oaIssueDate");
+        const replyDeadline = this.verifiedCaseValue(meta, "replyDeadline");
+        const examiner = this.verifiedCaseValue(meta, "examiner");
+        const examinationRound = this.verifiedCaseValue(meta, "examinationRound");
+
+        if (caseNumber && !current.patentNo) update.patentNo = caseNumber;
+        if (caseTitle && (!current.title.trim() || current.title === "新建案件" || current.title === "新案件")) update.title = caseTitle;
+        if (applicant && !current.applicant) update.applicant = applicant;
+        if (filingDate && !current.filingDate) update.filingDate = filingDate;
+        if (oaIssueDate && !current.oaIssueDate) update.oaIssueDate = oaIssueDate;
+        if (replyDeadline && !current.replyDeadline) {
+            update.replyDeadline = replyDeadline;
+            const deadlineTime = Date.parse(replyDeadline);
+            if (!Number.isNaN(deadlineTime)) update.deadlineAt = new Date(deadlineTime).toISOString();
+        }
+        if (examiner && !current.examiner) update.examiner = examiner;
+        if (examinationRound && !current.examType) update.examType = examinationRound;
+        if (meta.summary && !current.summary) update.summary = meta.summary;
+        if (oaIssueDate || replyDeadline || examinationRound) update.status = "active";
+
+        if (Object.keys(update).length === 0) return;
+        update.updatedAt = new Date().toISOString();
+        await this.store.cases.updateOne({ id: caseId }, { $set: update });
+        console.log(`[DocumentService] Applied verified catalog fields to case ${caseId}:`, Object.keys(update));
+    }
+
+    private async extractAndPersistDocumentIntelligence(
+        docId: string,
+        caseId: string,
+        filename: string,
+        text: string,
+        sourceScope: "catalog" | "full"
+    ): Promise<void> {
+        const running = this.catalogExtractions.get(docId);
+        if (running) return running;
+
+        const extraction = (async () => {
+            const current = await this.store.documents.findOne({ id: docId });
+            if (current?.extractedMeta) {
+                const existing = current.extractedMeta;
+                if (existing.sourceScope === "full" || sourceScope === "catalog" || !existing.needsReview) {
+                    if (current.catalogStatus !== "completed") await this.setCatalogStatus(docId, "completed");
+                    return;
+                }
+            }
+
+            await this.setCatalogStatus(docId, "processing");
+            const data = await this.agentClientService.extractDocumentIntelligence({
+                filename,
+                text: sourceScope === "catalog" ? this.buildCatalogSample(text) : text,
+                sourceScope,
             });
-            console.log(`[DocumentService] Embedded Translation for Document ${docId}`);
-        } else if (type === "patent_app") {
-            const update: Partial<StoredCase> = {};
-            if (typeof data.patentNo === "string" && data.patentNo.trim()) update.patentNo = data.patentNo.trim();
-            if (typeof data.name === "string" && data.name.trim()) update.title = data.name.trim();
-            if (typeof data.applicant === "string" && data.applicant.trim()) update.applicant = data.applicant.trim();
-            if (typeof data.filingDate === "string" && data.filingDate.trim()) update.filingDate = data.filingDate.trim();
-            if (typeof data.techField === "string" && data.techField.trim()) update.techField = data.techField.trim();
-            if (typeof data.abstract === "string" && data.abstract.trim()) update.summary = data.abstract.trim();
-            if (typeof data.examiner === "string" && data.examiner.trim()) update.examiner = data.examiner.trim();
-            if (typeof data.issueDate === "string" && data.issueDate.trim()) update.oaIssueDate = data.issueDate.trim();
-            if (Object.keys(update).length > 0) {
-                update.updatedAt = new Date().toISOString();
-                await this.store.cases.updateOne({ id: caseId }, { $set: update });
-                console.log(`[DocumentService] Extracted Application Info for Case ${caseId}:`, update);
-            }
-        } else if (type === "oa_notice") {
-            const applicationInfo = data.applicationInfo && typeof data.applicationInfo === "object" ? data.applicationInfo : {};
-            const update: Partial<StoredCase> = {};
-            if (typeof applicationInfo.applicationNo === "string" && applicationInfo.applicationNo.trim()) update.patentNo = applicationInfo.applicationNo.trim();
-            if (typeof applicationInfo.applicant === "string" && applicationInfo.applicant.trim()) update.applicant = applicationInfo.applicant.trim();
-            if (typeof applicationInfo.issueDate === "string" && applicationInfo.issueDate.trim()) update.oaIssueDate = applicationInfo.issueDate.trim();
-            if (typeof applicationInfo.replyDeadline === "string" && applicationInfo.replyDeadline.trim()) {
-                const replyDeadline = applicationInfo.replyDeadline.trim();
-                update.replyDeadline = replyDeadline;
-                const deadlineTime = new Date(replyDeadline).getTime();
-                if (!Number.isNaN(deadlineTime)) update.deadlineAt = new Date(deadlineTime).toISOString();
-            }
-            if (typeof applicationInfo.examiner === "string" && applicationInfo.examiner.trim()) update.examiner = applicationInfo.examiner.trim();
-            if (typeof applicationInfo.examType === "string" && applicationInfo.examType.trim()) update.examType = applicationInfo.examType.trim();
-            if (Object.keys(update).length > 0) {
-                update.status = "active";
-                update.updatedAt = new Date().toISOString();
-                await this.store.cases.updateOne({ id: caseId }, { $set: update });
-                console.log(`[DocumentService] Extracted OA Case Info for Case ${caseId}:`, update);
-            }
+            if (!data) throw new Error("Document catalog model returned no structured data");
 
-            const opinions = (Array.isArray(data.opinions) ? data.opinions : []).map((o: any) => ({
-                id: crypto.randomUUID().replace(/-/g, ""),
-                documentId: docId,
-                opinionType: o.opinionType || "other",
-                claimNo: o.claimNo || "all",
-                coreIssue: o.coreIssue || "Unspecified"
-            }));
-            if (opinions.length > 0) {
-                await this.store.oaOpinions.insertMany(opinions);
-                console.log(`[DocumentService] Extracted ${opinions.length} OA Opinions for Document ${docId}`);
-            }
+            const meta = this.normalizeExtractedMeta(data, sourceScope);
+            const caseNumber = this.verifiedCaseValue(meta, "caseNumber");
+            const replyDeadline = this.verifiedCaseValue(meta, "replyDeadline");
+            await this.store.documents.updateOne(
+                { id: docId },
+                {
+                    $set: {
+                        type: meta.documentKind,
+                        extractedMeta: meta,
+                        catalogStatus: "completed",
+                        catalogUpdatedAt: meta.extractedAt,
+                        ...(caseNumber ? { caseNumber } : {}),
+                        ...(replyDeadline ? { replyDeadline } : {}),
+                    },
+                    $unset: { catalogError: "" },
+                }
+            );
+            await this.applyExtractedMetaToCase(caseId, meta);
+        })();
+
+        this.catalogExtractions.set(docId, extraction);
+        try {
+            await extraction;
+        } finally {
+            this.catalogExtractions.delete(docId);
         }
     }
 
     async listDocuments(caseId: string, lawyerId: string) {
-        return this.store.documents.find({
+        const documents = await this.store.documents.find({
             lawyerId,
             $or: [
                 { caseId },
                 { workspaceCaseId: caseId }
             ]
         }).sort({ uploadedAt: -1 }).toArray();
+        const missingCatalog = documents.filter(document => !document.catalogStatus);
+        if (missingCatalog.length > 0) {
+            await Promise.allSettled(missingCatalog.map(document => this.queueDocumentCatalog(document.id)));
+            return this.store.documents.find({
+                lawyerId,
+                $or: [{ caseId }, { workspaceCaseId: caseId }]
+            }).sort({ uploadedAt: -1 }).toArray();
+        }
+        return documents;
+    }
+
+    private async getPdfPageCount(pdfPath: string): Promise<number> {
+        const output = await this.runCommandOutput("pdfinfo", [pdfPath], "PDF metadata read");
+        const pageLine = output.split(/\r?\n/).find(line => line.trimStart().startsWith("Pages:"));
+        const count = Number(pageLine?.slice(pageLine.indexOf(":") + 1).trim());
+        if (!Number.isFinite(count) || count < 1) throw new Error("PDF page count is unavailable");
+        return Math.floor(count);
+    }
+
+    private async extractPdfCatalogText(pdfPath: string, filename: string): Promise<string> {
+        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "flowmind-catalog-pdf-"));
+        try {
+            const pageCount = await this.getPdfPageCount(pdfPath);
+            const firstEnd = Math.min(3, pageCount);
+            const selectedRanges: Array<[number, number, string]> = [[1, firstEnd, "first"]];
+            if (pageCount > firstEnd) selectedRanges.push([pageCount, pageCount, "last"]);
+
+            const nativeParts: string[] = [];
+            for (const [start, end, label] of selectedRanges) {
+                const outputPath = path.join(tempDir, `${label}.txt`);
+                await this.runCommand(
+                    "pdftotext",
+                    ["-f", String(start), "-l", String(end), "-layout", pdfPath, outputPath],
+                    "PDF catalog text extraction"
+                );
+                const part = await this.readCachedText(outputPath);
+                if (part) nativeParts.push(`[${label} pages ${start}-${end}]\n${part}`);
+            }
+            const nativeText = nativeParts.join("\n\n");
+            if (hasMeaningfulExtractedText(nativeText) && nativeText.replace(/\s+/g, "").length >= 80) {
+                return nativeText;
+            }
+
+            const pagePaths: string[] = [];
+            for (const [start, end, label] of selectedRanges) {
+                const pattern = path.join(tempDir, `${label}-%d.pdf`);
+                await this.runCommand(
+                    "pdfseparate",
+                    ["-f", String(start), "-l", String(end), pdfPath, pattern],
+                    "PDF catalog page selection"
+                );
+                const prefix = `${label}-`;
+                const entries = (await fs.readdir(tempDir))
+                    .filter(name => name.startsWith(prefix) && name.endsWith(".pdf"))
+                    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+                pagePaths.push(...entries.map(name => path.join(tempDir, name)));
+            }
+            const ocrParts = await Promise.all(pagePaths.map(async (pagePath, index) => {
+                const pageText = await extractTextWithDocumentOcr(pagePath, `${filename}-catalog-${index + 1}.pdf`);
+                return `[catalog page ${index + 1}]\n${pageText.trim()}`;
+            }));
+            return ocrParts.join("\n\n");
+        } finally {
+            await fs.rm(tempDir, { recursive: true, force: true });
+        }
     }
 
     async listWorkspaceDocuments(lawyerId: string) {
@@ -1182,6 +1538,12 @@ export class DocumentsService {
                 filename: 1,
                 type: 1,
                 parseStatus: 1,
+                catalogStatus: 1,
+                catalogError: 1,
+                catalogUpdatedAt: 1,
+                caseNumber: 1,
+                replyDeadline: 1,
+                extractedMeta: 1,
                 reviewStatus: 1,
                 sizeBytes: 1,
                 uploadedAt: 1
@@ -1189,6 +1551,20 @@ export class DocumentsService {
             .sort({ uploadedAt: -1 })
             .limit(WORKSPACE_DOCUMENT_LIST_LIMIT)
             .toArray();
+    }
+
+    async listDocumentCatalog(caseId: string, lawyerId: string) {
+        return this.store.documents.find({
+            lawyerId,
+            $or: [{ caseId }, { workspaceCaseId: caseId }]
+        }).project({
+            _id: 0,
+            id: 1,
+            filename: 1,
+            catalogStatus: 1,
+            extractedMeta: 1,
+            uploadedAt: 1,
+        }).sort({ uploadedAt: -1 }).limit(100).toArray();
     }
 
     async linkDocumentToCase(docId: string, lawyerId: string, caseId: string) {
@@ -1199,6 +1575,11 @@ export class DocumentsService {
             { id: docId, lawyerId },
             { $set: { workspaceCaseId: caseId } }
         );
+        if (document.extractedMeta) {
+            await this.applyExtractedMetaToCase(caseId, document.extractedMeta);
+        } else {
+            await this.queueDocumentCatalog(docId).catch(() => {});
+        }
         return { id: document.id, caseId: document.caseId, workspaceCaseId: caseId };
     }
 
@@ -1230,6 +1611,11 @@ export class DocumentsService {
 
             console.log(`[DocumentService] Deleting MongoDB fileRegistry entries for Document ${docId}`);
             await this.store.fileRegistry.deleteMany({ doc_id: docId });
+
+            if (this.store.documentTextChunks) {
+                console.log(`[DocumentService] Deleting MongoDB text chunks for Document ${docId}`);
+                await this.store.documentTextChunks.deleteMany({ docId });
+            }
         } catch (err) {
             console.error(`[DocumentService] Failed to clean up DB collections for Document ${docId}:`, err);
         }

@@ -152,10 +152,14 @@ export class AgentClientService implements OnModuleDestroy {
     return { promise, unsubscribe: () => { if (sub) sub.unsubscribe(); } };
   }
 
-  async extractDocumentIntelligence(type: string, text: string): Promise<any> {
+  async extractDocumentIntelligence(payload: {
+    filename: string;
+    text: string;
+    sourceScope: "catalog" | "full";
+  }): Promise<any> {
     try {
       return await firstValueFrom(
-        this.client.send("agent.document.extract", { type, text }).pipe(timeout(300000))
+        this.client.send("agent.document.extract", payload).pipe(timeout(300000))
       );
     } catch (err: any) {
       console.error("[AgentClientService] Document extraction failed:", err);

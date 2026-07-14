@@ -289,7 +289,19 @@ export class CasesController {
         const user = await this.authService.requireAuth(request);
         const document = await this.documentsService.getDocumentRecord(docId);
         if (document.lawyerId !== user.id) throw new ForbiddenException("Document access denied");
-        return this.sendDocumentRaw(document, reply);
+        return this.sendDocumentRaw(document, reply, request.headers.range);
+    }
+
+    @Post("documents/:docId/catalog")
+    async rebuildOwnedDocumentCatalog(
+        @Req() request: FastifyRequest,
+        @Param("docId") docId: string
+    ) {
+        const user = await this.authService.requireAuth(request);
+        const document = await this.documentsService.getDocumentRecord(docId);
+        if (document.lawyerId !== user.id) throw new ForbiddenException("Document access denied");
+        await this.documentsService.queueDocumentCatalog(docId, true);
+        return { id: docId, catalogStatus: "pending" };
     }
 
     // INTERNAL endpoint for the AI Agent Orchestrator to fetch documents attached in context
@@ -297,8 +309,23 @@ export class CasesController {
     async getDocumentText(
         @Param("docId") docId: string,
         @Query("parseMode") parseMode: "default" | "exact" | undefined,
+        @Query("wait") wait: string | undefined,
         @Res({ passthrough: true }) reply: FastifyReply
     ) {
+        if (wait === "true") {
+            const ensured = await this.documentsService.ensureDocumentText(docId, {
+                parseMode: parseMode === "exact" ? "exact" : "default",
+                maxWaitMs: 300_000,
+                pollMs: 1_000,
+            });
+            return {
+                ...ensured,
+                parseStatus: "completed",
+                ready: true,
+                parseMode: parseMode === "exact" ? "exact" : "default",
+                sourceParseMode: parseMode === "exact" ? "exact" : "default",
+            };
+        }
         const payload = await this.documentsService.getDocumentTextPayload(
             docId,
             parseMode === "exact" ? "exact" : "default"
@@ -310,26 +337,72 @@ export class CasesController {
     }
 
     @Get("internal/documents/:docId/raw")
-    async getDocumentRaw(@Param("docId") docId: string, @Res() reply: FastifyReply) {
+    async getDocumentRaw(@Req() request: FastifyRequest, @Param("docId") docId: string, @Res() reply: FastifyReply) {
         const doc = await this.documentsService.getDocumentRecord(docId);
-        return this.sendDocumentRaw(doc, reply);
+        return this.sendDocumentRaw(doc, reply, request.headers.range);
     }
 
-    private async sendDocumentRaw(doc: Awaited<ReturnType<DocumentsService["getDocumentRecord"]>>, reply: FastifyReply) {
+    private async sendDocumentRaw(
+        doc: Awaited<ReturnType<DocumentsService["getDocumentRecord"]>>,
+        reply: FastifyReply,
+        rangeHeader?: string
+    ) {
         const { createReadStream } = await import("fs");
+        const { stat } = await import("fs/promises");
         const ext = require("path").extname(doc.filename).toLowerCase();
-        
-        let mimeType = "application/octet-stream";
-        if (ext === ".pdf") mimeType = "application/pdf";
-        else if (ext === ".png") mimeType = "image/png";
-        else if (ext === ".jpg" || ext === ".jpeg") mimeType = "image/jpeg";
-        else if (ext === ".webp") mimeType = "image/webp";
-        else if (ext === ".gif") mimeType = "image/gif";
-        else if (ext === ".txt" || ext === ".md") mimeType = "text/plain";
-        
+        const mimeTypes: Record<string, string> = {
+            ".pdf": "application/pdf",
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".webp": "image/webp",
+            ".gif": "image/gif",
+            ".txt": "text/plain; charset=utf-8",
+            ".md": "text/markdown; charset=utf-8",
+            ".csv": "text/csv; charset=utf-8",
+            ".xml": "application/xml; charset=utf-8",
+            ".doc": "application/msword",
+            ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        };
+        const mimeType = mimeTypes[ext] || "application/octet-stream";
+        const fileStat = await stat(doc.storagePath);
+        const encodedFilename = encodeURIComponent(doc.filename);
+
         reply
-            .header('Content-Type', mimeType)
-            .header('Content-Disposition', `inline; filename="${encodeURIComponent(doc.filename)}"`)
-            .send(createReadStream(doc.storagePath));
+            .header("Content-Type", mimeType)
+            .header("Content-Disposition", `inline; filename="document${ext}"; filename*=UTF-8''${encodedFilename}`)
+            .header("Accept-Ranges", "bytes");
+
+        if (rangeHeader?.startsWith("bytes=")) {
+            const rangeValue = rangeHeader.slice("bytes=".length);
+            const [rawStart, rawEnd] = rangeValue.split("-", 2);
+            let start: number;
+            let end: number;
+
+            if (rangeValue.includes(",") || rawEnd === undefined || fileStat.size === 0) {
+                return reply.status(416).header("Content-Range", `bytes */${fileStat.size}`).send();
+            }
+            if (!rawStart) {
+                const suffixLength = Number(rawEnd);
+                start = Number.isInteger(suffixLength) && suffixLength > 0
+                    ? Math.max(fileStat.size - suffixLength, 0)
+                    : Number.NaN;
+                end = fileStat.size - 1;
+            } else {
+                start = Number(rawStart);
+                end = rawEnd ? Math.min(Number(rawEnd), fileStat.size - 1) : fileStat.size - 1;
+            }
+
+            if (Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start < fileStat.size && start <= end) {
+                reply
+                    .status(206)
+                    .header("Content-Range", `bytes ${start}-${end}/${fileStat.size}`)
+                    .header("Content-Length", String(end - start + 1));
+                return reply.send(createReadStream(doc.storagePath, { start, end }));
+            }
+            return reply.status(416).header("Content-Range", `bytes */${fileStat.size}`).send();
+        }
+
+        return reply.header("Content-Length", String(fileStat.size)).send(createReadStream(doc.storagePath));
     }
 }

@@ -1,8 +1,6 @@
 import {
-    buildBilingualTranslatorPrompt,
+    buildDocumentCatalogExtractionPrompt,
     buildMemoryAnalyzerPrompt,
-    buildOANoticeExtractionPrompt,
-    buildPatentExtractionPrompt
 } from "../prompts";
 import { chatCompletion, type LLMMessage } from "../llm/client";
 import { resolveModelByRole } from "../llm/model-routing";
@@ -90,21 +88,19 @@ function safeParseJSON(raw: string): any {
     }
 }
 
-export async function processDocumentExtraction(type: string, text: string) {
-    let prompt = "";
-    if (type === "translation") {
-        prompt = buildBilingualTranslatorPrompt();
-    } else if (type === "patent_app") {
-        prompt = buildPatentExtractionPrompt();
-    } else if (type === "oa_notice") {
-        prompt = buildOANoticeExtractionPrompt();
-    } else {
-        return null;
-    }
+export async function processDocumentExtraction(payload: {
+    filename?: string;
+    text?: string;
+    sourceScope?: "catalog" | "full";
+}) {
+    const filename = String(payload?.filename || "未命名文件").trim();
+    const text = String(payload?.text || "");
+    const sourceScope = payload?.sourceScope === "full" ? "full" : "catalog";
+    const prompt = buildDocumentCatalogExtractionPrompt();
 
     const messages: LLMMessage[] = [
         { role: "system", content: prompt },
-        { role: "user", content: `TEXT: ${text.substring(0, 80000)}` }
+        { role: "user", content: `文件名：${filename}\n读取范围：${sourceScope}\n\n文件内容：\n${text.substring(0, 80000)}` }
     ];
 
     try {
@@ -114,13 +110,13 @@ export async function processDocumentExtraction(type: string, text: string) {
             content = content.replace(/```json/g, "").replace(/```/g, "").trim();
             const parsed = safeParseJSON(content);
             if (!parsed) {
-                console.warn(`[ExtractionTask] JSON parse failed for ${type}, returning null`);
+                console.warn(`[ExtractionTask] JSON parse failed for ${filename}, returning null`);
             }
             return parsed;
         }
     } catch (err) {
-        console.error(`[ExtractionTask] Failed to process ${type}:`, err);
-        // Don't rethrow — extraction failure is non-critical, main translation still works
+        console.error(`[ExtractionTask] Failed to process ${filename}:`, err);
+        // Catalog extraction is non-critical; the original file remains available.
         return null;
     }
     return null;

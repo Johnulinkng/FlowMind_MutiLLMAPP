@@ -1351,7 +1351,8 @@ test("VFS and cyclic reading tools integration", async (t) => {
             });
             assert.strictEqual(result.source, "document_workspace");
             assert.ok(result.matchedSections[0].includes("第 42 段"));
-            assert.ok(requestedUrls[0].includes("/api/v1/internal/documents/doc_oa/text"));
+            assert.ok(requestedUrls[0]!.includes("/api/v1/internal/documents/doc_oa/text"));
+            assert.ok(requestedUrls[0]!.includes("wait=true"));
         } finally {
             globalThis.fetch = originalFetch;
         }

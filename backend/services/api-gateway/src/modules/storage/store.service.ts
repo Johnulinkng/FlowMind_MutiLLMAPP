@@ -136,6 +136,12 @@ export interface StoredDocument {
   };
   parseStatus?: "pending" | "processing" | "completed" | "failed";
   parseError?: string;
+  catalogStatus?: "pending" | "processing" | "completed" | "failed";
+  catalogError?: string;
+  catalogUpdatedAt?: string;
+  caseNumber?: string;
+  replyDeadline?: string;
+  extractedMeta?: StoredDocumentExtractedMeta;
   reviewStatus?: "pending" | "approved" | "rejected";
   filename: string;
   mimeType: string;
@@ -145,6 +151,38 @@ export interface StoredDocument {
   uploadedAt: string;
   geminiFileUri?: string;
   geminiFileUploadedAt?: number;
+}
+
+export interface ExtractedCaseField {
+  value: string;
+  evidence: string;
+  verified: boolean;
+}
+
+export interface StoredDocumentExtractedMeta {
+  schemaVersion: 1;
+  sourceScope: "catalog" | "full";
+  documentKind: string;
+  category: string;
+  summary: string;
+  keyContent: string[];
+  caseFields: Partial<Record<
+    "caseNumber" | "caseTitle" | "applicant" | "filingDate" | "oaIssueDate" | "replyDeadline" | "examiner" | "examinationRound",
+    ExtractedCaseField
+  >>;
+  additionalFields: Array<{ label: string; value: string }>;
+  notes: string;
+  needsReview: boolean;
+  extractedAt: string;
+}
+
+export interface StoredDocumentTextChunk {
+  id: string;
+  docId: string;
+  parseMode: "default" | "exact";
+  chunkIndex: number;
+  text: string;
+  updatedAt: string;
 }
 
 export interface StoredOAOpinion {
@@ -210,6 +248,7 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
   public messages!: Collection<StoredMessage>;
   public userPreferences!: Collection<StoredUserPreference>;
   public documents!: Collection<StoredDocument>;
+  public documentTextChunks!: Collection<StoredDocumentTextChunk>;
   public oaOpinions!: Collection<StoredOAOpinion>;
   public translations!: Collection<StoredTranslation>;
   public terms!: Collection<StoredTerm>;
@@ -234,6 +273,7 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
     this.messages = db.collection<StoredMessage>("messages");
     this.userPreferences = db.collection<StoredUserPreference>("user_preferences");
     this.documents = db.collection<StoredDocument>("documents");
+    this.documentTextChunks = db.collection<StoredDocumentTextChunk>("document_text_chunks");
     this.oaOpinions = db.collection<StoredOAOpinion>("oa_opinions");
     this.translations = db.collection<StoredTranslation>("translations");
     this.terms = db.collection<StoredTerm>("terms");
@@ -265,6 +305,11 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
 
       this.documents.createIndex({ id: 1 }, { unique: true }),
       this.documents.createIndex({ caseId: 1, uploadedAt: -1 }),
+      this.documents.createIndex({ caseId: 1, caseNumber: 1 }),
+      this.documents.createIndex({ caseId: 1, replyDeadline: 1 }),
+
+      this.documentTextChunks.createIndex({ id: 1 }, { unique: true }),
+      this.documentTextChunks.createIndex({ docId: 1, parseMode: 1, chunkIndex: 1 }, { unique: true }),
 
       this.oaOpinions.createIndex({ id: 1 }, { unique: true }),
       this.oaOpinions.createIndex({ documentId: 1 }),

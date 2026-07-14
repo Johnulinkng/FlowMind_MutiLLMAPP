@@ -65,8 +65,8 @@ export class AgentRuntimeController {
   }
 
   @MessagePattern("agent.document.extract")
-  async extractDocument(@Payload() payload: { type: string; text: string }) {
-    return processDocumentExtraction(payload.type, payload.text);
+  async extractDocument(@Payload() payload: { filename?: string; text?: string; sourceScope?: "catalog" | "full" }) {
+    return processDocumentExtraction(payload);
   }
 
   @MessagePattern("agent.memory.analyze")

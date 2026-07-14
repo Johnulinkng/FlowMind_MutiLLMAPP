@@ -27,7 +27,7 @@ function findExcerpts(text: string, query: string, label: string): string[] {
 async function fetchDocumentText(docId: string): Promise<{ ready: boolean; text: string }> {
     const apiGatewayUrl = process.env.API_GATEWAY_URL || "http://api-gateway:4300";
     const response = await fetch(
-        `${apiGatewayUrl}/api/v1/internal/documents/${encodeURIComponent(docId)}/text?parseMode=default`,
+        `${apiGatewayUrl}/api/v1/internal/documents/${encodeURIComponent(docId)}/text?parseMode=default&wait=true`,
     );
     if (response.status === 202) return { ready: false, text: "" };
     if (!response.ok) throw new Error(`Document read failed with status ${response.status}`);
@@ -37,7 +37,7 @@ async function fetchDocumentText(docId: string): Promise<{ ready: boolean; text:
 
 export const read_document_section: Tool = {
     name: "read_document_section",
-    description: "Reads a specific section or searches for keywords/queries within the attached documents to retrieve original context chunks.",
+    description: "Reads or searches one file from the case document catalog. Use it only when the lightweight category and summary are not enough for the current task.",
     execute: async (args) => {
         const query: string = String(args.query || args.keyword || "").trim();
         const docId: string = String(args.docId || "").trim();

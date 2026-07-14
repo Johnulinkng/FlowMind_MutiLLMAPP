@@ -7626,6 +7626,32 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   font-style: normal;
 }
 
+.fm-file-name small {
+  max-width: 360px;
+  overflow: hidden;
+  color: var(--ink-muted);
+  font-size: 0.72rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fm-file-import-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.fm-file-import-actions select {
+  min-height: 36px;
+  max-width: 220px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--paper-surface-strong);
+  color: var(--ink);
+  padding: 0 10px;
+}
+
 .fm-file-tags {
   display: flex;
   align-items: center;
@@ -8526,6 +8552,15 @@ button.fm-doc-entry {
 
   .fm-file-row {
     grid-template-columns: 1fr;
+  }
+
+  .fm-file-import-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .fm-file-import-actions select {
+    max-width: none;
   }
 
   .fm-user-meta,

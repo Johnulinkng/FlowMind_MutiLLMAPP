@@ -21,7 +21,9 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
     private static readonly OCR_CANCEL_TTL_SECONDS = 3600;
     private static readonly CANCEL_KEY_PREFIX = "doc:ocr:cancel:";
     private embeddingQueue: Queue;
+    private catalogQueue: Queue;
     private worker!: Worker;
+    private catalogWorker!: Worker;
     private connection: Redis.Redis;
 
     constructor(
@@ -32,6 +34,7 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
              maxRetriesPerRequest: null,
         });
         this.embeddingQueue = new Queue("embeddingQueue", { connection: this.connection });
+        this.catalogQueue = new Queue("documentCatalogQueue", { connection: this.connection });
     }
 
     async onModuleInit() {
@@ -53,11 +56,30 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
         this.worker.on("failed", (job, err) => {
             console.error(`[DocumentProcessor] Job ${job?.id} failed:`, err.message);
         });
+
+        this.catalogWorker = new Worker(
+            "documentCatalogQueue",
+            async (job: Job<ProcessDocumentJob>) => {
+                await this.handleCatalogJob(job.data, String(job.id));
+            },
+            {
+                connection: this.connection,
+                concurrency: 3,
+            }
+        );
+        this.catalogWorker.on("completed", (job) => {
+            console.log(`[DocumentProcessor] Catalog job ${job.id} completed!`);
+        });
+        this.catalogWorker.on("failed", (job, err) => {
+            console.error(`[DocumentProcessor] Catalog job ${job?.id} failed:`, err.message);
+        });
     }
 
     async onModuleDestroy() {
         await this.embeddingQueue.close();
+        await this.catalogQueue.close();
         await this.worker.close();
+        await this.catalogWorker.close();
         await this.connection.quit();
     }
 
@@ -76,6 +98,15 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
         if (delay > 0) {
             console.log(`[DocumentProcessor] Delayed background parsing for ${data.filename} by ${delay}ms`);
         }
+    }
+
+    async addCatalogJob(data: ProcessDocumentJob, options?: { force?: boolean }) {
+        const stableJobId = `catalog_${Buffer.from(data.docId, "utf8").toString("base64url")}`;
+        await this.catalogQueue.add("catalog-doc", data, {
+            jobId: options?.force ? `${stableJobId}_${Date.now()}` : stableJobId,
+            removeOnComplete: true,
+            removeOnFail: 100,
+        });
     }
 
     private getJobId(docId: string, parseMode: ParseMode): string {
@@ -185,6 +216,33 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
                     `[DocumentProcessor] Failed to clear cancellation flag for ${docId} in job ${jobId}: ${err?.message || err}`
                 );
             }
+        }
+    }
+
+    private async handleCatalogJob(data: ProcessDocumentJob, jobId: string) {
+        const lockKey = `doc:catalog:lock:${data.docId}`;
+        const lockToken = `${jobId}:${Date.now()}`;
+        const lockAcquired = await this.connection.set(lockKey, lockToken, "EX", 600, "NX");
+        if (lockAcquired !== "OK") {
+            console.log(`[DocumentProcessor] Skip catalog job ${jobId}: lock already held for ${data.docId}`);
+            return;
+        }
+
+        try {
+            await this.documentsService.processDocumentCatalog(
+                data.docId,
+                data.caseId,
+                data.storagePath,
+                data.filename
+            );
+        } finally {
+            const releaseScript = `
+                if redis.call("GET", KEYS[1]) == ARGV[1] then
+                    return redis.call("DEL", KEYS[1])
+                end
+                return 0
+            `;
+            await this.connection.eval(releaseScript, 1, lockKey, lockToken).catch(() => {});
         }
     }
 }

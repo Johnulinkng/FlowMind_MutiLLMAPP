@@ -609,7 +609,7 @@ Get message history for a session.
 ## 7. Document Management API
 
 ### POST /api/v1/cases/:caseId/documents
-Upload a document (base64 encoded). Background processing is triggered automatically.
+Upload a document (base64 encoded). Every upload immediately enters lightweight catalog extraction; `agent_read` does not embed the full file, while `vectorize` additionally runs full parsing and Qdrant indexing.
 
 ```typescript
 // Request
@@ -627,8 +627,9 @@ Content-Type: application/json
   "caseId": "case_xyz789",
   "lawyerId": "user_123",
   "filename": "审查意见通知书_CN202310123456.pdf",
-  "type": "oa_notice",           // Auto-inferred from filename
+  "type": "document",            // Replaced by the LLM-selected documentKind after catalog extraction
   "parseStatus": "pending",       // Will progress: pending → processing → completed/failed
+  "catalogStatus": "pending",     // pending → processing → completed/failed, independent from embedding
   "mimeType": "application/octet-stream",
   "storagePath": "/uploads/doc_abc123def456.pdf",
   "sizeBytes": 245760,
@@ -636,19 +637,40 @@ Content-Type: application/json
 }
 ```
 
-**Document Type Auto-Inference Rules:**
+**Catalog extraction contract:**
 
-| Filename contains | Inferred `type` |
-|---|---|
-| `oa`, `审查意见`, `office action` | `oa_notice` |
-| `申`, `app`, `请求` | `patent_app` |
-| *(anything else)* | `translation` |
+File semantics are classified by the LLM from file content, not by filename rules. The result is stored once on the MongoDB `documents` record:
+
+```typescript
+type DocumentCatalog = {
+  catalogStatus: "pending" | "processing" | "completed" | "failed";
+  catalogError?: string;
+  caseNumber?: string;       // indexed product field; only when explicitly verified by the model
+  replyDeadline?: string;    // indexed product field; only when explicitly verified by the model
+  extractedMeta?: {
+    schemaVersion: 1;
+    sourceScope: "catalog" | "full";
+    documentKind: string;
+    category: string;
+    summary: string;
+    keyContent: string[];
+    caseFields: Record<string, { value: string; evidence: string; verified: boolean }>;
+    additionalFields: Array<{ label: string; value: string }>;
+    notes: string;
+    needsReview: boolean;
+    extractedAt: string;
+  };
+};
+```
+
+Verified case fields fill missing `cases` values. Unverified or evidence-free fields remain in `extractedMeta` for review and never overwrite case data. Unknown/non-patent documents keep their natural category and flexible `additionalFields`; they are not forced into a patent schema.
 
 **Document Processing Tracks:**
-1. Real-time agent reading: current-case PDFs/images are uploaded to Gemini File API as native file references for non-translation analysis; DOC/DOCX are supplied as extracted text because Gemini native `generateContent` does not reliably accept Office binaries.
-2. Chat startup must not block on `parseMode=exact` OCR for ordinary analysis. Translation is the exception: current attached files are hydrated before the agent starts so the segmented translation tool can read complete `source.txt` from the internal document text endpoint. For Word translation, exact hydration uses Word -> headless PDF -> paged OCR and may fall back to default extraction if exact fails.
-3. Canvas source text: `source.txt` is persisted in `__VFS_FILES__` when available so live and historical translation/OA canvases keep original and generated content separated. Background persistence still runs mammoth / Gemini OCR and intelligent extraction after upload.
-4. Long-term retrieval: text chunking → LiteLLM proxy embedding (`openai-embedding` → DashScope OpenAI-compatible `text-embedding-v4`, 1536 dims) → Qdrant (`cases_collection`, 1536-dim Cosine). The LiteLLM embedding upstream is configured by `DASHSCOPE_COMPATIBLE_BASE_URL`, defaulting to `https://dashscope.aliyuncs.com/compatible-mode/v1`.
+1. Lightweight catalog path (all uploads and file-center batch imports): read the first 2-3 pages plus the last page for paged files, then classify and extract core metadata. This path does not embed the full file.
+2. Deep task path (lazy/on-demand): translation, OA generation, explicit document reading, or `vectorize` triggers complete parsing. Parsed text is cached on the persistent upload volume and archived in chunked MongoDB `document_text_chunks`; `vectorize` additionally writes Qdrant embeddings.
+3. Current task and archive share the same document record. Exact/full parsing can complete or enrich catalog extraction without waiting for Qdrant, and catalog failure never marks successful text parsing as failed.
+4. Subsequent agent requests receive only the case file catalog (`docId`, category, summary, key content). The model calls `read_document_section(docId)` when it needs original text; that call waits for on-demand default parsing instead of injecting every case file body.
+5. Canvas source text: `source.txt` is persisted in `__VFS_FILES__` when available so live and historical translation/OA canvases keep original and generated content separated.
 
 **Supported file types:** `.pdf`, `.docx`, `.txt`, `.png`, `.jpg`, `.jpeg`
 
@@ -665,6 +687,10 @@ List all documents filed to a case. The response includes documents whose origin
     "filename": "审查意见通知书.pdf",
     "type": "oa_notice",
     "parseStatus": "completed",
+    "catalogStatus": "completed",
+    "caseNumber": "CN202610000001.2",
+    "replyDeadline": "2026-09-01",
+    "extractedMeta": { "category": "审查意见通知书", "summary": "第三次审查意见，涉及创造性问题" },
     "reviewStatus": "pending",      // "pending" | "approved" | "rejected"
     "mimeType": "application/octet-stream",
     "storagePath": "/uploads/doc_abc123.pdf",
@@ -688,6 +714,10 @@ Array<{
   workspaceCaseId?: string;  // Optional formal case filing link
   filename: string;
   parseStatus?: "pending" | "processing" | "completed" | "failed";
+  catalogStatus?: "pending" | "processing" | "completed" | "failed";
+  caseNumber?: string;
+  replyDeadline?: string;
+  extractedMeta?: DocumentCatalog["extractedMeta"];
   uploadedAt: string;
 }>
 ```
@@ -720,7 +750,7 @@ Update document review status (human review workflow).
 ```
 
 ### GET /api/v1/internal/documents/:docId/text
-Internal lightweight cached-text endpoint used by agent helpers. The endpoint returns cached text plus readiness metadata. For default reads it may reuse an already-completed `exact` cache, and for lightweight text formats such as DOCX/TXT/CSV/XML it can start a background preview-text warmup that only writes the text cache. It does not start PDF/page OCR from the preview click path.
+Internal cached-text endpoint used by agent helpers. The endpoint returns cached text plus readiness metadata. For default reads it may reuse an already-completed `exact` cache or MongoDB text chunks. `wait=true` triggers lazy full parsing and waits up to five minutes, which is the mode used by `read_document_section` after the model chooses a catalog entry.
 
 ```typescript
 // Response 200
@@ -738,7 +768,13 @@ Internal lightweight cached-text endpoint used by agent helpers. The endpoint re
 Authenticated counterpart used by the workbench center preview. The gateway verifies that the document belongs to the signed-in lawyer before returning the same cached-text/readiness payload as the internal endpoint.
 
 ### GET /api/v1/documents/:docId/raw
-Authenticated source-file stream used by PDF/image preview and "open original". The gateway verifies document ownership before sending the stored file; frontend code must use this route and must not reference internal storage paths.
+Authenticated source-file stream used by PDF/image preview and "open original". The gateway verifies document ownership, emits the correct PDF/image/text/Word MIME type, and supports HTTP byte ranges for browser PDF viewers. DOC/DOCX/TXT/MD/CSV use `/text` for readable in-app preview and retain `/raw` for opening/downloading the original.
+
+### POST /api/v1/documents/:docId/catalog
+Authenticated retry endpoint for a failed or legacy catalog extraction. It queues lightweight extraction and returns `{ id, catalogStatus: "pending" }` without starting Qdrant embedding.
+
+### File-center batch import
+The file center lets the user choose a case and select multiple supported files. The frontend uploads them sequentially through the existing `POST /api/v1/cases/:caseId/documents` endpoint with `intent: "agent_read"`; each file follows the lightweight catalog path. The UI polls while `catalogStatus` is pending/processing and refreshes both the file catalog and case information when extraction completes.
 
 ### GET /api/v1/cases/:caseId/translations
 List translations generated for documents in a case.
@@ -1759,6 +1795,7 @@ When `canvasIntent === "translation"`, the dual-pane translation view supports p
 | `PATCH` | `/api/v1/documents/:docId/case` | Yes | Link a user-owned legacy document to a formal case without changing its storage URI |
 | `GET` | `/api/v1/documents/:docId/text` | Yes | Get owned document cached text and parse readiness for center preview |
 | `GET` | `/api/v1/documents/:docId/raw` | Yes | Stream an owned original document for PDF/image preview |
+| `POST` | `/api/v1/documents/:docId/catalog` | Yes | Retry lightweight catalog extraction without embedding |
 | `DELETE` | `/api/v1/cases/:caseId/documents/:docId` | Yes | Delete document |
 | `PATCH` | `/api/v1/cases/:caseId/documents/:docId/status` | Yes | Update review status |
 | `GET` | `/api/v1/cases/:caseId/translations` | Yes | List translations |
