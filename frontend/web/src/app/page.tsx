@@ -1153,6 +1153,7 @@ function TaskRow({ label, done }: { label: string; done: boolean }) {
 
 function SourceDocumentPreview({ document, onClose }: { document: CaseDocument; onClose: () => void }) {
   const [text, setText] = useState("");
+  const [partial, setPartial] = useState(false);
   const [status, setStatus] = useState<"idle" | "loading" | "processing" | "error">("idle");
   const [reloadKey, setReloadKey] = useState(0);
   const extension = document.filename.split(".").pop()?.toLowerCase() || "";
@@ -1165,18 +1166,20 @@ function SourceDocumentPreview({ document, onClose }: { document: CaseDocument; 
     const controller = new AbortController();
     setStatus("loading");
     setText("");
+    setPartial(false);
     fetch(`/api/v1/documents/${encodeURIComponent(document.id)}/text?parseMode=default`, {
       credentials: "include",
       signal: controller.signal,
     })
       .then(async (response) => {
-        const payload = await response.json().catch(() => null) as { text?: string; ready?: boolean } | null;
+        const payload = await response.json().catch(() => null) as { text?: string; ready?: boolean; partial?: boolean } | null;
         if (response.status === 202 || payload?.ready === false) {
           setStatus("processing");
           return;
         }
         if (!response.ok) throw new Error("preview failed");
         setText(payload?.text || "");
+        setPartial(payload?.partial === true);
         setStatus("idle");
       })
       .catch((error) => {
@@ -1221,7 +1224,10 @@ function SourceDocumentPreview({ document, onClose }: { document: CaseDocument; 
         ) : status === "error" ? (
           <div className="fm-source-preview-state error">文件预览失败，请重新读取或打开原文件。</div>
         ) : (
-          <pre>{stripPageBreakMarkers(text) || "文件中暂无可预览文本。"}</pre>
+          <>
+            {partial && <div className="fm-source-preview-note">轻量预览：展示文件前 3 页及末页；真正用于生成任务时才会按需读取全文。</div>}
+            <pre>{stripPageBreakMarkers(text) || "文件中暂无可预览文本。"}</pre>
+          </>
         )}
       </div>
     </div>

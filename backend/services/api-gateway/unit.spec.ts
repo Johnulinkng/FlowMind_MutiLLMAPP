@@ -214,6 +214,44 @@ test("DocumentsService.getDocumentText: cache-only + tri-state response", async 
         );
     });
 
+    await t.test("owned preview returns catalog sample without starting full parsing", async (t) => {
+        const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-catalog-preview-"));
+        t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+        const storagePath = path.join(tmpDir, "large.doc");
+        await fs.writeFile(storagePath, "raw", "utf-8");
+        const store: any = makeDocStore([{
+            id: "doc_catalog_preview",
+            filename: "large.doc",
+            storagePath,
+            parseStatus: "pending"
+        }]);
+        store.documentTextChunks = {
+            find: ({ parseMode }: { parseMode: string }) => ({
+                sort: () => ({
+                    toArray: async () => parseMode === "catalog"
+                        ? [{ chunkIndex: 0, text: "first pages and final page" }]
+                        : []
+                })
+            })
+        };
+        const processor: any = {
+            addEmbeddingJob: async () => { throw new Error("catalog preview must not start full parsing"); }
+        };
+        const svc = new DocumentsService(store, {} as any, processor);
+
+        const payload = await svc.getDocumentTextPayload(
+            "doc_catalog_preview",
+            "default",
+            { allowCatalogPreview: true }
+        );
+
+        assert.strictEqual(payload.ready, true);
+        assert.strictEqual(payload.partial, true);
+        assert.strictEqual(payload.sourceScope, "catalog");
+        assert.strictEqual(payload.parseStatus, "pending");
+        assert.strictEqual(payload.text, "first pages and final page");
+    });
+
     await t.test("returns 422 when parse failed with parseError", async () => {
         const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-text-failed-"));
         t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });

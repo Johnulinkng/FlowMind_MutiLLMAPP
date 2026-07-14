@@ -666,7 +666,7 @@ type DocumentCatalog = {
 Verified case fields fill missing `cases` values. Unverified or evidence-free fields remain in `extractedMeta` for review and never overwrite case data. Unknown/non-patent documents keep their natural category and flexible `additionalFields`; they are not forced into a patent schema.
 
 **Document Processing Tracks:**
-1. Lightweight catalog path (all uploads and file-center batch imports): read the first 2-3 pages plus the last page for paged files, then classify and extract core metadata. This path does not embed the full file. If the configured Gemini/Ark OCR provider fails, the gateway renders only those selected pages as JPEG and sends them over private TCP 4501 to the agent's `legal-vision` model; api-gateway does not call that model directly.
+1. Lightweight catalog path (all uploads and file-center batch imports): read the first 2-3 pages plus the last page for paged files, persist that sample as `document_text_chunks.parseMode="catalog"`, then classify and extract core metadata. This path does not embed the full file. If the configured Gemini/Ark OCR provider fails, the gateway renders only those selected pages as JPEG and sends them over private TCP 4501 to the agent's `legal-vision` model; api-gateway does not call that model directly.
 2. Deep task path (lazy/on-demand): translation, OA generation, explicit document reading, or `vectorize` triggers complete parsing. Parsed text is cached on the persistent upload volume and archived in chunked MongoDB `document_text_chunks`; `vectorize` additionally writes Qdrant embeddings.
 3. Current task and archive share the same document record. Exact/full parsing can complete or enrich catalog extraction without waiting for Qdrant, and catalog failure never marks successful text parsing as failed.
 4. Subsequent agent requests receive only the case file catalog (`docId`, category, summary, key content). The model calls `read_document_section(docId)` when it needs original text; that call waits for on-demand default parsing instead of injecting every case file body.
@@ -765,7 +765,7 @@ Internal cached-text endpoint used by agent helpers. The endpoint returns cached
 ```
 
 ### GET /api/v1/documents/:docId/text
-Authenticated counterpart used by the workbench center preview. The gateway verifies that the document belongs to the signed-in lawyer before returning the same cached-text/readiness payload as the internal endpoint.
+Authenticated counterpart used by the workbench center preview. The gateway verifies that the document belongs to the signed-in lawyer. It returns full cached text when available; otherwise it returns the persisted lightweight catalog sample with `ready: true`, `partial: true`, and `sourceScope: "catalog"` instead of triggering full OCR merely because the user opened preview. When no catalog sample exists, the normal parse readiness flow remains available.
 
 ### GET /api/v1/documents/:docId/raw
 Authenticated source-file stream used by PDF/image preview and "open original". The gateway verifies document ownership, emits the correct PDF/image/text/Word MIME type, and supports HTTP byte ranges for browser PDF viewers. DOC/DOCX/TXT/MD/CSV use `/text` for readable in-app preview and retain `/raw` for opening/downloading the original.

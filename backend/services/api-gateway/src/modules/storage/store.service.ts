@@ -179,7 +179,7 @@ export interface StoredDocumentExtractedMeta {
 export interface StoredDocumentTextChunk {
   id: string;
   docId: string;
-  parseMode: "default" | "exact";
+  parseMode: "catalog" | "default" | "exact";
   chunkIndex: number;
   text: string;
   updatedAt: string;

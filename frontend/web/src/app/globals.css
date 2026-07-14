@@ -9068,6 +9068,18 @@ button.fm-doc-entry {
   overflow-wrap: anywhere;
 }
 
+.fm-source-preview-note {
+  width: min(900px, 100%);
+  margin: 0 auto 10px;
+  padding: 9px 12px;
+  border: 1px solid rgba(176, 115, 62, 0.25);
+  border-radius: 4px;
+  background: rgba(247, 232, 205, 0.48);
+  color: var(--ink-muted);
+  font-size: 0.76rem;
+  line-height: 1.55;
+}
+
 .fm-source-preview-state {
   min-height: 220px;
   display: flex;

@@ -274,7 +274,8 @@ export class CasesController {
         if (document.lawyerId !== user.id) throw new ForbiddenException("Document access denied");
         const payload = await this.documentsService.getDocumentTextPayload(
             docId,
-            parseMode === "exact" ? "exact" : "default"
+            parseMode === "exact" ? "exact" : "default",
+            { allowCatalogPreview: true }
         );
         if (!payload.ready) reply.status(202);
         return payload;

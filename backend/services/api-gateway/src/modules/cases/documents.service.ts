@@ -360,7 +360,7 @@ export class DocumentsService {
         return parseMode === "exact" ? `${storagePath}.exact.txt` : `${storagePath}.txt`;
     }
 
-    private async readArchivedText(docId: string, parseMode: ParseMode): Promise<string> {
+    private async readArchivedText(docId: string, parseMode: ParseMode | "catalog"): Promise<string> {
         if (!this.store.documentTextChunks) return "";
         const chunks = await this.store.documentTextChunks
             .find({ docId, parseMode })
@@ -369,7 +369,7 @@ export class DocumentsService {
         return chunks.map(chunk => chunk.text).join("");
     }
 
-    private async persistArchivedText(docId: string, parseMode: ParseMode, text: string): Promise<void> {
+    private async persistArchivedText(docId: string, parseMode: ParseMode | "catalog", text: string): Promise<void> {
         if (!this.store.documentTextChunks || !text.trim()) return;
         const updatedAt = new Date().toISOString();
         const chunks = [];
@@ -1180,6 +1180,7 @@ export class DocumentsService {
         try {
             const text = await this.extractCatalogSource(docId, filePath, filename);
             if (!hasMeaningfulExtractedText(text)) throw new Error("Catalog text extraction is empty");
+            await this.persistArchivedText(docId, "catalog", text);
             await this.extractAndPersistDocumentIntelligence(docId, caseId, filename, text, "catalog");
         } catch (err: any) {
             await this.setCatalogFailed(docId, err?.message || "Document catalog extraction failed");
@@ -1795,12 +1796,15 @@ export class DocumentsService {
 
     async getDocumentTextPayload(
         docId: string,
-        parseMode: ParseMode = "default"
+        parseMode: ParseMode = "default",
+        options?: { allowCatalogPreview?: boolean }
     ): Promise<{
         filename: string;
         text: string;
         parseStatus?: StoredDocument["parseStatus"];
         ready: boolean;
+        partial: boolean;
+        sourceScope: "catalog" | "full";
         parseMode: ParseMode;
         sourceParseMode: ParseMode;
     }> {
@@ -1814,9 +1818,27 @@ export class DocumentsService {
                 text,
                 parseStatus: "completed",
                 ready: true,
+                partial: false,
+                sourceScope: "full",
                 parseMode,
                 sourceParseMode
             };
+        }
+
+        if (options?.allowCatalogPreview) {
+            const catalogText = await this.readArchivedText(doc.id, "catalog");
+            if (hasMeaningfulExtractedText(catalogText)) {
+                return {
+                    filename: doc.filename,
+                    text: catalogText,
+                    parseStatus: this.getModeStatus(doc, parseMode),
+                    ready: true,
+                    partial: true,
+                    sourceScope: "catalog",
+                    parseMode,
+                    sourceParseMode: parseMode,
+                };
+            }
         }
 
         const modeStatus = this.getModeStatus(doc, parseMode);
@@ -1848,6 +1870,8 @@ export class DocumentsService {
             text: "",
             parseStatus: modeStatus || "pending",
             ready: false,
+            partial: false,
+            sourceScope: "full",
             parseMode,
             sourceParseMode: parseMode
         };
