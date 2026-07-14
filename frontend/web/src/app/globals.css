@@ -92,11 +92,41 @@
   --sidebar-w:  260px;
 
   /* Animation */
-  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-  --ease-out:    cubic-bezier(0.22, 1, 0.36, 1);
-  --t-fast:  120ms;
-  --t-mid:   220ms;
-  --t-slow:  380ms;
+  --ease-spring:      cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-out:         cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-standard:    cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-decelerate:  cubic-bezier(0, 0, 0.2, 1);
+  --t-fast:   120ms;
+  --t-normal: 200ms;
+  --t-mid:    220ms;
+  --t-slow:   380ms;
+
+  /* ─── Type Scale ───────────────────────────────────────────── */
+  --text-2xs:  0.65rem;
+  --text-xs:   0.72rem;
+  --text-sm:   0.78rem;
+  --text-base: 0.86rem;
+  --text-md:   0.95rem;
+  --text-lg:   1.1rem;
+  --text-xl:   1.35rem;
+  --text-2xl:  1.65rem;
+
+  --lh-tight:   1.15;
+  --lh-normal:  1.4;
+  --lh-relaxed: 1.6;
+
+  /* ─── Surface Hierarchy (replaces scattered rgba(255,255,255,0.x)) */
+  --surface-0: #fffdf9;   /* warm paper base */
+  --surface-1: #ffffff;   /* card / panel    */
+  --surface-2: #fcfaf5;   /* secondary container */
+  --surface-3: #f5f2eb;   /* hover / non-active  */
+  --surface-4: #e8e4da;   /* divider / border    */
+
+  /* ─── Elevation Ladder (semantic names → common shadow tokens) */
+  /* Level 0 Flat   → shadow: none                               */
+  /* Level 1 Hover  → --shadow-sm                                */
+  /* Level 2 Select → --shadow-md                                */
+  /* Level 3 Modal  → --shadow-lg                                */
 }
 
 /* ---------- Reset ---------- */
@@ -9049,3 +9079,549 @@ button.fm-doc-entry {
     display: none;
   }
 }
+
+/* ====================================================================
+ * FlowMind Dev — UI Upgrade Patch
+ * Follows: professional · restrained · precise
+ * (No glow, no noise, no decorative arcs. One signal moment only.)
+ * ==================================================================== */
+
+/* ─── Utility: Tabular Numbers ───────────────────────────────────── */
+.tabular-nums,
+.fm-case-number,
+.fm-page-count,
+.runlog-latency,
+.runlog-elapsed {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+
+/* ─── Global: Focus-visible ring ─────────────────────────────────── */
+:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+
+/* ─── Global: Buttons — unified hover / active feedback ─────────── */
+.fm-primary-btn,
+.fm-secondary-btn,
+.fm-back-btn,
+.fm-version-btn,
+.fm-banner-action {
+  transition:
+    background var(--t-fast) var(--ease-standard),
+    border-color var(--t-fast) var(--ease-standard),
+    box-shadow var(--t-fast) var(--ease-standard),
+    transform var(--t-fast) var(--ease-standard);
+}
+
+.fm-primary-btn {
+  background: var(--brand);
+  color: var(--ink-inverted);
+  border-color: transparent;
+}
+.fm-primary-btn:hover {
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
+}
+.fm-primary-btn:active,
+.fm-secondary-btn:active,
+.fm-back-btn:active {
+  transform: scale(0.98);
+  box-shadow: none;
+}
+
+/* ─── Shell Navigation ───────────────────────────────────────────── */
+/* Assumes .fm-shell-nav wraps the full-height sidebar */
+.fm-shell-nav {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-1);
+  border-right: 1px solid var(--surface-4);
+}
+
+.fm-shell-nav-logo {
+  /* Clean logo mark — no glow */
+  padding: 18px 16px 14px;
+  border-bottom: 1px solid var(--surface-4);
+}
+
+.fm-shell-nav-items {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 8px;
+  overflow-y: auto;
+}
+
+.fm-shell-nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 7px;
+  color: var(--ink-muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  transition:
+    background var(--t-fast) var(--ease-standard),
+    color var(--t-fast) var(--ease-standard);
+}
+.fm-shell-nav-item:hover {
+  background: var(--surface-3);
+  color: var(--ink);
+}
+.fm-shell-nav-item.active {
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-weight: 700;
+}
+/* Left 3px indicator strip — primary signal of current location */
+.fm-shell-nav-item.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 20%;
+  height: 60%;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--brand);
+}
+
+/* Bottom user block — no backdrop-filter, plain surface */
+.fm-shell-nav-user {
+  margin: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--surface-4);
+  background: var(--surface-2);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+/* ─── Dashboard: Flagship Cards ──────────────────────────────────── */
+.fm-flagship-card {
+  background: var(--surface-1);
+  transition:
+    border-color var(--t-fast) var(--ease-standard),
+    box-shadow var(--t-fast) var(--ease-standard),
+    transform var(--t-fast) var(--ease-standard);
+}
+.fm-flagship-card:hover {
+  border-color: rgba(30, 58, 138, 0.2);
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
+}
+.fm-flagship-icon {
+  background: var(--brand-soft);
+  color: var(--brand);
+  box-shadow: 0 1px 4px rgba(30, 58, 138, 0.08);
+}
+
+/* ─── Dashboard: Case Grid — ID truncation ───────────────────────── */
+.fm-case-number {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+  font-size: var(--text-2xs);
+  color: var(--ink-faint);
+}
+.fm-case-card {
+  background: var(--surface-1);
+  transition:
+    border-color var(--t-fast) var(--ease-standard),
+    box-shadow var(--t-fast) var(--ease-standard),
+    transform var(--t-fast) var(--ease-standard);
+}
+.fm-case-card:hover {
+  border-color: rgba(30, 58, 138, 0.18);
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
+}
+
+/* ─── Case Workspace Left: Tab active + info divide-y ────────────── */
+.fm-left-tab {
+  transition:
+    background var(--t-fast) var(--ease-standard),
+    color var(--t-fast) var(--ease-standard);
+}
+.fm-left-tab.active {
+  background: var(--surface-3);
+  color: var(--brand);
+  font-weight: 700;
+  border-radius: 7px;
+}
+
+/* Divide-y: replace per-row border with single hairline between rows */
+.fm-info-stack {
+  gap: 0;
+}
+.fm-info-row {
+  border: none;
+  border-bottom: 1px solid var(--surface-4);
+  background: transparent;
+}
+.fm-info-row:last-child {
+  border-bottom: none;
+}
+
+/* ─── Case Workspace Right: Canvas home padding + empty state ─────── */
+.fm-canvas-home {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+}
+.fm-canvas-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--ink-faint);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+.fm-canvas-empty-icon {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: var(--surface-3);
+  color: var(--ink-faint);
+}
+
+/* ─── OA Skeleton: shimmer loading ───────────────────────────────── */
+@keyframes fm-shimmer {
+  0%   { background-position: -400px 0; }
+  100% { background-position: 400px 0; }
+}
+
+.oa-options-skeleton {
+  border-radius: 10px;
+  padding: 16px;
+  border: 1px solid var(--surface-4);
+  background: var(--surface-1);
+}
+.oa-skeleton-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  color: var(--ink-muted);
+  font-size: var(--text-sm);
+}
+.oa-skeleton-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--surface-3);
+}
+.oa-skeleton-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.oa-skeleton-card {
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--surface-4);
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.oa-skeleton-line {
+  height: 10px;
+  border-radius: 4px;
+  background: linear-gradient(
+    90deg,
+    var(--surface-3) 25%,
+    var(--surface-4) 50%,
+    var(--surface-3) 75%
+  );
+  background-size: 800px 100%;
+  animation: fm-shimmer 1.6s ease-in-out infinite;
+}
+.oa-skeleton-line.wide   { width: 72%; }
+.oa-skeleton-line.medium { width: 52%; }
+.oa-skeleton-line.narrow { width: 36%; }
+
+/* ─── OA Strategy Cards ──────────────────────────────────────────── */
+.oa-option-card {
+  transition:
+    border-color var(--t-fast) var(--ease-standard),
+    box-shadow var(--t-fast) var(--ease-standard);
+}
+.oa-option-card:hover {
+  border-color: rgba(30, 58, 138, 0.22);
+  box-shadow: var(--shadow-sm);
+}
+.oa-option-card:active {
+  transform: scale(0.99);
+}
+
+/* ─── OA Selected: THE single signal moment ──────────────────────── */
+/* This is the only "highlight" animation in the entire UI.
+   It communicates "AI has committed to this strategy." */
+@keyframes fm-select-pulse {
+  0%   { box-shadow: 0 0 0 0 rgba(30, 58, 138, 0.15); }
+  60%  { box-shadow: 0 0 0 6px rgba(30, 58, 138, 0); }
+  100% { box-shadow: var(--shadow-md); }
+}
+.oa-option-selected {
+  background: var(--brand-soft) !important;
+  border-color: var(--brand) !important;
+  color: var(--brand);
+  box-shadow: var(--shadow-md);
+  animation: fm-select-pulse 0.5s var(--ease-decelerate) forwards;
+  transform: translateY(-1px);
+}
+
+/* ─── Run Log ─────────────────────────────────────────────────────── */
+.runlog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 0;
+}
+.runlog-step {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.runlog-step-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-sm);
+}
+.runlog-label {
+  font-weight: 600;
+  color: var(--ink);
+}
+.runlog-detail {
+  padding-left: 18px;
+  font-size: var(--text-xs);
+  color: var(--ink-muted);
+  line-height: var(--lh-relaxed);
+}
+.runlog-latency {
+  margin-left: auto;
+  font-size: var(--text-2xs);
+  color: var(--ink-faint);
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+.runlog-elapsed {
+  color: var(--brand);
+}
+.runlog-check {
+  margin-left: auto;
+  color: var(--green);
+  font-size: var(--text-xs);
+  /* Subtle scale-in on completion */
+  animation: fm-check-in 0.18s var(--ease-decelerate) both;
+}
+@keyframes fm-check-in {
+  from { transform: scale(0.6); opacity: 0; }
+  to   { transform: scale(1);   opacity: 1; }
+}
+.runlog-err {
+  margin-left: auto;
+  color: var(--red);
+  font-size: var(--text-xs);
+}
+.runlog-empty {
+  font-size: var(--text-sm);
+  color: var(--ink-faint);
+  padding: 8px 0;
+}
+
+/* Running dot: breathing opacity, not multi-ring glow */
+.runlog-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink-faint);
+  flex-shrink: 0;
+}
+.runlog-step.running .runlog-dot {
+  background: var(--brand);
+}
+.runlog-step.done .runlog-dot {
+  background: var(--green);
+}
+.runlog-step.error .runlog-dot {
+  background: var(--red);
+}
+.runlog-dot.pulse {
+  animation: fm-dot-breathe 1.8s ease-in-out infinite;
+}
+@keyframes fm-dot-breathe {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.3; }
+}
+
+/* ─── Term Suggestion Popover ─────────────────────────────────────── */
+.term-suggestion-popover {
+  border-radius: 9px;
+  border: 1px solid var(--surface-4);
+  box-shadow: var(--shadow-md); /* Level 2 */
+  background: var(--surface-1);
+  overflow: hidden;
+  /* Smooth slide-down open */
+  animation: fm-popover-open 0.16s var(--ease-decelerate) both;
+}
+@keyframes fm-popover-open {
+  from { opacity: 0; transform: translateY(-6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* Grid-aligned flow card */
+.term-flow-card {
+  display: grid;
+  grid-template-rows: auto auto;
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--surface-4);
+}
+.term-flow-card:last-child {
+  border-bottom: none;
+}
+.term-flow-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+}
+/* Downplay the arrow — it's connective tissue, not content */
+.term-flow-arrow {
+  color: var(--ink-faint);
+  font-size: var(--text-2xs);
+  flex-shrink: 0;
+}
+
+/* ─── Terminology Preflight Modal ────────────────────────────────── */
+.terminology-preflight-overlay {
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  background: rgba(0, 0, 0, 0.28);
+}
+.terminology-preflight-modal {
+  border-radius: 12px;
+  box-shadow: var(--shadow-lg); /* Level 3 */
+  background: var(--surface-1);
+}
+
+/* Preflight list rows: hover = --surface-3 only, no extra state color */
+.terminology-preflight-row:hover {
+  background: var(--surface-3);
+}
+/* Input focus is handled globally by :focus-visible above */
+
+/* ─── File Preview Modal ──────────────────────────────────────────── */
+/* Control bar contrast strip */
+.file-preview-header {
+  background: #1e2a3a; /* deep navy to contrast with white doc body */
+  color: #e5eaf3;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.file-preview-close {
+  color: rgba(255, 255, 255, 0.6);
+  transition: color var(--t-fast) var(--ease-standard);
+}
+.file-preview-close:hover {
+  color: #ffffff;
+}
+.file-preview-type-badge {
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.75);
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: var(--text-2xs);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+/* Attachment ring spinner — smooth continuous rotation */
+@keyframes fm-ring-spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+.attachment-ring-spinner {
+  animation: fm-ring-spin 0.9s linear infinite;
+  will-change: transform;
+}
+
+/* ─── Density Rules ────────────────────────────────────────────────
+   Entry / showcase surfaces (Dashboard, Banner): generous spacing.
+   Expert work surfaces (workspace, run-log, term lists): compact.
+   ─────────────────────────────────────────────────────────────────*/
+.fm-dashboard { gap: 20px; }
+.fm-ai-banner { padding: 22px 20px; }
+
+/* Compact work-surface overrides */
+.fm-left-content,
+.runlog-list,
+.fm-info-stack,
+.fm-todo-list {
+  /* Retain their existing tight gaps — do NOT over-space expert surfaces */
+}
+
+/* ─── Responsive: < 1200px — pure stacking (no JS, no :hover tricks) */
+@media (max-width: 1200px) {
+  .fm-case-columns {
+    /* Switch from fixed 3-col grid to stacked flow:
+       Left info bar → top horizontal strip
+       Right canvas   → below chat, scroll to view   */
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr auto;
+  }
+  .fm-case-left {
+    /* Collapse to a compact horizontal tab bar across the top */
+    grid-row: 1;
+    border-right: none;
+    border-bottom: 1px solid var(--surface-4);
+    overflow-x: auto;
+    /* Convert vertical layout to horizontal strip */
+    display: flex;
+    flex-direction: row;
+    max-height: 48px;
+  }
+  .fm-left-tabs {
+    flex-direction: row;
+    overflow-x: auto;
+    gap: 2px;
+    padding: 6px 8px;
+  }
+  .fm-left-content {
+    display: none; /* collapsed in narrow view — chat area is primary */
+  }
+  .fm-canvas-home {
+    /* Right canvas goes below chat */
+    grid-row: 3;
+    border-top: 1px solid var(--surface-4);
+    max-height: 40vh;
+    overflow-y: auto;
+  }
+}
+
+/* ─── @media (prefers-reduced-motion) ────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  .oa-skeleton-line,
+  .runlog-dot.pulse,
+  .attachment-ring-spinner,
+  .term-suggestion-popover,
+  .fm-check-in,
+  .fm-select-pulse {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
