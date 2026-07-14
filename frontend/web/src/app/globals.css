@@ -9925,41 +9925,11 @@ button.fm-doc-entry {
   /* Retain their existing tight gaps 鈥?do NOT over-space expert surfaces */
 }
 
-/* 鈹€鈹€鈹€ Responsive: < 1200px 鈥?pure stacking (no JS, no :hover tricks) */
-@media (max-width: 1200px) {
+/* Keep the three work surfaces visible on normal laptop widths. */
+@media (min-width: 961px) and (max-width: 1200px) {
   .fm-case-columns {
-    /* Switch from fixed 3-col grid to stacked flow:
-       Left info bar 鈫?top horizontal strip
-       Right canvas   鈫?below chat, scroll to view   */
-    grid-template-columns: 1fr;
-    grid-template-rows: auto 1fr auto;
-  }
-  .fm-case-left {
-    /* Collapse to a compact horizontal tab bar across the top */
-    grid-row: 1;
-    border-right: none;
-    border-bottom: 1px solid var(--surface-4);
-    overflow-x: auto;
-    /* Convert vertical layout to horizontal strip */
-    display: flex;
-    flex-direction: row;
-    max-height: 48px;
-  }
-  .fm-left-tabs {
-    flex-direction: row;
-    overflow-x: auto;
-    gap: 2px;
-    padding: 6px 8px;
-  }
-  .fm-left-content {
-    display: none; /* collapsed in narrow view 鈥?chat area is primary */
-  }
-  .fm-canvas-home {
-    /* Right canvas goes below chat */
-    grid-row: 3;
-    border-top: 1px solid var(--surface-4);
-    max-height: 40vh;
-    overflow-y: auto;
+    grid-template-columns: 220px minmax(0, 1fr) minmax(300px, 340px);
+    grid-template-rows: minmax(0, 1fr);
   }
 }
 
@@ -10045,6 +10015,13 @@ button.fm-doc-entry {
 .fm-file-group-count { font-size: var(--text-2xs); color: var(--ink-faint); flex-shrink: 0; }
 .fm-file-group-enter { flex-shrink: 0; min-height: 28px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--surface-4); background: var(--surface-1); color: var(--brand); font-size: var(--text-xs); font-weight: 700; cursor: pointer; transition: background var(--t-fast) var(--ease-standard), border-color var(--t-fast) var(--ease-standard), box-shadow var(--t-fast) var(--ease-standard); }
 .fm-file-group-enter:hover { background: var(--brand-soft); border-color: rgba(30,58,138,0.2); box-shadow: var(--shadow-sm); }
+.fm-case-cluster-meta { display: flex; flex-wrap: wrap; gap: 10px; color: var(--ink-muted); font-size: var(--text-xs); }
+.fm-case-cluster-meta > span { display: inline-flex; align-items: center; gap: 4px; }
+.fm-file-center-toolbar { margin: 14px 0 0; }
+.fm-file-repository .fm-file-group-head { cursor: default; }
+.fm-file-case-tag { display: inline-flex; max-width: 220px; overflow: hidden; padding: 3px 7px; border-radius: 999px; font-size: var(--text-2xs); font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.fm-file-case-tag.linked { background: var(--brand-soft); color: var(--brand); }
+.fm-file-case-tag.unfiled { background: var(--amber-soft); color: var(--amber); }
 
 /* File rows inside group */
 .fm-file-row { border: none; border-radius: 0; border-top: 1px solid var(--surface-4); margin-top: 0; padding: 12px 16px; background: transparent; transition: background var(--t-fast) var(--ease-standard); }

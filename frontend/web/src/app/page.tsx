@@ -16,6 +16,7 @@ import {
 } from "@/lib/canvas-artifacts";
 import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { normalizeNextRouterPath } from "@/lib/app-paths";
+import { reconcileSessionActivity } from "@/lib/session-activity";
 import type { CanvasParagraphContext, PendingCanvasParagraphRevision } from "@/lib/canvas-revision";
 import { useI18n } from "@/components/providers/i18n-provider";
 import {
@@ -679,6 +680,10 @@ function CaseCard({ item, onOpen }: { item: Case; onOpen: () => void }) {
       </span>
       <span className="fm-case-title">{item.title}</span>
       <span className="fm-case-meta">更新于 {formatDateTime(item.updatedAt)}</span>
+      <span className="fm-case-cluster-meta">
+        <span><FolderOpen size={12} /> {item.documentCount ?? 0} 份文件</span>
+        <span><PackageOpen size={12} /> {item.artifactCount ?? 0} 份产物</span>
+      </span>
       <span className="fm-card-foot">
         {typeof days === "number" ? `期限：${days < 0 ? "已过期" : `${days} 天后`}` : "暂未设置期限"}
       </span>
@@ -710,7 +715,7 @@ function CaseLibrarySurface({
       <div className="fm-page-head">
         <div>
           <h1>案件库</h1>
-          <p>共 {cases.length} 个案件，按最近更新时间排序。</p>
+          <p>每个案件是一组关联文件、会话与产物组成的工作簇，共 {cases.length} 个案件。</p>
         </div>
         <button className="fm-primary-btn" onClick={onCreateCase}><Plus size={15} /> 新建案件</button>
       </div>
@@ -797,14 +802,16 @@ function FileCenterSurface({
   onRetryCatalog: (documentId: string) => Promise<boolean>;
   onReviewCatalog: (documentId: string, payload: CatalogReviewPayload) => Promise<boolean>;
 }) {
-  const [visibleUnfiledCount, setVisibleUnfiledCount] = useState(50);
+  const [visibleDocumentCount, setVisibleDocumentCount] = useState(50);
+  const [query, setQuery] = useState("");
+  const [scope, setScope] = useState<"all" | "linked" | "unfiled">("all");
   const [linkingDocumentId, setLinkingDocumentId] = useState<string | null>(null);
   const [actionDocumentId, setActionDocumentId] = useState<string | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [reviewingDocument, setReviewingDocument] = useState<CaseDocument | null>(null);
   const [reviewSaving, setReviewSaving] = useState(false);
-  const [importCaseId, setImportCaseId] = useState(cases[0]?.id || "");
+  const [importCaseId, setImportCaseId] = useState("");
   const [importing, setImporting] = useState(false);
   const [importMessage, setImportMessage] = useState("");
   const [importRows, setImportRows] = useState<BatchImportProgress[]>([]);
@@ -814,24 +821,30 @@ function FileCenterSurface({
   const [archivePasswordBusy, setArchivePasswordBusy] = useState(false);
   const archivePasswordResolverRef = useRef<((result: ArchiveImportResponse | null) => void) | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
-  const caseIds = new Set(cases.map((item) => item.id));
-  const documentsByCase = new Map<string, CaseDocument[]>();
-  const unfiledDocuments: CaseDocument[] = [];
-
-  for (const document of documents) {
-    const workspaceCaseId = documentWorkspaceCaseId(document);
-    if (!caseIds.has(workspaceCaseId)) {
-      unfiledDocuments.push(document);
-      continue;
-    }
-    const bucket = documentsByCase.get(workspaceCaseId) ?? [];
-    bucket.push(document);
-    documentsByCase.set(workspaceCaseId, bucket);
-  }
+  const caseById = new Map(cases.map((item) => [item.id, item]));
+  const linkedDocumentCount = documents.filter(document => caseById.has(documentWorkspaceCaseId(document))).length;
+  const normalizedQuery = query.trim().toLowerCase();
+  const visibleDocuments = documents.filter(document => {
+    const linkedCase = caseById.get(documentWorkspaceCaseId(document));
+    if (scope === "linked" && !linkedCase) return false;
+    if (scope === "unfiled" && linkedCase) return false;
+    if (!normalizedQuery) return true;
+    const searchable = [
+      document.filename,
+      document.extractedMeta?.category,
+      document.extractedMeta?.summary,
+      document.extractedMeta?.keyContent?.join(" "),
+      linkedCase?.title,
+      linkedCase?.patentNo,
+    ].filter(Boolean).join(" ").toLowerCase();
+    return searchable.includes(normalizedQuery);
+  });
 
   useEffect(() => {
-    if (!cases.some(item => item.id === importCaseId)) setImportCaseId(cases[0]?.id || "");
+    if (importCaseId && !cases.some(item => item.id === importCaseId)) setImportCaseId("");
   }, [cases, importCaseId]);
+
+  useEffect(() => setVisibleDocumentCount(50), [query, scope]);
 
   useEffect(() => {
     const byId = new Map(documents.map(document => [document.id, document]));
@@ -990,7 +1003,7 @@ function FileCenterSurface({
     }
   }
 
-  function renderDocumentRow(document: CaseDocument, caseId?: string) {
+  function renderDocumentRow(document: CaseDocument, linkedCase?: Case) {
     const needsReview = document.extractedMeta?.needsReview === true;
     const catalogLabel = document.catalogStatus === "failed"
       ? "目录提取失败"
@@ -1021,6 +1034,9 @@ function FileCenterSurface({
           </span>
         </span>
         <span className="fm-file-tags">
+          <span className={`fm-file-case-tag${linkedCase ? " linked" : " unfiled"}`}>
+            {linkedCase ? `所属案件 · ${linkedCase.title}` : "待归档"}
+          </span>
           <span className="fm-doc-tag">{document.extractedMeta?.category || docTypeLabel(document.type)}</span>
           <span className={`fm-parse-tag ${catalogClass}`}>{catalogLabel}</span>
           <span className={`fm-parse-tag ${deepClass}`}>{deepLabel}</span>
@@ -1034,8 +1050,8 @@ function FileCenterSurface({
           {document.catalogStatus === "completed" && document.parseStatus !== "processing" && (document.parseStatus !== "completed" || document.ragStatus !== "indexed") && (
             <button disabled={busy} onClick={() => void runDocumentAction(document.id, () => onDeepParse(document.id), "深度解析未能启动，请稍后再试。")}>{document.parseStatus === "completed" && document.ragStatus === "not_indexed" ? "重试索引" : document.parseStatus === "failed" ? "重试全文" : "补充深度解析"}</button>
           )}
-          {caseId ? (
-            <button onClick={() => onOpenCase(caseId)}>进入工作区</button>
+          {linkedCase ? (
+            <button title={`打开案件：${linkedCase.title}`} onClick={() => onOpenCase(linkedCase.id)}>打开所属案件</button>
           ) : (
             <select
               aria-label={`将 ${document.filename} 归档到案件`}
@@ -1058,7 +1074,7 @@ function FileCenterSurface({
         <div className="fm-page-head">
           <div>
             <h1>文件中心</h1>
-            <p>轻量目录用于归档和检索；只有真正用于任务时才补充全文解析。</p>
+            <p>这里收录全部文件，包括已关联案件和待归档文件；轻量目录负责检索，任务需要时再按需读取全文。</p>
           </div>
           <div className="fm-file-import-actions">
             <input
@@ -1073,7 +1089,11 @@ function FileCenterSurface({
                 void importFiles(files);
               }}
             />
-            <button className="fm-primary-btn" disabled={importing || !importCaseId} onClick={() => importInputRef.current?.click()}>
+            <select aria-label="选择批量导入的归档案件" value={importCaseId} onChange={event => setImportCaseId(event.target.value)} disabled={importing || cases.length === 0}>
+              <option value="">先选择归档案件</option>
+              {cases.map(item => <option key={item.id} value={item.id}>{item.patentNo ? `${item.patentNo} · ` : ""}{item.title}</option>)}
+            </select>
+            <button className="fm-primary-btn" disabled={importing || !importCaseId} onClick={() => importInputRef.current?.click()} title={!importCaseId ? "请先选择文件要归入的案件" : undefined}>
               {importing ? <Loader2 size={15} className="spin" /> : <Upload size={15} />} 批量导入
             </button>
             <span className="fm-page-count">{loading ? "同步中" : `${documents.length} 个文件`}</span>
@@ -1092,38 +1112,35 @@ function FileCenterSurface({
         )}
         <div className="fm-rbac-note">文件正文不会无差别注入 Agent；模型先读取案件目录，必要时再按文件 ID 触发全文读取。</div>
         {actionError && <div className="fm-inline-error">{actionError}</div>}
+        <div className="fm-toolbar fm-file-center-toolbar">
+          <label className="fm-search">
+            <Search size={15} />
+            <input value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索文件名 / 类别 / 摘要 / 所属案件" />
+          </label>
+          <div className="fm-filter-row" aria-label="文件范围">
+            <button className={`fm-filter-chip${scope === "all" ? " active" : ""}`} onClick={() => setScope("all")}>全部 {documents.length}</button>
+            <button className={`fm-filter-chip${scope === "linked" ? " active" : ""}`} onClick={() => setScope("linked")}>已关联 {linkedDocumentCount}</button>
+            <button className={`fm-filter-chip${scope === "unfiled" ? " active" : ""}`} onClick={() => setScope("unfiled")}>待归档 {documents.length - linkedDocumentCount}</button>
+          </div>
+        </div>
         <div className="fm-file-groups">
           {loading && <div className="fm-empty-line">正在同步文件目录...</div>}
-          {cases.map((item) => {
-            const docs = documentsByCase.get(item.id) ?? [];
-            if (docs.length === 0) return null;
-            return (
-              <section className="fm-file-group" key={item.id}>
-                <div className="fm-file-group-head">
-                  <span className="fm-file-group-label">
-                    <span className="fm-file-group-id">{item.patentNo || item.id.slice(-6)}</span>
-                    <span className="fm-file-group-name">{item.title}</span>
-                    <span className="fm-file-group-count">{docs.length} 份文件</span>
-                  </span>
-                  <button className="fm-file-group-enter" onClick={() => onOpenCase(item.id)}>进入工作区</button>
-                </div>
-                {docs.map((document) => renderDocumentRow(document, item.id))}
-              </section>
-            );
-          })}
-          {!loading && unfiledDocuments.length > 0 && (
-            <section className="fm-file-group fm-unfiled-group">
+          {!loading && visibleDocuments.length > 0 && (
+            <section className="fm-file-group fm-file-repository">
               <div className="fm-file-group-head">
-                <span>历史待归档文件</span>
-                <span>{unfiledDocuments.length} 份</span>
+                <span className="fm-file-group-label">
+                  <span className="fm-file-group-name">全量文件目录</span>
+                  <span className="fm-file-group-count">当前显示 {Math.min(visibleDocumentCount, visibleDocuments.length)} / {visibleDocuments.length} 份</span>
+                </span>
               </div>
               {linkError && <div className="fm-inline-error">{linkError}</div>}
-              {unfiledDocuments.slice(0, visibleUnfiledCount).map((document) => renderDocumentRow(document))}
-              {visibleUnfiledCount < unfiledDocuments.length && (
-                <button className="fm-load-more" onClick={() => setVisibleUnfiledCount((count) => count + 50)}>显示更多</button>
+              {visibleDocuments.slice(0, visibleDocumentCount).map(document => renderDocumentRow(document, caseById.get(documentWorkspaceCaseId(document))))}
+              {visibleDocumentCount < visibleDocuments.length && (
+                <button className="fm-load-more" onClick={() => setVisibleDocumentCount(count => count + 50)}>显示更多</button>
               )}
             </section>
           )}
+          {!loading && documents.length > 0 && visibleDocuments.length === 0 && <div className="fm-empty-line">没有匹配当前筛选条件的文件。</div>}
           {!loading && documents.length === 0 && <div className="fm-empty-line">暂无文件。进入案件工作区后可上传 PDF、Word 或文本文件。</div>}
         </div>
       </main>
@@ -1824,9 +1841,22 @@ export default function WorkbenchPage() {
   };
 
   const refreshSessions = useCallback(async (markCompletedTransitions = true) => {
-    const sessRes = await fetch("/api/v1/sessions", { credentials: "include" });
+    const [sessRes, activeRes] = await Promise.all([
+      fetch("/api/v1/sessions", { credentials: "include" }),
+      fetch("/api/v1/legal/sessions/active", { credentials: "include", cache: "no-store" }).catch(() => null),
+    ]);
     if (!sessRes.ok) return [];
-    const remoteSessions = (await sessRes.json() as Session[]).slice(0, 100);
+    let activeSessionIds: string[] | null = null;
+    if (activeRes?.ok) {
+      const payload = await activeRes.json().catch(() => null) as { activeSessionIds?: unknown } | null;
+      if (Array.isArray(payload?.activeSessionIds)) {
+        activeSessionIds = payload.activeSessionIds.filter((id): id is string => typeof id === "string");
+      }
+    }
+    const remoteSessions = reconcileSessionActivity(
+      (await sessRes.json() as Session[]).slice(0, 100),
+      activeSessionIds,
+    );
     let visibleSessions = remoteSessions;
     setSessions((prev) => {
       const remoteIds = new Set(remoteSessions.map((session) => session.id));
@@ -2262,9 +2292,27 @@ export default function WorkbenchPage() {
       // non-blocking
     } finally {
       setIsSessionLoading(false);
-      
+
       if (selectedSession?.isActive) {
-        void run("", sessionId, selectedSession.caseId);
+        const activeResponse = await fetch("/api/v1/legal/sessions/active", {
+          credentials: "include",
+          cache: "no-store",
+        }).catch(() => null);
+        const activePayload = activeResponse?.ok
+          ? await activeResponse.json().catch(() => null) as { activeSessionIds?: unknown } | null
+          : null;
+        const isActuallyActive = Array.isArray(activePayload?.activeSessionIds) && activePayload.activeSessionIds.includes(sessionId);
+        if (isActuallyActive) {
+          void run("", sessionId, selectedSession.caseId);
+        } else {
+          setSessions(current => current.map(item => item.id === sessionId ? { ...item, isActive: false } : item));
+          setSessionTaskStatus(current => {
+            if (current[sessionId] !== "processing") return current;
+            const next = { ...current };
+            delete next[sessionId];
+            return next;
+          });
+        }
       }
     }
   }, [collapseCanvas, abort, reset, sessions, attachmentOnlyPlaceholder, run, clearCanvasParagraphRevision]);

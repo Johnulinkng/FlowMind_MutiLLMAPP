@@ -1854,6 +1854,13 @@ When `canvasIntent === "translation"`, the dual-pane translation view supports p
 3. **Terminology Glow:** Exact matches from `GET /api/v1/terminology` gently glow. Hovering reveals canonical translation.
 4. **Header Overlay:** Minimalist top bar with "Back to Workbench" button and progress/save indicators.
 
+### Workbench Information Architecture
+
+- **File Center** is the global file catalog. It lists every owned file, whether linked to a case or still waiting for filing. Opening a linked file's case is an explicit secondary action; a file row is not itself a case workspace.
+- **Case Library** is the case-cluster catalog. Each case aggregates its related files, conversations, artifacts, deadlines, and workflow state.
+- **Case Workspace** remains a three-surface interaction on desktop: case navigation and file tree on the left, source/artifact canvas in the middle, and AI conversation on the right.
+- Before reconnecting an interrupted SSE task, the frontend must confirm the session ID with `GET /api/v1/legal/sessions/active`. `GET /api/v1/sessions` can include a short-lived MongoDB concurrency lease and must not by itself trigger reconnection.
+
 ---
 
 ## 20. Complete API Route Summary
@@ -1865,6 +1872,7 @@ When `canvasIntent === "translation"`, the dual-pane translation view supports p
 | `POST` | `/api/auth/logout` | Yes | Logout (clears cookie) |
 | `GET` | `/api/session` | No | Get current session |
 | `GET` | `/api/v1/legal/stream` | Yes | SSE legal agent stream |
+| `GET` | `/api/v1/legal/sessions/active` | Yes | List sessions currently running in this API process; authoritative for SSE reconnection |
 | `POST` | `/api/v1/cases` | Yes | Create case |
 | `GET` | `/api/v1/cases` | Yes | List cases |
 | `GET` | `/api/v1/cases/:caseId` | Yes | Get case |
