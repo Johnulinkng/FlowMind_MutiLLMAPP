@@ -1858,7 +1858,7 @@ When `canvasIntent === "translation"`, the dual-pane translation view supports p
 
 - **File Center** is the global file catalog. It lists every owned file, whether linked to a case or still waiting for filing. Opening a linked file's case is an explicit secondary action; a file row is not itself a case workspace.
 - **Case Library** is the case-cluster catalog. Each case aggregates its related files, conversations, artifacts, deadlines, and workflow state.
-- **Case artifacts** include only completed user-facing documents with real body content. Empty pipeline placeholders and internal compliance/strategy notes are not counted or shown; the artifact index version lazily repairs legacy records when a case is read.
+- **Case artifacts** include only completed user-facing documents with real body content. Empty pipeline placeholders and internal compliance/strategy notes are not counted or shown; legacy records are upgraded by the versioned artifact migration outside the user request path.
 - **Case Workspace** remains a three-surface interaction on desktop: case navigation and file tree on the left, source/artifact canvas in the middle, and AI conversation on the right.
 - Before reconnecting an interrupted SSE task, the frontend must confirm the session ID with `GET /api/v1/legal/sessions/active`. `GET /api/v1/sessions` can include a short-lived MongoDB concurrency lease and must not by itself trigger reconnection.
 

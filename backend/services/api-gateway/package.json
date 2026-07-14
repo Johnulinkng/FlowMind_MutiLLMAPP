@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "tsx watch src/main.ts",
     "build": "tsc -p tsconfig.json",
-    "start": "node dist/main.js"
+    "start": "node dist/main.js",
+    "migrate:case-artifacts": "node dist/scripts/migrate-case-artifact-index.js"
   },
   "dependencies": {
     "@alicloud/dysmsapi20170525": "^3.1.1",

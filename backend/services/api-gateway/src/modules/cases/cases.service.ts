@@ -190,29 +190,6 @@ export class CasesService {
         }
     }
 
-    private async backfillCaseArtifactsForCases(caseIds: string[], lawyerId: string): Promise<void> {
-        if (caseIds.length === 0) return;
-        const sessions = await this.store.sessions.find({ caseId: { $in: caseIds }, lawyerId }).project({ id: 1 }).toArray();
-        const sessionIds = sessions.map((session) => session.id);
-        if (sessionIds.length === 0) return;
-        const indexedMessageIds = new Set((await this.store.caseArtifacts.find({
-            caseId: { $in: caseIds },
-            indexVersion: CASE_ARTIFACT_INDEX_VERSION,
-        }).project({ messageId: 1 }).toArray()).map((item) => item.messageId));
-        const messages = await this.store.messages.find({
-            sessionId: { $in: sessionIds },
-            role: "assistant",
-            content: { $regex: "__DRAFT_READY__" },
-        }).toArray();
-        for (const message of messages) {
-            if (!indexedMessageIds.has(message.id)) await this.indexCanvasMessage(message);
-        }
-    }
-
-    private async backfillCaseArtifacts(caseId: string, lawyerId: string): Promise<void> {
-        await this.backfillCaseArtifactsForCases([caseId], lawyerId);
-    }
-
     private async decorateCases(cases: StoredCase[]) {
         if (cases.length === 0) return [];
         const caseIds = cases.map((item) => item.id);
@@ -226,7 +203,7 @@ export class CasesService {
             this.store.sessions.find({ caseId: { $in: caseIds } }).project({ caseId: 1, threadId: 1 }).toArray(),
             this.store.activeStreams.find({}).project({ threadId: 1 }).toArray(),
             this.store.caseArtifacts.aggregate<{ _id: string; count: number }>([
-                { $match: { caseId: { $in: caseIds } } },
+                { $match: { caseId: { $in: caseIds }, indexVersion: CASE_ARTIFACT_INDEX_VERSION } },
                 { $group: { _id: "$caseId", count: { $sum: 1 } } },
             ]).toArray(),
         ]);
@@ -325,7 +302,6 @@ export class CasesService {
 
     async listCases(orgId: string, lawyerId: string) {
         const cases = await this.store.cases.find({ orgId, lawyerId }).sort({ updatedAt: -1 }).limit(SIDEBAR_LIST_LIMIT).toArray();
-        await this.backfillCaseArtifactsForCases(cases.map((item) => item.id), lawyerId);
         return this.decorateCases(cases);
     }
 
@@ -368,14 +344,15 @@ export class CasesService {
     async getCase(id: string, orgId: string, lawyerId: string) {
         const c = await this.store.cases.findOne({ id, orgId, lawyerId });
         if (!c) throw new NotFoundException("Case not found");
-        await this.backfillCaseArtifacts(id, lawyerId);
         return (await this.decorateCases([c]))[0]!;
     }
 
     async listCaseArtifacts(caseId: string, orgId: string, lawyerId: string) {
         await this.getCase(caseId, orgId, lawyerId);
-        await this.backfillCaseArtifacts(caseId, lawyerId);
-        const artifacts = await this.store.caseArtifacts.find({ caseId }).sort({ createdAt: -1 }).toArray();
+        const artifacts = await this.store.caseArtifacts.find({
+            caseId,
+            indexVersion: CASE_ARTIFACT_INDEX_VERSION,
+        }).sort({ createdAt: -1 }).toArray();
         const sessionIds = Array.from(new Set(artifacts.map((item) => item.sessionId)));
         const sessions = await this.store.sessions.find({ id: { $in: sessionIds }, lawyerId }).project({ id: 1, title: 1 }).toArray();
         const sessionTitles = new Map(sessions.map((session) => [session.id, session.title]));
