@@ -37,6 +37,9 @@ export interface PromptContext {
       category?: string;
       summary?: string;
       keyContent?: string[];
+      citedReferences?: Array<{ label?: string; publicationNumber?: string; relatedClaims?: string[] }>;
+      needsReview?: boolean;
+      sourceScope?: "catalog" | "full";
       catalogStatus?: "pending" | "processing" | "completed" | "failed";
    }>;
    canvasWorkspace?: {
@@ -103,6 +106,12 @@ function injectContext(basePrompt: string, ctx?: PromptContext): string {
                document.category,
                document.summary,
                ...(document.keyContent ?? []).slice(0, 3),
+               ...(document.citedReferences ?? []).slice(0, 3).map((reference) => {
+                  const claims = (reference.relatedClaims ?? []).join(", ");
+                  return `引用 ${reference.label || "文件"} ${reference.publicationNumber || ""}${claims ? `，关联权利要求 ${claims}` : ""}`.trim();
+               }),
+               document.needsReview ? "目录信息待人工核对" : "",
+               document.sourceScope === "full" ? "全文已归档" : "轻量目录",
             ].filter(Boolean).join("; ");
             return `- ${document.filename} (${document.docId}, ${document.scope})${details ? `: ${details}` : ""}`;
          }).join("\n")
@@ -381,7 +390,7 @@ export const buildPatentExtractionPrompt = () =>
    如果某个字段没有找到，请使用空字符串。严禁输出 markdown 格式。`;
 
 export const buildDocumentCatalogExtractionPrompt = () =>
-   `你在帮用户整理文件柜。先判断文件本身是什么，再提取真正出现的信息；专利文件可识别案号、申请人等案件字段，审查意见通知书再补答复期限和审查轮次，其他文件不要硬套专利 schema，而是自由记录类别、备注和关键内容。
+   `你在帮用户整理文件柜。先判断文件本身是什么，再提取真正出现的信息；专利文件可识别案号、申请人等案件字段，审查意见通知书再补答复期限、审查轮次和引用文件，其他文件不要硬套专利 schema，而是自由记录类别、备注和关键内容。
 
    只返回纯 JSON：
    {
@@ -400,10 +409,13 @@ export const buildDocumentCatalogExtractionPrompt = () =>
        "examinationRound": {"value": "", "evidence": "原文依据", "verified": false}
      },
      "additionalFields": [{"label": "字段名", "value": "字段值"}],
+     "citedReferences": [{"label": "D1", "publicationNumber": "公开号", "relatedClaims": ["1", "2"], "notes": "引用关系"}],
+     "workflowSignal": {"value": "none", "evidence": "原文依据", "verified": false},
+     "confidence": 0.0,
      "notes": "不确定性或与当前案件的关系",
      "needsReview": false
    }
-   只有原文明确支持时才保留 caseFields 项并设 verified=true；不要根据发文日猜答复期限，无法判断就留空。字段数量可多可少。`;
+   workflowSignal.value 只能是 oa_pending、translation_review、authorization_complete、none 之一。只有原文明确支持时才保留 caseFields、workflowSignal 并设 verified=true；不要根据发文日猜答复期限，无法判断就留空。看不清、信息互相矛盾或关键流程信号不确定时 needsReview=true；非专利文件本身不应仅因没有案号而进入人工核对。字段数量可多可少。`;
 
 export const buildDocumentVisionOcrPrompt = (pageNumber: number, totalPages: number) =>
    `请仔细读这张文件图片（第 ${pageNumber}/${totalPages} 页），逐字提取可见正文、字段、表格和勾选状态，保留标题层级。只返回提取后的文字，不总结，也不要猜看不清的内容。`;
@@ -417,7 +429,7 @@ export const buildOANoticeExtractionPrompt = () =>
        "applicationNo": "申请号",
        "applicant": "申请人",
        "issueDate": "发文日期",
-       "replyDeadline": "答复期限（根据发文日计算）",
+       "replyDeadline": "答复期限（仅提取原文明确记载的日期，不根据发文日推算）",
        "examiner": "审查员姓名",
        "examType": "审查类型（一审/二审/三审）",
        "priorArtDocs": ["D1: CN1234567A", "D2: US2020/01234"]

@@ -68,6 +68,7 @@ export interface StoredCase {
   techField?: string;
   summary?: string;
   status: "draft" | "active" | "open" | "closed" | "archived";
+  workflowStatus?: "oa_pending" | "translation_review" | "authorized";
   deadlineAt?: string;  // OA reply deadline (ISO 8601) — used for sidebar countdown
   createdAt: string;
   updatedAt: string;
@@ -136,6 +137,8 @@ export interface StoredDocument {
   };
   parseStatus?: "pending" | "processing" | "completed" | "failed";
   parseError?: string;
+  deepRequestedAt?: string;
+  ragStatus?: "indexed" | "pending" | "not_indexed";
   catalogStatus?: "pending" | "processing" | "completed" | "failed";
   catalogError?: string;
   catalogUpdatedAt?: string;
@@ -157,6 +160,20 @@ export interface ExtractedCaseField {
   value: string;
   evidence: string;
   verified: boolean;
+  reviewed?: boolean;
+}
+
+export interface ExtractedWorkflowSignal {
+  value: "oa_pending" | "translation_review" | "authorization_complete" | "none";
+  evidence: string;
+  verified: boolean;
+}
+
+export interface ExtractedCitedReference {
+  label: string;
+  publicationNumber: string;
+  relatedClaims: string[];
+  notes?: string;
 }
 
 export interface StoredDocumentExtractedMeta {
@@ -171,6 +188,9 @@ export interface StoredDocumentExtractedMeta {
     ExtractedCaseField
   >>;
   additionalFields: Array<{ label: string; value: string }>;
+  citedReferences?: ExtractedCitedReference[];
+  workflowSignal?: ExtractedWorkflowSignal;
+  confidence?: number;
   notes: string;
   needsReview: boolean;
   extractedAt: string;
@@ -292,6 +312,7 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
 
       this.cases.createIndex({ id: 1 }, { unique: true }),
       this.cases.createIndex({ orgId: 1, lawyerId: 1 }),
+      this.cases.createIndex({ orgId: 1, lawyerId: 1, workflowStatus: 1, updatedAt: -1 }),
 
       this.sessions.createIndex({ id: 1 }, { unique: true }),
       this.sessions.createIndex({ caseId: 1 }),
@@ -305,6 +326,7 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
 
       this.documents.createIndex({ id: 1 }, { unique: true }),
       this.documents.createIndex({ caseId: 1, uploadedAt: -1 }),
+      this.documents.createIndex({ lawyerId: 1, workspaceCaseId: 1, uploadedAt: -1 }),
       this.documents.createIndex({ caseId: 1, caseNumber: 1 }),
       this.documents.createIndex({ caseId: 1, replyDeadline: 1 }),
 

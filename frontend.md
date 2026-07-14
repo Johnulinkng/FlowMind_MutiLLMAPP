@@ -654,8 +654,15 @@ type DocumentCatalog = {
     category: string;
     summary: string;
     keyContent: string[];
-    caseFields: Record<string, { value: string; evidence: string; verified: boolean }>;
+    caseFields: Record<string, { value: string; evidence: string; verified: boolean; reviewed?: boolean }>;
     additionalFields: Array<{ label: string; value: string }>;
+    citedReferences: Array<{ label: string; publicationNumber: string; relatedClaims: string[]; notes?: string }>;
+    workflowSignal?: {
+      value: "oa_pending" | "translation_review" | "authorization_complete" | "none";
+      evidence: string;
+      verified: boolean;
+    };
+    confidence?: number;       // 0..1; used with needsReview, never as a filename-routing rule
     notes: string;
     needsReview: boolean;
     extractedAt: string;
@@ -663,14 +670,15 @@ type DocumentCatalog = {
 };
 ```
 
-Verified case fields fill missing `cases` values. Unverified or evidence-free fields remain in `extractedMeta` for review and never overwrite case data. Unknown/non-patent documents keep their natural category and flexible `additionalFields`; they are not forced into a patent schema.
+Verified case fields fill missing `cases` values. Human-reviewed fields use `reviewed: true` and may replace a previously extracted value. Unverified or evidence-free fields remain in `extractedMeta` for review and never overwrite case data. Unknown/non-patent documents keep their natural category and flexible `additionalFields`; they are not forced into a patent schema or marked for review merely because they have no patent number.
 
 **Document Processing Tracks:**
 1. Lightweight catalog path (all uploads and file-center batch imports): read the first 2-3 pages plus the last page for paged files, persist that sample as `document_text_chunks.parseMode="catalog"`, then classify and extract core metadata. This path does not embed the full file. If the configured Gemini/Ark OCR provider fails, the gateway renders only those selected pages as JPEG and sends them over private TCP 4501 to the agent's `legal-vision` model; api-gateway does not call that model directly.
-2. Deep task path (lazy/on-demand): translation, OA generation, explicit document reading, or `vectorize` triggers complete parsing. Parsed text is cached on the persistent upload volume and archived in chunked MongoDB `document_text_chunks`; `vectorize` additionally writes Qdrant embeddings.
-3. Current task and archive share the same document record. Exact/full parsing can complete or enrich catalog extraction without waiting for Qdrant, and catalog failure never marks successful text parsing as failed.
-4. Subsequent agent requests receive only the case file catalog (`docId`, category, summary, key content). The model calls `read_document_section(docId)` when it needs original text; that call waits for on-demand default parsing instead of injecting every case file body.
-5. Canvas source text: `source.txt` is persisted in `__VFS_FILES__` when available so live and historical translation/OA canvases keep original and generated content separated.
+2. Deep task path (lazy/on-demand): OA generation, explicit `read_document_section`, or the file-center deep action triggers complete default parsing and Qdrant indexing. Translation may request exact full-document OCR for fidelity; its source is still archived in MongoDB even when the translation path does not need semantic indexing.
+3. Current task and archive share the same document record. A completed light catalog does not block later full-document intelligence extraction. Full results upgrade `sourceScope` to `full`, merge cited references and flexible fields, and preserve fields confirmed by a human reviewer.
+4. Subsequent agent requests receive only the case file catalog (`docId`, category, summary, key content, cited references, review/fullness flags). The model calls `read_document_section(docId)` when it needs original text; that call waits for on-demand parsing instead of injecting every case file body.
+5. A verified `workflowSignal` can drive `cases.workflowStatus`: OA notice -> `oa_pending`, translation deliverable -> `translation_review`, authorization notice -> `authorized`. `oa_pending` outranks translation review, and an authorized case is not reopened by older files. Unverified or review-required signals never change the case state.
+6. Canvas source text: `source.txt` is persisted in `__VFS_FILES__` when available so live and historical translation/OA canvases keep original and generated content separated.
 
 **Supported file types:** `.pdf`, `.doc`, `.docx`, `.txt`, `.md`, `.csv`, `.xml`, `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.tif`, `.tiff`
 
@@ -714,6 +722,9 @@ Array<{
   workspaceCaseId?: string;  // Optional formal case filing link
   filename: string;
   parseStatus?: "pending" | "processing" | "completed" | "failed";
+  parseError?: string;
+  deepRequestedAt?: string;    // present after explicit/agent-triggered deep processing
+  ragStatus?: "indexed" | "pending" | "not_indexed"; // full-text retrieval index state
   catalogStatus?: "pending" | "processing" | "completed" | "failed";
   caseNumber?: string;
   replyDeadline?: string;
@@ -771,10 +782,16 @@ Authenticated counterpart used by the workbench center preview. The gateway veri
 Authenticated source-file stream used by PDF/image preview and "open original". The gateway verifies document ownership, emits the correct PDF/image/text/Word MIME type, and supports HTTP byte ranges for browser PDF viewers. DOC/DOCX/TXT/MD/CSV use `/text` for readable in-app preview and retain `/raw` for opening/downloading the original.
 
 ### POST /api/v1/documents/:docId/catalog
-Authenticated retry endpoint for a failed or legacy catalog extraction. It queues lightweight extraction and returns `{ id, catalogStatus: "pending" }` without starting Qdrant embedding.
+Authenticated retry endpoint for a failed or legacy catalog extraction. It queues a forced lightweight extraction, including already-completed legacy records that need a catalog preview backfill, and returns `{ id, catalogStatus: "pending" }` without starting Qdrant embedding.
+
+### POST /api/v1/documents/:docId/deep-parse
+Authenticated lazy deep-processing endpoint. It verifies document ownership, queues complete default parsing with Qdrant indexing, records `deepRequestedAt`, and returns `{ parseStatus: "processing", ragStatus: "pending", tier: "deep" }`. Existing full-text caches are reused for embedding rather than skipping the index step. If a preview warmup and deep request overlap, the deep marker is re-read before completion so indexing is not lost. The same deep path is used when the Agent chooses a catalog item through `read_document_section`; failed indexing remains visible as `ragStatus: "not_indexed"` and can be retried from the file center.
+
+### PATCH /api/v1/documents/:docId/catalog-review
+Authenticated human-review endpoint for a low-confidence catalog. The payload may include `category`, `summary`, `notes`, and optional `caseFields` (`caseNumber`, `caseTitle`, `applicant`, `filingDate`, `oaIssueDate`, `replyDeadline`, `examiner`, `examinationRound`). Empty fields are not required for unrelated/non-patent documents. Confirmed fields are stored with `evidence: "用户人工核对"`, `verified: true`, and `reviewed: true`; `needsReview` is cleared and verified case fields are applied to the filed case.
 
 ### File-center batch import
-The file center lets the user choose a case and select multiple supported files. The frontend uploads them sequentially through the existing `POST /api/v1/cases/:caseId/documents` endpoint with `intent: "agent_read"`; each file follows the lightweight catalog path. The UI polls while `catalogStatus` is pending/processing and refreshes both the file catalog and case information when extraction completes.
+The file center lets the user choose a case and select multiple supported files. The frontend uploads them sequentially through the existing `POST /api/v1/cases/:caseId/documents` endpoint with `intent: "agent_read"`; each file follows the lightweight catalog path. Each selected file has a real state row (`queued`, `uploading`, `cataloging`, `completed`, `failed`). The UI polls while catalog or explicitly requested deep work is pending/processing and refreshes both the file catalog and case information when extraction completes. Every row exposes an independent preview overlay; failed catalogs can be retried, `needsReview` catalogs can be manually confirmed, and light-only files can explicitly enter deep processing. Full-text completion and Qdrant index completion are displayed separately so an index failure never appears as a fully completed deep task.
 
 ### GET /api/v1/cases/:caseId/translations
 List translations generated for documents in a case.
@@ -1796,6 +1813,8 @@ When `canvasIntent === "translation"`, the dual-pane translation view supports p
 | `GET` | `/api/v1/documents/:docId/text` | Yes | Get owned document cached text and parse readiness for center preview |
 | `GET` | `/api/v1/documents/:docId/raw` | Yes | Stream an owned original document for PDF/image preview |
 | `POST` | `/api/v1/documents/:docId/catalog` | Yes | Retry lightweight catalog extraction without embedding |
+| `POST` | `/api/v1/documents/:docId/deep-parse` | Yes | Start owned lazy full parsing and Qdrant indexing |
+| `PATCH` | `/api/v1/documents/:docId/catalog-review` | Yes | Confirm flexible catalog metadata and apply reviewed case fields |
 | `DELETE` | `/api/v1/cases/:caseId/documents/:docId` | Yes | Delete document |
 | `PATCH` | `/api/v1/cases/:caseId/documents/:docId/status` | Yes | Update review status |
 | `GET` | `/api/v1/cases/:caseId/translations` | Yes | List translations |

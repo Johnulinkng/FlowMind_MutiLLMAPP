@@ -263,6 +263,7 @@ export class DocumentsService {
             parseErrorByMode: initialErrorByMode,
             parseStatus: initialStatus,
             parseError: initialParseError,
+            ragStatus: existingRegistry?.rag_status ?? "not_indexed",
             catalogStatus: "pending",
             mimeType: "application/octet-stream", // simplify MIME
             storagePath: storagePath,
@@ -285,6 +286,7 @@ export class DocumentsService {
                         parseStatusByMode: initialStatusByMode,
                         parseErrorByMode: initialErrorByMode,
                         parseStatus: initialStatus,
+                        ragStatus: existingRegistry?.rag_status ?? "not_indexed",
                         ...(initialParseError ? { parseError: initialParseError } : {})
                     },
                     ...(initialParseError ? {} : { $unset: { parseError: "" } })
@@ -475,6 +477,11 @@ export class DocumentsService {
             await this.setModeStatus(doc.id, "default", "completed");
             await this.clearModeError(doc.id, "default");
             console.log(`[DocumentService] Preview text warmed for ${doc.filename} (${text.length} chars)`);
+
+            const latest = await this.store.documents.findOne({ id: doc.id });
+            if (latest?.deepRequestedAt) {
+                await this.queueDocumentProcessing(doc.id, "default", { indexForRag: true });
+            }
         } catch (err: any) {
             await this.setModeFailed(doc.id, "default", err?.message || "Preview text extraction failed");
             throw err;
@@ -492,10 +499,16 @@ export class DocumentsService {
     }
 
     private async setRagStatus(docId: string, status: StoredFileRegistry["rag_status"]): Promise<void> {
-        await this.store.fileRegistry.updateMany(
-            { doc_id: docId },
-            { $set: { rag_status: status } }
-        );
+        await Promise.all([
+            this.store.fileRegistry.updateMany(
+                { doc_id: docId },
+                { $set: { rag_status: status } }
+            ),
+            this.store.documents.updateOne(
+                { id: docId },
+                { $set: { ragStatus: status } }
+            )
+        ]);
     }
 
     private async clearModeError(docId: string, parseMode: ParseMode): Promise<void> {
@@ -638,6 +651,7 @@ export class DocumentsService {
             maxWaitMs?: number;
             pollMs?: number;
             cancelOnTimeout?: boolean;
+            indexForRag?: boolean;
         }
     ): Promise<{ filename: string; text: string }> {
         const parseMode = options?.parseMode ?? "default";
@@ -662,7 +676,7 @@ export class DocumentsService {
         }
 
         if (currentStatus !== "processing") {
-            await this.queueDocumentProcessing(docId, parseMode);
+            await this.queueDocumentProcessing(docId, parseMode, { indexForRag: options?.indexForRag === true });
         }
 
         return this.waitUntilDocumentReady(docId, {
@@ -677,19 +691,33 @@ export class DocumentsService {
         const doc = await this.store.documents.findOne({ id: docId });
         if (!doc) throw new NotFoundException("Document not found");
 
+        const deepRequested = parseMode === "default" && options?.indexForRag === true;
+        if (deepRequested) {
+            await this.store.documents.updateOne(
+                { id: docId },
+                { $set: { deepRequestedAt: new Date().toISOString() } }
+            );
+            await this.setRagStatus(docId, "pending");
+        }
+
         const cached = await this.readCachedText(this.getTextCachePath(doc.storagePath, parseMode));
-        if (cached) return;
+        if (cached && !deepRequested) return;
 
         const currentStatus = this.getModeStatus(doc, parseMode);
         if (currentStatus === "processing") return;
 
+        if (currentStatus === "failed" && typeof this.documentProcessor?.removeQueuedJob === "function") {
+            await this.documentProcessor.removeQueuedJob(docId, parseMode).catch((err: any) => {
+                console.warn(`[DocumentService] Failed removing stale document job for ${docId}: ${err?.message || err}`);
+            });
+        }
+
         await this.setModeStatus(docId, parseMode, "pending");
         await this.clearModeError(docId, parseMode);
-
         try {
             await this.documentProcessor.addEmbeddingJob({
                 docId: doc.id,
-                caseId: doc.caseId,
+                caseId: doc.workspaceCaseId || doc.caseId,
                 storagePath: doc.storagePath,
                 filename: doc.filename,
                 docType: doc.type ?? this.inferTypeFromFilename(doc.filename),
@@ -700,6 +728,7 @@ export class DocumentsService {
             const message = String(err?.message || "");
             const duplicateJob = message.toLowerCase().includes("job") && message.toLowerCase().includes("exists");
             if (!duplicateJob) {
+                if (deepRequested) await this.setRagStatus(docId, "not_indexed");
                 await this.setModeFailed(docId, parseMode, err?.message || "Failed to enqueue document processing job");
                 throw err;
             }
@@ -1280,7 +1309,8 @@ export class DocumentsService {
             return;
         }
 
-        const indexForRag = options?.indexForRag === true;
+        const latestDocument = await this.store.documents.findOne({ id: docId });
+        const indexForRag = options?.indexForRag === true || Boolean(latestDocument?.deepRequestedAt);
 
         if (!indexForRag) {
             await this.setModeStatus(docId, "default", "completed");
@@ -1403,6 +1433,20 @@ export class DocumentsService {
         return normalized;
     }
 
+    private normalizeWorkflowSignal(value: unknown): StoredDocumentExtractedMeta["workflowSignal"] {
+        if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+        const item = value as Record<string, unknown>;
+        const signal = this.normalizeCatalogText(item.value, 100);
+        const allowed = new Set(["oa_pending", "translation_review", "authorization_complete", "none"]);
+        if (!allowed.has(signal)) return undefined;
+        const evidence = this.normalizeCatalogText(item.evidence, 1_000);
+        return {
+            value: signal as NonNullable<StoredDocumentExtractedMeta["workflowSignal"]>["value"],
+            evidence,
+            verified: item.verified === true && (signal === "none" || Boolean(evidence)),
+        };
+    }
+
     private normalizeExtractedMeta(
         data: unknown,
         sourceScope: "catalog" | "full"
@@ -1438,6 +1482,20 @@ export class DocumentsService {
                 value: this.normalizeCatalogText(item?.value, 2_000),
             })).filter((item: { label: string; value: string }) => item.label && item.value).slice(0, 30)
             : [];
+        const citedReferences = Array.isArray(raw.citedReferences)
+            ? raw.citedReferences.map((item: any) => ({
+                label: this.normalizeCatalogText(item?.label, 100),
+                publicationNumber: this.normalizeCatalogText(item?.publicationNumber, 300),
+                relatedClaims: Array.isArray(item?.relatedClaims)
+                    ? item.relatedClaims.map((claim: unknown) => this.normalizeCatalogText(claim, 100)).filter(Boolean).slice(0, 50)
+                    : [],
+                notes: this.normalizeCatalogText(item?.notes, 1_000) || undefined,
+            })).filter((item: { label: string; publicationNumber: string }) => item.label || item.publicationNumber).slice(0, 50)
+            : [];
+        const confidenceValue = Number(raw.confidence);
+        const confidence = Number.isFinite(confidenceValue)
+            ? Math.max(0, Math.min(1, confidenceValue))
+            : undefined;
 
         return {
             schemaVersion: 1,
@@ -1448,9 +1506,52 @@ export class DocumentsService {
             keyContent,
             caseFields,
             additionalFields,
+            citedReferences,
+            workflowSignal: this.normalizeWorkflowSignal(raw.workflowSignal),
+            confidence,
             notes: this.normalizeCatalogText(raw.notes, 2_000),
             needsReview: raw.needsReview === true,
             extractedAt: new Date().toISOString(),
+        };
+    }
+
+    private mergeExtractedMeta(
+        existing: StoredDocumentExtractedMeta | undefined,
+        next: StoredDocumentExtractedMeta
+    ): StoredDocumentExtractedMeta {
+        if (!existing || next.sourceScope !== "full") return next;
+
+        const caseFields = { ...existing.caseFields, ...next.caseFields };
+        for (const [name, field] of Object.entries(existing.caseFields)) {
+            if (field?.reviewed) caseFields[name as keyof typeof caseFields] = field;
+        }
+
+        const mergeUnique = <T>(left: T[], right: T[], key: (item: T) => string): T[] => {
+            const merged = new Map<string, T>();
+            for (const item of [...left, ...right]) merged.set(key(item), item);
+            return Array.from(merged.values());
+        };
+
+        return {
+            ...next,
+            documentKind: next.documentKind || existing.documentKind,
+            category: next.category || existing.category,
+            summary: next.summary || existing.summary,
+            keyContent: next.keyContent.length > 0 ? next.keyContent : existing.keyContent,
+            caseFields,
+            additionalFields: mergeUnique(
+                existing.additionalFields ?? [],
+                next.additionalFields ?? [],
+                item => `${item.label}\u0000${item.value}`
+            ).slice(0, 30),
+            citedReferences: mergeUnique(
+                existing.citedReferences ?? [],
+                next.citedReferences ?? [],
+                item => `${item.label}\u0000${item.publicationNumber}`
+            ).slice(0, 50),
+            notes: next.notes || existing.notes,
+            workflowSignal: next.workflowSignal?.verified ? next.workflowSignal : existing.workflowSignal,
+            needsReview: next.needsReview,
         };
     }
 
@@ -1476,20 +1577,40 @@ export class DocumentsService {
         const examiner = this.verifiedCaseValue(meta, "examiner");
         const examinationRound = this.verifiedCaseValue(meta, "examinationRound");
 
-        if (caseNumber && !current.patentNo) update.patentNo = caseNumber;
-        if (caseTitle && (!current.title.trim() || current.title === "新建案件" || current.title === "新案件")) update.title = caseTitle;
-        if (applicant && !current.applicant) update.applicant = applicant;
-        if (filingDate && !current.filingDate) update.filingDate = filingDate;
-        if (oaIssueDate && !current.oaIssueDate) update.oaIssueDate = oaIssueDate;
-        if (replyDeadline && !current.replyDeadline) {
+        const reviewed = (name: keyof StoredDocumentExtractedMeta["caseFields"]) => meta.caseFields[name]?.reviewed === true;
+        const placeholderTitles = new Set(["", "新建案件", "新案件", "New Case", "Untitled Case"]);
+        if (caseNumber && (!current.patentNo || reviewed("caseNumber"))) update.patentNo = caseNumber;
+        if (caseTitle && (placeholderTitles.has(current.title.trim()) || reviewed("caseTitle"))) update.title = caseTitle;
+        if (applicant && (!current.applicant || reviewed("applicant"))) update.applicant = applicant;
+        if (filingDate && (!current.filingDate || reviewed("filingDate"))) update.filingDate = filingDate;
+        if (oaIssueDate && (!current.oaIssueDate || reviewed("oaIssueDate"))) update.oaIssueDate = oaIssueDate;
+        if (replyDeadline && (!current.replyDeadline || reviewed("replyDeadline"))) {
             update.replyDeadline = replyDeadline;
             const deadlineTime = Date.parse(replyDeadline);
             if (!Number.isNaN(deadlineTime)) update.deadlineAt = new Date(deadlineTime).toISOString();
         }
-        if (examiner && !current.examiner) update.examiner = examiner;
-        if (examinationRound && !current.examType) update.examType = examinationRound;
+        if (examiner && (!current.examiner || reviewed("examiner"))) update.examiner = examiner;
+        if (examinationRound && (!current.examType || reviewed("examinationRound"))) update.examType = examinationRound;
         if (meta.summary && !current.summary) update.summary = meta.summary;
-        if (oaIssueDate || replyDeadline || examinationRound) update.status = "active";
+        const workflowSignal = meta.workflowSignal?.verified && !meta.needsReview
+            ? meta.workflowSignal.value
+            : "none";
+        if (workflowSignal === "authorization_complete") {
+            update.workflowStatus = "authorized";
+            update.status = "closed";
+        } else if (workflowSignal === "oa_pending" && current.workflowStatus !== "authorized") {
+            update.workflowStatus = "oa_pending";
+            update.status = "active";
+        } else if (
+            workflowSignal === "translation_review" &&
+            current.workflowStatus !== "oa_pending" &&
+            current.workflowStatus !== "authorized"
+        ) {
+            update.workflowStatus = "translation_review";
+            update.status = "active";
+        } else if (!meta.needsReview && (oaIssueDate || replyDeadline || examinationRound) && current.workflowStatus !== "authorized") {
+            update.status = "active";
+        }
 
         if (Object.keys(update).length === 0) return;
         update.updatedAt = new Date().toISOString();
@@ -1511,7 +1632,7 @@ export class DocumentsService {
             const current = await this.store.documents.findOne({ id: docId });
             if (current?.extractedMeta) {
                 const existing = current.extractedMeta;
-                if (existing.sourceScope === "full" || sourceScope === "catalog" || !existing.needsReview) {
+                if (existing.sourceScope === "full" || sourceScope === "catalog") {
                     if (current.catalogStatus !== "completed") await this.setCatalogStatus(docId, "completed");
                     return;
                 }
@@ -1525,7 +1646,7 @@ export class DocumentsService {
             });
             if (!data) throw new Error("Document catalog model returned no structured data");
 
-            const meta = this.normalizeExtractedMeta(data, sourceScope);
+            const meta = this.mergeExtractedMeta(current?.extractedMeta, this.normalizeExtractedMeta(data, sourceScope));
             const caseNumber = this.verifiedCaseValue(meta, "caseNumber");
             const replyDeadline = this.verifiedCaseValue(meta, "replyDeadline");
             await this.store.documents.updateOne(
@@ -1639,6 +1760,9 @@ export class DocumentsService {
                 filename: 1,
                 type: 1,
                 parseStatus: 1,
+                parseError: 1,
+                deepRequestedAt: 1,
+                ragStatus: 1,
                 catalogStatus: 1,
                 catalogError: 1,
                 catalogUpdatedAt: 1,
@@ -1666,6 +1790,100 @@ export class DocumentsService {
             extractedMeta: 1,
             uploadedAt: 1,
         }).sort({ uploadedAt: -1 }).limit(100).toArray();
+    }
+
+    async reviewDocumentCatalog(
+        docId: string,
+        lawyerId: string,
+        input: {
+            category?: string;
+            summary?: string;
+            notes?: string;
+            caseFields?: Partial<Record<
+                "caseNumber" | "caseTitle" | "applicant" | "filingDate" | "oaIssueDate" | "replyDeadline" | "examiner" | "examinationRound",
+                string
+            >>;
+            additionalFields?: Array<{ label?: string; value?: string }>;
+        }
+    ) {
+        const document = await this.store.documents.findOne({ id: docId, lawyerId });
+        if (!document) throw new NotFoundException("Document not found");
+
+        const existing = document.extractedMeta;
+        const caseFields: StoredDocumentExtractedMeta["caseFields"] = { ...(existing?.caseFields ?? {}) };
+        const names = [
+            "caseNumber",
+            "caseTitle",
+            "applicant",
+            "filingDate",
+            "oaIssueDate",
+            "replyDeadline",
+            "examiner",
+            "examinationRound",
+        ] as const;
+        for (const name of names) {
+            if (!input.caseFields || !(name in input.caseFields)) continue;
+            const value = this.normalizeCatalogText(input.caseFields[name], 500);
+            if (!value) {
+                delete caseFields[name];
+                continue;
+            }
+            caseFields[name] = {
+                value,
+                evidence: "用户人工核对",
+                verified: true,
+                reviewed: true,
+            };
+        }
+
+        const reviewedAdditionalFields = Array.isArray(input.additionalFields)
+            ? input.additionalFields.map(item => ({
+                label: this.normalizeCatalogText(item?.label, 200),
+                value: this.normalizeCatalogText(item?.value, 2_000),
+            })).filter(item => item.label && item.value).slice(0, 30)
+            : existing?.additionalFields ?? [];
+        const now = new Date().toISOString();
+        const meta: StoredDocumentExtractedMeta = {
+            schemaVersion: 1,
+            sourceScope: existing?.sourceScope ?? "catalog",
+            documentKind: existing?.documentKind ?? "other",
+            category: this.normalizeCatalogText(input.category, 200) || existing?.category || "其他文件",
+            summary: this.normalizeCatalogText(input.summary, 2_000) || existing?.summary || "",
+            keyContent: existing?.keyContent ?? [],
+            caseFields,
+            additionalFields: reviewedAdditionalFields,
+            citedReferences: existing?.citedReferences ?? [],
+            workflowSignal: existing?.workflowSignal,
+            confidence: existing?.confidence,
+            notes: this.normalizeCatalogText(input.notes, 2_000) || existing?.notes || "",
+            needsReview: false,
+            extractedAt: now,
+        };
+        const caseNumber = this.verifiedCaseValue(meta, "caseNumber");
+        const replyDeadline = this.verifiedCaseValue(meta, "replyDeadline");
+        await this.store.documents.updateOne(
+            { id: docId, lawyerId },
+            {
+                $set: {
+                    extractedMeta: meta,
+                    catalogStatus: "completed",
+                    catalogUpdatedAt: now,
+                    reviewStatus: "approved",
+                    ...(caseNumber ? { caseNumber } : {}),
+                    ...(replyDeadline ? { replyDeadline } : {}),
+                },
+                $unset: { catalogError: "" },
+            }
+        );
+
+        const workspaceCaseId = document.workspaceCaseId || document.caseId;
+        await this.applyExtractedMetaToCase(workspaceCaseId, meta);
+        return {
+            id: document.id,
+            catalogStatus: "completed",
+            reviewStatus: "approved",
+            extractedMeta: meta,
+        };
     }
 
     async linkDocumentToCase(docId: string, lawyerId: string, caseId: string) {

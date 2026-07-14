@@ -1016,6 +1016,7 @@ test("DocumentsService.processDocumentInternal routes PDF/image/doc-fallback OCR
 
     const store: any = {
         documents: {
+            findOne: async () => null,
             updateOne: async () => ({})
         }
     };
@@ -1110,7 +1111,10 @@ test("DocumentsService.processDocumentInternal routes OCR to Gemini when provide
     }) as any;
 
     const store: any = {
-        documents: { updateOne: async () => ({}) }
+        documents: {
+            findOne: async () => null,
+            updateOne: async () => ({})
+        }
     };
     const service = new DocumentsService(
         store,
@@ -2312,5 +2316,203 @@ test("DocumentsService.processDocumentCatalog reruns completed catalogs only whe
 
     await service.processDocumentCatalog("doc_completed", "case_1", "file.txt", "file.txt", true);
     assert.strictEqual(extractionCount, 1);
+});
+
+test("DocumentsService upgrades a confident light catalog to full metadata and preserves reviewed fields", async () => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+    const document: any = {
+        id: "doc_upgrade",
+        caseId: "case_1",
+        catalogStatus: "completed",
+        extractedMeta: {
+            schemaVersion: 1,
+            sourceScope: "catalog",
+            documentKind: "office_action",
+            category: "审查意见通知书",
+            summary: "轻量摘要",
+            keyContent: ["轻量信息"],
+            caseFields: {
+                caseNumber: { value: "USER-CONFIRMED", evidence: "用户人工核对", verified: true, reviewed: true },
+            },
+            additionalFields: [],
+            citedReferences: [],
+            notes: "",
+            needsReview: false,
+            extractedAt: "2026-07-14T00:00:00.000Z",
+        },
+    };
+    const updates: any[] = [];
+    const store = {
+        documents: {
+            findOne: async () => document,
+            updateOne: async (_filter: any, update: any) => { updates.push(update); return { modifiedCount: 1 }; },
+        },
+        cases: { findOne: async () => null },
+    };
+    let calls = 0;
+    const agent = {
+        extractDocumentIntelligence: async () => {
+            calls += 1;
+            return {
+                documentKind: "office_action",
+                category: "第三次审查意见通知书",
+                summary: "全文摘要",
+                keyContent: ["全文信息"],
+                caseFields: {
+                    caseNumber: { value: "MODEL-VALUE", evidence: "申请号 MODEL-VALUE", verified: true },
+                },
+                citedReferences: [{ label: "D1", publicationNumber: "CN100000A", relatedClaims: ["1"] }],
+                additionalFields: [],
+                workflowSignal: { value: "oa_pending", evidence: "第三次审查意见通知书", verified: true },
+                confidence: 0.98,
+                needsReview: false,
+            };
+        },
+    };
+    const service = new DocumentsService(store as any, agent as any, {} as any);
+
+    await (service as any).extractAndPersistDocumentIntelligence("doc_upgrade", "case_1", "oa.pdf", "full text", "full");
+
+    assert.strictEqual(calls, 1);
+    const persisted = updates.find(update => update.$set?.extractedMeta)?.$set.extractedMeta;
+    assert.strictEqual(persisted.sourceScope, "full");
+    assert.strictEqual(persisted.summary, "全文摘要");
+    assert.strictEqual(persisted.caseFields.caseNumber.value, "USER-CONFIRMED");
+    assert.strictEqual(persisted.citedReferences[0].publicationNumber, "CN100000A");
+});
+
+test("DocumentsService.reviewDocumentCatalog persists human evidence and fills placeholder case fields", async () => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+    const document: any = {
+        id: "doc_review",
+        caseId: "case_temp",
+        workspaceCaseId: "case_1",
+        lawyerId: "lawyer_1",
+        extractedMeta: {
+            schemaVersion: 1,
+            sourceScope: "catalog",
+            documentKind: "office_action",
+            category: "待核对文件",
+            summary: "扫描件信息不清晰",
+            keyContent: [],
+            caseFields: {},
+            additionalFields: [],
+            notes: "",
+            needsReview: true,
+            extractedAt: "2026-07-14T00:00:00.000Z",
+        },
+    };
+    const documentUpdates: any[] = [];
+    const caseUpdates: any[] = [];
+    const store = {
+        documents: {
+            findOne: async (filter: any) => filter.id === document.id && (!filter.lawyerId || filter.lawyerId === document.lawyerId) ? document : null,
+            updateOne: async (_filter: any, update: any) => { documentUpdates.push(update); return { modifiedCount: 1 }; },
+        },
+        cases: {
+            findOne: async () => ({ id: "case_1", title: "新建案件", status: "open" }),
+            updateOne: async (_filter: any, update: any) => { caseUpdates.push(update); return { modifiedCount: 1 }; },
+        },
+    };
+    const service = new DocumentsService(store as any, {} as any, {} as any);
+
+    const result = await service.reviewDocumentCatalog("doc_review", "lawyer_1", {
+        category: "审查意见通知书",
+        summary: "用户已核对首页字段",
+        caseFields: {
+            caseNumber: "CN202610000001.2",
+            caseTitle: "一种可靠的文件归档方法",
+            applicant: "示例申请人",
+            replyDeadline: "2026-09-30",
+        },
+    });
+
+    assert.strictEqual(result.extractedMeta.needsReview, false);
+    assert.strictEqual(result.extractedMeta.caseFields.caseNumber?.reviewed, true);
+    assert.strictEqual(documentUpdates[0].$set.reviewStatus, "approved");
+    assert.strictEqual(caseUpdates[0].$set.patentNo, "CN202610000001.2");
+    assert.strictEqual(caseUpdates[0].$set.title, "一种可靠的文件归档方法");
+    assert.strictEqual(caseUpdates[0].$set.applicant, "示例申请人");
+    assert.strictEqual(caseUpdates[0].$set.deadlineAt, "2026-09-30T00:00:00.000Z");
+});
+
+test("DocumentsService.queueDocumentProcessing retries failed deep jobs against the filed case", async () => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+    const updates: any[] = [];
+    const jobs: any[] = [];
+    const removed: any[] = [];
+    const store = {
+        fileRegistry: {
+            updateMany: async () => ({ modifiedCount: 1 }),
+        },
+        documents: {
+            findOne: async () => ({
+                id: "doc_retry_deep",
+                caseId: "temp_case",
+                workspaceCaseId: "case_filed",
+                filename: "sample.txt",
+                type: "document",
+                storagePath: "Z:/definitely-missing/sample.txt",
+                parseStatus: "failed",
+                parseStatusByMode: { default: "failed" },
+            }),
+            updateOne: async (_filter: any, update: any) => { updates.push(update); return { modifiedCount: 1 }; },
+        },
+    };
+    const processor = {
+        removeQueuedJob: async (...args: any[]) => { removed.push(args); },
+        addEmbeddingJob: async (job: any) => { jobs.push(job); },
+    };
+    const service = new DocumentsService(store as any, {} as any, processor as any);
+
+    await service.queueDocumentProcessing("doc_retry_deep", "default", { indexForRag: true });
+
+    assert.deepStrictEqual(removed[0], ["doc_retry_deep", "default"]);
+    assert.strictEqual(jobs[0].caseId, "case_filed");
+    assert.strictEqual(jobs[0].indexForRag, true);
+    assert.ok(updates.some(update => update.$set?.deepRequestedAt));
+});
+
+test("DocumentsService.queueDocumentProcessing indexes an existing text cache on deep request", async () => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "flowmind-deep-cache-"));
+    const storagePath = path.join(tempDir, "sample.txt");
+    const document = {
+        id: "doc_cached_deep",
+        caseId: "case_cached",
+        lawyerId: "user_cached",
+        filename: "sample.txt",
+        type: "document",
+        storagePath,
+        parseStatus: "completed",
+        parseStatusByMode: { default: "completed" },
+    } as any;
+    const jobs: any[] = [];
+    const updates: any[] = [];
+    try {
+        await fs.writeFile(`${storagePath}.txt`, "This complete cached document should still be indexed.", "utf8");
+        const store = {
+            fileRegistry: { updateMany: async () => ({ modifiedCount: 1 }) },
+            documents: {
+                findOne: async () => document,
+                updateOne: async (_filter: any, update: any) => {
+                    updates.push(update);
+                    if (update.$set) Object.assign(document, update.$set);
+                    return { modifiedCount: 1 };
+                },
+            },
+        };
+        const processor = { addEmbeddingJob: async (job: any) => { jobs.push(job); } };
+        const service = new DocumentsService(store as any, {} as any, processor as any);
+
+        await service.queueDocumentProcessing(document.id, "default", { indexForRag: true });
+
+        assert.strictEqual(jobs.length, 1);
+        assert.strictEqual(jobs[0].indexForRag, true);
+        assert.strictEqual(document.ragStatus, "pending");
+        assert.ok(updates.some(update => update.$set?.deepRequestedAt));
+    } finally {
+        await fs.rm(tempDir, { recursive: true, force: true });
+    }
 });
 

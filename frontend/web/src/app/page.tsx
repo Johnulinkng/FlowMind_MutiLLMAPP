@@ -52,6 +52,7 @@ interface Case {
   id: string;
   title: string;
   status?: string;
+  workflowStatus?: "oa_pending" | "translation_review" | "authorized";
   patentNo?: string;
   applicant?: string;
   filingDate?: string;
@@ -78,6 +79,9 @@ type CaseDocument = {
   filename: string;
   type?: string;
   parseStatus?: string;
+  parseError?: string;
+  deepRequestedAt?: string;
+  ragStatus?: "indexed" | "pending" | "not_indexed";
   catalogStatus?: "pending" | "processing" | "completed" | "failed";
   catalogError?: string;
   caseNumber?: string;
@@ -87,6 +91,14 @@ type CaseDocument = {
     category?: string;
     summary?: string;
     keyContent?: string[];
+    caseFields?: Partial<Record<
+      "caseNumber" | "caseTitle" | "applicant" | "filingDate" | "oaIssueDate" | "replyDeadline" | "examiner" | "examinationRound",
+      { value: string; evidence: string; verified: boolean; reviewed?: boolean }
+    >>;
+    citedReferences?: Array<{ label: string; publicationNumber: string; relatedClaims: string[]; notes?: string }>;
+    workflowSignal?: { value: string; evidence: string; verified: boolean };
+    confidence?: number;
+    sourceScope?: "catalog" | "full";
     notes?: string;
     needsReview?: boolean;
     additionalFields?: Array<{ label: string; value: string }>;
@@ -442,6 +454,13 @@ function caseStatusLabel(status?: string): string {
   return status || "进行中";
 }
 
+function caseWorkflowLabel(caseItem?: Case | null): string {
+  if (caseItem?.workflowStatus === "oa_pending") return "待起草答复";
+  if (caseItem?.workflowStatus === "translation_review") return "翻译审核中";
+  if (caseItem?.workflowStatus === "authorized") return "已授权";
+  return caseStatusLabel(caseItem?.status);
+}
+
 function caseTone(caseItem?: Case | null): "urgent" | "normal" | "calm" {
   const days = daysUntil(caseItem?.deadlineAt || caseItem?.replyDeadline);
   if (typeof days === "number" && days >= 0 && days <= 7) return "urgent";
@@ -609,7 +628,7 @@ function CaseCard({ item, onOpen }: { item: Case; onOpen: () => void }) {
     <button className="fm-case-card" onClick={onOpen}>
       <span className="fm-card-top">
         <span className="fm-case-number">{item.patentNo || "案号待提取"}</span>
-        <span className={`fm-status-pill ${tone}`}>{caseStatusLabel(item.status)}</span>
+        <span className={`fm-status-pill ${tone}`}>{caseWorkflowLabel(item)}</span>
       </span>
       <span className="fm-case-title">{item.title}</span>
       <span className="fm-case-meta">更新于 {formatDateTime(item.updatedAt)}</span>
@@ -631,10 +650,10 @@ function CaseLibrarySurface({
 }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("全部");
-  const filters = ["全部", "进行中", "草稿", "已结案", "已归档"];
+  const filters = ["全部", "待起草答复", "翻译审核中", "进行中", "草稿", "已授权", "已结案", "已归档"];
   const visible = cases.filter((item) => {
-    const matchesQuery = !query.trim() || `${item.title} ${item.patentNo || ""} ${item.applicant || ""} ${item.status || ""}`.toLowerCase().includes(query.trim().toLowerCase());
-    const label = caseStatusLabel(item.status);
+    const matchesQuery = !query.trim() || `${item.title} ${item.patentNo || ""} ${item.applicant || ""} ${item.status || ""} ${item.workflowStatus || ""}`.toLowerCase().includes(query.trim().toLowerCase());
+    const label = caseWorkflowLabel(item);
     const matchesFilter = filter === "全部" || label === filter;
     return matchesQuery && matchesFilter;
   });
@@ -667,6 +686,21 @@ function CaseLibrarySurface({
   );
 }
 
+type CatalogReviewPayload = {
+  category?: string;
+  summary?: string;
+  notes?: string;
+  caseFields?: Record<string, string>;
+};
+
+type BatchImportProgress = {
+  index: number;
+  filename: string;
+  status: "queued" | "uploading" | "cataloging" | "completed" | "failed";
+  documentId?: string;
+  message?: string;
+};
+
 function FileCenterSurface({
   cases,
   documents,
@@ -674,20 +708,33 @@ function FileCenterSurface({
   onOpenCase,
   onLinkDocument,
   onBatchImport,
+  onPreviewDocument,
+  onDeepParse,
+  onRetryCatalog,
+  onReviewCatalog,
 }: {
   cases: Case[];
   documents: CaseDocument[];
   loading: boolean;
   onOpenCase: (caseId: string) => void;
   onLinkDocument: (documentId: string, caseId: string) => Promise<boolean>;
-  onBatchImport: (caseId: string, files: File[]) => Promise<{ succeeded: number; failed: number }>;
+  onBatchImport: (caseId: string, files: File[], onProgress: (progress: BatchImportProgress) => void) => Promise<{ succeeded: number; failed: number }>;
+  onPreviewDocument: (document: CaseDocument) => void;
+  onDeepParse: (documentId: string) => Promise<boolean>;
+  onRetryCatalog: (documentId: string) => Promise<boolean>;
+  onReviewCatalog: (documentId: string, payload: CatalogReviewPayload) => Promise<boolean>;
 }) {
   const [visibleUnfiledCount, setVisibleUnfiledCount] = useState(50);
   const [linkingDocumentId, setLinkingDocumentId] = useState<string | null>(null);
+  const [actionDocumentId, setActionDocumentId] = useState<string | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [reviewingDocument, setReviewingDocument] = useState<CaseDocument | null>(null);
+  const [reviewSaving, setReviewSaving] = useState(false);
   const [importCaseId, setImportCaseId] = useState(cases[0]?.id || "");
   const [importing, setImporting] = useState(false);
   const [importMessage, setImportMessage] = useState("");
+  const [importRows, setImportRows] = useState<BatchImportProgress[]>([]);
   const importInputRef = useRef<HTMLInputElement>(null);
   const caseIds = new Set(cases.map((item) => item.id));
   const documentsByCase = new Map<string, CaseDocument[]>();
@@ -704,6 +751,29 @@ function FileCenterSurface({
     documentsByCase.set(workspaceCaseId, bucket);
   }
 
+  useEffect(() => {
+    if (!cases.some(item => item.id === importCaseId)) setImportCaseId(cases[0]?.id || "");
+  }, [cases, importCaseId]);
+
+  useEffect(() => {
+    const byId = new Map(documents.map(document => [document.id, document]));
+    setImportRows(current => {
+      let changed = false;
+      const next = current.map(row => {
+        if (!row.documentId || row.status === "failed") return row;
+        const document = byId.get(row.documentId);
+        if (!document) return row;
+        const status: BatchImportProgress["status"] = document.catalogStatus === "completed"
+          ? "completed"
+          : document.catalogStatus === "failed" ? "failed" : "cataloging";
+        if (status === row.status) return row;
+        changed = true;
+        return { ...row, status, message: document.catalogError };
+      });
+      return changed ? next : current;
+    });
+  }, [documents]);
+
   async function linkDocument(documentId: string, caseId: string) {
     if (!caseId) return;
     setLinkingDocumentId(documentId);
@@ -713,119 +783,243 @@ function FileCenterSurface({
     setLinkingDocumentId(null);
   }
 
-  useEffect(() => {
-    if (!cases.some(item => item.id === importCaseId)) setImportCaseId(cases[0]?.id || "");
-  }, [cases, importCaseId]);
+  async function runDocumentAction(documentId: string, action: () => Promise<boolean>, errorMessage: string) {
+    setActionDocumentId(documentId);
+    setActionError(null);
+    const ok = await action();
+    if (!ok) setActionError(errorMessage);
+    setActionDocumentId(null);
+  }
 
   async function importFiles(files: File[]) {
     if (!importCaseId || files.length === 0) return;
     setImporting(true);
+    setImportRows(files.map((file, index) => ({ index, filename: file.name, status: "queued" })));
     setImportMessage(`正在导入 ${files.length} 份文件并建立轻量目录...`);
     try {
-      const result = await onBatchImport(importCaseId, files);
-      setImportMessage(`已导入 ${result.succeeded} 份${result.failed ? `，${result.failed} 份失败` : ""}；结构化信息将在后台补齐。`);
+      const result = await onBatchImport(importCaseId, files, progress => {
+        setImportRows(current => current.map(row => row.index === progress.index ? progress : row));
+      });
+      setImportMessage(`已接收 ${result.succeeded} 份${result.failed ? `，${result.failed} 份上传失败` : ""}；每份文件的轻量抽取状态见下方。`);
     } finally {
       setImporting(false);
     }
   }
 
   function renderDocumentRow(document: CaseDocument, caseId?: string) {
+    const needsReview = document.extractedMeta?.needsReview === true;
+    const catalogLabel = document.catalogStatus === "failed"
+      ? "目录提取失败"
+      : needsReview ? "待人工核对"
+        : document.catalogStatus === "completed" ? "目录已提取" : "目录提取中";
+    const catalogClass = document.catalogStatus === "failed" ? "failed" : needsReview ? "warning" : document.catalogStatus || "pending";
+    const deepLabel = document.parseStatus === "completed" && document.ragStatus === "indexed"
+      ? "全文与索引已就绪"
+      : document.parseStatus === "completed" && document.deepRequestedAt && document.ragStatus === "not_indexed"
+        ? "全文已就绪，索引失败"
+        : document.parseStatus === "completed"
+          ? "全文已就绪"
+          : document.parseStatus === "processing" ? "全文解析中"
+            : document.parseStatus === "failed" ? "全文解析失败" : "轻量目录";
+    const deepClass = document.deepRequestedAt && document.ragStatus === "not_indexed"
+      ? "failed"
+      : document.parseStatus === "completed" ? "completed" : document.parseStatus || "pending";
+    const busy = actionDocumentId === document.id;
     return (
       <div className="fm-file-row" key={document.id}>
         <span className="fm-file-name">
           <FileText size={14} />
-          <strong>{document.filename}</strong>
-          <em>{formatDateTime(document.uploadedAt)}</em>
-          {document.extractedMeta?.summary && <small>{document.extractedMeta.summary}</small>}
+          <span className="fm-file-copy">
+            <strong>{document.filename}</strong>
+            <em>{formatDateTime(document.uploadedAt)}</em>
+            {document.extractedMeta?.summary && <small>{document.extractedMeta.summary}</small>}
+            {(document.catalogError || document.parseError) && <small className="fm-file-error">{document.catalogError || document.parseError}</small>}
+          </span>
         </span>
         <span className="fm-file-tags">
           <span className="fm-doc-tag">{document.extractedMeta?.category || docTypeLabel(document.type)}</span>
-          <span className={`fm-parse-tag ${document.catalogStatus || "pending"}`}>
-            {document.catalogStatus === "completed" ? "目录已提取" : document.catalogStatus === "failed" ? "目录提取失败" : "目录提取中"}
-          </span>
+          <span className={`fm-parse-tag ${catalogClass}`}>{catalogLabel}</span>
+          <span className={`fm-parse-tag ${deepClass}`}>{deepLabel}</span>
         </span>
-        {caseId ? (
-          <button onClick={() => onOpenCase(caseId)}>进入工作区</button>
-        ) : (
-          <select
-            aria-label={`将 ${document.filename} 归档到案件`}
-            defaultValue=""
-            disabled={linkingDocumentId === document.id || cases.length === 0}
-            onChange={(event) => void linkDocument(document.id, event.target.value)}
-          >
-            <option value="" disabled>{linkingDocumentId === document.id ? "归档中..." : "归档到案件"}</option>
-            {cases.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
-          </select>
-        )}
+        <span className="fm-file-actions">
+          <button onClick={() => onPreviewDocument(document)}>预览</button>
+          {document.catalogStatus === "failed" && (
+            <button disabled={busy} onClick={() => void runDocumentAction(document.id, () => onRetryCatalog(document.id), "目录重试失败，请稍后再试。")}>重试目录</button>
+          )}
+          {needsReview && <button onClick={() => setReviewingDocument(document)}>核对信息</button>}
+          {document.catalogStatus === "completed" && document.parseStatus !== "processing" && (document.parseStatus !== "completed" || document.ragStatus !== "indexed") && (
+            <button disabled={busy} onClick={() => void runDocumentAction(document.id, () => onDeepParse(document.id), "深度解析未能启动，请稍后再试。")}>{document.parseStatus === "completed" && document.ragStatus === "not_indexed" ? "重试索引" : document.parseStatus === "failed" ? "重试全文" : "补充深度解析"}</button>
+          )}
+          {caseId ? (
+            <button onClick={() => onOpenCase(caseId)}>进入工作区</button>
+          ) : (
+            <select
+              aria-label={`将 ${document.filename} 归档到案件`}
+              defaultValue=""
+              disabled={linkingDocumentId === document.id || cases.length === 0}
+              onChange={(event) => void linkDocument(document.id, event.target.value)}
+            >
+              <option value="" disabled>{linkingDocumentId === document.id ? "归档中..." : "归档到案件"}</option>
+              {cases.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
+            </select>
+          )}
+        </span>
       </div>
     );
   }
 
   return (
-    <main className="fm-page">
-      <div className="fm-page-head">
-        <div>
-          <h1>文件中心</h1>
-          <p>由案件串联的文件入口，点击案件可进入工作区继续处理。</p>
+    <>
+      <main className="fm-page">
+        <div className="fm-page-head">
+          <div>
+            <h1>文件中心</h1>
+            <p>轻量目录用于归档和检索；只有真正用于任务时才补充全文解析。</p>
+          </div>
+          <div className="fm-file-import-actions">
+            <select value={importCaseId} onChange={event => setImportCaseId(event.target.value)} disabled={importing || cases.length === 0} aria-label="批量导入目标案件">
+              {cases.length === 0 && <option value="">请先新建案件</option>}
+              {cases.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+            </select>
+            <input
+              ref={importInputRef}
+              type="file"
+              multiple
+              hidden
+              accept=".pdf,.doc,.docx,.txt,.md,.csv,.xml,image/*"
+              onChange={event => {
+                const files = Array.from(event.currentTarget.files || []);
+                event.currentTarget.value = "";
+                void importFiles(files);
+              }}
+            />
+            <button className="fm-primary-btn" disabled={importing || !importCaseId} onClick={() => importInputRef.current?.click()}>
+              {importing ? <Loader2 size={15} className="spin" /> : <Upload size={15} />} 批量导入
+            </button>
+            <span className="fm-page-count">{loading ? "同步中" : `${documents.length} 个文件`}</span>
+          </div>
         </div>
-        <div className="fm-file-import-actions">
-          <select value={importCaseId} onChange={event => setImportCaseId(event.target.value)} disabled={importing || cases.length === 0} aria-label="批量导入目标案件">
-            {cases.length === 0 && <option value="">请先新建案件</option>}
-            {cases.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
-          </select>
-          <input
-            ref={importInputRef}
-            type="file"
-            multiple
-            hidden
-            accept=".pdf,.doc,.docx,.txt,.md,.csv,.xml,image/*"
-            onChange={event => {
-              const files = Array.from(event.currentTarget.files || []);
-              event.currentTarget.value = "";
-              void importFiles(files);
-            }}
-          />
-          <button className="fm-primary-btn" disabled={importing || !importCaseId} onClick={() => importInputRef.current?.click()}>
-            {importing ? <Loader2 size={15} className="spin" /> : <Upload size={15} />} 批量导入
-          </button>
-          <span className="fm-page-count">{loading ? "同步中" : `${documents.length} 个文件`}</span>
-        </div>
-      </div>
-      {importMessage && <div className="fm-rbac-note">{importMessage}</div>}
-      <div className="fm-rbac-note">已归档文件随案件进入工作区；旧会话留下的临时文件会保留在待归档区，不会因为案件结构更新而丢失。</div>
-      <div className="fm-file-groups">
-        {loading && <div className="fm-empty-line">正在同步文件目录...</div>}
-        {cases.map((item) => {
-          const docs = documentsByCase.get(item.id) ?? [];
-          if (docs.length === 0) return null;
-          return (
-            <section className="fm-file-group" key={item.id}>
-              <button className="fm-file-group-head" onClick={() => onOpenCase(item.id)}>
-                <span>{item.title}</span>
-                <span>{docs.length} 份文件</span>
-              </button>
-              {docs.map((document) => renderDocumentRow(document, item.id))}
-            </section>
-          );
-        })}
-        {!loading && unfiledDocuments.length > 0 && (
-          <section className="fm-file-group fm-unfiled-group">
-            <div className="fm-file-group-head">
-              <span>历史待归档文件</span>
-              <span>{unfiledDocuments.length} 份</span>
-            </div>
-            {linkError && <div className="fm-inline-error">{linkError}</div>}
-            {unfiledDocuments.slice(0, visibleUnfiledCount).map((document) => renderDocumentRow(document))}
-            {visibleUnfiledCount < unfiledDocuments.length && (
-              <button className="fm-load-more" onClick={() => setVisibleUnfiledCount((count) => count + 50)}>
-                显示更多
-              </button>
-            )}
-          </section>
+        {importMessage && <div className="fm-rbac-note">{importMessage}</div>}
+        {importRows.length > 0 && (
+          <div className="fm-import-progress-list">
+            {importRows.map(row => (
+              <div key={`${row.index}-${row.filename}`} className={`fm-import-progress-row ${row.status}`}>
+                <strong>{row.filename}</strong>
+                <span>{row.status === "queued" ? "排队中" : row.status === "uploading" ? "正在上传" : row.status === "cataloging" ? "正在轻量识别前 3 页及末页" : row.status === "completed" ? "轻量目录已归档" : row.message || "处理失败"}</span>
+              </div>
+            ))}
+          </div>
         )}
-        {!loading && documents.length === 0 && <div className="fm-empty-line">暂无文件。进入案件工作区后可上传 PDF、Word 或文本文件。</div>}
-      </div>
-    </main>
+        <div className="fm-rbac-note">文件正文不会无差别注入 Agent；模型先读取案件目录，必要时再按文件 ID 触发全文读取。</div>
+        {actionError && <div className="fm-inline-error">{actionError}</div>}
+        <div className="fm-file-groups">
+          {loading && <div className="fm-empty-line">正在同步文件目录...</div>}
+          {cases.map((item) => {
+            const docs = documentsByCase.get(item.id) ?? [];
+            if (docs.length === 0) return null;
+            return (
+              <section className="fm-file-group" key={item.id}>
+                <button className="fm-file-group-head" onClick={() => onOpenCase(item.id)}>
+                  <span>{item.patentNo || item.title}</span>
+                  <span>{item.title} · {docs.length} 份文件</span>
+                </button>
+                {docs.map((document) => renderDocumentRow(document, item.id))}
+              </section>
+            );
+          })}
+          {!loading && unfiledDocuments.length > 0 && (
+            <section className="fm-file-group fm-unfiled-group">
+              <div className="fm-file-group-head">
+                <span>历史待归档文件</span>
+                <span>{unfiledDocuments.length} 份</span>
+              </div>
+              {linkError && <div className="fm-inline-error">{linkError}</div>}
+              {unfiledDocuments.slice(0, visibleUnfiledCount).map((document) => renderDocumentRow(document))}
+              {visibleUnfiledCount < unfiledDocuments.length && (
+                <button className="fm-load-more" onClick={() => setVisibleUnfiledCount((count) => count + 50)}>显示更多</button>
+              )}
+            </section>
+          )}
+          {!loading && documents.length === 0 && <div className="fm-empty-line">暂无文件。进入案件工作区后可上传 PDF、Word 或文本文件。</div>}
+        </div>
+      </main>
+      {reviewingDocument && (
+        <DocumentCatalogReviewDialog
+          document={reviewingDocument}
+          saving={reviewSaving}
+          onClose={() => setReviewingDocument(null)}
+          onSubmit={async payload => {
+            setReviewSaving(true);
+            const ok = await onReviewCatalog(reviewingDocument.id, payload);
+            setReviewSaving(false);
+            if (ok) setReviewingDocument(null);
+            return ok;
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function DocumentCatalogReviewDialog({
+  document,
+  saving,
+  onClose,
+  onSubmit,
+}: {
+  document: CaseDocument;
+  saving: boolean;
+  onClose: () => void;
+  onSubmit: (payload: CatalogReviewPayload) => Promise<boolean>;
+}) {
+  const meta = document.extractedMeta;
+  type CatalogCaseFieldName = keyof NonNullable<NonNullable<CaseDocument["extractedMeta"]>["caseFields"]>;
+  const field = (name: CatalogCaseFieldName) => meta?.caseFields?.[name]?.value || "";
+  const [category, setCategory] = useState(meta?.category || "");
+  const [summary, setSummary] = useState(meta?.summary || "");
+  const [notes, setNotes] = useState(meta?.notes || "");
+  const [caseNumber, setCaseNumber] = useState(field("caseNumber"));
+  const [caseTitle, setCaseTitle] = useState(field("caseTitle"));
+  const [applicant, setApplicant] = useState(field("applicant"));
+  const [filingDate, setFilingDate] = useState(field("filingDate"));
+  const [oaIssueDate, setOaIssueDate] = useState(field("oaIssueDate"));
+  const [replyDeadline, setReplyDeadline] = useState(field("replyDeadline"));
+  const [examiner, setExaminer] = useState(field("examiner"));
+  const [examinationRound, setExaminationRound] = useState(field("examinationRound"));
+  const [error, setError] = useState("");
+
+  return (
+    <div className="fm-review-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget && !saving) onClose(); }}>
+      <form className="fm-review-dialog" onSubmit={event => {
+        event.preventDefault();
+        setError("");
+        void onSubmit({
+          category,
+          summary,
+          notes,
+          caseFields: { caseNumber, caseTitle, applicant, filingDate, oaIssueDate, replyDeadline, examiner, examinationRound },
+        }).then(ok => { if (!ok) setError("保存失败，请检查后重试。"); });
+      }}>
+        <header><div><strong>人工核对文件信息</strong><span>{document.filename}</span></div><button type="button" onClick={onClose} disabled={saving}><X size={16} /></button></header>
+        <p>只填写文件中能确认的字段；非专利文件可以只修正类别、摘要和备注，不必硬填案号。</p>
+        <div className="fm-review-grid">
+          <label><span>类别</span><input value={category} onChange={event => setCategory(event.target.value)} /></label>
+          <label className="wide"><span>关键摘要</span><textarea value={summary} onChange={event => setSummary(event.target.value)} rows={3} /></label>
+          <label><span>案号</span><input value={caseNumber} onChange={event => setCaseNumber(event.target.value)} /></label>
+          <label><span>案件标题</span><input value={caseTitle} onChange={event => setCaseTitle(event.target.value)} /></label>
+          <label><span>申请人</span><input value={applicant} onChange={event => setApplicant(event.target.value)} /></label>
+          <label><span>申请日</span><input type="date" value={filingDate} onChange={event => setFilingDate(event.target.value)} /></label>
+          <label><span>OA 发文日</span><input type="date" value={oaIssueDate} onChange={event => setOaIssueDate(event.target.value)} /></label>
+          <label><span>答复期限</span><input type="date" value={replyDeadline} onChange={event => setReplyDeadline(event.target.value)} /></label>
+          <label><span>审查员</span><input value={examiner} onChange={event => setExaminer(event.target.value)} /></label>
+          <label><span>审查轮次</span><input value={examinationRound} onChange={event => setExaminationRound(event.target.value)} /></label>
+          <label className="wide"><span>备注</span><textarea value={notes} onChange={event => setNotes(event.target.value)} rows={2} /></label>
+        </div>
+        {meta?.additionalFields && meta.additionalFields.length > 0 && <div className="fm-review-extras">{meta.additionalFields.map(item => <span key={`${item.label}-${item.value}`}><b>{item.label}</b>{item.value}</span>)}</div>}
+        {error && <div className="fm-inline-error">{error}</div>}
+        <footer><button type="button" onClick={onClose} disabled={saving}>取消</button><button className="fm-primary-btn" type="submit" disabled={saving}>{saving ? <Loader2 size={14} className="spin" /> : <Check size={14} />} 确认并回填案件</button></footer>
+      </form>
+    </div>
   );
 }
 
@@ -950,7 +1144,7 @@ function GlobalAiEntry({
                         : selectedFlow === "oa" || selectedFlow === "translation" ? "暂无文件 · 进入上传" : item.patentNo || item.id}
                     </em>
                   </span>
-                  <span className={`fm-status-pill ${caseTone(item)}`}>{caseStatusLabel(item.status)}</span>
+                  <span className={`fm-status-pill ${caseTone(item)}`}>{caseWorkflowLabel(item)}</span>
                 </button>
               ))}
               {cases.length === 0 && <div className="fm-empty-left">暂无案件，请先新建案件。</div>}
@@ -1018,7 +1212,8 @@ function CaseLeftPanel({
             <InfoRow label="申请日" value={formatDate(activeCase?.filingDate)} mono />
             <InfoRow label="OA 发文日" value={formatDate(activeCase?.oaIssueDate)} mono />
             <InfoRow label="审查员" value={activeCase?.examiner || "-"} />
-            <InfoRow label="状态" value={caseStatusLabel(activeCase?.status)} />
+            <InfoRow label="状态" value={caseWorkflowLabel(activeCase)} />
+            <InfoRow label="审查轮次" value={activeCase?.examType || "-"} />
             <InfoRow label="答复期限" value={formatDate(activeCase?.deadlineAt || activeCase?.replyDeadline)} mono />
             <InfoRow label="最近更新" value={formatDateTime(activeCase?.updatedAt)} />
           </div>
@@ -1914,15 +2109,21 @@ export default function WorkbenchPage() {
     }
   }, [activeCaseId, refreshActiveCaseDocuments, refreshWorkspaceDocuments]);
 
-  const handleBatchDocumentImport = useCallback(async (caseId: string, files: File[]) => {
+  const handleBatchDocumentImport = useCallback(async (
+    caseId: string,
+    files: File[],
+    onProgress: (progress: BatchImportProgress) => void,
+  ) => {
     let succeeded = 0;
     let failed = 0;
-    for (const file of files) {
+    for (const [index, file] of files.entries()) {
       if (file.size > 35 * 1024 * 1024) {
         failed += 1;
+        onProgress({ index, filename: file.name, status: "failed", message: "文件超过 35MB 上传上限" });
         continue;
       }
       try {
+        onProgress({ index, filename: file.name, status: "uploading" });
         const base64Content = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
           reader.onload = () => resolve(String(reader.result || "").split(",")[1] || "");
@@ -1935,10 +2136,18 @@ export default function WorkbenchPage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ filename: file.name, base64Content, intent: "agent_read" }),
         });
-        if (response.ok) succeeded += 1;
-        else failed += 1;
-      } catch {
+        if (response.ok) {
+          const document = await response.json() as CaseDocument;
+          succeeded += 1;
+          onProgress({ index, filename: file.name, status: "cataloging", documentId: document.id });
+        } else {
+          failed += 1;
+          const payload = await response.json().catch(() => null) as { message?: string } | null;
+          onProgress({ index, filename: file.name, status: "failed", message: payload?.message || "上传失败" });
+        }
+      } catch (error: any) {
         failed += 1;
+        onProgress({ index, filename: file.name, status: "failed", message: error?.message || "上传失败" });
       }
     }
     await refreshWorkspaceDocuments();
@@ -1946,16 +2155,82 @@ export default function WorkbenchPage() {
     return { succeeded, failed };
   }, [activeCaseId, refreshActiveCaseDocuments, refreshWorkspaceDocuments]);
 
+  const refreshCasesAfterCatalogChange = useCallback(async () => {
+    try {
+      const response = await fetch("/api/v1/cases", { credentials: "include" });
+      if (response.ok) setCases(await response.json() as Case[]);
+      if (activeCaseId) {
+        const detailResponse = await fetch(`/api/v1/cases/${encodeURIComponent(activeCaseId)}`, { credentials: "include" });
+        if (detailResponse.ok) setActiveCaseDetail(await detailResponse.json() as Case);
+      }
+    } catch {
+      // The document action already succeeded; the normal catalog refresh will retry this view update.
+    }
+  }, [activeCaseId]);
+
+  const handleDeepParse = useCallback(async (documentId: string) => {
+    try {
+      const response = await fetch(`/api/v1/documents/${encodeURIComponent(documentId)}/deep-parse`, {
+        method: "POST",
+        credentials: "include",
+      });
+      if (!response.ok) return false;
+      const requestedAt = new Date().toISOString();
+      const markProcessing = (items: CaseDocument[]): CaseDocument[] => items.map(item => item.id === documentId
+        ? { ...item, parseStatus: "processing", ragStatus: "pending" as const, deepRequestedAt: requestedAt }
+        : item);
+      setWorkspaceDocuments(markProcessing);
+      setActiveCaseDocuments(markProcessing);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const handleRetryCatalog = useCallback(async (documentId: string) => {
+    try {
+      const response = await fetch(`/api/v1/documents/${encodeURIComponent(documentId)}/catalog`, {
+        method: "POST",
+        credentials: "include",
+      });
+      if (!response.ok) return false;
+      const markPending = (items: CaseDocument[]) => items.map(item => item.id === documentId
+        ? { ...item, catalogStatus: "pending" as const, catalogError: undefined }
+        : item);
+      setWorkspaceDocuments(markPending);
+      setActiveCaseDocuments(markPending);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const handleReviewCatalog = useCallback(async (documentId: string, payload: CatalogReviewPayload) => {
+    try {
+      const response = await fetch(`/api/v1/documents/${encodeURIComponent(documentId)}/catalog-review`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!response.ok) return false;
+      await Promise.all([refreshWorkspaceDocuments(), refreshCasesAfterCatalogChange()]);
+      if (activeCaseId) await refreshActiveCaseDocuments(activeCaseId);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [activeCaseId, refreshActiveCaseDocuments, refreshCasesAfterCatalogChange, refreshWorkspaceDocuments]);
+
   const handleDocumentsChanged = useCallback(() => {
     void refreshWorkspaceDocuments();
     if (activeCaseId) void refreshActiveCaseDocuments(activeCaseId);
   }, [activeCaseId, refreshActiveCaseDocuments, refreshWorkspaceDocuments]);
 
-  const hasCatalogWork = activeCaseDocuments.some(document =>
-    !document.catalogStatus || document.catalogStatus === "pending" || document.catalogStatus === "processing"
-  ) || workspaceDocuments.some(document =>
-    document.catalogStatus === "pending" || document.catalogStatus === "processing"
-  );
+  const documentHasBackgroundWork = (document: CaseDocument) =>
+    !document.catalogStatus || document.catalogStatus === "pending" || document.catalogStatus === "processing" ||
+    (Boolean(document.deepRequestedAt) && (document.parseStatus === "pending" || document.parseStatus === "processing"));
+  const hasCatalogWork = activeCaseDocuments.some(documentHasBackgroundWork) || workspaceDocuments.some(documentHasBackgroundWork);
 
   useEffect(() => {
     if (!authReady || !hasCatalogWork) return;
@@ -2404,6 +2679,10 @@ export default function WorkbenchPage() {
           onOpenCase={handleSelectCase}
           onLinkDocument={handleWorkspaceDocumentLink}
           onBatchImport={handleBatchDocumentImport}
+          onPreviewDocument={handlePreviewSource}
+          onDeepParse={handleDeepParse}
+          onRetryCatalog={handleRetryCatalog}
+          onReviewCatalog={handleReviewCatalog}
         />
       );
     }
@@ -2469,7 +2748,7 @@ export default function WorkbenchPage() {
                 答复期限剩余 {daysUntil(activeCase.deadlineAt) ?? "-"} 天 · {formatDate(activeCase.deadlineAt)}
               </span>
             )}
-            <span className={`fm-status-pill ${caseTone(activeCase)}`}>{caseStatusLabel(activeCase?.status)}</span>
+            <span className={`fm-status-pill ${caseTone(activeCase)}`}>{caseWorkflowLabel(activeCase)}</span>
             <button className="fm-case-command" onClick={handleNewChat}><Plus size={14} /> 新会话</button>
             {hasCanvasAvailable && (
               <span className={`fm-save-state ${canvasSaveStatus}`}>
@@ -2593,6 +2872,12 @@ export default function WorkbenchPage() {
           onPrepareCase={(caseId) => { void handleSelectCase(caseId); }}
           onCreateCase={handleNewCase}
         />
+      )}
+
+      {shellView !== "case" && activeSourceDocument && (
+        <div className="fm-source-preview-overlay">
+          <SourceDocumentPreview document={activeSourceDocument} onClose={() => setActiveSourceDocument(null)} />
+        </div>
       )}
 
       <ReleaseNotesModal

@@ -919,6 +919,9 @@ export class LegalStreamController {
                     category: catalog?.extractedMeta?.category,
                     summary: catalog?.extractedMeta?.summary,
                     keyContent: catalog?.extractedMeta?.keyContent,
+                    citedReferences: catalog?.extractedMeta?.citedReferences,
+                    needsReview: catalog?.extractedMeta?.needsReview,
+                    sourceScope: catalog?.extractedMeta?.sourceScope,
                     catalogStatus: catalog?.catalogStatus,
                 };
             });
@@ -932,6 +935,9 @@ export class LegalStreamController {
                     category: catalog.extractedMeta?.category,
                     summary: catalog.extractedMeta?.summary,
                     keyContent: catalog.extractedMeta?.keyContent,
+                    citedReferences: catalog.extractedMeta?.citedReferences,
+                    needsReview: catalog.extractedMeta?.needsReview,
+                    sourceScope: catalog.extractedMeta?.sourceScope,
                     catalogStatus: catalog.catalogStatus,
                 });
             }

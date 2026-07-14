@@ -305,6 +305,37 @@ export class CasesController {
         return { id: docId, catalogStatus: "pending" };
     }
 
+    @Post("documents/:docId/deep-parse")
+    async deepenOwnedDocument(
+        @Req() request: FastifyRequest,
+        @Param("docId") docId: string
+    ) {
+        const user = await this.authService.requireAuth(request);
+        const document = await this.documentsService.getDocumentRecord(docId);
+        if (document.lawyerId !== user.id) throw new ForbiddenException("Document access denied");
+        await this.documentsService.queueDocumentProcessing(docId, "default", { indexForRag: true });
+        return { id: docId, parseStatus: "processing", ragStatus: "pending", tier: "deep" };
+    }
+
+    @Patch("documents/:docId/catalog-review")
+    async reviewOwnedDocumentCatalog(
+        @Req() request: FastifyRequest,
+        @Param("docId") docId: string,
+        @Body() body: {
+            category?: string;
+            summary?: string;
+            notes?: string;
+            caseFields?: Partial<Record<
+                "caseNumber" | "caseTitle" | "applicant" | "filingDate" | "oaIssueDate" | "replyDeadline" | "examiner" | "examinationRound",
+                string
+            >>;
+            additionalFields?: Array<{ label?: string; value?: string }>;
+        }
+    ) {
+        const user = await this.authService.requireAuth(request);
+        return this.documentsService.reviewDocumentCatalog(docId, user.id, body);
+    }
+
     // INTERNAL endpoint for the AI Agent Orchestrator to fetch documents attached in context
     @Get("internal/documents/:docId/text")
     async getDocumentText(
@@ -318,6 +349,7 @@ export class CasesController {
                 parseMode: parseMode === "exact" ? "exact" : "default",
                 maxWaitMs: 300_000,
                 pollMs: 1_000,
+                indexForRag: true,
             });
             return {
                 ...ensured,
