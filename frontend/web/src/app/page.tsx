@@ -2276,15 +2276,42 @@ export default function WorkbenchPage() {
           });
         }
 
-        setChatMessages(hydratedMessages);
         if (focusArtifact) {
-          const target = hydratedMessages.find((message) =>
+          const targetIndex = hydratedMessages.findIndex((message) =>
             Boolean(message.canvasContent) && message.persistedMessageId === focusArtifact.messageId
           );
+          const target = targetIndex >= 0 ? hydratedMessages[targetIndex] : null;
+          const focusedCanvases = target?.canvasContent
+            ? hydrateLazyCanvasContents(target.canvasContent)
+            : [];
+          let focusedMessages = hydratedMessages;
+          let focusedMessageId: string | null = null;
+          if (target && focusedCanvases.length === 1) {
+            focusedMessages = hydratedMessages.map((message, index) => index === targetIndex
+              ? { ...message, canvasContent: focusedCanvases[0] }
+              : message);
+            focusedMessageId = target.id;
+          } else if (target && focusedCanvases.length > 1) {
+            const expanded = focusedCanvases.map((canvas, index) => ({
+              ...target,
+              id: `${target.id}_${canvas.translationDocId ?? index}`,
+              canvasContent: canvas,
+            }));
+            focusedMessages = [
+              ...hydratedMessages.slice(0, targetIndex),
+              ...expanded,
+              ...hydratedMessages.slice(targetIndex + 1),
+            ];
+            focusedMessageId = expanded.find((message) =>
+              message.canvasContent?.translationDocId === focusArtifact.artifactId
+            )?.id ?? expanded[0]?.id ?? null;
+          }
+          setChatMessages(focusedMessages);
           setRequestedArtifactId(focusArtifact.artifactId ?? null);
-          setActiveCanvasMsgId(target?.id ?? null);
-          setCanvasDismissed(!target);
+          setActiveCanvasMsgId(focusedMessageId);
+          setCanvasDismissed(!focusedMessageId);
         } else {
+          setChatMessages(hydratedMessages);
           setActiveCanvasMsgId(null);
         }
       }
