@@ -540,10 +540,12 @@ test("DocumentsService.uploadDocumentBase64: duplicate without txt cache is pend
 test("DocumentProcessor.addCatalogJob: force retry uses a fresh job id", async () => {
     const { DocumentProcessor } = await import("./src/modules/cases/document.processor");
     const jobIds: string[] = [];
+    const payloads: any[] = [];
     const processor = Object.create(DocumentProcessor.prototype) as any;
     processor.catalogQueue = {
-        add: async (_name: string, _data: unknown, options: { jobId: string }) => {
+        add: async (_name: string, data: unknown, options: { jobId: string }) => {
             jobIds.push(options.jobId);
+            payloads.push(data);
         },
     };
     const job = {
@@ -561,6 +563,8 @@ test("DocumentProcessor.addCatalogJob: force retry uses a fresh job id", async (
     assert.strictEqual(jobIds.length, 2);
     assert.ok(jobIds[1]!.startsWith(`${jobIds[0]}_`));
     assert.notStrictEqual(jobIds[0], jobIds[1]);
+    assert.strictEqual(payloads[0].forceCatalog, false);
+    assert.strictEqual(payloads[1].forceCatalog, true);
 });
 
 test("ArkFile: extractTextWithArk upload -> responses -> delete", async (t) => {
@@ -2280,5 +2284,33 @@ test("DocumentsService persists flexible catalog metadata and only verified case
     assert.strictEqual(caseUpdates[0].update.$set.oaIssueDate, "2026-07-01");
     assert.strictEqual(caseUpdates[0].update.$set.status, "active");
     assert.strictEqual(caseUpdates[0].update.$set.deadlineAt, "2026-09-01T00:00:00.000Z");
+});
+
+test("DocumentsService.processDocumentCatalog reruns completed catalogs only when forced", async () => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+    const store = {
+        documents: {
+            findOne: async () => ({
+                id: "doc_completed",
+                catalogStatus: "completed",
+                extractedMeta: { category: "contract" },
+            }),
+            updateOne: async () => ({ modifiedCount: 1 }),
+        },
+    };
+    const service = new DocumentsService(store as any, {} as any, {} as any);
+    let extractionCount = 0;
+    (service as any).extractCatalogSource = async () => {
+        extractionCount += 1;
+        return "A meaningful catalog sample with enough text for extraction.";
+    };
+    (service as any).persistArchivedText = async () => {};
+    (service as any).extractAndPersistDocumentIntelligence = async () => {};
+
+    await service.processDocumentCatalog("doc_completed", "case_1", "file.txt", "file.txt");
+    assert.strictEqual(extractionCount, 0);
+
+    await service.processDocumentCatalog("doc_completed", "case_1", "file.txt", "file.txt", true);
+    assert.strictEqual(extractionCount, 1);
 });
 

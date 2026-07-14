@@ -1171,10 +1171,16 @@ export class DocumentsService {
         return this.buildCatalogSample(await this.extractTextWithOcrFallback(filePath, filename));
     }
 
-    async processDocumentCatalog(docId: string, caseId: string, filePath: string, filename: string): Promise<void> {
+    async processDocumentCatalog(
+        docId: string,
+        caseId: string,
+        filePath: string,
+        filename: string,
+        force = false
+    ): Promise<void> {
         const existing = await this.store.documents.findOne({ id: docId });
         if (!existing) throw new NotFoundException("Document not found");
-        if (existing.catalogStatus === "completed" && existing.extractedMeta) return;
+        if (!force && existing.catalogStatus === "completed" && existing.extractedMeta) return;
 
         await this.setCatalogStatus(docId, "processing");
         try {

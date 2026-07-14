@@ -13,6 +13,7 @@ export interface ProcessDocumentJob {
     docType: string;
     parseMode: ParseMode;
     indexForRag?: boolean;
+    forceCatalog?: boolean;
 }
 
 @Injectable()
@@ -102,7 +103,7 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
 
     async addCatalogJob(data: ProcessDocumentJob, options?: { force?: boolean }) {
         const stableJobId = `catalog_${Buffer.from(data.docId, "utf8").toString("base64url")}`;
-        await this.catalogQueue.add("catalog-doc", data, {
+        await this.catalogQueue.add("catalog-doc", { ...data, forceCatalog: options?.force === true }, {
             jobId: options?.force ? `${stableJobId}_${Date.now()}` : stableJobId,
             removeOnComplete: true,
             removeOnFail: 100,
@@ -233,7 +234,8 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
                 data.docId,
                 data.caseId,
                 data.storagePath,
-                data.filename
+                data.filename,
+                data.forceCatalog === true
             );
         } finally {
             const releaseScript = `
