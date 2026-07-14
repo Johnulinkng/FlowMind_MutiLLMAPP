@@ -166,6 +166,7 @@ export interface StoredCaseArtifact {
   title: string;
   kind: string;
   canvasIntent: string;
+  indexVersion?: number;
   createdAt: string;
   updatedAt: string;
 }

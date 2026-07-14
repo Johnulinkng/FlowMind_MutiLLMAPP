@@ -3,6 +3,121 @@ import * as crypto from "node:crypto";
 import { StoreService, type StoredCase, type StoredSession, type StoredMessage, type StoredUserPreference, type StoredCaseArtifact } from "../storage/store.service";
 
 const SIDEBAR_LIST_LIMIT = 100;
+export const CASE_ARTIFACT_INDEX_VERSION = 2;
+
+export type CaseArtifactDescriptor = {
+    artifactId: string;
+    title: string;
+    kind: string;
+    canvasIntent: string;
+};
+
+function decodeArtifactCanvasFiles(raw: string): Record<string, string> {
+    try {
+        const parsed = JSON.parse(Buffer.from(raw, "base64").toString("utf8"));
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+        return Object.fromEntries(
+            Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string")
+        );
+    } catch {
+        return {};
+    }
+}
+
+function readArtifactEnvelope(content: string): { intent: string; files: Record<string, string>; fallbackDraft: string } | null {
+    const markerIndex = content.indexOf("__DRAFT_READY__");
+    if (markerIndex < 0) return null;
+    const lines = content.slice(markerIndex).replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n");
+    let intent = "document_drafting";
+    let encodedFiles = "";
+    let draftStartIndex = lines.length;
+    for (let index = 1; index < lines.length; index += 1) {
+        const line = lines[index] ?? "";
+        if (line.startsWith("__INTENT__:")) intent = line.slice("__INTENT__:".length).trim() || intent;
+        else if (line.startsWith("__VFS_FILES__:")) encodedFiles = line.slice("__VFS_FILES__:".length).trim();
+        else if (line.startsWith("__DOC_ID__:")) continue;
+        else if (line.trim() === "") {
+            draftStartIndex = index + 1;
+            break;
+        } else {
+            draftStartIndex = index;
+            break;
+        }
+    }
+    return {
+        intent,
+        files: encodedFiles ? decodeArtifactCanvasFiles(encodedFiles) : {},
+        fallbackDraft: lines.slice(draftStartIndex).join("\n").trim(),
+    };
+}
+
+function isInternalCanvasArtifact(artifact: { id: string; kind: string }): boolean {
+    const internalTypes = new Set(["strategy_memo", "quality_memo", "oa_compliance"]);
+    return internalTypes.has(artifact.id.toLowerCase()) || internalTypes.has(artifact.kind.toLowerCase());
+}
+
+export function extractCaseArtifactDescriptors(content: string): CaseArtifactDescriptor[] {
+    const envelope = readArtifactEnvelope(content);
+    if (!envelope) return [];
+    const descriptors: CaseArtifactDescriptor[] = [];
+    const canvasPayload = envelope.files["canvas_artifacts.json"];
+    if (canvasPayload) {
+        try {
+            const parsed = JSON.parse(canvasPayload);
+            const artifacts = Array.isArray(parsed?.artifacts) ? parsed.artifacts : [];
+            for (let index = 0; index < artifacts.length; index += 1) {
+                const artifact = artifacts[index];
+                const descriptor = {
+                    artifactId: String(artifact?.id || `artifact_${index + 1}`),
+                    title: typeof artifact?.title === "string" ? artifact.title.trim() : "",
+                    kind: String(artifact?.kind || "document"),
+                    canvasIntent: String(parsed?.intent || envelope.intent),
+                };
+                const artifactContent = typeof artifact?.content === "string" ? artifact.content.trim() : "";
+                if (!descriptor.title || !artifactContent || isInternalCanvasArtifact({ id: descriptor.artifactId, kind: descriptor.kind })) continue;
+                descriptors.push(descriptor);
+            }
+        } catch {
+            // A malformed optional artifact payload can still use the legacy draft fallback.
+        }
+    }
+
+    const translationManifest = envelope.files["translation_manifest.json"];
+    if (translationManifest) {
+        try {
+            const parsed = JSON.parse(translationManifest);
+            const documents = Array.isArray(parsed?.documents) ? parsed.documents : [];
+            for (let index = 0; index < documents.length; index += 1) {
+                const document = documents[index];
+                const artifactId = String(document?.id || `translation_${index + 1}`);
+                const draftPath = typeof document?.draftPath === "string" ? document.draftPath.trim() : "";
+                if (descriptors.some(item => item.artifactId === artifactId) || !draftPath || !envelope.files[draftPath]?.trim()) continue;
+                descriptors.push({
+                    artifactId,
+                    title: String(document?.title || `译文 ${index + 1}`),
+                    kind: "translation",
+                    canvasIntent: "translation",
+                });
+            }
+        } catch {
+            // A malformed optional manifest can still use the legacy draft fallback.
+        }
+    }
+
+    if (descriptors.length > 0) return descriptors;
+    const hasFallbackContent = [
+        envelope.files["draft.txt"],
+        envelope.files["opinion_response.txt"],
+        envelope.files["claims_amendment.txt"],
+        envelope.fallbackDraft,
+    ].some(value => typeof value === "string" && value.trim().length > 0);
+    if (!hasFallbackContent) return [];
+
+    const fallbackTitle = envelope.intent === "translation"
+        ? "译文"
+        : envelope.intent === "oa_drafting" ? "OA 答复文书" : "文书草稿";
+    return [{ artifactId: "primary", title: fallbackTitle, kind: envelope.intent, canvasIntent: envelope.intent }];
+}
 
 @Injectable()
 export class CasesService {
@@ -29,77 +144,13 @@ export class CasesService {
         }
     }
 
-    private readCanvasEnvelope(content: string): { intent: string; files: Record<string, string> } | null {
-        const markerIndex = content.indexOf("__DRAFT_READY__");
-        if (markerIndex < 0) return null;
-        const lines = content.slice(markerIndex).split(/\r?\n/);
-        let intent = "document_drafting";
-        let encodedFiles = "";
-        for (const line of lines.slice(1)) {
-            if (line.startsWith("__INTENT__:")) intent = line.slice("__INTENT__:".length).trim() || intent;
-            else if (line.startsWith("__VFS_FILES__:")) encodedFiles = line.slice("__VFS_FILES__:".length).trim();
-            else if (!line.startsWith("__DOC_ID__:") && line.trim() !== "") break;
-        }
-        return { intent, files: encodedFiles ? this.decodeCanvasFiles(encodedFiles) : {} };
-    }
-
-    private canvasArtifactDescriptors(content: string): Array<{ artifactId: string; title: string; kind: string; canvasIntent: string }> {
-        const envelope = this.readCanvasEnvelope(content);
-        if (!envelope) return [];
-        const descriptors: Array<{ artifactId: string; title: string; kind: string; canvasIntent: string }> = [];
-        const canvasPayload = envelope.files["canvas_artifacts.json"];
-        if (canvasPayload) {
-            try {
-                const parsed = JSON.parse(canvasPayload);
-                const artifacts = Array.isArray(parsed?.artifacts) ? parsed.artifacts : [];
-                for (let index = 0; index < artifacts.length; index += 1) {
-                    const artifact = artifacts[index];
-                    const title = typeof artifact?.title === "string" ? artifact.title.trim() : "";
-                    if (!title) continue;
-                    descriptors.push({
-                        artifactId: String(artifact?.id || `artifact_${index + 1}`),
-                        title,
-                        kind: String(artifact?.kind || "document"),
-                        canvasIntent: String(parsed?.intent || envelope.intent),
-                    });
-                }
-            } catch {
-                // Fall through to the generic canvas descriptor below.
-            }
-        }
-
-        const translationManifest = envelope.files["translation_manifest.json"];
-        if (translationManifest) {
-            try {
-                const parsed = JSON.parse(translationManifest);
-                const documents = Array.isArray(parsed?.documents) ? parsed.documents : [];
-                for (let index = 0; index < documents.length; index += 1) {
-                    const document = documents[index];
-                    const artifactId = String(document?.id || `translation_${index + 1}`);
-                    if (descriptors.some((item) => item.artifactId === artifactId)) continue;
-                    descriptors.push({
-                        artifactId,
-                        title: String(document?.title || `译文 ${index + 1}`),
-                        kind: "translation",
-                        canvasIntent: "translation",
-                    });
-                }
-            } catch {
-                // A malformed optional manifest should not hide a usable draft.
-            }
-        }
-
-        if (descriptors.length > 0) return descriptors;
-        const fallbackTitle = envelope.intent === "translation"
-            ? "译文"
-            : envelope.intent === "oa_drafting" ? "OA 答复文书" : "文书草稿";
-        return [{ artifactId: "primary", title: fallbackTitle, kind: envelope.intent, canvasIntent: envelope.intent }];
-    }
-
     private async indexCanvasMessage(message: StoredMessage): Promise<void> {
         if (message.role !== "assistant") return;
-        const descriptors = this.canvasArtifactDescriptors(message.content);
-        if (descriptors.length === 0) return;
+        const descriptors = extractCaseArtifactDescriptors(message.content);
+        if (descriptors.length === 0) {
+            await this.store.caseArtifacts.deleteMany({ messageId: message.id });
+            return;
+        }
         const session = await this.store.sessions.findOne({ id: message.sessionId });
         if (!session?.caseId) return;
 
@@ -117,6 +168,7 @@ export class CasesService {
                 title: descriptor.title,
                 kind: descriptor.kind,
                 canvasIntent: descriptor.canvasIntent,
+                indexVersion: CASE_ARTIFACT_INDEX_VERSION,
                 createdAt: message.createdAt,
                 updatedAt: indexedAt,
             };
@@ -143,7 +195,10 @@ export class CasesService {
         const sessions = await this.store.sessions.find({ caseId: { $in: caseIds }, lawyerId }).project({ id: 1 }).toArray();
         const sessionIds = sessions.map((session) => session.id);
         if (sessionIds.length === 0) return;
-        const indexedMessageIds = new Set((await this.store.caseArtifacts.find({ caseId: { $in: caseIds } }).project({ messageId: 1 }).toArray()).map((item) => item.messageId));
+        const indexedMessageIds = new Set((await this.store.caseArtifacts.find({
+            caseId: { $in: caseIds },
+            indexVersion: CASE_ARTIFACT_INDEX_VERSION,
+        }).project({ messageId: 1 }).toArray()).map((item) => item.messageId));
         const messages = await this.store.messages.find({
             sessionId: { $in: sessionIds },
             role: "assistant",
