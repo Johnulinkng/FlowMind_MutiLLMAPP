@@ -20,6 +20,7 @@ export interface ProcessDocumentJob {
 export class DocumentProcessor implements OnModuleInit, OnApplicationBootstrap, OnModuleDestroy {
     private static readonly OCR_LOCK_TTL_SECONDS = 1800;
     private static readonly OCR_CANCEL_TTL_SECONDS = 3600;
+    private static readonly CATALOG_LOCK_TTL_SECONDS = 120;
     private static readonly CANCEL_KEY_PREFIX = "doc:ocr:cancel:";
     private embeddingQueue: Queue;
     private catalogQueue: Queue;
@@ -112,8 +113,8 @@ export class DocumentProcessor implements OnModuleInit, OnApplicationBootstrap, 
         const stableJobId = `catalog_${Buffer.from(data.docId, "utf8").toString("base64url")}`;
         await this.catalogQueue.add("catalog-doc", { ...data, forceCatalog: options?.force === true }, {
             jobId: options?.force ? `${stableJobId}_${Date.now()}` : stableJobId,
-            attempts: 3,
-            backoff: { type: "exponential", delay: 5_000 },
+            attempts: 8,
+            backoff: { type: "fixed", delay: 30_000 },
             removeOnComplete: true,
             removeOnFail: 100,
         });
@@ -232,11 +233,34 @@ export class DocumentProcessor implements OnModuleInit, OnApplicationBootstrap, 
     private async handleCatalogJob(data: ProcessDocumentJob, jobId: string) {
         const lockKey = `doc:catalog:lock:${data.docId}`;
         const lockToken = `${jobId}:${Date.now()}`;
-        const lockAcquired = await this.connection.set(lockKey, lockToken, "EX", 600, "NX");
+        const lockAcquired = await this.connection.set(
+            lockKey,
+            lockToken,
+            "EX",
+            DocumentProcessor.CATALOG_LOCK_TTL_SECONDS,
+            "NX"
+        );
         if (lockAcquired !== "OK") {
-            console.log(`[DocumentProcessor] Skip catalog job ${jobId}: lock already held for ${data.docId}`);
-            return;
+            throw new Error(`Catalog lock already held for ${data.docId}; retrying`);
         }
+
+        const watchdog = setInterval(() => {
+            const extendScript = `
+                if redis.call("GET", KEYS[1]) == ARGV[1] then
+                    return redis.call("EXPIRE", KEYS[1], ARGV[2])
+                end
+                return 0
+            `;
+            this.connection.eval(
+                extendScript,
+                1,
+                lockKey,
+                lockToken,
+                DocumentProcessor.CATALOG_LOCK_TTL_SECONDS
+            ).catch((error: any) => {
+                console.warn(`[DocumentProcessor] Failed to renew catalog lock ${lockKey}: ${error?.message || error}`);
+            });
+        }, 45_000);
 
         try {
             await this.documentsService.processDocumentCatalog(
@@ -247,6 +271,7 @@ export class DocumentProcessor implements OnModuleInit, OnApplicationBootstrap, 
                 data.forceCatalog === true
             );
         } finally {
+            clearInterval(watchdog);
             const releaseScript = `
                 if redis.call("GET", KEYS[1]) == ARGV[1] then
                     return redis.call("DEL", KEYS[1])
