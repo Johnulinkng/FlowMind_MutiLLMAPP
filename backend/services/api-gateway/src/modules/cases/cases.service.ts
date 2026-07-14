@@ -73,7 +73,15 @@ export function extractCaseArtifactDescriptors(content: string): CaseArtifactDes
                     kind: String(artifact?.kind || "document"),
                     canvasIntent: String(parsed?.intent || envelope.intent),
                 };
-                const artifactContent = typeof artifact?.content === "string" ? artifact.content.trim() : "";
+                let artifactContent = typeof artifact?.content === "string" ? artifact.content.trim() : "";
+                const hasExplicitOpinion = Object.prototype.hasOwnProperty.call(envelope.files, "opinion_response.txt");
+                const hasExplicitClaims = Object.prototype.hasOwnProperty.call(envelope.files, "claims_amendment.txt");
+                if ((descriptor.kind === "oa_opinion" || descriptor.artifactId === "oa_opinion") && hasExplicitOpinion) {
+                    artifactContent = envelope.files["opinion_response.txt"]!.trim();
+                }
+                if ((descriptor.kind === "oa_claims" || descriptor.artifactId === "oa_claims") && hasExplicitClaims) {
+                    artifactContent = envelope.files["claims_amendment.txt"]!.trim();
+                }
                 if (!descriptor.title || !artifactContent || isInternalCanvasArtifact({ id: descriptor.artifactId, kind: descriptor.kind })) continue;
                 descriptors.push(descriptor);
             }

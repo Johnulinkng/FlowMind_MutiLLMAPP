@@ -17,6 +17,8 @@ test("does not archive empty OA placeholders or internal compliance notes", () =
       ],
     }),
     "draft.txt": "pipeline summary is not a completed artifact",
+    "opinion_response.txt": "",
+    "claims_amendment.txt": "",
   }, "legacy fallback must not override a structured artifact list");
 
   assert.deepEqual(extractCaseArtifactDescriptors(content), []);
@@ -31,6 +33,8 @@ test("archives only completed user-facing OA artifacts", () => {
         { id: "quality_memo", title: "一致性与形式合规自查", kind: "oa_compliance", content: "internal" },
       ],
     }),
+    "opinion_response.txt": "正式答复正文",
+    "claims_amendment.txt": "",
   });
 
   assert.deepEqual(extractCaseArtifactDescriptors(content), [{
@@ -39,6 +43,20 @@ test("archives only completed user-facing OA artifacts", () => {
     kind: "oa_opinion",
     canvasIntent: "oa_drafting",
   }]);
+});
+
+test("uses explicit OA canvas files instead of stale artifact content", () => {
+  const content = canvasMessage({
+    "canvas_artifacts.json": JSON.stringify({
+      intent: "oa_drafting",
+      artifacts: [
+        { id: "oa_opinion", title: "意见陈述书", kind: "oa_opinion", content: "stale pipeline text" },
+      ],
+    }),
+    "opinion_response.txt": "",
+  });
+
+  assert.deepEqual(extractCaseArtifactDescriptors(content), []);
 });
 
 test("requires actual translated draft content before archiving a manifest document", () => {
