@@ -10022,7 +10022,7 @@ button.fm-doc-entry {
 .fm-search:focus-within { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(30,58,138,0.08); }
 .fm-search input { font-size: var(--text-sm); }
 .fm-filter-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.fm-filter-row::before { content: "鎺掑簭锛氭渶杩戞洿鏂?; flex-shrink: 0; font-size: var(--text-2xs); color: var(--ink-faint); font-weight: 700; letter-spacing: 0.04em; padding-right: 8px; border-right: 1px solid var(--surface-4); margin-right: 4px; }
+.fm-filter-row::before { content: "排序：最近更新"; flex-shrink: 0; font-size: var(--text-2xs); color: var(--ink-faint); font-weight: 700; letter-spacing: 0.04em; padding-right: 8px; border-right: 1px solid var(--surface-4); margin-right: 4px; }
 .fm-filter-chip { min-height: 28px; font-size: var(--text-2xs); font-weight: 700; border-radius: 6px; padding: 0 10px; letter-spacing: 0.02em; transition: background var(--t-fast) var(--ease-standard), border-color var(--t-fast) var(--ease-standard), color var(--t-fast) var(--ease-standard); }
 .fm-filter-chip.active { background: var(--brand); color: white; border-color: var(--brand); }
 
