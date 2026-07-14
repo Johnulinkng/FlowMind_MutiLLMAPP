@@ -405,6 +405,9 @@ export const buildDocumentCatalogExtractionPrompt = () =>
    }
    只有原文明确支持时才保留 caseFields 项并设 verified=true；不要根据发文日猜答复期限，无法判断就留空。字段数量可多可少。`;
 
+export const buildDocumentVisionOcrPrompt = (pageNumber: number, totalPages: number) =>
+   `请仔细读这张文件图片（第 ${pageNumber}/${totalPages} 页），逐字提取可见正文、字段、表格和勾选状态，保留标题层级。只返回提取后的文字，不总结，也不要猜看不清的内容。`;
+
 export const buildOANoticeExtractionPrompt = () =>
    `你是一位拥有15年以上经验的资深专利代理人级别的审查意见分析算法（OA Extraction AI）。精准阅读中文审查意见通知书（OA），逐层拆解审查员观点并提取结构化信息。
 

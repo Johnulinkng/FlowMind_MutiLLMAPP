@@ -1,5 +1,6 @@
 import {
     buildDocumentCatalogExtractionPrompt,
+    buildDocumentVisionOcrPrompt,
     buildMemoryAnalyzerPrompt,
 } from "../prompts";
 import { chatCompletion, type LLMMessage } from "../llm/client";
@@ -120,6 +121,40 @@ export async function processDocumentExtraction(payload: {
         return null;
     }
     return null;
+}
+
+export async function processDocumentVisionOcr(payload: {
+    filename?: string;
+    mimeType?: string;
+    imageBase64?: string;
+    pageNumber?: number;
+    totalPages?: number;
+}) {
+    const filename = String(payload?.filename || "document-page.jpg").trim();
+    const mimeType = String(payload?.mimeType || "image/jpeg").trim().toLowerCase();
+    const imageBase64 = String(payload?.imageBase64 || "").trim();
+    const pageNumber = Math.max(1, Math.floor(Number(payload?.pageNumber) || 1));
+    const totalPages = Math.max(pageNumber, Math.floor(Number(payload?.totalPages) || pageNumber));
+    const supportedMimeTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
+    if (!supportedMimeTypes.has(mimeType)) throw new Error(`Unsupported vision OCR MIME type: ${mimeType}`);
+    if (!imageBase64 || imageBase64.length > 20_000_000) throw new Error("Vision OCR image payload is empty or too large");
+
+    const messages: LLMMessage[] = [
+        { role: "system", content: buildDocumentVisionOcrPrompt(pageNumber, totalPages) },
+        {
+            role: "user",
+            content: [{
+                type: "image_url",
+                image_url: { url: `data:${mimeType};base64,${imageBase64}`, detail: "high" },
+            }],
+        },
+    ];
+    const response = await chatCompletion(resolveModelByRole("vision"), messages, undefined, 12_000);
+    const content = response.choices[0]?.message?.content;
+    if (typeof content !== "string" || !content.trim()) {
+        throw new Error(`Vision OCR returned no text for ${filename}`);
+    }
+    return { text: content.trim() };
 }
 
 export async function processMemoryAnalysis(lawyerId: string, conversation: string, existingPrefs: string) {

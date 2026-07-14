@@ -6,6 +6,7 @@ export type LegalModelRole =
   | "drafting"
   | "translation"
   | "review"
+  | "vision"
   | "unified"
   | "extraction";
 
@@ -18,6 +19,7 @@ export function resolveModelByRole(role: LegalModelRole): string {
     drafting: process.env.LEGAL_MODEL_DRAFTING,
     translation: process.env.LEGAL_MODEL_TRANSLATION,
     review: process.env.LEGAL_MODEL_REVIEW,
+    vision: process.env.LEGAL_MODEL_VISION || "legal-vision",
     unified: process.env.LEGAL_MODEL_UNIFIED,
     // Extraction uses intent model if not explicitly specified
     extraction: process.env.LEGAL_MODEL_EXTRACTION || process.env.LEGAL_MODEL_INTENT

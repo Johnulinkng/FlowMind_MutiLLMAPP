@@ -666,13 +666,13 @@ type DocumentCatalog = {
 Verified case fields fill missing `cases` values. Unverified or evidence-free fields remain in `extractedMeta` for review and never overwrite case data. Unknown/non-patent documents keep their natural category and flexible `additionalFields`; they are not forced into a patent schema.
 
 **Document Processing Tracks:**
-1. Lightweight catalog path (all uploads and file-center batch imports): read the first 2-3 pages plus the last page for paged files, then classify and extract core metadata. This path does not embed the full file.
+1. Lightweight catalog path (all uploads and file-center batch imports): read the first 2-3 pages plus the last page for paged files, then classify and extract core metadata. This path does not embed the full file. If the configured Gemini/Ark OCR provider fails, the gateway renders only those selected pages as JPEG and sends them over private TCP 4501 to the agent's `legal-vision` model; api-gateway does not call that model directly.
 2. Deep task path (lazy/on-demand): translation, OA generation, explicit document reading, or `vectorize` triggers complete parsing. Parsed text is cached on the persistent upload volume and archived in chunked MongoDB `document_text_chunks`; `vectorize` additionally writes Qdrant embeddings.
 3. Current task and archive share the same document record. Exact/full parsing can complete or enrich catalog extraction without waiting for Qdrant, and catalog failure never marks successful text parsing as failed.
 4. Subsequent agent requests receive only the case file catalog (`docId`, category, summary, key content). The model calls `read_document_section(docId)` when it needs original text; that call waits for on-demand default parsing instead of injecting every case file body.
 5. Canvas source text: `source.txt` is persisted in `__VFS_FILES__` when available so live and historical translation/OA canvases keep original and generated content separated.
 
-**Supported file types:** `.pdf`, `.docx`, `.txt`, `.png`, `.jpg`, `.jpeg`
+**Supported file types:** `.pdf`, `.doc`, `.docx`, `.txt`, `.md`, `.csv`, `.xml`, `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.tif`, `.tiff`
 
 ### GET /api/v1/cases/:caseId/documents
 List all documents filed to a case. The response includes documents whose original `caseId` is the case and legacy documents linked through `workspaceCaseId`.

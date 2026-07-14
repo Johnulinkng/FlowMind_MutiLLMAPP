@@ -789,6 +789,100 @@ export class DocumentsService {
         }
     }
 
+    private async extractTextWithAgentVisionFallback(
+        localPath: string,
+        filename: string,
+        options?: { cancellationCheck?: () => Promise<boolean> }
+    ): Promise<string> {
+        const ext = path.extname(filename).toLowerCase();
+        const directMimeTypes: Record<string, string> = {
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".png": "image/png",
+            ".webp": "image/webp",
+            ".gif": "image/gif",
+        };
+        let tempDir = "";
+        let images: Array<{ filePath: string; mimeType: string }> = [];
+
+        try {
+            if (ext === ".pdf") {
+                tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "flowmind-vision-ocr-"));
+                const outputPrefix = path.join(tempDir, "page");
+                await this.runCommand(
+                    "pdftoppm",
+                    ["-jpeg", "-r", "110", localPath, outputPrefix],
+                    "Vision OCR page rendering"
+                );
+                const entries = (await fs.readdir(tempDir))
+                    .filter(name => name.startsWith("page-") && name.endsWith(".jpg"))
+                    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+                images = entries.map(name => ({ filePath: path.join(tempDir, name), mimeType: "image/jpeg" }));
+            } else if (directMimeTypes[ext]) {
+                images = [{ filePath: localPath, mimeType: directMimeTypes[ext] }];
+            } else {
+                throw new Error(`Vision OCR fallback does not support ${ext || "this file type"}`);
+            }
+            if (images.length === 0) throw new Error("Vision OCR page rendering produced no images");
+
+            const pageTexts: string[] = new Array(images.length);
+            let nextIndex = 0;
+            const workerCount = Math.min(3, images.length);
+            await Promise.all(Array.from({ length: workerCount }, async () => {
+                while (true) {
+                    const index = nextIndex;
+                    nextIndex += 1;
+                    if (index >= images.length) return;
+                    if (await options?.cancellationCheck?.()) {
+                        throw new DocumentProcessingCancelledError("Document processing cancelled");
+                    }
+                    const image = images[index]!;
+                    const response = await this.agentClientService.extractDocumentVisionText({
+                        filename: `${path.parse(filename).name}-page-${index + 1}${path.extname(image.filePath)}`,
+                        mimeType: image.mimeType,
+                        imageBase64: (await fs.readFile(image.filePath)).toString("base64"),
+                        pageNumber: index + 1,
+                        totalPages: images.length,
+                    });
+                    if (!hasMeaningfulExtractedText(response?.text || "")) {
+                        throw new Error(`Vision OCR returned empty text for page ${index + 1}`);
+                    }
+                    pageTexts[index] = `[VISION_PAGE:${index + 1}]\n${response.text.trim()}`;
+                }
+            }));
+            return pageTexts.join("\n\n");
+        } finally {
+            if (tempDir) await fs.rm(tempDir, { recursive: true, force: true });
+        }
+    }
+
+    private async extractTextWithOcrFallback(
+        localPath: string,
+        filename: string,
+        prompt?: string,
+        options?: { cancellationCheck?: () => Promise<boolean> }
+    ): Promise<string> {
+        try {
+            const text = await extractTextWithDocumentOcr(localPath, filename, prompt, options);
+            if (hasMeaningfulExtractedText(text)) return text;
+            throw new Error(`${getDocumentOcrProvider()} OCR returned empty text`);
+        } catch (primaryError: any) {
+            if (primaryError instanceof DocumentProcessingCancelledError || primaryError?.message?.includes("cancelled")) {
+                throw primaryError;
+            }
+            console.warn(
+                `[DocumentService] ${getDocumentOcrProvider()} OCR failed for ${filename}; trying legal-vision through agent TCP: ${primaryError?.message || primaryError}`
+            );
+            try {
+                return await this.extractTextWithAgentVisionFallback(localPath, filename, options);
+            } catch (fallbackError: any) {
+                throw new Error(
+                    `${getDocumentOcrProvider()} OCR failed: ${primaryError?.message || primaryError}; legal-vision fallback failed: ${fallbackError?.message || fallbackError}`
+                );
+            }
+        }
+    }
+
     private async convertOfficeToPdf(inputPath: string, outDir: string): Promise<string> {
         await this.runCommand(
             "soffice",
@@ -874,7 +968,7 @@ export class DocumentsService {
                     const pagePdf = pagePdfs[currentIndex]!;
                     try {
                         const pageText = await retryWithBackoff(async () => {
-                            return await extractTextWithDocumentOcr(pagePdf, path.basename(pagePdf), undefined, {
+                            return await this.extractTextWithOcrFallback(pagePdf, path.basename(pagePdf), undefined, {
                                 cancellationCheck: async () => this.isCancellationRequested(docId, parseMode)
                             });
                         }, 2, 1500);
@@ -973,7 +1067,7 @@ export class DocumentsService {
                 const docTempDir = await fs.mkdtemp(path.join(os.tmpdir(), `flowmind-doc-convert-${docId}-`));
                 try {
                     const convertedPdf = await this.convertOfficeToPdf(filePath, docTempDir);
-                    const text = await extractTextWithDocumentOcr(convertedPdf, filename.replace(/\.doc$/i, '.pdf'), undefined, {
+                    const text = await this.extractTextWithOcrFallback(convertedPdf, filename.replace(/\.doc$/i, '.pdf'), undefined, {
                         cancellationCheck: async () => this.isCancellationRequested(docId, parseMode)
                     });
                     return text;
@@ -985,7 +1079,7 @@ export class DocumentsService {
 
         if (strategy === "pdf_ocr" || strategy === "image_ocr" || strategy === "binary_ocr") {
             console.log(`[DocumentService] Sending ${filename} to ${getDocumentOcrProvider()} API for OCR...`);
-            return extractTextWithDocumentOcr(filePath, filename, undefined, {
+            return this.extractTextWithOcrFallback(filePath, filename, undefined, {
                 cancellationCheck: async () => this.isCancellationRequested(docId, parseMode)
             });
         }
@@ -1063,7 +1157,7 @@ export class DocumentsService {
             return this.buildCatalogSample(await this.extractPdfCatalogText(filePath, filename));
         }
         if ([".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".tif", ".tiff"].includes(ext)) {
-            return this.buildCatalogSample(await extractTextWithDocumentOcr(filePath, filename));
+            return this.buildCatalogSample(await this.extractTextWithOcrFallback(filePath, filename));
         }
         if ([".doc", ".ppt", ".pptx", ".xls", ".xlsx", ".rtf"].includes(ext)) {
             const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), `flowmind-catalog-office-${docId}-`));
@@ -1074,7 +1168,7 @@ export class DocumentsService {
                 await fs.rm(tempDir, { recursive: true, force: true });
             }
         }
-        return this.buildCatalogSample(await extractTextWithDocumentOcr(filePath, filename));
+        return this.buildCatalogSample(await this.extractTextWithOcrFallback(filePath, filename));
     }
 
     async processDocumentCatalog(docId: string, caseId: string, filePath: string, filename: string): Promise<void> {
@@ -1518,7 +1612,7 @@ export class DocumentsService {
                 pagePaths.push(...entries.map(name => path.join(tempDir, name)));
             }
             const ocrParts = await Promise.all(pagePaths.map(async (pagePath, index) => {
-                const pageText = await extractTextWithDocumentOcr(pagePath, `${filename}-catalog-${index + 1}.pdf`);
+                const pageText = await this.extractTextWithOcrFallback(pagePath, `${filename}-catalog-${index + 1}.pdf`);
                 return `[catalog page ${index + 1}]\n${pageText.trim()}`;
             }));
             return ocrParts.join("\n\n");

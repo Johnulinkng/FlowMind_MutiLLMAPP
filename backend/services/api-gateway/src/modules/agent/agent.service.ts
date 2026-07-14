@@ -167,6 +167,23 @@ export class AgentClientService implements OnModuleDestroy {
     }
   }
 
+  async extractDocumentVisionText(payload: {
+    filename: string;
+    mimeType: string;
+    imageBase64: string;
+    pageNumber: number;
+    totalPages: number;
+  }): Promise<{ text: string }> {
+    try {
+      return await firstValueFrom(
+        this.client.send<{ text: string }>("agent.document.vision_ocr", payload).pipe(timeout(300000))
+      );
+    } catch (err: any) {
+      console.error("[AgentClientService] Vision OCR fallback failed:", err?.message || err);
+      throw err;
+    }
+  }
+
   async extractUserPreferences(lawyerId: string, conversation: string, existingPrefs: string): Promise<string> {
     try {
       return await firstValueFrom(

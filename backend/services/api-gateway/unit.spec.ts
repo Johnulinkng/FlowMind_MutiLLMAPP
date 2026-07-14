@@ -877,6 +877,53 @@ test("ArkFile: retries InvalidState then succeeds", async () => {
 });
 
 // ─── 7. DocumentsService OCR routing should use Ark ───────────────────────────
+test("DocumentsService OCR falls back to agent legal-vision when the configured provider fails", async (t) => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+    const originalFetch = globalThis.fetch;
+    const originalEnv = {
+        DOCUMENT_OCR_PROVIDER: process.env.DOCUMENT_OCR_PROVIDER,
+        GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+        GEMINI_BASE_URL: process.env.GEMINI_BASE_URL,
+        GEMINI_FILE_TRANSPORT: process.env.GEMINI_FILE_TRANSPORT,
+    };
+    process.env.DOCUMENT_OCR_PROVIDER = "gemini";
+    process.env.GEMINI_API_KEY = "gemini_test_key";
+    process.env.GEMINI_BASE_URL = "https://gemini.test";
+    process.env.GEMINI_FILE_TRANSPORT = "inline";
+    globalThis.fetch = (async () => new Response("provider unavailable", { status: 503 })) as any;
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-vision-fallback-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+    const imagePath = path.join(tmpDir, "page.jpg");
+    await fs.writeFile(imagePath, Buffer.from("image-bytes"));
+    let visionPayload: any = null;
+    const service = new DocumentsService(
+        {} as any,
+        {
+            extractDocumentVisionText: async (payload: any) => {
+                visionPayload = payload;
+                return { text: "Application number: CN202600000001.1" };
+            },
+        } as any,
+        {} as any
+    );
+
+    try {
+        const text = await (service as any).extractTextWithOcrFallback(imagePath, "page.jpg");
+        assert.match(text, /CN202600000001\.1/);
+        assert.strictEqual(visionPayload.mimeType, "image/jpeg");
+        assert.strictEqual(visionPayload.pageNumber, 1);
+        assert.strictEqual(visionPayload.totalPages, 1);
+        assert.ok(visionPayload.imageBase64.length > 0);
+    } finally {
+        globalThis.fetch = originalFetch;
+        process.env.DOCUMENT_OCR_PROVIDER = originalEnv.DOCUMENT_OCR_PROVIDER;
+        process.env.GEMINI_API_KEY = originalEnv.GEMINI_API_KEY;
+        process.env.GEMINI_BASE_URL = originalEnv.GEMINI_BASE_URL;
+        process.env.GEMINI_FILE_TRANSPORT = originalEnv.GEMINI_FILE_TRANSPORT;
+    }
+});
+
 test("DocumentsService.processDocumentInternal routes PDF/image/doc-fallback OCR to Ark", async (t) => {
     const { DocumentsService } = await import("./src/modules/cases/documents.service");
 

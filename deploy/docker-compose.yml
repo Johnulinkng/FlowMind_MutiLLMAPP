@@ -115,6 +115,7 @@ services:
       LEGAL_MODEL_STAGE0: ${LEGAL_MODEL_STAGE0:-gemini/gemini-3.1-pro-preview}
       LEGAL_MODEL_TRANSLATION: ${LEGAL_MODEL_TRANSLATION:-ds-v4-flash}
       LEGAL_MODEL_REVIEW: ${LEGAL_MODEL_REVIEW:-ds-v4-flash}
+      LEGAL_MODEL_VISION: ${LEGAL_MODEL_VISION:-legal-vision}
       LEGAL_MODEL_EXTRACTION: ${LEGAL_MODEL_EXTRACTION:-ds-v4-flash}
       API_GATEWAY_URL: http://api-gateway:4300
       REDIS_URL: redis://redis:6379
