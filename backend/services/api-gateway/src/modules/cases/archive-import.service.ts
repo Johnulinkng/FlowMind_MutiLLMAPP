@@ -102,8 +102,12 @@ function validateExtractedFiles(files: ExtractedArchiveFile[]): void {
     if (totalBytes > MAX_TOTAL_UNPACKED_BYTES) throw new BadRequestException("Archive expands beyond the 120MB safety limit");
 }
 
-function isPasswordError(error: unknown): boolean {
-    if (error instanceof UnrarError) return error.reason === "ERAR_MISSING_PASSWORD" || error.reason === "ERAR_BAD_PASSWORD";
+function isPasswordError(error: unknown, passwordAttempt = false): boolean {
+    if (error instanceof UnrarError) {
+        return error.reason === "ERAR_MISSING_PASSWORD" ||
+            error.reason === "ERAR_BAD_PASSWORD" ||
+            (passwordAttempt && error.reason === "ERAR_BAD_DATA");
+    }
     const code = String((error as any)?.code || "").toUpperCase();
     const message = String((error as any)?.message || "").toUpperCase();
     return code.includes("PASSWORD") || message.includes("PASSWORD");
@@ -227,7 +231,8 @@ export class ArchiveImportService implements OnApplicationBootstrap {
                 ? await this.extractZip(buffer, password)
                 : await this.extractRar(buffer, password);
         } catch (error) {
-            if (isPasswordError(error)) {
+            const passwordExpected = Boolean(password) && record.entries.some((entry) => entry.encrypted);
+            if (isPasswordError(error, passwordExpected)) {
                 await this.store.archiveImports.updateOne(
                     { id: record.id },
                     { $set: { status: "password_required", error: "密码不正确，请重新输入", updatedAt: new Date().toISOString() } }
@@ -348,7 +353,7 @@ export class ArchiveImportService implements OnApplicationBootstrap {
             );
             return await this.importExtractedFiles(updatedRecord, buffer, normalizedPassword);
         } catch (error) {
-            if (isPasswordError(error)) {
+            if (isPasswordError(error, record.status === "password_required")) {
                 await this.store.archiveImports.updateOne(
                     { id: importId, lawyerId },
                     { $set: { status: "password_required", error: "密码不正确，请重新输入", updatedAt: new Date().toISOString() } }

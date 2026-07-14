@@ -3,6 +3,7 @@ import { access } from "node:fs/promises";
 import { test } from "node:test";
 
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
+import { UnrarError } from "node-unrar-js";
 
 import { ArchiveImportService } from "./archive-import.service";
 
@@ -101,6 +102,33 @@ test("encrypted ZIP creates no child until the correct password is supplied", as
     const completed = await harness.service.unlockImport(waiting.importId, "lawyer_test", "correct-password");
     if (completed.status !== "completed") throw new Error("Expected completed encrypted archive import");
     assert.equal(completed.imported, 1);
+    assert.equal(harness.uploads.length, 1);
+});
+
+test("encrypted RAR bad-data response is treated as a retryable password error", async () => {
+    const harness = createHarness();
+    const archive = await createZip([{ filename: "OA.txt", content: "secret office action" }], "correct-password");
+    const waiting = await harness.service.createImport(
+        "case_test",
+        "lawyer_test",
+        "encrypted.zip",
+        archive.toString("base64"),
+    );
+    const service = harness.service as any;
+    const inspectArchive = service.inspectArchive.bind(service);
+    service.inspectArchive = async (...args: any[]) => {
+        if (args[2] === "wrong-password") {
+            throw new UnrarError("ERAR_BAD_DATA", "Archive header or data are damaged");
+        }
+        return inspectArchive(...args);
+    };
+
+    const wrong = await harness.service.unlockImport(waiting.importId, "lawyer_test", "wrong-password");
+    assert.equal(wrong.status, "password_required");
+    assert.equal(harness.uploads.length, 0);
+
+    const completed = await harness.service.unlockImport(waiting.importId, "lawyer_test", "correct-password");
+    assert.equal(completed.status, "completed");
     assert.equal(harness.uploads.length, 1);
 });
 
