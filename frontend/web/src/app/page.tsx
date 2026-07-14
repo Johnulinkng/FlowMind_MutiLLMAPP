@@ -1359,28 +1359,41 @@ function SourceDocumentPreview({ document, onClose }: { document: CaseDocument; 
   useEffect(() => {
     if (isPdf || isImage) return;
     const controller = new AbortController();
+    let pollTimer: ReturnType<typeof setTimeout> | undefined;
+    let attempts = 0;
     setStatus("loading");
     setText("");
     setPartial(false);
-    fetch(`/api/v1/documents/${encodeURIComponent(document.id)}/text?parseMode=default`, {
-      credentials: "include",
-      signal: controller.signal,
-    })
-      .then(async (response) => {
+    const loadPreview = async () => {
+      try {
+        const response = await fetch(`/api/v1/documents/${encodeURIComponent(document.id)}/text?parseMode=default`, {
+          credentials: "include",
+          signal: controller.signal,
+        });
         const payload = await response.json().catch(() => null) as { text?: string; ready?: boolean; partial?: boolean } | null;
         if (response.status === 202 || payload?.ready === false) {
+          attempts += 1;
+          if (attempts >= 60) {
+            setStatus("error");
+            return;
+          }
           setStatus("processing");
+          pollTimer = setTimeout(() => { void loadPreview(); }, 2_000);
           return;
         }
         if (!response.ok) throw new Error("preview failed");
         setText(payload?.text || "");
         setPartial(payload?.partial === true);
         setStatus("idle");
-      })
-      .catch((error) => {
+      } catch (error: any) {
         if (error?.name !== "AbortError") setStatus("error");
-      });
-    return () => controller.abort();
+      }
+    };
+    void loadPreview();
+    return () => {
+      controller.abort();
+      if (pollTimer) clearTimeout(pollTimer);
+    };
   }, [document.id, isImage, isPdf, reloadKey]);
 
   return (
@@ -1415,7 +1428,7 @@ function SourceDocumentPreview({ document, onClose }: { document: CaseDocument; 
         ) : status === "loading" ? (
           <div className="fm-source-preview-state"><Loader2 size={17} className="spin" /> 正在读取文件</div>
         ) : status === "processing" ? (
-          <div className="fm-source-preview-state">文件正在解析，稍后点击重新读取。</div>
+          <div className="fm-source-preview-state"><Loader2 size={17} className="spin" /> 正在建立轻量预览，完成后会自动显示。</div>
         ) : status === "error" ? (
           <div className="fm-source-preview-state error">文件预览失败，请重新读取或打开原文件。</div>
         ) : (

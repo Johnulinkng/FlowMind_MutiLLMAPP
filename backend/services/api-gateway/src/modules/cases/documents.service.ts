@@ -2066,6 +2066,29 @@ export class DocumentsService {
                     sourceParseMode: parseMode,
                 };
             }
+
+            if (doc.catalogStatus === "failed") {
+                throw new HttpException(
+                    {
+                        code: "CATALOG_EXTRACTION_FAILED",
+                        message: doc.catalogError || "Document catalog extraction failed",
+                    },
+                    HttpStatus.UNPROCESSABLE_ENTITY
+                );
+            }
+            if (!doc.catalogStatus || doc.catalogStatus === "completed") {
+                await this.queueDocumentCatalog(doc.id, true);
+            }
+            return {
+                filename: doc.filename,
+                text: "",
+                parseStatus: doc.catalogStatus === "processing" ? "processing" : "pending",
+                ready: false,
+                partial: false,
+                sourceScope: "catalog",
+                parseMode,
+                sourceParseMode: parseMode,
+            };
         }
 
         const modeStatus = this.getModeStatus(doc, parseMode);

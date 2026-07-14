@@ -252,6 +252,43 @@ test("DocumentsService.getDocumentText: cache-only + tri-state response", async 
         assert.strictEqual(payload.text, "first pages and final page");
     });
 
+    await t.test("owned preview backfills a missing legacy catalog without starting full parsing", async (t) => {
+        const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-catalog-backfill-"));
+        t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+        const storagePath = path.join(tmpDir, "legacy.docx");
+        await fs.writeFile(storagePath, "raw", "utf-8");
+        const store: any = makeDocStore([{
+            id: "doc_catalog_backfill",
+            caseId: "case_backfill",
+            filename: "legacy.docx",
+            storagePath,
+            parseStatus: "pending",
+            catalogStatus: "completed",
+            extractedMeta: { category: "legacy" },
+        }]);
+        store.documentTextChunks = {
+            find: () => ({ sort: () => ({ toArray: async () => [] }) })
+        };
+        const catalogJobs: any[] = [];
+        const processor: any = {
+            addCatalogJob: async (job: any, options: any) => { catalogJobs.push({ job, options }); },
+            addEmbeddingJob: async () => { throw new Error("preview backfill must not start full parsing"); },
+        };
+        const svc = new DocumentsService(store, {} as any, processor);
+
+        const payload = await svc.getDocumentTextPayload(
+            "doc_catalog_backfill",
+            "default",
+            { allowCatalogPreview: true }
+        );
+
+        assert.strictEqual(payload.ready, false);
+        assert.strictEqual(payload.sourceScope, "catalog");
+        assert.strictEqual(payload.parseStatus, "pending");
+        assert.strictEqual(catalogJobs.length, 1);
+        assert.strictEqual(catalogJobs[0].options.force, true);
+    });
+
     await t.test("returns 422 when parse failed with parseError", async () => {
         const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-text-failed-"));
         t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });

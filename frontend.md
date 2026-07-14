@@ -776,7 +776,7 @@ Internal cached-text endpoint used by agent helpers. The endpoint returns cached
 ```
 
 ### GET /api/v1/documents/:docId/text
-Authenticated counterpart used by the workbench center preview. The gateway verifies that the document belongs to the signed-in lawyer. It returns full cached text when available; otherwise it returns the persisted lightweight catalog sample with `ready: true`, `partial: true`, and `sourceScope: "catalog"` instead of triggering full OCR merely because the user opened preview. When no catalog sample exists, the normal parse readiness flow remains available.
+Authenticated counterpart used by the workbench center preview. The gateway verifies that the document belongs to the signed-in lawyer. It returns full cached text when available; otherwise it returns the persisted lightweight catalog sample with `ready: true`, `partial: true`, and `sourceScope: "catalog"` instead of triggering full OCR merely because the user opened preview. A legacy document marked catalog-complete but missing its persisted sample queues a forced lightweight catalog backfill and returns `202`; pending catalog work stays on that lightweight path. The preview panel polls every two seconds while open and renders the sample automatically, with a two-minute upper bound.
 
 ### GET /api/v1/documents/:docId/raw
 Authenticated source-file stream used by PDF/image preview and "open original". The gateway verifies document ownership, emits the correct PDF/image/text/Word MIME type, and supports HTTP byte ranges for browser PDF viewers. DOC/DOCX/TXT/MD/CSV use `/text` for readable in-app preview and retain `/raw` for opening/downloading the original.
