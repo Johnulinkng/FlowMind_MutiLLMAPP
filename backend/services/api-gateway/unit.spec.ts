@@ -2516,3 +2516,25 @@ test("DocumentsService.queueDocumentProcessing indexes an existing text cache on
     }
 });
 
+test("DocumentsService.ensureDocumentText returns available text and schedules the first on-demand index", async () => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+    const store = {
+        documents: {
+            findOne: async () => ({
+                id: "doc_agent_read",
+                filename: "agent-source.txt",
+                ragStatus: "not_indexed",
+            }),
+        },
+    };
+    const service = new DocumentsService(store as any, {} as any, {} as any);
+    const queued: any[] = [];
+    (service as any).readBestAvailableText = async () => ({ text: "Immediately available full text", sourceParseMode: "default" });
+    (service as any).queueDocumentProcessing = async (...args: any[]) => { queued.push(args); };
+
+    const result = await service.ensureDocumentText("doc_agent_read", { parseMode: "default", indexForRag: true });
+
+    assert.strictEqual(result.text, "Immediately available full text");
+    assert.deepStrictEqual(queued, [["doc_agent_read", "default", { indexForRag: true }]]);
+});
+

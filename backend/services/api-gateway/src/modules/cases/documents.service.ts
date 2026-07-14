@@ -660,6 +660,9 @@ export class DocumentsService {
 
         const { text: bestAvailableText } = await this.readBestAvailableText(doc, parseMode);
         if (bestAvailableText) {
+            if (parseMode === "default" && options?.indexForRag === true && doc.ragStatus !== "indexed") {
+                await this.queueDocumentProcessing(docId, parseMode, { indexForRag: true });
+            }
             return { filename: doc.filename, text: bestAvailableText };
         }
 
