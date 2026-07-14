@@ -1,4 +1,4 @@
-import { Injectable, OnModuleInit, OnModuleDestroy, forwardRef, Inject } from "@nestjs/common";
+import { Injectable, OnApplicationBootstrap, OnModuleInit, OnModuleDestroy, forwardRef, Inject } from "@nestjs/common";
 import { Queue, Worker, Job } from "bullmq";
 import * as Redis from "ioredis";
 import * as path from "node:path";
@@ -17,7 +17,7 @@ export interface ProcessDocumentJob {
 }
 
 @Injectable()
-export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
+export class DocumentProcessor implements OnModuleInit, OnApplicationBootstrap, OnModuleDestroy {
     private static readonly OCR_LOCK_TTL_SECONDS = 1800;
     private static readonly OCR_CANCEL_TTL_SECONDS = 3600;
     private static readonly CANCEL_KEY_PREFIX = "doc:ocr:cancel:";
@@ -75,7 +75,10 @@ export class DocumentProcessor implements OnModuleInit, OnModuleDestroy {
             console.error(`[DocumentProcessor] Catalog job ${job?.id} failed:`, err.message);
         });
 
-        void this.documentsService.recoverPendingCatalogJobs().catch((error: any) => {
+    }
+
+    async onApplicationBootstrap() {
+        await this.documentsService.recoverPendingCatalogJobs().catch((error: any) => {
             console.error(`[DocumentProcessor] Failed to recover catalog jobs: ${error?.message || error}`);
         });
     }

@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException, type OnModuleInit } from "@nestjs/common";
+import { BadRequestException, Injectable, NotFoundException, type OnApplicationBootstrap } from "@nestjs/common";
 import { Uint8ArrayReader, Uint8ArrayWriter, ZipReader, type Entry } from "@zip.js/zip.js";
 import { createExtractorFromData, UnrarError, type FileHeader } from "node-unrar-js";
 import * as crypto from "node:crypto";
@@ -110,7 +110,7 @@ function isPasswordError(error: unknown): boolean {
 }
 
 @Injectable()
-export class ArchiveImportService implements OnModuleInit {
+export class ArchiveImportService implements OnApplicationBootstrap {
     private readonly archiveDir = path.join(process.cwd(), "uploads", "archive-imports");
 
     constructor(
@@ -118,7 +118,7 @@ export class ArchiveImportService implements OnModuleInit {
         private readonly documentsService: DocumentsService,
     ) {}
 
-    async onModuleInit() {
+    async onApplicationBootstrap() {
         await this.cleanupExpiredArchives().catch((error: any) => {
             console.warn(`[ArchiveImport] Temporary archive cleanup failed: ${error?.message || error}`);
         });
