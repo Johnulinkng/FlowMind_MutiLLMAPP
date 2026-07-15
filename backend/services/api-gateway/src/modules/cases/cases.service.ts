@@ -12,6 +12,21 @@ export type CaseArtifactDescriptor = {
     canvasIntent: string;
 };
 
+export type CaseTimelineEvent = {
+    id: string;
+    label: string;
+    date: string;
+    tone: "complete" | "current" | "upcoming" | "attention";
+    detail?: string;
+};
+
+export type CaseWorkflowTask = {
+    id: string;
+    label: string;
+    status: "done" | "running" | "pending" | "attention";
+    detail?: string;
+};
+
 function decodeArtifactCanvasFiles(raw: string): Record<string, string> {
     try {
         const parsed = JSON.parse(Buffer.from(raw, "base64").toString("utf8"));
@@ -202,19 +217,33 @@ export class CasesService {
     private async decorateCases(cases: StoredCase[]) {
         if (cases.length === 0) return [];
         const caseIds = cases.map((item) => item.id);
-        const [documents, sessions, activeStreams, artifactCounts] = await Promise.all([
+        const [documents, sessions, activeStreams, artifacts] = await Promise.all([
             this.store.documents.find({
                 $or: [
                     { caseId: { $in: caseIds } },
                     { workspaceCaseId: { $in: caseIds } },
                 ],
-            }).project({ caseId: 1, workspaceCaseId: 1, catalogStatus: 1 }).toArray(),
-            this.store.sessions.find({ caseId: { $in: caseIds } }).project({ caseId: 1, threadId: 1 }).toArray(),
+            }).project({
+                caseId: 1,
+                workspaceCaseId: 1,
+                filename: 1,
+                catalogStatus: 1,
+                catalogUpdatedAt: 1,
+                uploadedAt: 1,
+            }).toArray(),
+            this.store.sessions.find({ caseId: { $in: caseIds } }).project({
+                id: 1,
+                caseId: 1,
+                threadId: 1,
+                title: 1,
+                createdAt: 1,
+                updatedAt: 1,
+            }).toArray(),
             this.store.activeStreams.find({}).project({ threadId: 1 }).toArray(),
-            this.store.caseArtifacts.aggregate<{ _id: string; count: number }>([
-                { $match: { caseId: { $in: caseIds }, indexVersion: CASE_ARTIFACT_INDEX_VERSION } },
-                { $group: { _id: "$caseId", count: { $sum: 1 } } },
-            ]).toArray(),
+            this.store.caseArtifacts.find({
+                caseId: { $in: caseIds },
+                indexVersion: CASE_ARTIFACT_INDEX_VERSION,
+            }).project({ id: 1, caseId: 1, title: 1, createdAt: 1 }).toArray(),
         ]);
         const activeThreadIds = new Set(activeStreams.map((item) => item.threadId));
         const activeCaseIds = new Set(sessions.filter((item) => activeThreadIds.has(item.threadId)).map((item) => item.caseId));
@@ -223,10 +252,20 @@ export class CasesService {
             const documentCaseId = document.workspaceCaseId || document.caseId;
             docsByCase.set(documentCaseId, [...(docsByCase.get(documentCaseId) ?? []), document]);
         }
-        const artifactsByCase = new Map(artifactCounts.map((item) => [item._id, item.count]));
+        const sessionsByCase = new Map<string, typeof sessions>();
+        for (const session of sessions) {
+            if (!session.caseId) continue;
+            sessionsByCase.set(session.caseId, [...(sessionsByCase.get(session.caseId) ?? []), session]);
+        }
+        const artifactsByCase = new Map<string, typeof artifacts>();
+        for (const artifact of artifacts) {
+            artifactsByCase.set(artifact.caseId, [...(artifactsByCase.get(artifact.caseId) ?? []), artifact]);
+        }
 
         return cases.map((item) => {
             const caseDocuments = docsByCase.get(item.id) ?? [];
+            const caseSessions = sessionsByCase.get(item.id) ?? [];
+            const caseArtifacts = artifactsByCase.get(item.id) ?? [];
             const deadline = item.deadlineAt || item.replyDeadline;
             const deadlineDays = deadline ? Math.ceil((Date.parse(deadline) - Date.now()) / 86_400_000) : null;
             let caseStage = "ready";
@@ -240,8 +279,130 @@ export class CasesService {
             else if (item.workflowStatus === "authorized") caseStage = "authorized";
             else if (caseDocuments.length === 0) caseStage = "empty";
             else if (caseDocuments.some((document) => document.catalogStatus !== "completed")) caseStage = "cataloging";
-            else if ((artifactsByCase.get(item.id) ?? 0) > 0) caseStage = "draft_review";
-            return { ...item, caseStage, deadlineDays, documentCount: caseDocuments.length, artifactCount: artifactsByCase.get(item.id) ?? 0 };
+            else if (caseArtifacts.length > 0) caseStage = "draft_review";
+
+            const timelineEvents: CaseTimelineEvent[] = [
+                {
+                    id: "case_created",
+                    label: "案件工作区已创建",
+                    date: item.createdAt,
+                    tone: "complete",
+                },
+            ];
+            if (caseDocuments.length > 0) {
+                const latestUpload = [...caseDocuments]
+                    .map(document => document.uploadedAt)
+                    .filter((value): value is string => Boolean(value))
+                    .sort()
+                    .at(-1) || item.updatedAt;
+                timelineEvents.push({
+                    id: "documents_uploaded",
+                    label: `已归集 ${caseDocuments.length} 份案件文件`,
+                    date: latestUpload,
+                    tone: "complete",
+                });
+            }
+            if (caseDocuments.length > 0 && caseDocuments.every(document => document.catalogStatus === "completed")) {
+                const latestCatalog = [...caseDocuments]
+                    .map(document => document.catalogUpdatedAt)
+                    .filter((value): value is string => Boolean(value))
+                    .sort()
+                    .at(-1) || item.updatedAt;
+                timelineEvents.push({
+                    id: "catalog_completed",
+                    label: "文件目录与关键字段已整理",
+                    date: latestCatalog,
+                    tone: "complete",
+                });
+            }
+            const latestArtifact = [...caseArtifacts].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0];
+            if (latestArtifact) {
+                timelineEvents.push({
+                    id: "artifact_created",
+                    label: `已生成 ${latestArtifact.title}`,
+                    date: latestArtifact.createdAt,
+                    tone: "current",
+                    detail: caseArtifacts.length > 1 ? `案件内共 ${caseArtifacts.length} 份产物` : undefined,
+                });
+            }
+            if (deadline) {
+                timelineEvents.push({
+                    id: "reply_deadline",
+                    label: deadlineDays !== null && deadlineDays < 0 ? "答复期限已过" : "答复期限",
+                    date: deadline,
+                    tone: deadlineDays !== null && deadlineDays < 0 ? "attention" : "upcoming",
+                });
+            }
+
+            const workflowTasks: CaseWorkflowTask[] = [];
+            if (caseDocuments.length === 0) {
+                workflowTasks.push({
+                    id: "add_documents",
+                    label: "补充案件资料",
+                    status: "pending",
+                    detail: "上传文件后会自动形成目录和关键字段",
+                });
+            } else if (caseDocuments.some(document => document.catalogStatus !== "completed")) {
+                const pendingCatalogCount = caseDocuments.filter(document => document.catalogStatus !== "completed").length;
+                workflowTasks.push({
+                    id: "catalog_documents",
+                    label: "整理文件目录",
+                    status: "running",
+                    detail: `${pendingCatalogCount} 份文件仍在轻量提取`,
+                });
+            } else {
+                workflowTasks.push({
+                    id: "catalog_documents",
+                    label: "案件资料已就绪",
+                    status: "done",
+                    detail: `${caseDocuments.length} 份文件可按需读取`,
+                });
+            }
+
+            const runningSessions = caseSessions.filter(session => activeThreadIds.has(session.threadId));
+            for (const session of runningSessions) {
+                workflowTasks.push({
+                    id: `session_${session.id}`,
+                    label: session.title || "AI 任务",
+                    status: "running",
+                    detail: "后台持续处理，离开页面不会重新执行",
+                });
+            }
+            if (runningSessions.length === 0 && caseSessions.length > 0) {
+                const latestSession = [...caseSessions].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))[0];
+                workflowTasks.push({
+                    id: "latest_session",
+                    label: latestSession?.title || "最近一次 AI 处理",
+                    status: "done",
+                    detail: "处理记录已保存到案件会话",
+                });
+            }
+            for (const artifact of [...caseArtifacts].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 3)) {
+                workflowTasks.push({
+                    id: `artifact_${artifact.id}`,
+                    label: `复核 ${artifact.title}`,
+                    status: "pending",
+                    detail: "产物已保存，可继续编辑或导出",
+                });
+            }
+            if (deadline && deadlineDays !== null && deadlineDays < 0) {
+                workflowTasks.push({
+                    id: "overdue_deadline",
+                    label: "处理已逾期的答复期限",
+                    status: "attention",
+                    detail: deadline,
+                });
+            }
+
+            return {
+                ...item,
+                caseStage,
+                deadlineDays,
+                documentCount: caseDocuments.length,
+                artifactCount: caseArtifacts.length,
+                timelineEvents: timelineEvents.sort((a, b) => Date.parse(a.date) - Date.parse(b.date)),
+                workflowTasks,
+            };
         });
     }
 
@@ -371,10 +532,10 @@ export class CasesService {
 
     // --- Sessions ---
 
-    async createSession(caseId: string, lawyerId: string, title: string, threadId?: string): Promise<StoredSession> {
+    async createSession(caseId: string | undefined, lawyerId: string, title: string, threadId?: string): Promise<StoredSession> {
         const session: StoredSession = {
             id: this.createId("session"),
-            caseId,
+            ...(caseId ? { caseId } : {}),
             lawyerId,
             threadId: threadId || this.createId("thread"), // Give it a unique AgentBus threadId
             title,
@@ -383,6 +544,30 @@ export class CasesService {
         };
         await this.store.sessions.insertOne(session);
         return session;
+    }
+
+    async promoteSessionToCase(
+        sessionId: string,
+        orgId: string,
+        lawyerId: string,
+        title: string
+    ): Promise<StoredCase> {
+        const session = await this.getSession(sessionId, lawyerId);
+        if (session.caseId) return this.getCase(session.caseId, orgId, lawyerId);
+
+        const createdCase = await this.createCase(orgId, lawyerId, title || session.title || "新案件");
+        const result = await this.store.sessions.updateOne(
+            { id: sessionId, lawyerId, caseId: { $exists: false } },
+            { $set: { caseId: createdCase.id, updatedAt: new Date().toISOString() } }
+        );
+        if (result.modifiedCount > 0) return createdCase;
+
+        const current = await this.getSession(sessionId, lawyerId);
+        if (current.caseId) {
+            await this.store.cases.deleteOne({ id: createdCase.id, orgId, lawyerId });
+            return this.getCase(current.caseId, orgId, lawyerId);
+        }
+        throw new Error("Session promotion did not bind a case");
     }
 
     async listSessions(caseId: string, lawyerId: string) {

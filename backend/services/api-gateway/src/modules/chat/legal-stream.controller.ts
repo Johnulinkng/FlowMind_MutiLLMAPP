@@ -183,6 +183,7 @@ export class LegalStreamController {
 
         let currentSessionId = sessionId;
         let workspaceCaseId = caseId;
+        let sessionCaseId: string | undefined;
         let threadId = `thread_${crypto.randomUUID().replace(/-/g, "")}`;
         const startMs = Date.now();
 
@@ -192,7 +193,10 @@ export class LegalStreamController {
                 if (session?.threadId) {
                     threadId = session.threadId;
                 }
-                if (session?.caseId) workspaceCaseId = session.caseId;
+                if (session?.caseId) {
+                    sessionCaseId = session.caseId;
+                    workspaceCaseId = session.caseId;
+                }
             } catch (err) {
                 // Ignore and use generated threadId
             }
@@ -234,15 +238,17 @@ export class LegalStreamController {
         let fallbackSessionTitle = "新对话";
 
         try {
-            // Auto-create case and session if missing before flushing headers
+            // Free-form chat starts without a case. It is promoted only after
+            // the model emits a concrete canvas signal.
             if (!currentSessionId) {
                 isNewSession = true;
                 const rawTitle = buildFallbackSessionTitle(canvasRequest.displayQuery || normalizedQuery);
-                const caseTitle = rawTitle || "新案件";
-                const targetCaseId = caseId ?? (await this.casesService.createCase(user.orgId, user.id, caseTitle)).id;
-                workspaceCaseId = targetCaseId;
+                const requestedPersistentCaseId = caseId && !caseId.startsWith("temp_") && !caseId.startsWith("session_")
+                    ? caseId
+                    : undefined;
+                sessionCaseId = requestedPersistentCaseId;
                 fallbackSessionTitle = rawTitle || "新对话";
-                currentSessionId = (await this.casesService.createSession(targetCaseId, user.id, fallbackSessionTitle, threadId)).id;
+                currentSessionId = (await this.casesService.createSession(requestedPersistentCaseId, user.id, fallbackSessionTitle, threadId)).id;
             }
         } catch (err: any) {
             if (slotIndex !== -1) {
@@ -332,6 +338,7 @@ export class LegalStreamController {
         let finalCanvasIntent: string | null = null;
         const finalVfsFiles: Record<string, string> = {};
         let generatedDraft = false;
+        let requestCanvasCasePromotion: () => void = () => {};
 
         const writeToRawReply = (event: { type: string; data: any }) => {
             try {
@@ -339,6 +346,7 @@ export class LegalStreamController {
                     finalReplyBuffer += event.data.text;
                 } else if (event.type === "canvas_intent" && event.data?.intent) {
                     finalCanvasIntent = String(event.data.intent).trim().toLowerCase();
+                    requestCanvasCasePromotion();
                 } else if (event.type === "vfs_update") {
                     const path = String(event.data?.path || "");
                     const content = typeof event.data?.content === "string" ? event.data.content : "";
@@ -347,17 +355,20 @@ export class LegalStreamController {
                     }
                     if (ARTIFACT_VFS_PATHS.has(path)) {
                         generatedDraft = true;
+                        requestCanvasCasePromotion();
                         if (path === "draft.txt" && content) {
                             finalDraftBuffer = content;
                         }
                     }
                 } else if (event.type === "content_chunk") {
                     generatedDraft = true;
+                    requestCanvasCasePromotion();
                     if (event.data?.text) {
                         finalDraftBuffer += event.data.text;
                     }
                 } else if (event.type === "draft_snapshot" && typeof event.data?.text === "string") {
                     generatedDraft = true;
+                    requestCanvasCasePromotion();
                     finalDraftBuffer = event.data.text;
                     finalVfsFiles["draft.txt"] = event.data.text;
                 }
@@ -373,6 +384,45 @@ export class LegalStreamController {
             write(event);
             writeToRawReply(event);
         };
+
+        let casePromotionPromise: Promise<string> | null = null;
+        const promoteSessionForCanvas = async (): Promise<string> => {
+            if (sessionCaseId) return sessionCaseId;
+            if (!currentSessionId) throw new Error("Cannot promote a session before it is created");
+
+            const promotedCase = await this.casesService.promoteSessionToCase(
+                currentSessionId,
+                user.orgId,
+                user.id,
+                fallbackSessionTitle || "新案件"
+            );
+            sessionCaseId = promotedCase.id;
+
+            const sessionMessages = await this.casesService.getMessages(currentSessionId);
+            const attachedDocIds = uniqueDocIds(sessionMessages.flatMap(message => extractStorageDocIds(message.content || "")));
+            if (attachedDocIds.length > 0) {
+                await this.documentsService.linkDocumentsToCase(attachedDocIds, user.id, promotedCase.id);
+            }
+
+            workspaceCaseId = promotedCase.id;
+            write({
+                type: "case_created",
+                data: {
+                    caseId: promotedCase.id,
+                    sessionId: currentSessionId,
+                    title: promotedCase.title,
+                },
+            });
+            return promotedCase.id;
+        };
+        requestCanvasCasePromotion = () => {
+            if (sessionCaseId || casePromotionPromise) return;
+            casePromotionPromise = promoteSessionForCanvas().catch((error) => {
+                console.error(`[LegalStream] Failed to promote canvas session ${currentSessionId}: ${error?.message || error}`);
+                throw error;
+            });
+        };
+
         writeEarly({ type: "connected", data: { threadId, ts: Date.now() } });
         if (currentSessionId) {
             writeEarly({ type: "session_created", data: { sessionId: currentSessionId } });
@@ -441,6 +491,9 @@ export class LegalStreamController {
                 sessionWorkflow = session.workflowContext ?? null;
             }
             currentTurnAttachmentDocIds = extractStorageDocIds(normalizedQuery);
+            if (sessionCaseId && currentTurnAttachmentDocIds.length > 0) {
+                await this.documentsService.linkDocumentsToCase(currentTurnAttachmentDocIds, user.id, sessionCaseId);
+            }
             const currentAttachmentCount = currentTurnAttachmentDocIds.length;
             const hasHistoryFiles = rawMsgs.some((m, idx) => {
                 if (idx === rawMsgs.length - 1) return false;
@@ -1055,11 +1108,14 @@ export class LegalStreamController {
             }
             await agentRes.promise;
             if (this.activeStreams.get(threadId)?.isCancelled) return;
+            if (casePromotionPromise) await casePromotionPromise;
 
             // Persist the agent's finalized answer back into MongoDB
             let finalMsgToSave = finalReplyBuffer.trim();
 
             if (generatedDraft) {
+                requestCanvasCasePromotion();
+                if (casePromotionPromise) await casePromotionPromise;
                 const canvasIntent = finalCanvasIntent ?? (isTranslationIntent ? "translation" : "document_drafting");
                 const persistedCanvasFiles = Object.fromEntries(
                     Object.entries(finalVfsFiles).filter(([path, content]) =>

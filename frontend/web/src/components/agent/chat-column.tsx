@@ -1161,6 +1161,16 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
                       ))}
                     </div>
                   )}
+                  {msg.role === "assistant" && msg.metadata && ((msg.metadata.processingEvents?.length ?? 0) > 0 || (msg.metadata.toolEvents?.length ?? 0) > 0) && (
+                    <ExecutionTrace
+                      processingEvents={msg.metadata.processingEvents || []}
+                      toolEvents={msg.metadata.toolEvents || []}
+                      agentStatus="done"
+                      isStreaming={false}
+                      thought={thought ?? undefined}
+                      text={text}
+                    />
+                  )}
                   {msg.text === "__DRAFT_READY__" || (msg.role === "assistant" && msg.text.includes("__DRAFT_READY__") && !stripInternalDraftBlock(msg.text)) ? (
                     <div
                       className={`draft-ready-card${onViewCanvas ? " clickable" : ""}`}
@@ -1375,23 +1385,13 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
                           </button>
                         </div>
                       )}
-                      {msg.role === "assistant" && msg.metadata && ((msg.metadata.processingEvents?.length ?? 0) > 0 || (msg.metadata.toolEvents?.length ?? 0) > 0) && (
-                        <ExecutionTrace
-                          processingEvents={msg.metadata.processingEvents || []}
-                          toolEvents={msg.metadata.toolEvents || []}
-                          agentStatus="done"
-                          isStreaming={false}
-                          thought={thought ?? undefined}
-                          text={text}
-                        />
-                      )}
                     </div>
                   )}
                 </div>
               </div>
             ))}
 
-            {isStreaming && !isSubmittingOaSelection && !displayReply && (
+            {isStreaming && !isSubmittingOaSelection && (
               <ExecutionTrace
                 processingEvents={processingEvents}
                 toolEvents={toolEvents}

@@ -76,7 +76,7 @@ export interface StoredCase {
 
 export interface StoredSession {
   id: string;
-  caseId: string;
+  caseId?: string;
   lawyerId: string;
   threadId: string; // The AgentBus threadId
   title: string;

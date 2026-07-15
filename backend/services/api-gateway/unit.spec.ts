@@ -2575,3 +2575,97 @@ test("DocumentsService.ensureDocumentText returns available text and schedules t
     assert.deepStrictEqual(queued, [["doc_agent_read", "default", { indexForRag: true }]]);
 });
 
+test("CasesService creates a case-less chat session and promotes it exactly when requested", async () => {
+    const { CasesService } = await import("./src/modules/cases/cases.service");
+    const sessions = new Map<string, any>();
+    const cases = new Map<string, any>();
+    const store: any = {
+        sessions: {
+            insertOne: async (session: any) => { sessions.set(session.id, { ...session }); },
+            findOne: async ({ id, lawyerId }: any) => {
+                const session = sessions.get(id);
+                return session?.lawyerId === lawyerId ? session : null;
+            },
+            updateOne: async ({ id, lawyerId }: any, update: any) => {
+                const session = sessions.get(id);
+                if (!session || session.lawyerId !== lawyerId || session.caseId) return { modifiedCount: 0 };
+                Object.assign(session, update.$set ?? {});
+                return { modifiedCount: 1 };
+            },
+        },
+        cases: {
+            insertOne: async (caseItem: any) => { cases.set(caseItem.id, { ...caseItem }); },
+            deleteOne: async ({ id }: any) => { cases.delete(id); },
+        },
+    };
+    const service = new CasesService(store);
+
+    const session = await service.createSession(undefined, "lawyer_1", "普通问答", "thread_1");
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(session, "caseId"), false);
+    assert.strictEqual(cases.size, 0);
+
+    const promoted = await service.promoteSessionToCase(session.id, "org_1", "lawyer_1", "自动建立的案件");
+    assert.strictEqual(cases.size, 1);
+    assert.strictEqual(sessions.get(session.id).caseId, promoted.id);
+    assert.strictEqual(promoted.title, "自动建立的案件");
+});
+
+test("CasesService derives timeline events and tasks from persisted case activity", async () => {
+    const { CasesService } = await import("./src/modules/cases/cases.service");
+    const cursor = (items: any[]) => ({
+        sort: () => ({ limit: () => ({ toArray: async () => items }) }),
+        project: () => ({ toArray: async () => items }),
+    });
+    const store: any = {
+        cases: {
+            find: () => cursor([{
+                id: "case_dynamic",
+                orgId: "org_1",
+                lawyerId: "lawyer_1",
+                title: "动态案件",
+                status: "open",
+                createdAt: "2026-07-01T00:00:00.000Z",
+                updatedAt: "2026-07-15T00:00:00.000Z",
+            }]),
+        },
+        documents: {
+            find: () => cursor([{
+                id: "doc_1",
+                caseId: "case_dynamic",
+                filename: "source.pdf",
+                catalogStatus: "completed",
+                uploadedAt: "2026-07-02T00:00:00.000Z",
+                catalogUpdatedAt: "2026-07-03T00:00:00.000Z",
+            }]),
+        },
+        sessions: {
+            find: () => cursor([{
+                id: "session_1",
+                caseId: "case_dynamic",
+                threadId: "thread_running",
+                title: "核对技术方案",
+                createdAt: "2026-07-04T00:00:00.000Z",
+                updatedAt: "2026-07-15T00:00:00.000Z",
+            }]),
+        },
+        activeStreams: {
+            find: () => cursor([{ threadId: "thread_running" }]),
+        },
+        caseArtifacts: {
+            find: () => cursor([{
+                id: "artifact_1",
+                caseId: "case_dynamic",
+                title: "对照分析表",
+                createdAt: "2026-07-14T00:00:00.000Z",
+            }]),
+        },
+    };
+    const service = new CasesService(store);
+
+    const [caseItem] = await service.listCases("org_1", "lawyer_1");
+    assert.strictEqual(caseItem.caseStage, "processing");
+    assert.ok(caseItem.timelineEvents.some((event: any) => event.label === "已生成 对照分析表"));
+    assert.ok(caseItem.workflowTasks.some((task: any) => task.label === "核对技术方案" && task.status === "running"));
+    assert.ok(!caseItem.workflowTasks.some((task: any) => task.label === "接收 OA 通知"));
+});
+

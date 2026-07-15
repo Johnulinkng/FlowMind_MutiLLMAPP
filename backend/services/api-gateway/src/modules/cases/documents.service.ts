@@ -1925,6 +1925,14 @@ export class DocumentsService {
         return { id: document.id, caseId: document.caseId, workspaceCaseId: caseId };
     }
 
+    async linkDocumentsToCase(docIds: string[], lawyerId: string, caseId: string) {
+        const uniqueIds = Array.from(new Set(docIds.filter(Boolean)));
+        for (const docId of uniqueIds) {
+            await this.linkDocumentToCase(docId, lawyerId, caseId);
+        }
+        return { linked: uniqueIds.length };
+    }
+
     async deleteDocument(caseId: string, lawyerId: string, docId: string) {
         const doc = await this.store.documents.findOne({ id: docId });
         // Ensure ownership if not temp case

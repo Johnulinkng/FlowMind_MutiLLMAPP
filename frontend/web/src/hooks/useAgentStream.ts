@@ -91,6 +91,7 @@ export interface AgentStreamState {
     visibleReply: string;                  // cleaned reply for display (oa_options block stripped)
     isStreaming: boolean;
     sessionId: string | null;
+    promotedCase: { id: string; title: string } | null;
     error: string | null;
     /** Set when backend signals a canvas artifact is being produced */
     canvasIntent: string | null;
@@ -121,6 +122,7 @@ const INITIAL_STATE: AgentStreamState = {
     visibleReply: "",
     isStreaming: false,
     sessionId: null,
+    promotedCase: null,
     error: null,
     canvasIntent: null,
     segments: [],
@@ -356,6 +358,17 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any; id
             return {
                 ...prev,
                 sessionId: event.data.sessionId,
+            };
+        }
+        case "case_created": {
+            const caseId = String(event.data?.caseId || "").trim();
+            if (!caseId) return prev;
+            return {
+                ...prev,
+                promotedCase: {
+                    id: caseId,
+                    title: String(event.data?.title || "新案件").trim() || "新案件",
+                },
             };
         }
         case "tool_execution": {

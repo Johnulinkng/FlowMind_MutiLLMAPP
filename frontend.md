@@ -530,7 +530,7 @@ List all cases for current user.
 
 The optional structured fields are produced by the existing LLM document-intelligence prompts in `backend/services/agent-orchestrator/src/legal/prompts.ts`. Patent-application extraction persists `patentNo`, title, applicant, filing date, technical field, summary, and examiner; OA extraction persists application number, applicant, issue date, reply deadline, examiner, examination round/type, and the normalized `deadlineAt` when the returned deadline is parseable as a date. MongoDB remains the source of truth for these fields.
 
-Case responses also include derived presentation fields: `caseStage`, `deadlineDays`, `documentCount`, and `artifactCount`. `caseStage` is computed from active background work, overdue/OA workflow, generated draft/translation review, authorization/closure, and persisted file-catalog state instead of mapping every legacy `open` case to “进行中”.
+Case responses also include derived presentation fields: `caseStage`, `deadlineDays`, `documentCount`, `artifactCount`, `timelineEvents`, and `workflowTasks`. `caseStage` is computed from active background work, overdue/OA workflow, generated draft/translation review, authorization/closure, and persisted file-catalog state instead of mapping every legacy `open` case to “进行中”. `timelineEvents` is assembled from real case creation, upload/catalog, artifact, and deadline records. `workflowTasks` is assembled from current file-catalog work, active sessions, completed sessions, saved artifacts, and overdue deadlines; the frontend must render this array rather than inventing a fixed OA/translation step list.
 
 ### PATCH /api/v1/cases/:caseId/timeline
 Update the two user-editable patent milestones without replacing AI-extracted case metadata. The response is the updated Mongo-backed case.
@@ -580,6 +580,16 @@ List all sessions for current user (across all cases).
   }
 ]
 ```
+
+`caseId` is optional. A free-form global-assistant conversation is persisted as a case-less session. It must not appear as a case cluster until the model emits a canvas-producing event.
+
+For a new free-form request, `GET /api/v1/legal/stream` first emits `session_created`. If the model later emits `canvas_intent`, canvas content, or a persisted artifact VFS update, api-gateway creates one case, binds the existing session and its attached documents, and emits:
+
+```typescript
+{ "type": "case_created", "data": { "caseId": "case_abc123", "sessionId": "session_xyz789", "title": "会话标题" } }
+```
+
+The global assistant keeps ordinary replies in its drawer. On `case_created`, it opens the returned case and reattaches the same running session; it must not submit the user request a second time. Explicit OA, translation, and case-QA shortcuts continue to use the case picker before starting their existing flow.
 
 `isActive` indicates a background/reattachable legal stream is still running for that session. The workbench sidebar should show an inline loading state while true, then a warm completed reminder after the session transitions back to inactive until the user opens that session.
 
@@ -1809,6 +1819,8 @@ On success, `next` is normalized to a router-relative path before `router.replac
 ### Component Structure:
 - `KnowledgeFullView`: Workbench-level heading and terminology surface.
 - `TerminologyPanel`: Searchable, progressively rendered table showing `zh`, `en`, `ja`, `ko`, `domain`, and `source`; it also owns add/delete, import, and export actions.
+
+After authentication, the workbench preloads `GET /api/v1/terminology` into the shared terminology store. `TerminologyPanel` and every translation `ArtifactsPanel` consume that same snapshot, so opening the knowledge surface does not trigger a second loading phase and a newly opened translation canvas can immediately display the real glossary count.
 
 ### T1C Translation Edit-to-Glossary Flow (in `ArtifactsPanel`)
 When `canvasIntent === "translation"`, the dual-pane translation view supports paragraph editing and personal glossary capture:

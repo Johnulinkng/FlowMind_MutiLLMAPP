@@ -14,6 +14,7 @@ import { derivePageBreaksFromSegments, parsePageBreakAnnotatedText, stripPageBre
 import type { CanvasParagraphContext, PendingCanvasParagraphRevision } from "@/lib/canvas-revision";
 import { BookOpen, Check, ChevronDown, ChevronUp, Download, EyeOff, FileText, Loader2, Pencil, Sparkles, Star, X } from "lucide-react";
 import { usePaneScrollSync } from "@/hooks/usePaneScrollSync";
+import { updateTerminologyTerms, useTerminologyStore } from "@/lib/terminology-store";
 import TiptapEditor from "../editor/TiptapEditor";
 import editorStyles from "../editor/editor.module.css";
 
@@ -454,18 +455,9 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
     useEffect(() => { editedParaIndicesRef.current = editedParaIndices; }, [editedParaIndices]);
     useEffect(() => { translatedParasRef.current = translatedParas; }, [translatedParas]);
 
-    // Personal terminology glossary.
-    const [terminologyTerms, setTerminologyTerms] = useState<TermEntry[]>([]);
-    useEffect(() => {
-        fetch("/api/v1/terminology", { credentials: "include" })
-            .then(res => res.json())
-            .then(data => {
-                if (data && data.terms) {
-                    setTerminologyTerms(data.terms);
-                }
-            })
-            .catch(() => {});
-    }, []);
+    // Login-time preload and the terminology page share this snapshot, so a
+    // translation canvas never starts with a misleading zero count.
+    const { terms: terminologyTerms, status: terminologyStatus, refresh: refreshTerminology } = useTerminologyStore();
     const terminologyCount = terminologyTerms.length;
 
 
@@ -1572,7 +1564,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
         });
         if (!res.ok) throw new Error("Failed to save terminology");
         const data = await res.json();
-        setTerminologyTerms(prev => mergeTerminologyTerms(prev, data.terms ?? []));
+        updateTerminologyTerms(prev => mergeTerminologyTerms(prev as TermEntry[], data.terms ?? []));
 
         const nextSavedIndices = new Set(savedTermParaIndices).add(idx);
         setSavedTermParaIndices(nextSavedIndices);
@@ -1991,6 +1983,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(payload),
             });
+            await refreshTerminology().catch(() => []);
             setSelectionMenu(prev => prev ? { ...prev, saving: false, saved: true } : null);
             setTimeout(() => setSelectionMenu(null), 1200);
         } catch {
@@ -3263,7 +3256,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                 <div style={{ display: "flex", gap: "16px" }}>
                     <span className={isTranslation && terminologyCount > 0 ? "term-status-active" : ""}>
                         {isTranslation && terminologyCount > 0 && <BookOpen size={11} style={{ marginRight: 4, verticalAlign: "-1px" }} />}
-                        术语库: <strong style={{ color: isTranslation && terminologyCount > 0 ? "#6d28d9" : "var(--ink-muted)" }}>{terminologyCount}</strong> 条{isTranslation && terminologyCount > 0 && " 已启用"}
+                        术语库: {terminologyStatus === "idle" || terminologyStatus === "loading" ? <strong>同步中</strong> : <><strong style={{ color: isTranslation && terminologyCount > 0 ? "#6d28d9" : "var(--ink-muted)" }}>{terminologyCount}</strong> 条{isTranslation && terminologyCount > 0 && " 已启用"}</>}
                     </span>
                 </div>
                 <span>{`${statusBarCharCount} 字`}</span>

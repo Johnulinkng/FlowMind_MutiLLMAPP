@@ -4,7 +4,6 @@ import { useState, useEffect, useCallback, useRef, useMemo, type ReactNode } fro
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import { useAgentStream } from "@/hooks/useAgentStream";
-import type { ProcessingStageEvent, ToolEvent, AgentStatus } from "@/hooks/useAgentStream";
 import { ChatColumn } from "@/components/agent/chat-column";
 import type { CanvasContent, ChatMsg } from "@/components/agent/chat-types";
 import {
@@ -18,6 +17,7 @@ import {
 import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { normalizeNextRouterPath } from "@/lib/app-paths";
 import { reconcileSessionActivity } from "@/lib/session-activity";
+import { preloadTerminology, useTerminologyStore } from "@/lib/terminology-store";
 import type { CanvasParagraphContext, PendingCanvasParagraphRevision } from "@/lib/canvas-revision";
 import { useI18n } from "@/components/providers/i18n-provider";
 import {
@@ -25,11 +25,9 @@ import {
   Languages, Search, Sparkles, ArrowLeft, ArrowRight, FileCheck2, History, ClipboardList, Check, PackageOpen, Save, X, Download, RotateCcw, Upload
 } from "lucide-react";
 import { ReleaseNotesModal, CURRENT_VERSION, RELEASE_NOTES } from "@/components/ui/ReleaseNotesModal";
+import { TerminologySkeleton } from "@/components/knowledge/terminology-skeleton";
 
-const KnowledgePanelLoading = () => (
-  <div style={{ padding: 24, color: "var(--ink-muted)", fontSize: "0.85rem" }}>Loading...</div>
-);
-const TerminologyPanel = dynamic(() => import("@/components/knowledge/TerminologyPanel"), { loading: KnowledgePanelLoading });
+const TerminologyPanel = dynamic(() => import("@/components/knowledge/TerminologyPanel"), { loading: TerminologySkeleton });
 const ArtifactsPanel = dynamic(
   () => import("@/components/agent/artifacts-panel").then((mod) => mod.ArtifactsPanel),
   { loading: () => <div style={{ padding: 24, color: "var(--ink-muted)", fontSize: "0.85rem" }}>Loading canvas...</div> },
@@ -70,6 +68,19 @@ interface Case {
   summary?: string;
   updatedAt?: string;
   deadlineAt?: string;  // OA reply deadline (ISO 8601)
+  timelineEvents?: Array<{
+    id: string;
+    label: string;
+    date: string;
+    tone: "complete" | "current" | "upcoming" | "attention";
+    detail?: string;
+  }>;
+  workflowTasks?: Array<{
+    id: string;
+    label: string;
+    status: "done" | "running" | "pending" | "attention";
+    detail?: string;
+  }>;
   [key: string]: any; // Allow dynamic fields for schema rendering
 }
 
@@ -87,7 +98,7 @@ const TIMELINE_SCHEMA: Record<string, Array<{ key: string; label: string }>> = {
 
 function inferCaseType(c?: Case | null) {
   if (!c) return "general";
-  if (c.patentNo || c.filingDate || c.oaIssueDate || c.examiner || c.examType || c.techField || c.workflowStatus?.includes("oa_") || c.title.includes("专利") || c.title.includes("OA") || c.title.includes("答复")) {
+  if (c.patentNo || c.filingDate || c.oaIssueDate || c.examiner || c.examType || c.techField || c.workflowStatus === "oa_pending") {
     return "patent_oa";
   }
   return "general";
@@ -97,7 +108,7 @@ type ShellView = "dashboard" | "cases" | "filecenter" | "knowledge" | "case";
 type CaseLeftTab = "info" | "files" | "sessions" | "artifacts" | "timeline" | "tasks";
 type CanvasSaveStatus = "idle" | "saving" | "saved" | "error";
 type QuickFlow = "oa" | "translation" | "qa";
-type FlowLauncherMode = "menu" | QuickFlow | "custom";
+type FlowLauncherMode = "menu" | QuickFlow;
 
 type CaseDocument = {
   id: string;
@@ -563,6 +574,16 @@ function recentCases(cases: Case[]): Case[] {
     .slice(0, 6);
 }
 
+function DashboardSkeleton({ variant }: { variant: "banner" | "todo" | "case" }) {
+  if (variant === "banner") {
+    return <span className="fm-dashboard-skeleton banner"><span /><span /><span /></span>;
+  }
+  if (variant === "todo") {
+    return <div className="fm-dashboard-skeleton todo"><span /><span /><span /></div>;
+  }
+  return <div className="fm-dashboard-skeleton case"><span /><span /><span /><span /></div>;
+}
+
 function DashboardSurface({
   userName,
   cases,
@@ -570,6 +591,8 @@ function DashboardSurface({
   documents,
   documentsLoading,
   loading,
+  terminologyCount,
+  terminologyLoading,
   sessionTaskStatus,
   onNavigate,
   onOpenCase,
@@ -581,6 +604,8 @@ function DashboardSurface({
   documents: CaseDocument[];
   documentsLoading: boolean;
   loading: boolean;
+  terminologyCount: number;
+  terminologyLoading: boolean;
   sessionTaskStatus: Record<string, SessionTaskStatus>;
   onNavigate: (view: ShellView) => void;
   onOpenCase: (caseId: string) => void;
@@ -604,11 +629,11 @@ function DashboardSurface({
       <div className="fm-dash-date">{new Date().toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" })}</div>
       <div className="fm-dash-greet">欢迎回来，{userName || "FlowMind 用户"}</div>
 
-      <button className="fm-ai-banner" onClick={() => onNavigate(bannerTarget)}>
+      <button className={`fm-ai-banner${loading ? " loading" : ""}`} onClick={() => onNavigate(bannerTarget)} disabled={loading}>
         <span className="fm-pulse-dot" />
         <span className="fm-ai-banner-copy">
           <span className="fm-ai-banner-kicker">AI 主动提醒</span>
-          <span>
+          {loading ? <DashboardSkeleton variant="banner" /> : <span>
             {deadlineCases[0]
               ? <>最近期限为 <b>{deadlineCases[0].item.title}</b>，剩余 <b>{deadlineCases[0].days} 天</b>。</>
               : activeSessions.length > 0
@@ -616,9 +641,9 @@ function DashboardSurface({
                 : unfiledDocuments.length > 0
                   ? <>检测到 <b>{unfiledDocuments.length}</b> 份历史文件尚未归档到当前案件。</>
                   : <>当前有 <b>{cases.length}</b> 个案件可以继续处理。</>}
-          </span>
+          </span>}
         </span>
-        <span className="fm-banner-action">{bannerTarget === "filecenter" ? "整理文件" : "查看案件"}</span>
+        {!loading && <span className="fm-banner-action">{bannerTarget === "filecenter" ? "整理文件" : "查看案件"}</span>}
       </button>
 
       <section className="fm-section">
@@ -640,7 +665,7 @@ function DashboardSurface({
             <p>上传说明书、权利要求或往来文件，生成分段对照译文并保留术语和修改历史。</p>
             <div className="fm-card-metrics">
               <span>{documentsLoading ? "文件同步中" : `${documents.length} 份文件可访问`}</span>
-              <span>双语术语库已启用</span>
+              <span>{terminologyLoading ? "术语库同步中" : `${terminologyCount} 条术语已加载`}</span>
             </div>
             <button className="fm-secondary-btn" onClick={() => onStartFlow("translation")}>上传或选择案件</button>
           </article>
@@ -653,7 +678,7 @@ function DashboardSurface({
           <button className="fm-link-btn" onClick={() => onNavigate("cases")}>查看案件库</button>
         </div>
         <div className="fm-todo-list">
-          {loading && <div className="fm-empty-line">加载中...</div>}
+          {loading && Array.from({ length: 3 }, (_, index) => <DashboardSkeleton key={index} variant="todo" />)}
           {!loading && !hasTodos && <div className="fm-empty-line">暂无紧急期限或进行中的任务。</div>}
           {activeSessions.slice(0, 4).map((session) => (
             <button key={session.id} className="fm-todo-item" onClick={() => session.caseId && onOpenCase(session.caseId)}>
@@ -687,7 +712,7 @@ function DashboardSurface({
           {recentCases(cases).map((item) => (
             <CaseCard key={item.id} item={item} onOpen={() => onOpenCase(item.id)} />
           ))}
-          {loading && <div className="fm-empty-line">加载中...</div>}
+          {loading && Array.from({ length: 3 }, (_, index) => <DashboardSkeleton key={index} variant="case" />)}
           {!loading && cases.length === 0 && <div className="fm-empty-line">还没有案件，先新建一个工作区。</div>}
         </div>
       </section>
@@ -1269,28 +1294,42 @@ function GlobalAiEntry({
   mode,
   cases,
   documents,
+  chatText,
   onModeChange,
   onClose,
   onLaunch,
   onPrepareCase,
   onCreateCase,
+  onPromotedCase,
 }: {
   mode: FlowLauncherMode | null;
   cases: Case[];
   documents: CaseDocument[];
+  chatText: Parameters<typeof ChatColumn>[0]["text"];
   onModeChange: (mode: FlowLauncherMode) => void;
   onClose: () => void;
-  onLaunch: (caseId: string, flow: QuickFlow | "custom", prompt?: string) => void;
+  onLaunch: (caseId: string, flow: QuickFlow) => void;
   onPrepareCase: (caseId: string) => void;
   onCreateCase: () => Promise<Case | null>;
+  onPromotedCase: (caseId: string, sessionId: string) => void;
 }) {
   const [creating, setCreating] = useState(false);
-  const [customPrompt, setCustomPrompt] = useState("");
+  const [messages, setMessages] = useState<ChatMsg[]>([]);
+  const promotedCaseRef = useRef<string | null>(null);
+  const globalAgent = useAgentStream();
   const flowCopy: Record<QuickFlow, { title: string; description: string; icon: ReactNode }> = {
     oa: { title: "起草 OA 答复", description: "解析案件文件，形成可编辑的意见陈述与权利要求修改稿。", icon: <FileCheck2 size={16} /> },
     translation: { title: "翻译专利文件", description: "进入案件后上传或选择文件，生成分段对照译文。", icon: <Languages size={16} /> },
     qa: { title: "案件问答", description: "进入案件工作区，围绕文件和历史继续提问。", icon: <MessageSquare size={16} /> },
   };
+
+  useEffect(() => {
+    const promoted = globalAgent.state.promotedCase;
+    const sessionId = globalAgent.state.sessionId;
+    if (!promoted || !sessionId || promotedCaseRef.current === promoted.id) return;
+    promotedCaseRef.current = promoted.id;
+    onPromotedCase(promoted.id, sessionId);
+  }, [globalAgent.state.promotedCase, globalAgent.state.sessionId, onPromotedCase]);
 
   if (!mode) {
     return (
@@ -1301,7 +1340,7 @@ function GlobalAiEntry({
   }
 
   const selectedFlow = mode === "menu" ? null : mode;
-  const selectedTitle = selectedFlow === "custom" ? "处理自定义任务" : selectedFlow ? flowCopy[selectedFlow].title : "AI 助手";
+  const selectedTitle = selectedFlow ? flowCopy[selectedFlow].title : "AI 助手";
   const documentCountByCase = new Map<string, number>();
   for (const document of documents) {
     const caseId = documentWorkspaceCaseId(document);
@@ -1316,36 +1355,52 @@ function GlobalAiEntry({
         <div className="fm-ai-drawer-head">
           <div>
             <strong>{selectedTitle}</strong>
-            <span>{selectedFlow ? "选择要处理的案件" : "选择一个工作流开始"}</span>
+            <span>{selectedFlow ? "选择要处理的案件" : "直接提问，生成文书时会自动建立案件"}</span>
           </div>
           <button onClick={onClose} aria-label="关闭"><X size={16} /></button>
         </div>
 
         {!selectedFlow ? (
-          <div className="fm-ai-flow-list">
-            {(Object.keys(flowCopy) as QuickFlow[]).map((flow) => (
-              <button key={flow} onClick={() => onModeChange(flow)}>
-                <span>{flowCopy[flow].icon}</span>
-                <span><strong>{flowCopy[flow].title}</strong><em>{flowCopy[flow].description}</em></span>
-              </button>
-            ))}
-            <form
-              className="fm-ai-freeform"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (customPrompt.trim()) onModeChange("custom");
-              }}
-            >
-              <input
-                value={customPrompt}
-                onChange={(event) => setCustomPrompt(event.target.value)}
-                placeholder="直接描述需要处理的任务"
-                aria-label="描述任务"
+          <div className="fm-global-chat-shell">
+            <div className="fm-ai-shortcuts" aria-label="快捷工作流">
+              {(Object.keys(flowCopy) as QuickFlow[]).map((flow) => (
+                <button key={flow} onClick={() => onModeChange(flow)} title={flowCopy[flow].description}>
+                  {flowCopy[flow].icon}
+                  <span>{flowCopy[flow].title}</span>
+                </button>
+              ))}
+            </div>
+            <div className="fm-global-chat-body">
+              <ChatColumn
+                statusEvents={globalAgent.state.statusEvents}
+                toolEvents={globalAgent.state.toolEvents}
+                processingEvents={globalAgent.state.processingEvents}
+                isStreaming={globalAgent.state.isStreaming}
+                agentStatus={globalAgent.state.agentStatus}
+                draft={globalAgent.state.draft}
+                directReply={globalAgent.state.directReply}
+                visibleReply={globalAgent.state.visibleReply}
+                error={globalAgent.state.error}
+                suggestions={[]}
+                hasDraft={Boolean(globalAgent.state.canvasIntent || globalAgent.state.draft)}
+                activeConvId={globalAgent.state.sessionId}
+                activeCaseId={null}
+                messages={messages}
+                setMessages={setMessages}
+                onSubmit={(query, transientCaseId) => {
+                  void globalAgent.run(query, globalAgent.state.sessionId ?? undefined, transientCaseId);
+                }}
+                onAbort={globalAgent.abort}
+                onToggleCanvas={() => {}}
+                canvasDismissed={false}
+                oaOptions={globalAgent.state.oaOptions}
+                oaOptionsLoading={globalAgent.state.oaOptionsLoading}
+                currentStage={globalAgent.state.currentStage}
+                sessionLoading={false}
+                onClearCanvasParagraphContext={() => {}}
+                text={chatText}
               />
-              <button type="submit" disabled={!customPrompt.trim()} aria-label="选择案件" title="选择案件">
-                <ArrowRight size={16} />
-              </button>
-            </form>
+            </div>
           </div>
         ) : (
           <div className="fm-case-picker">
@@ -1375,7 +1430,7 @@ function GlobalAiEntry({
                       onPrepareCase(item.id);
                       return;
                     }
-                    onLaunch(item.id, selectedFlow, selectedFlow === "custom" ? customPrompt.trim() : undefined);
+                    onLaunch(item.id, selectedFlow);
                   }}
                 >
                   <span>
@@ -1397,68 +1452,6 @@ function GlobalAiEntry({
       </aside>
     </>
   );
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// CASE_STAGE_CONFIG — single source of truth for progress track & task steps
-// Covers all 11 caseStage enumerations, scoped by caseType to avoid key collision
-// ─────────────────────────────────────────────────────────────────────────────
-type StageConfigEntry = {
-  step: number;       // 0-indexed step that should be lit
-  label: string;
-  cta: string;
-  ctaAction?: "upload" | "view_docs" | "start_draft" | "review_draft" | "export";
-  isUrgent?: boolean;
-};
-
-const CASE_STAGE_CONFIG: Record<"patent_oa" | "general", Record<string, StageConfigEntry>> = {
-  patent_oa: {
-    empty:              { step: 0, label: "等待上传文件",   cta: "上传 OA 及引证文件",  ctaAction: "upload" },
-    cataloging:         { step: 0, label: "资料整理中",     cta: "查看文件",             ctaAction: "view_docs" },
-    processing:         { step: 1, label: "AI 处理中",      cta: "查看进度",             ctaAction: "view_docs" },
-    oa_pending:         { step: 1, label: "待起草答复",     cta: "开始起草答复",         ctaAction: "start_draft" },
-    deadline_overdue:   { step: 1, label: "答复已逾期",     cta: "加急起草答复",         ctaAction: "start_draft", isUrgent: true },
-    draft_review:       { step: 2, label: "文书待复核",     cta: "审阅草稿",             ctaAction: "review_draft" },
-    translation_review: { step: 2, label: "译文待复核",     cta: "审阅译文",             ctaAction: "review_draft" },
-    ready:              { step: 2, label: "资料就绪",       cta: "发起任务",             ctaAction: "start_draft" },
-    authorized:         { step: 3, label: "已授权",         cta: "查看结果",             ctaAction: "export" },
-    closed:             { step: 3, label: "已结案",         cta: "归档文件",             ctaAction: "export" },
-    archived:           { step: 3, label: "已归档",         cta: "查阅案件",             ctaAction: "view_docs" },
-  },
-  general: {
-    empty:              { step: 0, label: "等待上传文件",   cta: "拖拽上传原文",          ctaAction: "upload" },
-    cataloging:         { step: 0, label: "资料整理中",     cta: "查看文件",              ctaAction: "view_docs" },
-    processing:         { step: 1, label: "AI 翻译中",      cta: "查看翻译进度",          ctaAction: "view_docs" },
-    oa_pending:         { step: 1, label: "等待处理",       cta: "发起翻译任务",          ctaAction: "start_draft" },
-    deadline_overdue:   { step: 1, label: "已逾期",         cta: "立即发起翻译",          ctaAction: "start_draft", isUrgent: true },
-    draft_review:       { step: 2, label: "文书待校对",     cta: "查阅双语对照",          ctaAction: "review_draft" },
-    translation_review: { step: 2, label: "译文待复核",     cta: "查阅双语对照",          ctaAction: "review_draft" },
-    ready:              { step: 2, label: "资料就绪",       cta: "发起翻译任务",          ctaAction: "start_draft" },
-    authorized:         { step: 3, label: "已完成",         cta: "导出结果",              ctaAction: "export" },
-    closed:             { step: 3, label: "已结案",         cta: "归档文件",              ctaAction: "export" },
-    archived:           { step: 3, label: "已归档",         cta: "查阅案件",              ctaAction: "view_docs" },
-  },
-};
-
-const CASE_STAGE_TRACK: Record<"patent_oa" | "general", Array<{ label: string; icon: string }>> = {
-  patent_oa: [
-    { label: "接收 OA 通知",   icon: "📥" },
-    { label: "AI 分析与检索",  icon: "🔍" },
-    { label: "拟定答复草稿",   icon: "✍️" },
-    { label: "复核与提交",     icon: "✅" },
-  ],
-  general: [
-    { label: "收集原文材料",   icon: "📁" },
-    { label: "AI 翻译解析",   icon: "🌐" },
-    { label: "校对与确认",     icon: "🔎" },
-    { label: "归档保存",       icon: "💾" },
-  ],
-};
-
-function getCaseStageConfig(activeCase: Case | null): StageConfigEntry {
-  const caseType = inferCaseType(activeCase) as "patent_oa" | "general";
-  const stage = activeCase?.caseStage || "empty";
-  return CASE_STAGE_CONFIG[caseType][stage] ?? { step: 0, label: "等待上传文件", cta: "上传文件", ctaAction: "upload" };
 }
 
 function CaseLeftPanel({
@@ -1529,10 +1522,6 @@ function CaseLeftPanel({
   }
 
   // ── 有案件时：正常的 6-Tab 布局 ──
-  const stageConfig = getCaseStageConfig(activeCase);
-  const caseType = inferCaseType(activeCase) as "patent_oa" | "general";
-  const trackSteps = CASE_STAGE_TRACK[caseType];
-
   return (
     <aside className="fm-case-left">
       <div className="fm-left-tabs">
@@ -1612,28 +1601,33 @@ function CaseLeftPanel({
                 onSave={(value) => onUpdateTimeline({ [item.key]: value || null })}
               />
             ))}
-            <TimelineRow label={docs.length > 0 ? `已上传 ${docs.length} 个文件` : "等待上传文件"} date="当前" active />
-            <TimelineRow label={workspaceDocuments.length > 0 ? `已生成 ${workspaceDocuments.length} 份产物` : "等待 AI 生成产物"} date="当前" active={workspaceDocuments.length > 0} />
+            {(activeCase.timelineEvents ?? []).map(event => (
+              <TimelineRow
+                key={event.id}
+                label={event.label}
+                date={formatDateTime(event.date)}
+                detail={event.detail}
+                tone={event.tone}
+              />
+            ))}
+            {(activeCase.timelineEvents ?? []).length === 0 && <div className="fm-empty-left">案件事件正在同步。</div>}
           </div>
         )}
         {activeTab === "tasks" && (
           <div className="fm-dynamic-tasks">
-            {trackSteps.map((trackStep, index) => {
-              const isActive = stageConfig.step === index;
-              const isDone = stageConfig.step > index;
-              return (
-                <div key={index} className={`fm-dynamic-task-row${isDone ? " done" : isActive ? " active" : ""}${stageConfig.isUrgent && isActive ? " urgent" : ""}` }>
-                  <span className="fm-dynamic-task-icon">
-                    {isDone ? <Check size={13} /> : <span>{trackStep.icon}</span>}
-                  </span>
-                  <span className="fm-dynamic-task-copy">
-                    <strong>{trackStep.label}</strong>
-                    {isActive && <em>{stageConfig.label}</em>}
-                  </span>
-                  {isActive && <span className="fm-dynamic-task-dot" />}
-                </div>
-              );
-            })}
+            {(activeCase.workflowTasks ?? []).map(task => (
+              <div key={task.id} className={`fm-dynamic-task-row ${task.status}`}>
+                <span className="fm-dynamic-task-icon">
+                  {task.status === "done" ? <Check size={13} /> : task.status === "running" ? <Loader2 size={13} className="spin" /> : task.status === "attention" ? <Bell size={13} /> : <ClipboardList size={13} />}
+                </span>
+                <span className="fm-dynamic-task-copy">
+                  <strong>{task.label}</strong>
+                  {task.detail && <em>{task.detail}</em>}
+                </span>
+                {task.status === "running" && <span className="fm-dynamic-task-dot" />}
+              </div>
+            ))}
+            {(activeCase.workflowTasks ?? []).length === 0 && <div className="fm-empty-left">暂无待处理事项。</div>}
           </div>
         )}
       </div>
@@ -1650,13 +1644,14 @@ function InfoRow({ label, value, mono }: { label: string; value: string; mono?: 
   );
 }
 
-function TimelineRow({ date, label, active }: { date: string; label: string; active?: boolean }) {
+function TimelineRow({ date, label, detail, tone = "current" }: { date: string; label: string; detail?: string; tone?: "complete" | "current" | "upcoming" | "attention" }) {
   return (
-    <div className={`fm-timeline-row${active ? " active" : ""}`}>
+    <div className={`fm-timeline-row ${tone}`}>
       <span />
       <div>
         <em>{date}</em>
         <strong>{label}</strong>
+        {detail && <small>{detail}</small>}
       </div>
     </div>
   );
@@ -1813,11 +1808,9 @@ function CaseCanvasHome({
   onViewDocument: (document: WorkspaceDocument) => void;
   onPreviewSource: (document: CaseDocument) => void;
 }) {
-  const caseType = inferCaseType(activeCase) as "patent_oa" | "general";
-  const track = CASE_STAGE_TRACK[caseType];
-  const stageConfig = getCaseStageConfig(activeCase);
   const tone = caseTone(activeCase);
   const deadlineDays = daysUntil(activeCase?.deadlineAt || activeCase?.replyDeadline);
+  const workflowTasks = activeCase?.workflowTasks ?? [];
 
   // ── No case selected ──
   if (!activeCase) {
@@ -1841,7 +1834,7 @@ function CaseCanvasHome({
           </p>
         </div>
         <div className="fm-canvas-hero-aside">
-          <span className={`fm-status-pill ${tone}`}>{stageConfig.label}</span>
+          <span className={`fm-status-pill ${tone}`}>{caseWorkflowLabel(activeCase)}</span>
           {typeof deadlineDays === "number" && (
             <span className={`fm-canvas-deadline ${tone}`}>
               {deadlineDays < 0 ? `逾期 ${Math.abs(deadlineDays)} 天` : `剩余 ${deadlineDays} 天`}
@@ -1851,22 +1844,23 @@ function CaseCanvasHome({
       </div>
 
       {/* ── Progress Track ── */}
-      <div className="fm-progress-track">
-        {track.map((trackStep, index) => {
-          const isActive = stageConfig.step === index;
-          const isDone = stageConfig.step > index;
+      {workflowTasks.length > 0 && <div className="fm-progress-track">
+        {workflowTasks.slice(0, 4).map((task, index) => {
+          const isDone = task.status === "done";
+          const isActive = task.status === "running";
+          const isUrgent = task.status === "attention";
           return (
-            <div key={index} className={`fm-progress-node${isDone ? " done" : isActive ? " active" : ""}${stageConfig.isUrgent && isActive ? " urgent" : ""}`}>
+            <div key={task.id} className={`fm-progress-node${isDone ? " done" : isActive ? " active" : ""}${isUrgent ? " urgent" : ""}`}>
               <div className="fm-progress-node-circle">
-                {isDone ? <Check size={14} /> : <span className="fm-progress-node-icon">{trackStep.icon}</span>}
+                {isDone ? <Check size={14} /> : isActive ? <Loader2 size={14} className="spin" /> : isUrgent ? <Bell size={14} /> : <ClipboardList size={14} />}
               </div>
-              {index < track.length - 1 && <div className={`fm-progress-connector${isDone ? " done" : ""}`} />}
-              <p className="fm-progress-node-label">{trackStep.label}</p>
-              {isActive && <p className="fm-progress-node-sub">{stageConfig.label}</p>}
+              {index < Math.min(workflowTasks.length, 4) - 1 && <div className={`fm-progress-connector${isDone ? " done" : ""}`} />}
+              <p className="fm-progress-node-label">{task.label}</p>
+              {task.detail && <p className="fm-progress-node-sub">{task.detail}</p>}
             </div>
           );
         })}
-      </div>
+      </div>}
 
       {/* ── Recent Artifacts ── */}
       {workspaceDocuments.length > 0 && (
@@ -1914,113 +1908,6 @@ function CaseCanvasHome({
   );
 }
 
-function friendlyStageLabel(stage?: string | null): string {
-  if (stage === "intent_classifying") return "正在理解任务";
-  if (stage === "file_parsing") return "正在读取文件";
-  if (stage === "business_processing") return "正在整理案件信息";
-  if (stage === "translation") return "正在生成翻译";
-  if (stage === "oa_planning") return "正在分析 OA 策略";
-  if (stage === "reply_generation") return "正在生成回复";
-  return "暂无进行中的任务";
-}
-
-// ── Tool name → Chinese label dictionary with fallback ──
-const TOOL_NAME_MAP: Record<string, string> = {
-  translate_document: "翻译文档",
-  draft_oa_reply: "起草 OA 答复",
-  read_document: "读取文件",
-  search_case: "检索案件",
-  search_knowledge: "查询知识库",
-  analyze_claims: "分析权利要求",
-  extract_terms: "提取术语",
-  summarize: "摘要整理",
-  classify_intent: "识别任务意图",
-  parse_file: "解析文件",
-  index_document: "建立检索索引",
-};
-
-function toolDisplayName(toolName: string): string {
-  return TOOL_NAME_MAP[toolName] ?? `正在执行：${toolName}`;
-}
-
-function AgentExecutionTrace({
-  isStreaming,
-  agentStatus,
-  processingEvents,
-  toolEvents,
-  error,
-  hasCanvasAvailable,
-  canvasDismissed,
-  onToggleCanvas,
-  mode,
-}: {
-  isStreaming: boolean;
-  agentStatus: AgentStatus;
-  processingEvents: ProcessingStageEvent[];
-  toolEvents: ToolEvent[];
-  error: string | null;
-  hasCanvasAvailable: boolean;
-  canvasDismissed: boolean;
-  onToggleCanvas: () => void;
-  mode: "running" | "done" | "error" | "idle";
-}) {
-  // ── Derive headline from current stage or overall status ──
-  const activeStage = processingEvents.find((e) => e.status === "running") ?? processingEvents[processingEvents.length - 1] ?? null;
-  const stageLabel = isStreaming
-    ? friendlyStageLabel(activeStage?.stage)
-    : agentStatus === "done"
-    ? "AI 任务已完成"
-    : agentStatus === "error"
-    ? "AI 任务遇到错误"
-    : "暂无进行中的任务";
-
-  const subLabel = isStreaming && activeStage
-    ? `阶段：${friendlyStageLabel(activeStage.stage)}`
-    : error
-    ? error.slice(0, 80)
-    : null;
-
-  // ── Only show tool list when there are tool events ──
-  const hasTools = toolEvents.length > 0;
-
-  // ── idle with no history: render nothing ──
-  if (mode === "idle" && !hasTools) return null;
-
-  return (
-    <div className={`fm-exec-trace ${mode}`}>
-      <div className="fm-exec-trace-head">
-        <span className="fm-exec-trace-dot" />
-        <span className="fm-exec-trace-title">
-          <strong>{stageLabel}</strong>
-          {subLabel && <em>{subLabel}</em>}
-        </span>
-        {hasCanvasAvailable && (
-          <button className="fm-exec-trace-canvas-btn" onClick={onToggleCanvas}>
-            {canvasDismissed ? "打开画布" : "收起画布"}
-          </button>
-        )}
-      </div>
-      {hasTools && (
-        <div className="fm-exec-tool-list">
-          {toolEvents.map((tool, index) => {
-            const statusClass = tool.status === "running" ? "running" : tool.status === "error" ? "error" : "success";
-            const icon = tool.status === "running" ? "⟳" : tool.status === "error" ? "✗" : "✓";
-            const latency = tool.latency_ms != null ? `${(tool.latency_ms / 1000).toFixed(1)}s` : null;
-            const queryHint = tool.query ? ` (${tool.query.slice(0, 30)})` : "";
-            return (
-              <div key={tool.id ?? index} className={`fm-exec-tool-row ${statusClass}`}>
-                <span className="fm-exec-tool-icon">{icon}</span>
-                <span className="fm-exec-tool-name">{toolDisplayName(tool.tool_name)}{queryHint}</span>
-                {latency && <span className="fm-exec-tool-latency">{latency}</span>}
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function upsertActiveSession(prev: Session[], session: Session, removeSessionId?: string | null): Session[] {
   const rest = prev
     .filter((item) => item.id !== session.id && item.id !== removeSessionId)
@@ -2047,6 +1934,7 @@ const KnowledgeFullView = () => {
 
 export default function WorkbenchPage() {
   const { state, run, abort, reset, clearCanvasParagraphRevision } = useAgentStream();
+  const terminology = useTerminologyStore();
   const { messages } = useI18n();
   const text = messages.workbench;
   const attachmentOnlyPlaceholder = messages.chatColumn.filesAttached;
@@ -2225,6 +2113,7 @@ export default function WorkbenchPage() {
   // Step 2: load sessions + cases only after auth is confirmed
   useEffect(() => {
     if (!authReady) return;
+    void preloadTerminology().catch(() => {});
     void (async () => {
       try {
         const [, caseRes] = await Promise.all([
@@ -2958,16 +2847,28 @@ export default function WorkbenchPage() {
     }
   }, [abort, activeCaseId, activeSessionId, cases, collapseCanvas, handleSelectSession, reset, sessions]);
 
-  const handleLaunchFlow = useCallback((caseId: string, flow: QuickFlow | "custom", prompt?: string) => {
+  const handleLaunchFlow = useCallback((caseId: string, flow: QuickFlow) => {
     void (async () => {
       await handleSelectCase(caseId, false);
       if (flow === "qa") return;
-      const submittedPrompt = flow === "custom" ? prompt?.trim() : flow === "oa"
+      const submittedPrompt = flow === "oa"
         ? "请基于当前案件文件起草 OA 答复文件；如果还需要先确认答复策略，请先给出可选择的策略。"
         : "请翻译当前案件中的专利文件。如果没有指定目标语言，请根据原文语言在中文和英文之间翻译，并保持原文结构。";
       if (submittedPrompt) handleSubmit(submittedPrompt, caseId, true);
     })();
   }, [handleSelectCase, handleSubmit]);
+
+  const handlePromotedGlobalSession = useCallback((caseId: string, sessionId: string) => {
+    void (async () => {
+      await Promise.all([
+        refreshCasesAfterCatalogChange(),
+        refreshSessions(false),
+      ]);
+      await handleSelectCase(caseId, false);
+      await handleSelectSession(sessionId);
+      void run("", sessionId, caseId);
+    })();
+  }, [handleSelectCase, handleSelectSession, refreshCasesAfterCatalogChange, refreshSessions, run]);
 
   const handleCancelTask = useCallback(async () => {
     const sessionId = state.sessionId || (activeSessionId && !activeSessionId.startsWith("pending_") ? activeSessionId : null);
@@ -3347,8 +3248,6 @@ export default function WorkbenchPage() {
     { id: "filecenter", label: "文件中心", icon: <FileText size={15} /> },
     { id: "knowledge", label: "知识库", icon: <BookOpen size={15} /> },
   ];
-  const taskPanelMode = state.isStreaming ? "running" : state.agentStatus === "done" ? "done" : state.agentStatus === "error" ? "error" : "idle";
-
   const renderMainSurface = () => {
     if (shellView === "dashboard") {
       return (
@@ -3359,6 +3258,8 @@ export default function WorkbenchPage() {
           documents={workspaceDocuments}
           documentsLoading={workspaceDocumentsLoading}
           loading={isSidebarLoading || isSessionLoading}
+          terminologyCount={terminology.terms.length}
+          terminologyLoading={terminology.status === "idle" || terminology.status === "loading"}
           sessionTaskStatus={sessionTaskStatus}
           onNavigate={setShellView}
           onOpenCase={handleSelectCase}
@@ -3516,17 +3417,6 @@ export default function WorkbenchPage() {
             </section>
 
             <aside className="fm-ai-panel">
-              <AgentExecutionTrace
-                isStreaming={state.isStreaming}
-                agentStatus={state.agentStatus}
-                processingEvents={state.processingEvents}
-                toolEvents={state.toolEvents}
-                error={state.error}
-                hasCanvasAvailable={hasCanvasAvailable}
-                canvasDismissed={canvasDismissed}
-                onToggleCanvas={handleToggleCanvas}
-                mode={taskPanelMode}
-              />
               <ChatColumn
                 statusEvents={state.statusEvents}
                 toolEvents={state.toolEvents}
@@ -3569,11 +3459,13 @@ export default function WorkbenchPage() {
           mode={flowLauncherMode}
           cases={cases}
           documents={workspaceDocuments}
+          chatText={messages.chatColumn}
           onModeChange={setFlowLauncherMode}
           onClose={() => setFlowLauncherMode(null)}
           onLaunch={handleLaunchFlow}
           onPrepareCase={(caseId) => { void handleSelectCase(caseId); }}
           onCreateCase={handleNewCase}
+          onPromotedCase={handlePromotedGlobalSession}
         />
       )}
 

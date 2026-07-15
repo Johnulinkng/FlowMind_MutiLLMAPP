@@ -394,6 +394,42 @@
   color: var(--teal);
 }
 
+.skeletonActionBar {
+  min-height: 74px;
+  padding: 18px 20px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid var(--paper-line-soft);
+  background: var(--paper-surface-muted);
+}
+
+.skeletonLine {
+  display: block;
+  height: 12px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(214, 204, 191, 0.35) 20%, rgba(255, 255, 255, 0.92) 50%, rgba(214, 204, 191, 0.35) 80%);
+  background-size: 220% 100%;
+  animation: terminology-shimmer 1.5s ease-in-out infinite;
+}
+
+.skeletonSearch { width: min(340px, 48%); height: 38px; }
+.skeletonPill { width: 92px; height: 30px; margin-left: auto; }
+.skeletonButton { width: 112px; height: 34px; }
+.skeletonTable { min-height: 420px; padding-bottom: 16px; background: rgba(255, 253, 249, 0.72); }
+.skeletonHeader { height: 45px; background: rgba(255, 248, 240, 0.78); border-bottom: 1px solid var(--paper-line); }
+.skeletonRow { display: grid; grid-template-columns: 1.2fr 1.2fr 1fr 0.8fr; gap: 28px; padding: 20px; border-bottom: 1px solid var(--paper-line-faint); }
+.skeletonRow .skeletonLine:nth-child(2n) { width: 74%; }
+
+@keyframes terminology-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -120% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeletonLine { animation: none; }
+}
+
 @keyframes spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }

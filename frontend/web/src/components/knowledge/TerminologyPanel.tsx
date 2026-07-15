@@ -1,13 +1,20 @@
 "use client";
 
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState } from "react";
 import { Search, Plus, Trash2, Loader2, UploadCloud, CheckCircle, AlertTriangle, Download } from "lucide-react";
 import styles from "./table.module.css";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import {
+  preloadTerminology,
+  updateTerminologyTerms,
+  useTerminologyStore,
+  type TerminologyTerm,
+} from "@/lib/terminology-store";
+import { TerminologySkeleton } from "./terminology-skeleton";
 
 type LanguageCode = "zh" | "en" | "ja" | "ko";
 type LanguageTermMap = Partial<Record<LanguageCode, string>>;
-type Term = { _id?: string; id?: string; zh?: string; en?: string; ja?: string; ko?: string; terms?: LanguageTermMap; domain?: string; source?: string };
+type Term = TerminologyTerm;
 type AddForm = { zh: string; en: string; ja: string; ko: string; domain: string };
 const EMPTY: AddForm = { zh: "", en: "", ja: "", ko: "", domain: "" };
 const LANGUAGE_ORDER: LanguageCode[] = ["zh", "en", "ja", "ko"];
@@ -28,8 +35,8 @@ function termSummary(term: Term): string {
 }
 
 export default function TerminologyPanel() {
-  const [terms, setTerms] = useState<Term[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { terms, status, refresh } = useTerminologyStore();
+  const loading = status === "idle" || status === "loading";
   const [search, setSearch] = useState("");
   const [visibleTermCount, setVisibleTermCount] = useState(TERM_PAGE_SIZE);
   const [showAdd, setShowAdd] = useState(false);
@@ -47,20 +54,9 @@ export default function TerminologyPanel() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [termToDelete, setTermToDelete] = useState<Term | null>(null);
 
-  const fetchTerms = useCallback(async () => {
-    try {
-      const res = await fetch("/api/v1/terminology", { credentials: "include" });
-      if (!res.ok) throw new Error("Failed");
-      const data = await res.json();
-      setTerms(data.terms ?? []);
-    } catch {
-      setTerms([]);
-    } finally {
-      setLoading(false);
-    }
+  useEffect(() => {
+    void preloadTerminology().catch(() => {});
   }, []);
-
-  useEffect(() => { fetchTerms(); }, [fetchTerms]);
 
   const filtered = terms.filter(t => {
     const needle = search.trim().toLowerCase();
@@ -97,7 +93,7 @@ export default function TerminologyPanel() {
       if (!res.ok) throw new Error("Failed to add");
       setForm(EMPTY);
       setShowAdd(false);
-      await fetchTerms();
+      await refresh();
     } catch (err) {
       console.error(err);
     } finally {
@@ -125,7 +121,7 @@ export default function TerminologyPanel() {
         credentials: "include",
       });
       if (!res.ok) throw new Error("Delete failed");
-      setTerms(prev => prev.filter(t => (t.id ?? t._id) !== id));
+      updateTerminologyTerms(prev => prev.filter(t => (t.id ?? t._id) !== id));
     } catch (err) {
       console.error(err);
     } finally {
@@ -161,7 +157,7 @@ export default function TerminologyPanel() {
       const data = await res.json();
       setUploadStatus("success");
       setUploadMsg(`Imported ${data.imported ?? data.insertedCount ?? "?"} terms`);
-      await fetchTerms();
+      await refresh();
       setTimeout(() => setUploadStatus("idle"), 4000);
     } catch (err: any) {
       setUploadStatus("error");
@@ -181,6 +177,8 @@ export default function TerminologyPanel() {
     a.download = "terminology_export.tsv";
     a.click();
   }
+
+  if (loading) return <TerminologySkeleton />;
 
   return (
     <div className={styles.panelRoot}>
@@ -246,10 +244,7 @@ export default function TerminologyPanel() {
 
       {/* Table */}
       <div className={styles.tableWrapper}>
-        {loading ? (
-          <div className={styles.loadingBox}><Loader2 className={styles.spin} size={22} /> 正在同步字典库...</div>
-        ) : (
-          <table className={styles.table}>
+        <table className={styles.table}>
             <thead>
               <tr>
                 <th>中文 (ZH)</th>
@@ -292,8 +287,7 @@ export default function TerminologyPanel() {
                 <tr><td colSpan={7} className={styles.emptyRow}>暂无术语。请新增或上传字典文件以初始化。</td></tr>
               )}
             </tbody>
-          </table>
-        )}
+        </table>
       </div>
       {!loading && visibleTerms.length < filtered.length && (
         <div className={styles.tableFooter}>
