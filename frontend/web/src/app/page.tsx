@@ -69,6 +69,27 @@ interface Case {
   summary?: string;
   updatedAt?: string;
   deadlineAt?: string;  // OA reply deadline (ISO 8601)
+  [key: string]: any; // Allow dynamic fields for schema rendering
+}
+
+const TIMELINE_SCHEMA: Record<string, Array<{ key: string; label: string }>> = {
+  patent_oa: [
+    { key: "filingDate", label: "专利申请提交" },
+    { key: "oaIssueDate", label: "收到审查意见通知书" },
+  ],
+  contract_review: [
+    { key: "signingDate", label: "合同签署日" },
+    { key: "effectiveDate", label: "合同生效日" },
+  ],
+  general: []
+};
+
+function inferCaseType(c?: Case | null) {
+  if (!c) return "general";
+  if (c.patentNo || c.filingDate || c.oaIssueDate || c.examiner || c.examType || c.techField || c.workflowStatus?.includes("oa_") || c.title.includes("专利") || c.title.includes("OA") || c.title.includes("答复")) {
+    return "patent_oa";
+  }
+  return "general";
 }
 
 type ShellView = "dashboard" | "cases" | "filecenter" | "knowledge" | "case";
@@ -1398,7 +1419,7 @@ function CaseLeftPanel({
   onSelectSession: (sessionId: string) => void;
   onViewDocument: (document: WorkspaceDocument) => void;
   onPreviewSource: (document: CaseDocument) => void;
-  onUpdateTimeline: (patch: { filingDate?: string | null; oaIssueDate?: string | null }) => Promise<boolean>;
+  onUpdateTimeline: (patch: Record<string, string | null>) => Promise<boolean>;
 }) {
   const tabs: Array<{ id: CaseLeftTab; label: string; icon: ReactNode }> = [
     { id: "info", label: "案件信息", icon: <FileCheck2 size={15} /> },
@@ -1480,16 +1501,14 @@ function CaseLeftPanel({
         )}
         {activeTab === "timeline" && (
           <div className="fm-timeline">
-            <TimelineDateRow
-              label="专利申请提交"
-              value={activeCase?.filingDate}
-              onSave={(value) => onUpdateTimeline({ filingDate: value || null })}
-            />
-            <TimelineDateRow
-              label="收到审查意见通知书"
-              value={activeCase?.oaIssueDate}
-              onSave={(value) => onUpdateTimeline({ oaIssueDate: value || null })}
-            />
+            {TIMELINE_SCHEMA[inferCaseType(activeCase)].map((item) => (
+              <TimelineDateRow
+                key={item.key}
+                label={item.label}
+                value={activeCase?.[item.key]}
+                onSave={(value) => onUpdateTimeline({ [item.key]: value || null })}
+              />
+            ))}
             <TimelineRow label={docs.length > 0 ? `已上传 ${docs.length} 个文件` : "等待上传文件"} date="当前" active />
             <TimelineRow label={workspaceDocuments.length > 0 ? `已生成 ${workspaceDocuments.length} 份产物` : "等待 AI 生成产物"} date="当前" active={workspaceDocuments.length > 0} />
           </div>
@@ -2387,7 +2406,7 @@ export default function WorkbenchPage() {
     }
   }, [activeCaseId]);
 
-  const handleUpdateCaseTimeline = useCallback(async (patch: { filingDate?: string | null; oaIssueDate?: string | null }) => {
+  const handleUpdateCaseTimeline = useCallback(async (patch: Record<string, string | null>) => {
     if (!activeCaseId) return false;
     try {
       const response = await fetch(`/api/v1/cases/${encodeURIComponent(activeCaseId)}/timeline`, {
