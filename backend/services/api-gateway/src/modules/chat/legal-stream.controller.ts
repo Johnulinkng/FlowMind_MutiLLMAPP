@@ -184,12 +184,14 @@ export class LegalStreamController {
         let currentSessionId = sessionId;
         let workspaceCaseId = caseId;
         let sessionCaseId: string | undefined;
+        let existingSessionFound = false;
         let threadId = `thread_${crypto.randomUUID().replace(/-/g, "")}`;
         const startMs = Date.now();
 
         if (currentSessionId) {
             try {
                 const session = await this.casesService.getSession(currentSessionId, user.id);
+                existingSessionFound = true;
                 if (session?.threadId) {
                     threadId = session.threadId;
                 }
@@ -203,6 +205,20 @@ export class LegalStreamController {
         }
 
         const active = this.activeStreams.get(threadId);
+
+        if (!active && !query?.trim() && currentSessionId && existingSessionFound) {
+            // A re-attach can race with task completion. Treat that as a clean
+            // terminal stream instead of misclassifying it as a new request.
+            reply.raw.writeHead(200, {
+                "Content-Type": "text/event-stream",
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Thread-Id": threadId,
+                "X-Session-Id": currentSessionId,
+            });
+            reply.raw.end(`data: ${JSON.stringify({ type: "done", data: {} })}\n\n`);
+            return;
+        }
 
         if (!active && !query?.trim()) {
             return reply.status(400).send({ error: "Query parameter 'q' is required for new requests." });

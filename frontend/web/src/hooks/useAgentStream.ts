@@ -150,6 +150,7 @@ export function useAgentStream() {
     const abortRef = useRef<AbortController | null>(null);
 
     const run = useCallback(async (query: string, sessionId?: string, caseId?: string) => {
+        const isAttachOnly = !query.trim() && Boolean(sessionId);
         // Abort any existing stream
         const hadPrevious = !!abortRef.current;
         console.log(`[SSE-DEBUG] run() called, query=${query.slice(0,30)}..., hadPrevious=${hadPrevious}, sessionId=${sessionId}`);
@@ -236,6 +237,15 @@ export function useAgentStream() {
 
                 if (response.status === 429) {
                     setState(prev => ({ ...prev, concurrencyLimitExceeded: true, error: "已达到最大任务并发上限 (3个)。您可以先等待旧对话完成，或者点击旧对话的“取消”按钮停止它。", isStreaming: false, agentStatus: "error" }));
+                    return;
+                }
+
+                if (response.status === 400 && isAttachOnly) {
+                    // Older gateways may still report a completed re-attach as
+                    // a missing-query error. The persisted history is already
+                    // loaded by the workspace, so this is a clean terminal state.
+                    abortRef.current = null;
+                    setState(prev => ({ ...prev, error: null, isStreaming: false, agentStatus: "done" }));
                     return;
                 }
 
