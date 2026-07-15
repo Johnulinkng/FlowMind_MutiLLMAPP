@@ -456,7 +456,16 @@ export class LegalStreamController {
         let didEmitReplyGenerationStage = false;
         const emitProcessingStage = (stage: string, status: "running" | "done" | "error", extra?: { done?: number; total?: number }) => {
             if (!shouldEmitStages || this.activeStreams.get(threadId)?.isCancelled) return;
-            if (status === "running") lastRunningProcessingStage = stage;
+            if (status === "running") {
+                if (lastRunningProcessingStage && lastRunningProcessingStage !== stage) {
+                    write({ type: "processing_stage", data: { stage: lastRunningProcessingStage, status: "done", ts: Date.now() } });
+                }
+                lastRunningProcessingStage = stage;
+            } else if (status === "done" || status === "error") {
+                if (lastRunningProcessingStage === stage) {
+                    lastRunningProcessingStage = null;
+                }
+            }
             write({ type: "processing_stage", data: { stage, status, ...extra, ts: Date.now() } });
         };
 
@@ -483,12 +492,8 @@ export class LegalStreamController {
                     emitProcessingStage("reply_generation", "running");
                 }
             } else if (event.type === "done") {
-                if (shouldEmitStages) {
-                    if (didEmitReplyGenerationStage) {
-                        emitProcessingStage("reply_generation", "done");
-                    } else if (lastRunningProcessingStage) {
-                        emitProcessingStage(lastRunningProcessingStage, "done");
-                    }
+                if (shouldEmitStages && lastRunningProcessingStage) {
+                    emitProcessingStage(lastRunningProcessingStage, "done");
                 }
             }
             writeToRawReply(event);
