@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useRef, useMemo, type ReactNode } fro
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import { useAgentStream } from "@/hooks/useAgentStream";
+import type { ProcessingStageEvent, ToolEvent, AgentStatus } from "@/hooks/useAgentStream";
 import { ChatColumn } from "@/components/agent/chat-column";
 import type { CanvasContent, ChatMsg } from "@/components/agent/chat-types";
 import {
@@ -1394,6 +1395,68 @@ function GlobalAiEntry({
   );
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// CASE_STAGE_CONFIG — single source of truth for progress track & task steps
+// Covers all 11 caseStage enumerations, scoped by caseType to avoid key collision
+// ─────────────────────────────────────────────────────────────────────────────
+type StageConfigEntry = {
+  step: number;       // 0-indexed step that should be lit
+  label: string;
+  cta: string;
+  ctaAction?: "upload" | "view_docs" | "start_draft" | "review_draft" | "export";
+  isUrgent?: boolean;
+};
+
+const CASE_STAGE_CONFIG: Record<"patent_oa" | "general", Record<string, StageConfigEntry>> = {
+  patent_oa: {
+    empty:              { step: 0, label: "等待上传文件",   cta: "上传 OA 及引证文件",  ctaAction: "upload" },
+    cataloging:         { step: 0, label: "资料整理中",     cta: "查看文件",             ctaAction: "view_docs" },
+    processing:         { step: 1, label: "AI 处理中",      cta: "查看进度",             ctaAction: "view_docs" },
+    oa_pending:         { step: 1, label: "待起草答复",     cta: "开始起草答复",         ctaAction: "start_draft" },
+    deadline_overdue:   { step: 1, label: "答复已逾期",     cta: "加急起草答复",         ctaAction: "start_draft", isUrgent: true },
+    draft_review:       { step: 2, label: "文书待复核",     cta: "审阅草稿",             ctaAction: "review_draft" },
+    translation_review: { step: 2, label: "译文待复核",     cta: "审阅译文",             ctaAction: "review_draft" },
+    ready:              { step: 2, label: "资料就绪",       cta: "发起任务",             ctaAction: "start_draft" },
+    authorized:         { step: 3, label: "已授权",         cta: "查看结果",             ctaAction: "export" },
+    closed:             { step: 3, label: "已结案",         cta: "归档文件",             ctaAction: "export" },
+    archived:           { step: 3, label: "已归档",         cta: "查阅案件",             ctaAction: "view_docs" },
+  },
+  general: {
+    empty:              { step: 0, label: "等待上传文件",   cta: "拖拽上传原文",          ctaAction: "upload" },
+    cataloging:         { step: 0, label: "资料整理中",     cta: "查看文件",              ctaAction: "view_docs" },
+    processing:         { step: 1, label: "AI 翻译中",      cta: "查看翻译进度",          ctaAction: "view_docs" },
+    oa_pending:         { step: 1, label: "等待处理",       cta: "发起翻译任务",          ctaAction: "start_draft" },
+    deadline_overdue:   { step: 1, label: "已逾期",         cta: "立即发起翻译",          ctaAction: "start_draft", isUrgent: true },
+    draft_review:       { step: 2, label: "文书待校对",     cta: "查阅双语对照",          ctaAction: "review_draft" },
+    translation_review: { step: 2, label: "译文待复核",     cta: "查阅双语对照",          ctaAction: "review_draft" },
+    ready:              { step: 2, label: "资料就绪",       cta: "发起翻译任务",          ctaAction: "start_draft" },
+    authorized:         { step: 3, label: "已完成",         cta: "导出结果",              ctaAction: "export" },
+    closed:             { step: 3, label: "已结案",         cta: "归档文件",              ctaAction: "export" },
+    archived:           { step: 3, label: "已归档",         cta: "查阅案件",              ctaAction: "view_docs" },
+  },
+};
+
+const CASE_STAGE_TRACK: Record<"patent_oa" | "general", Array<{ label: string; icon: string }>> = {
+  patent_oa: [
+    { label: "接收 OA 通知",   icon: "📥" },
+    { label: "AI 分析与检索",  icon: "🔍" },
+    { label: "拟定答复草稿",   icon: "✍️" },
+    { label: "复核与提交",     icon: "✅" },
+  ],
+  general: [
+    { label: "收集原文材料",   icon: "📁" },
+    { label: "AI 翻译解析",   icon: "🌐" },
+    { label: "校对与确认",     icon: "🔎" },
+    { label: "归档保存",       icon: "💾" },
+  ],
+};
+
+function getCaseStageConfig(activeCase: Case | null): StageConfigEntry {
+  const caseType = inferCaseType(activeCase) as "patent_oa" | "general";
+  const stage = activeCase?.caseStage || "empty";
+  return CASE_STAGE_CONFIG[caseType][stage] ?? { step: 0, label: "等待上传文件", cta: "上传文件", ctaAction: "upload" };
+}
+
 function CaseLeftPanel({
   activeTab,
   setActiveTab,
@@ -1429,6 +1492,42 @@ function CaseLeftPanel({
     { id: "timeline", label: "时间线", icon: <History size={15} /> },
     { id: "tasks", label: "任务", icon: <ClipboardList size={15} /> },
   ];
+
+  // ── 无案件时：整个左栏变为引导面板，不渲染任何 Tab 内容 ──
+  if (!activeCase) {
+    return (
+      <aside className="fm-case-left">
+        <div className="fm-left-no-case">
+          <div className="fm-left-no-case-icon">
+            <FolderOpen size={28} />
+          </div>
+          <p className="fm-left-no-case-title">轻量会话模式</p>
+          <p className="fm-left-no-case-desc">
+            当前会话独立于案件之外运行。如需文件管理、任务追踪和时间线等完整功能，请前往案件库选择或新建案件。
+          </p>
+          {sessions.length > 0 && (
+            <div className="fm-left-no-case-sessions">
+              <p className="fm-left-no-case-sessions-label">当前轻量会话</p>
+              {sessions.map((session) => {
+                const status = sessionTaskStatus[session.id] ?? (session.isActive ? "processing" : undefined);
+                return (
+                  <button key={session.id} className={`fm-left-session${session.id === activeSessionId ? " active" : ""}`} onClick={() => onSelectSession(session.id)}>
+                    {status === "processing" ? <Loader2 size={13} className="history-status-spinner" /> : <MessageSquare size={13} />}
+                    <span>{session.title}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </aside>
+    );
+  }
+
+  // ── 有案件时：正常的 6-Tab 布局 ──
+  const stageConfig = getCaseStageConfig(activeCase);
+  const caseType = inferCaseType(activeCase) as "patent_oa" | "general";
+  const trackSteps = CASE_STAGE_TRACK[caseType];
 
   return (
     <aside className="fm-case-left">
@@ -1501,7 +1600,7 @@ function CaseLeftPanel({
         )}
         {activeTab === "timeline" && (
           <div className="fm-timeline">
-            {TIMELINE_SCHEMA[inferCaseType(activeCase)].map((item) => (
+            {(TIMELINE_SCHEMA[inferCaseType(activeCase)] ?? []).map((item) => (
               <TimelineDateRow
                 key={item.key}
                 label={item.label}
@@ -1514,11 +1613,23 @@ function CaseLeftPanel({
           </div>
         )}
         {activeTab === "tasks" && (
-          <div className="fm-info-stack">
-            <TaskRow label="上传案件文件" done={docs.length > 0} />
-            <TaskRow label="AI 解析或生成草稿" done={workspaceDocuments.length > 0 || sessions.some((session) => sessionTaskStatus[session.id] === "completed")} />
-            <TaskRow label="人工审核文书" done={workspaceDocuments.length > 0} />
-            <TaskRow label="导出提交版本" done={false} />
+          <div className="fm-dynamic-tasks">
+            {trackSteps.map((trackStep, index) => {
+              const isActive = stageConfig.step === index;
+              const isDone = stageConfig.step > index;
+              return (
+                <div key={index} className={`fm-dynamic-task-row${isDone ? " done" : isActive ? " active" : ""}${stageConfig.isUrgent && isActive ? " urgent" : ""}` }>
+                  <span className="fm-dynamic-task-icon">
+                    {isDone ? <Check size={13} /> : <span>{trackStep.icon}</span>}
+                  </span>
+                  <span className="fm-dynamic-task-copy">
+                    <strong>{trackStep.label}</strong>
+                    {isActive && <em>{stageConfig.label}</em>}
+                  </span>
+                  {isActive && <span className="fm-dynamic-task-dot" />}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
@@ -1698,47 +1809,103 @@ function CaseCanvasHome({
   onViewDocument: (document: WorkspaceDocument) => void;
   onPreviewSource: (document: CaseDocument) => void;
 }) {
+  const caseType = inferCaseType(activeCase) as "patent_oa" | "general";
+  const track = CASE_STAGE_TRACK[caseType];
+  const stageConfig = getCaseStageConfig(activeCase);
+  const tone = caseTone(activeCase);
+  const deadlineDays = daysUntil(activeCase?.deadlineAt || activeCase?.replyDeadline);
+
+  // ── No case selected ──
+  if (!activeCase) {
+    return (
+      <div className="fm-canvas-home fm-canvas-home--empty">
+        <div className="fm-canvas-home-empty-icon"><Sparkles size={40} /></div>
+        <h2>选择案件后开始工作</h2>
+        <p>请从左侧面板选择一个案件，或在案件库中新建案件后返回此工作台。</p>
+      </div>
+    );
+  }
+
   return (
     <div className="fm-canvas-home">
-      <div className="fm-home-title">{activeCase?.title || "选择案件后开始工作"}</div>
-      <p>{[activeCase?.applicant, activeCase?.techField, activeCase?.examType].filter(Boolean).join(" · ") || activeCase?.summary || "案件资料尚待 AI 从文件中提取"}</p>
-      <div className="fm-stepper">
-        <Step label="接收材料" done={docs.length > 0} />
-        <Step label="AI 处理" done={workspaceDocuments.length > 0 || sessions.length > 0} />
-        <Step label="人工审核" done={false} />
-        <Step label="导出提交" done={false} />
+      {/* ── Hero Banner ── */}
+      <div className={`fm-canvas-hero ${tone}`}>
+        <div className="fm-canvas-hero-main">
+          <h2 className="fm-canvas-hero-title">{activeCase.title}</h2>
+          <p className="fm-canvas-hero-meta">
+            {[activeCase.applicant, activeCase.patentNo, activeCase.techField].filter(Boolean).join(" · ") || activeCase.summary || "案件资料尚待 AI 从文件中提取"}
+          </p>
+        </div>
+        <div className="fm-canvas-hero-aside">
+          <span className={`fm-status-pill ${tone}`}>{stageConfig.label}</span>
+          {typeof deadlineDays === "number" && (
+            <span className={`fm-canvas-deadline ${tone}`}>
+              {deadlineDays < 0 ? `逾期 ${Math.abs(deadlineDays)} 天` : `剩余 ${deadlineDays} 天`}
+            </span>
+          )}
+        </div>
       </div>
-      <div className="fm-panel-box">
-        <div className="fm-panel-title">最近生成的文档</div>
-        {workspaceDocuments.slice(0, 5).map((document) => (
-          <button key={document.key} className="fm-doc-entry" onClick={() => onViewDocument(document)}>
-            <PackageOpen size={15} />
-            <span>{document.title}</span>
-            <em>打开</em>
-          </button>
-        ))}
-        {workspaceDocuments.length === 0 && <div className="fm-empty-line">暂无生成文档。</div>}
-      </div>
-      <div className="fm-panel-box">
-        <div className="fm-panel-title">案件文件</div>
-        {docs.slice(0, 6).map((doc) => (
-          <button key={doc.id} className="fm-doc-entry" onClick={() => onPreviewSource(doc)}>
-            <FileText size={15} />
-            <span>{doc.filename}</span>
-            <em>预览</em>
-          </button>
-        ))}
-        {docs.length === 0 && <div className="fm-empty-line">暂无文件。</div>}
-      </div>
-    </div>
-  );
-}
 
-function Step({ label, done }: { label: string; done: boolean }) {
-  return (
-    <div className={`fm-step${done ? " done" : ""}`}>
-      <span>{done ? <Check size={12} /> : null}</span>
-      <strong>{label}</strong>
+      {/* ── Progress Track ── */}
+      <div className="fm-progress-track">
+        {track.map((trackStep, index) => {
+          const isActive = stageConfig.step === index;
+          const isDone = stageConfig.step > index;
+          return (
+            <div key={index} className={`fm-progress-node${isDone ? " done" : isActive ? " active" : ""}${stageConfig.isUrgent && isActive ? " urgent" : ""}`}>
+              <div className="fm-progress-node-circle">
+                {isDone ? <Check size={14} /> : <span className="fm-progress-node-icon">{trackStep.icon}</span>}
+              </div>
+              {index < track.length - 1 && <div className={`fm-progress-connector${isDone ? " done" : ""}`} />}
+              <p className="fm-progress-node-label">{trackStep.label}</p>
+              {isActive && <p className="fm-progress-node-sub">{stageConfig.label}</p>}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* ── Recent Artifacts ── */}
+      {workspaceDocuments.length > 0 && (
+        <div className="fm-canvas-section">
+          <div className="fm-canvas-section-title"><PackageOpen size={14} />最近生成的文档</div>
+          <div className="fm-canvas-doc-grid">
+            {workspaceDocuments.slice(0, 6).map((document) => (
+              <button key={document.key} className="fm-canvas-doc-card" onClick={() => onViewDocument(document)}>
+                <span className="fm-canvas-doc-kind">{document.kind === "translation" ? "译文" : document.kind === "oa_drafting" ? "陈述书" : "文书"}</span>
+                <span className="fm-canvas-doc-title">{document.title}</span>
+                <span className="fm-canvas-doc-open">打开 →</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* ── Case Files ── */}
+      {docs.length > 0 && (
+        <div className="fm-canvas-section">
+          <div className="fm-canvas-section-title"><FileText size={14} />案件文件</div>
+          <div className="fm-canvas-file-list">
+            {docs.slice(0, 6).map((doc) => {
+              const status = documentTreeStatus(doc);
+              return (
+                <button key={doc.id} className="fm-canvas-file-row" onClick={() => onPreviewSource(doc)}>
+                  <FileText size={13} />
+                  <span>{doc.filename}</span>
+                  <span className={`fm-canvas-file-status ${status.tone}`}>{status.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* ── Empty State (no files, no docs) ── */}
+      {docs.length === 0 && workspaceDocuments.length === 0 && (
+        <div className="fm-canvas-empty-hint">
+          <Upload size={22} />
+          <p>暂无文件和生成产物。请在右侧 AI 输入框上传文件或发起第一个任务。</p>
+        </div>
+      )}
     </div>
   );
 }
@@ -1751,6 +1918,103 @@ function friendlyStageLabel(stage?: string | null): string {
   if (stage === "oa_planning") return "正在分析 OA 策略";
   if (stage === "reply_generation") return "正在生成回复";
   return "暂无进行中的任务";
+}
+
+// ── Tool name → Chinese label dictionary with fallback ──
+const TOOL_NAME_MAP: Record<string, string> = {
+  translate_document: "翻译文档",
+  draft_oa_reply: "起草 OA 答复",
+  read_document: "读取文件",
+  search_case: "检索案件",
+  search_knowledge: "查询知识库",
+  analyze_claims: "分析权利要求",
+  extract_terms: "提取术语",
+  summarize: "摘要整理",
+  classify_intent: "识别任务意图",
+  parse_file: "解析文件",
+  index_document: "建立检索索引",
+};
+
+function toolDisplayName(toolName: string): string {
+  return TOOL_NAME_MAP[toolName] ?? `正在执行：${toolName}`;
+}
+
+function AgentExecutionTrace({
+  isStreaming,
+  agentStatus,
+  processingEvents,
+  toolEvents,
+  error,
+  hasCanvasAvailable,
+  canvasDismissed,
+  onToggleCanvas,
+  mode,
+}: {
+  isStreaming: boolean;
+  agentStatus: AgentStatus;
+  processingEvents: ProcessingStageEvent[];
+  toolEvents: ToolEvent[];
+  error: string | null;
+  hasCanvasAvailable: boolean;
+  canvasDismissed: boolean;
+  onToggleCanvas: () => void;
+  mode: "running" | "done" | "error" | "idle";
+}) {
+  // ── Derive headline from current stage or overall status ──
+  const activeStage = processingEvents.find((e) => e.status === "running") ?? processingEvents[processingEvents.length - 1] ?? null;
+  const stageLabel = isStreaming
+    ? friendlyStageLabel(activeStage?.stage)
+    : agentStatus === "done"
+    ? "AI 任务已完成"
+    : agentStatus === "error"
+    ? "AI 任务遇到错误"
+    : "暂无进行中的任务";
+
+  const subLabel = isStreaming && activeStage
+    ? `阶段：${friendlyStageLabel(activeStage.stage)}`
+    : error
+    ? error.slice(0, 80)
+    : null;
+
+  // ── Only show tool list when there are tool events ──
+  const hasTools = toolEvents.length > 0;
+
+  // ── idle with no history: render nothing ──
+  if (mode === "idle" && !hasTools) return null;
+
+  return (
+    <div className={`fm-exec-trace ${mode}`}>
+      <div className="fm-exec-trace-head">
+        <span className="fm-exec-trace-dot" />
+        <span className="fm-exec-trace-title">
+          <strong>{stageLabel}</strong>
+          {subLabel && <em>{subLabel}</em>}
+        </span>
+        {hasCanvasAvailable && (
+          <button className="fm-exec-trace-canvas-btn" onClick={onToggleCanvas}>
+            {canvasDismissed ? "打开画布" : "收起画布"}
+          </button>
+        )}
+      </div>
+      {hasTools && (
+        <div className="fm-exec-tool-list">
+          {toolEvents.map((tool, index) => {
+            const statusClass = tool.status === "running" ? "running" : tool.status === "error" ? "error" : "success";
+            const icon = tool.status === "running" ? "⟳" : tool.status === "error" ? "✗" : "✓";
+            const latency = tool.latency_ms != null ? `${(tool.latency_ms / 1000).toFixed(1)}s` : null;
+            const queryHint = tool.query ? ` (${tool.query.slice(0, 30)})` : "";
+            return (
+              <div key={tool.id ?? index} className={`fm-exec-tool-row ${statusClass}`}>
+                <span className="fm-exec-tool-icon">{icon}</span>
+                <span className="fm-exec-tool-name">{toolDisplayName(tool.tool_name)}{queryHint}</span>
+                {latency && <span className="fm-exec-tool-latency">{latency}</span>}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function upsertActiveSession(prev: Session[], session: Session, removeSessionId?: string | null): Session[] {
@@ -3077,13 +3341,6 @@ export default function WorkbenchPage() {
     { id: "filecenter", label: "文件中心", icon: <FileText size={15} /> },
     { id: "knowledge", label: "知识库", icon: <BookOpen size={15} /> },
   ];
-  const taskPanelText = state.isStreaming
-    ? friendlyStageLabel(state.currentStage?.stage)
-    : state.agentStatus === "done"
-      ? "上一次 AI 任务已完成"
-      : state.agentStatus === "error"
-        ? "AI 任务遇到错误"
-        : "暂无进行中的任务，可在下方发起";
   const taskPanelMode = state.isStreaming ? "running" : state.agentStatus === "done" ? "done" : state.agentStatus === "error" ? "error" : "idle";
 
   const renderMainSurface = () => {
@@ -3252,16 +3509,17 @@ export default function WorkbenchPage() {
             </section>
 
             <aside className="fm-ai-panel">
-              <div className={`fm-task-panel ${taskPanelMode}`}>
-                <span className="fm-task-dot" />
-                <div>
-                  <strong>AI 任务状态</strong>
-                  <p>{taskPanelText}</p>
-                </div>
-                {hasCanvasAvailable && (
-                  <button onClick={handleToggleCanvas}>{canvasDismissed ? "打开画布" : "收起画布"}</button>
-                )}
-              </div>
+              <AgentExecutionTrace
+                isStreaming={state.isStreaming}
+                agentStatus={state.agentStatus}
+                processingEvents={state.processingEvents}
+                toolEvents={state.toolEvents}
+                error={state.error}
+                hasCanvasAvailable={hasCanvasAvailable}
+                canvasDismissed={canvasDismissed}
+                onToggleCanvas={handleToggleCanvas}
+                mode={taskPanelMode}
+              />
               <ChatColumn
                 statusEvents={state.statusEvents}
                 toolEvents={state.toolEvents}

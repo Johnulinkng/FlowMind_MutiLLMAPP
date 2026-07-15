@@ -37,11 +37,6 @@
     # Frontend workbench (web)
     handle /workbench* {
         reverse_proxy web:3000 {
-            transport http {
-                response_header_timeout 0
-                read_timeout             0
-            }
-            flush_interval -1
             header_up X-Forwarded-Proto https
         }
         @htmlPagesWorkbench {
@@ -54,11 +49,6 @@
     # Landing page (flowmind-landing)
     handle {
         reverse_proxy flowmind-landing:3000 {
-            transport http {
-                response_header_timeout 0
-                read_timeout             0
-            }
-            flush_interval -1
             header_up X-Forwarded-Proto https
         }
         @htmlPagesLanding {
