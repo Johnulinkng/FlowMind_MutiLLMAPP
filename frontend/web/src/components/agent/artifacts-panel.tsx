@@ -2672,7 +2672,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
         const translatedRenderBlocks = buildRenderBlocks(displayParagraphs, displayBreaks);
         return (
             <div className={`translation-canvas${isExpanded ? " expanded" : ""}`} style={{ display: "flex", flexDirection: "row", flex: 1, overflow: "hidden", minHeight: 0 }}>
-                {isExpanded && (
+                {true && (
                     <div
                         className="source-pane translation-pane translation-source-pane"
                         ref={sourcePaneRef}

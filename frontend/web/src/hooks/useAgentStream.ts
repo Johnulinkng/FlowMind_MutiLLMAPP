@@ -605,19 +605,21 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any; id
             };
         }
         case "done": {
-            const fallbackDoneStage =
-                !prev.hasStructuredProcessingStage && prev.currentStage?.status === "running"
-                    ? { ...prev.currentStage, status: "done" as const, ts: Date.now() }
-                    : prev.currentStage;
+            const finalProcessingEvents = prev.processingEvents.map(e => 
+                e.status === "running" ? { ...e, status: "done" as const } : e
+            );
+            const finalCurrentStage = prev.currentStage?.status === "running"
+                ? { ...prev.currentStage, status: "done" as const, ts: Date.now() }
+                : prev.currentStage;
             return {
                 ...prev,
                 isStreaming: false,
                 agentStatus: prev.agentStatus === "error" ? "error" : "done",
                 oaOptionsLoading: false,
-                currentStage: fallbackDoneStage,
-                processingEvents: fallbackDoneStage && !prev.hasStructuredProcessingStage
-                    ? upsertProcessingEvent(prev.processingEvents, fallbackDoneStage)
-                    : prev.processingEvents,
+                currentStage: finalCurrentStage,
+                processingEvents: finalProcessingEvents.length > 0 
+                    ? finalProcessingEvents 
+                    : (finalCurrentStage ? upsertProcessingEvent(prev.processingEvents, finalCurrentStage) : prev.processingEvents),
             };
         }
         default:
