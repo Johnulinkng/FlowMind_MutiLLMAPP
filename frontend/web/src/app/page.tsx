@@ -569,6 +569,7 @@ function DashboardSurface({
   sessions,
   documents,
   documentsLoading,
+  loading,
   sessionTaskStatus,
   onNavigate,
   onOpenCase,
@@ -579,6 +580,7 @@ function DashboardSurface({
   sessions: Session[];
   documents: CaseDocument[];
   documentsLoading: boolean;
+  loading: boolean;
   sessionTaskStatus: Record<string, SessionTaskStatus>;
   onNavigate: (view: ShellView) => void;
   onOpenCase: (caseId: string) => void;
@@ -651,7 +653,8 @@ function DashboardSurface({
           <button className="fm-link-btn" onClick={() => onNavigate("cases")}>查看案件库</button>
         </div>
         <div className="fm-todo-list">
-          {!hasTodos && <div className="fm-empty-line">暂无紧急期限或进行中的任务。</div>}
+          {loading && <div className="fm-empty-line">加载中...</div>}
+          {!loading && !hasTodos && <div className="fm-empty-line">暂无紧急期限或进行中的任务。</div>}
           {activeSessions.slice(0, 4).map((session) => (
             <button key={session.id} className="fm-todo-item" onClick={() => session.caseId && onOpenCase(session.caseId)}>
               <span className="fm-todo-check active"><Loader2 size={13} /></span>
@@ -684,7 +687,8 @@ function DashboardSurface({
           {recentCases(cases).map((item) => (
             <CaseCard key={item.id} item={item} onOpen={() => onOpenCase(item.id)} />
           ))}
-          {cases.length === 0 && <div className="fm-empty-line">还没有案件，先新建一个工作区。</div>}
+          {loading && <div className="fm-empty-line">加载中...</div>}
+          {!loading && cases.length === 0 && <div className="fm-empty-line">还没有案件，先新建一个工作区。</div>}
         </div>
       </section>
     </main>
@@ -2347,7 +2351,9 @@ export default function WorkbenchPage() {
     setActiveCanvasMsgId(null);
     setRequestedArtifactId(null);
     setActiveSourceDocument(null);
-    setShellView("case");
+    if (caseId || activeCaseId) {
+      setShellView("case");
+    }
     setFlowLauncherMode(null);
     if (caseId) setActiveCaseId(caseId);
     setSubmittedCanvasParagraphContext(revisionContext ?? null);
@@ -3352,6 +3358,7 @@ export default function WorkbenchPage() {
           sessions={sessions}
           documents={workspaceDocuments}
           documentsLoading={workspaceDocumentsLoading}
+          loading={isSidebarLoading || isSessionLoading}
           sessionTaskStatus={sessionTaskStatus}
           onNavigate={setShellView}
           onOpenCase={handleSelectCase}
