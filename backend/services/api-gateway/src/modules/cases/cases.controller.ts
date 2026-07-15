@@ -37,7 +37,7 @@ export class CasesController {
     async updateCaseTimeline(
         @Req() request: FastifyRequest,
         @Param("caseId") caseId: string,
-        @Body() body: { filingDate?: string | null; oaIssueDate?: string | null }
+        @Body() body: Record<string, string | null>
     ) {
         const user = await this.authService.requireAuth(request);
         return this.casesService.updateCaseTimeline(caseId, user.orgId, user.id, body);

@@ -325,13 +325,14 @@ export class CasesService {
         id: string,
         orgId: string,
         lawyerId: string,
-        patch: { filingDate?: string | null; oaIssueDate?: string | null }
+        patch: Record<string, string | null>
     ): Promise<StoredCase> {
         await this.getCase(id, orgId, lawyerId);
-        const set: Partial<StoredCase> = { updatedAt: new Date().toISOString() };
+        const set: Record<string, any> = { updatedAt: new Date().toISOString() };
         const unset: Record<string, ""> = {};
 
-        for (const field of ["filingDate", "oaIssueDate"] as const) {
+        const ALLOWED_FIELDS = ["filingDate", "oaIssueDate", "replyDeadline", "signingDate", "effectiveDate"];
+        for (const field of ALLOWED_FIELDS) {
             if (!(field in patch)) continue;
             const value = typeof patch[field] === "string" ? patch[field]!.trim() : "";
             if (!value) {
@@ -345,7 +346,7 @@ export class CasesService {
 
         await this.store.cases.updateOne(
             { id, orgId, lawyerId },
-            { $set: set, ...(Object.keys(unset).length > 0 ? { $unset: unset } : {}) }
+            { $set: set as Partial<StoredCase>, ...(Object.keys(unset).length > 0 ? { $unset: unset } : {}) }
         );
         return this.getCase(id, orgId, lawyerId);
     }
