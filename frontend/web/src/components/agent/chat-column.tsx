@@ -2010,40 +2010,43 @@ function EmptyState({ variant, suggestions, onSuggest, text, onFileDrop, onTrans
           </div>
         </div>
 
-        {/* Action suggestion cards */}
-        <div className="suggestion-grid">
-          {suggestions.map((s, i) => {
-            const iconInfo = SUGGESTION_ICONS[i];
-            return (
-              <button key={s.label} className="suggestion-card" onClick={() => onSuggest(s.body)}>
-                <div className="suggestion-card-header">
-                  {iconInfo && (
-                    <div className={`suggestion-card-icon ${iconInfo.variant}`}>
-                      {iconInfo.icon}
-                    </div>
-                  )}
-                  <strong>{s.label}</strong>
+        {/* Compact assistant stays Q&A-first. Delivery shortcuts live in the workbench. */}
+        {(suggestions.length > 0 || variant === "workbench") && (
+          <div className="suggestion-grid">
+            {suggestions.map((s, i) => {
+              const iconInfo = SUGGESTION_ICONS[i];
+              return (
+                <button key={s.label} className="suggestion-card" onClick={() => onSuggest(s.body)}>
+                  <div className="suggestion-card-header">
+                    {iconInfo && (
+                      <div className={`suggestion-card-icon ${iconInfo.variant}`}>
+                        {iconInfo.icon}
+                      </div>
+                    )}
+                    <strong>{s.label}</strong>
+                  </div>
+                  <div className="suggestion-card-body">
+                    {s.body.length > 65 ? `${s.body.slice(0, 65)}…` : s.body}
+                  </div>
+                </button>
+              );
+            })}
+            {variant === "workbench" && (
+              <div
+                className={`suggestion-card drop-zone-card${dropActive ? " drop-active" : ""}`}
+                onDragOver={handleDragOver}
+                onDragLeave={handleDragLeave}
+                onDrop={handleTranslationDropEvent}
+              >
+                <div className="drop-zone-icon">
+                  <IconUpload size={20} />
                 </div>
-                <div className="suggestion-card-body">
-                  {s.body.length > 65 ? `${s.body.slice(0, 65)}…` : s.body}
-                </div>
-              </button>
-            );
-          })}
-          {/* Drag-drop translation card */}
-          <div
-            className={`suggestion-card drop-zone-card${dropActive ? " drop-active" : ""}`}
-            onDragOver={handleDragOver}
-            onDragLeave={handleDragLeave}
-            onDrop={handleTranslationDropEvent}
-          >
-            <div className="drop-zone-icon">
-              <IconUpload size={20} />
-            </div>
-            <strong>{text.dropZoneLabel}</strong>
-            <span className="drop-zone-hint">{dropActive ? text.dropZoneActive : text.dropZoneHint}</span>
+                <strong>{text.dropZoneLabel}</strong>
+                <span className="drop-zone-hint">{dropActive ? text.dropZoneActive : text.dropZoneHint}</span>
+              </div>
+            )}
           </div>
-        </div>
+        )}
 
         {/* Footnote disclaimer */}
         <p className="chat-empty-footnote">

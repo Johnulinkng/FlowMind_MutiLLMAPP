@@ -1385,7 +1385,7 @@ function GlobalAiEntry({
         <div className="fm-ai-drawer-head">
           <div>
             <strong>{selectedTitle}</strong>
-            <span>{selectedFlow ? "选择要处理的案件" : "日常问答与附件阅读，正式交付请进入工作台"}</span>
+            <span>{selectedFlow ? "选择案件后进入工作台，不会自动发起任务" : "日常问答与附件阅读，正式交付请进入工作台"}</span>
           </div>
           <button onClick={onClose} aria-label="关闭"><X size={16} /></button>
         </div>
@@ -2903,16 +2903,12 @@ export default function WorkbenchPage() {
     }
   }, [abort, activeCaseId, activeSessionId, cases, collapseCanvas, handleSelectSession, reset, sessions]);
 
-  const handleLaunchFlow = useCallback((caseId: string, flow: QuickFlow) => {
-    void (async () => {
-      await handleSelectCase(caseId, false);
-      if (flow === "qa") return;
-      const submittedPrompt = flow === "oa"
-        ? "请基于当前案件文件起草 OA 答复文件；如果还需要先确认答复策略，请先给出可选择的策略。"
-        : "请翻译当前案件中的专利文件。如果没有指定目标语言，请根据原文语言在中文和英文之间翻译，并保持原文结构。";
-      if (submittedPrompt) handleSubmit(submittedPrompt, caseId, true);
-    })();
-  }, [handleSelectCase, handleSubmit]);
+  const handleLaunchFlow = useCallback((caseId: string, _flow: QuickFlow) => {
+    // Choosing a case is navigation, not consent to send an AI request. The
+    // user can review files and state the actual delivery instruction inside
+    // the workspace before anything is submitted.
+    void handleSelectCase(caseId, false);
+  }, [handleSelectCase]);
 
   const handlePromotedGlobalSession = useCallback((caseId: string, sessionId: string) => {
     void (async () => {

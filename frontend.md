@@ -589,7 +589,7 @@ For a new free-form request, `GET /api/v1/legal/stream` first emits `session_cre
 { "type": "case_created", "data": { "caseId": "case_abc123", "sessionId": "session_xyz789", "title": "会话标题" } }
 ```
 
-The global assistant keeps ordinary replies in its drawer. On `case_created`, it opens the returned case and reattaches the same running session; it must not submit the user request a second time. Explicit OA, translation, and case-QA shortcuts continue to use the case picker before starting their existing flow.
+The global assistant keeps ordinary replies in its drawer. On `case_created`, it opens the returned case and reattaches the same running session; it must not submit the user request a second time. The compact drawer has no auto-send translation card: attachments use the normal composer and are submitted only when the user explicitly sends a message. OA, translation, and case-QA entry points may open the case picker, but selecting a case only enters the workspace and must never create a conversational turn by itself.
 
 `isActive` indicates a background/reattachable legal stream is still running for that session. The workbench sidebar should show an inline loading state while true, then a warm completed reminder after the session transitions back to inactive until the user opens that session.
 
@@ -1697,7 +1697,7 @@ WorkbenchPage
 
 The left `文件` list is also navigation for the center workspace. Selecting a source document opens an authenticated preview in the center column: PDF and images use the owned raw-file endpoint, while text/office formats use the cached-text endpoint. Selecting a generated artifact opens the corresponding stable artifact id rather than whichever canvas tab happened to be active. Repeated VFS snapshots with the same artifact id are collapsed to the newest version, so progressive OA updates do not create duplicate `OA reply` entries.
 
-The dashboard cards and floating AI entry open a case picker for OA drafting, translation, or case Q&A. The floating entry also accepts a free-form task; the frontend forwards that text unchanged after the user selects a case, and the legal-stream LLM performs intent classification. Selecting an existing case starts a new case-scoped session for generation actions; switching cases aborts and clears the previous case session first so a request cannot be appended to another matter's thread. OA and translation launchers inspect persisted document metadata first: a case with no files opens the workspace for upload and does not submit an empty generation request.
+The dashboard cards open a case picker for OA drafting or translation, while the floating assistant handles ordinary Q&A and attachments in its compact drawer. Selecting an existing case is navigation only: it enters the case workspace without creating a session or submitting a generated prompt. The user reviews the case files and explicitly sends the real delivery instruction from the workbench composer. Switching cases still aborts and clears the previous case session first so a later request cannot be appended to another matter's thread.
 
 The file center loads the authenticated user's document catalog once through `GET /api/v1/documents`. Documents filed to current cases are grouped by case; legacy `temp_*` documents are shown in a stable "待归档" section and can be linked with `PATCH /api/v1/documents/:docId/case`. The link writes `workspaceCaseId` and preserves the original `caseId`, so VFS history and historical `storage://` references continue to work. The file center uses a single loading state and never renders per-case placeholder rows that look like files and then disappear.
 
@@ -1722,8 +1722,8 @@ Handles all user interaction. Consumes `useAgentStream` state to display inline 
 | Inline thinking trace | `<ThinkingTrace>` collapsible (default collapsed) — shows step tracker + deduplicated tool call summary |
 | Streaming reply | Shows `directReply` with typewriter caret during `isStreaming` (not limited to `agentStatus === "assistant"` — works after draft too) |
 | Empty stream guard | Backend now surfaces an error event if the LLM returns no text and no tool calls, rather than silently completing with only `done` |
-| Empty state | `<EmptyState>` with 4 suggestion cards + 1 translation drop zone card |
-| Translation drop zone (auto-send) | Drop files onto "法务翻译" card → auto-upload + auto-send translation request via `onTranslationDrop`. No manual send needed. Prompt: "请翻译附件中的文档，并输出中英双语对照版本。" |
+| Empty state | Workbench `<EmptyState>` may show suggestion cards and one translation drop zone; compact global assistant shows neither delivery shortcuts nor the translation card |
+| Translation drop zone (workbench only) | Drop files onto the workbench translation card → upload + submit the translation request via `onTranslationDrop`. The compact assistant uses the normal attachment composer and requires an explicit send action. |
 
 The live execution trace is shown only before visible reply text starts. When a reply completes, its processing/tool snapshot is attached to that assistant message and rendered as that message's collapsible historical trace; a later turn never replaces it and no stale “处理中” block remains below completed answer text.
 
