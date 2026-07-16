@@ -10676,12 +10676,16 @@ textarea {
 
 .fm-ai-workbench-entry button:hover { background: var(--brand-soft); border-color: rgba(30, 58, 138, 0.28); }
 .fm-ai-drawer.compact .fm-global-chat-body { height: min(414px, calc(100vh - 250px)); }
-.chat-col--compact .chat-messages { background: linear-gradient(180deg, rgba(247, 244, 239, 0.55), transparent 35%); }
+.chat-col--compact .chat-messages {
+  overflow-x: hidden;
+  background: linear-gradient(180deg, rgba(247, 244, 239, 0.55), transparent 35%);
+}
 
 .chat-col--compact .chat-empty--compact {
   min-height: 0;
   height: 100%;
   padding: 26px 24px 18px;
+  overflow: hidden;
 }
 
 .chat-col--compact .chat-empty--compact .chat-empty-inner { width: 100%; max-width: 300px; }

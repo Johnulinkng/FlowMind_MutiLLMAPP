@@ -1384,7 +1384,7 @@ function GlobalAiEntry({
         <div className="fm-ai-drawer-head">
           <div>
             <strong>{selectedTitle}</strong>
-            <span>{selectedFlow ? "选择要处理的案件" : "直接提问，生成文书时会自动建立案件"}</span>
+            <span>{selectedFlow ? "选择要处理的案件" : "日常问答与附件阅读，正式交付请进入工作台"}</span>
           </div>
           <button onClick={onClose} aria-label="关闭"><X size={16} /></button>
         </div>
