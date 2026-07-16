@@ -22,7 +22,7 @@ import type { CanvasParagraphContext, PendingCanvasParagraphRevision } from "@/l
 import { useI18n } from "@/components/providers/i18n-provider";
 import {
   MessageSquare, BookOpen, FolderOpen, Plus, Activity, LogOut, Bell, FileText, Loader2,
-  Languages, Search, Sparkles, ArrowLeft, ArrowRight, FileCheck2, History, ClipboardList, Check, PackageOpen, Save, X, Download, RotateCcw, Upload
+  Languages, Search, Sparkles, ArrowLeft, ArrowRight, FileCheck2, History, ClipboardList, Check, PackageOpen, Save, X, Download, RotateCcw, Upload, ArrowDownUp
 } from "lucide-react";
 import { ReleaseNotesModal, CURRENT_VERSION, RELEASE_NOTES } from "@/components/ui/ReleaseNotesModal";
 import { TerminologySkeleton } from "@/components/knowledge/terminology-skeleton";
@@ -576,12 +576,30 @@ function recentCases(cases: Case[]): Case[] {
 
 function DashboardSkeleton({ variant }: { variant: "banner" | "todo" | "case" }) {
   if (variant === "banner") {
-    return <span className="fm-dashboard-skeleton banner"><span /><span /><span /></span>;
+    return (
+      <span className="fm-dashboard-skeleton banner" aria-hidden="true">
+        <span className="fm-skeleton-line wide" />
+        <span className="fm-skeleton-line short" />
+      </span>
+    );
   }
   if (variant === "todo") {
-    return <div className="fm-dashboard-skeleton todo"><span /><span /><span /></div>;
+    return (
+      <div className="fm-dashboard-skeleton todo" aria-hidden="true">
+        <span className="fm-skeleton-circle" />
+        <span className="fm-skeleton-copy"><span /><span /></span>
+        <span className="fm-skeleton-pill" />
+      </div>
+    );
   }
-  return <div className="fm-dashboard-skeleton case"><span /><span /><span /><span /></div>;
+  return (
+    <div className="fm-dashboard-skeleton case" aria-hidden="true">
+      <span className="fm-skeleton-card-top"><span /><span /></span>
+      <span className="fm-skeleton-card-title"><span /><span /></span>
+      <span className="fm-skeleton-card-meta" />
+      <span className="fm-skeleton-card-foot" />
+    </div>
+  );
 }
 
 function DashboardSurface({
@@ -680,7 +698,7 @@ function DashboardSurface({
         <div className="fm-todo-list">
           {loading && Array.from({ length: 3 }, (_, index) => <DashboardSkeleton key={index} variant="todo" />)}
           {!loading && !hasTodos && <div className="fm-empty-line">暂无紧急期限或进行中的任务。</div>}
-          {activeSessions.slice(0, 4).map((session) => (
+          {!loading && activeSessions.slice(0, 4).map((session) => (
             <button key={session.id} className="fm-todo-item" onClick={() => session.caseId && onOpenCase(session.caseId)}>
               <span className="fm-todo-check active"><Loader2 size={13} /></span>
               <span className="fm-todo-body">
@@ -690,7 +708,7 @@ function DashboardSurface({
               <span className="fm-badge normal">处理中</span>
             </button>
           ))}
-          {deadlineCases.map(({ item, days }) => (
+          {!loading && deadlineCases.map(({ item, days }) => (
             <button key={item.id} className="fm-todo-item" onClick={() => onOpenCase(item.id)}>
               <span className="fm-todo-check" />
               <span className="fm-todo-body">
@@ -709,7 +727,7 @@ function DashboardSurface({
           <button className="fm-link-btn" onClick={() => onNavigate("cases")}>查看全部</button>
         </div>
         <div className="fm-case-grid">
-          {recentCases(cases).map((item) => (
+          {!loading && recentCases(cases).map((item) => (
             <CaseCard key={item.id} item={item} onOpen={() => onOpenCase(item.id)} />
           ))}
           {loading && Array.from({ length: 3 }, (_, index) => <DashboardSkeleton key={index} variant="case" />)}
@@ -770,15 +788,24 @@ function CaseLibrarySurface({
         </div>
         <button className="fm-primary-btn" onClick={onCreateCase}><Plus size={15} /> 新建案件</button>
       </div>
-      <div className="fm-toolbar">
+      <div className="fm-toolbar" role="search" aria-label="案件搜索与筛选">
         <label className="fm-search">
           <Search size={15} />
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索案号 / 标题 / 状态" />
         </label>
-        <div className="fm-filter-row">
-          {filters.map((item) => (
-            <button key={item} className={`fm-filter-chip${filter === item ? " active" : ""}`} onClick={() => setFilter(item)}>{item}</button>
-          ))}
+        <div className="fm-toolbar-controls">
+          <div className="fm-sort-summary" aria-label="当前排序：最近更新">
+            <ArrowDownUp size={14} />
+            <span>排序</span>
+            <strong>最近更新</strong>
+          </div>
+          <span className="fm-toolbar-divider" aria-hidden="true" />
+          <div className="fm-filter-row" aria-label="案件状态">
+            {filters.map((item) => (
+              <button key={item} className={`fm-filter-chip${filter === item ? " active" : ""}`} onClick={() => setFilter(item)}>{item}</button>
+            ))}
+          </div>
+          <span className="fm-filter-result">{visible.length} 个案件</span>
         </div>
       </div>
       <div className="fm-case-grid">
@@ -1301,6 +1328,7 @@ function GlobalAiEntry({
   onPrepareCase,
   onCreateCase,
   onPromotedCase,
+  onEnterWorkspace,
 }: {
   mode: FlowLauncherMode | null;
   cases: Case[];
@@ -1312,6 +1340,7 @@ function GlobalAiEntry({
   onPrepareCase: (caseId: string) => void;
   onCreateCase: () => Promise<Case | null>;
   onPromotedCase: (caseId: string, sessionId: string) => void;
+  onEnterWorkspace: () => void;
 }) {
   const [creating, setCreating] = useState(false);
   const [messages, setMessages] = useState<ChatMsg[]>([]);
@@ -1351,7 +1380,7 @@ function GlobalAiEntry({
       <button className="fm-ai-fab active" onClick={onClose} aria-label="关闭 AI 助手" title="关闭 AI 助手">
         <X size={20} />
       </button>
-      <aside className="fm-ai-drawer" aria-label="AI 助手">
+      <aside className={`fm-ai-drawer${mode === "menu" ? " compact" : ""}`} aria-label="AI 助手">
         <div className="fm-ai-drawer-head">
           <div>
             <strong>{selectedTitle}</strong>
@@ -1362,16 +1391,16 @@ function GlobalAiEntry({
 
         {!selectedFlow ? (
           <div className="fm-global-chat-shell">
-            <div className="fm-ai-shortcuts" aria-label="快捷工作流">
-              {(Object.keys(flowCopy) as QuickFlow[]).map((flow) => (
-                <button key={flow} onClick={() => onModeChange(flow)} title={flowCopy[flow].description}>
-                  {flowCopy[flow].icon}
-                  <span>{flowCopy[flow].title}</span>
-                </button>
-              ))}
+            <div className="fm-ai-workbench-entry">
+              <span><Sparkles size={14} /> 日常问题可以直接问我</span>
+              <button onClick={onEnterWorkspace}>
+                进入交付工作台
+                <ArrowRight size={14} />
+              </button>
             </div>
             <div className="fm-global-chat-body">
               <ChatColumn
+                variant="compact"
                 statusEvents={globalAgent.state.statusEvents}
                 toolEvents={globalAgent.state.toolEvents}
                 processingEvents={globalAgent.state.processingEvents}
@@ -1508,7 +1537,9 @@ function CaseLeftPanel({
               {sessions.map((session) => {
                 const status = sessionTaskStatus[session.id] ?? (session.isActive ? "processing" : undefined);
                 return (
-                  <button key={session.id} className={`fm-left-session${session.id === activeSessionId ? " active" : ""}`} onClick={() => onSelectSession(session.id)}>
+                  <button key={session.id} className={`fm-left-session${session.id === activeSessionId ? " active" : ""}`} onClick={() => {
+                    if (session.id !== activeSessionId) onSelectSession(session.id);
+                  }}>
                     {status === "processing" ? <Loader2 size={13} className="history-status-spinner" /> : <MessageSquare size={13} />}
                     <span>{session.title}</span>
                   </button>
@@ -1570,7 +1601,9 @@ function CaseLeftPanel({
             {sessions.map((session) => {
               const status = sessionTaskStatus[session.id] ?? (session.isActive ? "processing" : undefined);
               return (
-                <button key={session.id} className={`fm-left-session${session.id === activeSessionId ? " active" : ""}`} onClick={() => onSelectSession(session.id)}>
+                <button key={session.id} className={`fm-left-session${session.id === activeSessionId ? " active" : ""}`} onClick={() => {
+                  if (session.id !== activeSessionId) onSelectSession(session.id);
+                }}>
                   {status === "processing" ? <Loader2 size={13} className="history-status-spinner" /> : <MessageSquare size={13} />}
                   <span>{session.title}</span>
                 </button>
@@ -3140,6 +3173,14 @@ export default function WorkbenchPage() {
 
   const handleViewDocument = useCallback((document: WorkspaceDocument) => {
     if (document.sessionId && document.persistedMessageId) {
+      if (document.sessionId === activeSessionId) {
+        const localMsg = chatMessages.find(m => m.persistedMessageId === document.persistedMessageId);
+        if (localMsg) {
+          setRequestedArtifactId(document.artifactId ?? null);
+          handleViewCanvas(localMsg.id);
+          return;
+        }
+      }
       void handleSelectSession(document.sessionId, {
         messageId: document.persistedMessageId,
         artifactId: document.artifactId,
@@ -3148,7 +3189,7 @@ export default function WorkbenchPage() {
     }
     setRequestedArtifactId(document.artifactId ?? null);
     handleViewCanvas(document.messageId);
-  }, [handleSelectSession, handleViewCanvas]);
+  }, [activeSessionId, chatMessages, handleSelectSession, handleViewCanvas]);
 
   const handlePreviewSource = useCallback((document: CaseDocument) => {
     setShellView("case");
@@ -3466,6 +3507,10 @@ export default function WorkbenchPage() {
           onPrepareCase={(caseId) => { void handleSelectCase(caseId); }}
           onCreateCase={handleNewCase}
           onPromotedCase={handlePromotedGlobalSession}
+          onEnterWorkspace={() => {
+            setFlowLauncherMode(null);
+            setShellView("cases");
+          }}
         />
       )}
 

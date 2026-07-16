@@ -150,7 +150,14 @@ export function useAgentStream() {
     const abortRef = useRef<AbortController | null>(null);
 
     const run = useCallback(async (query: string, sessionId?: string, caseId?: string) => {
-        const isAttachOnly = !query.trim() && Boolean(sessionId);
+        const normalizedQuery = query.trim();
+        const isAttachOnly = !normalizedQuery && Boolean(sessionId);
+        // An empty prompt is only valid when re-attaching to an existing stream.
+        // Never let a UI navigation event become a new conversational turn.
+        if (!normalizedQuery && !sessionId) {
+            setState(prev => ({ ...prev, error: null, isStreaming: false, agentStatus: "idle" }));
+            return;
+        }
         // Abort any existing stream
         const hadPrevious = !!abortRef.current;
         console.log(`[SSE-DEBUG] run() called, query=${query.slice(0,30)}..., hadPrevious=${hadPrevious}, sessionId=${sessionId}`);
@@ -293,6 +300,7 @@ export function useAgentStream() {
 
                 // Stream completed successfully — no retry needed
                 abortRef.current = null;
+                setState(prev => applyEvent(prev, { type: "done", data: {} }));
                 return;
             } catch (err: any) {
                 console.log(`[SSE-DEBUG] catch: name=${err.name}, message=${err.message}, attempt=${attempt + 1}/${MAX_RETRIES + 1}`);

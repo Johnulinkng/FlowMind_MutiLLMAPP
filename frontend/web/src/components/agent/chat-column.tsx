@@ -108,6 +108,10 @@ type ChatColumnText = {
   inputHint: string;
   emptyTitle: string;
   emptyDesc: string;
+  compactAssistantDesc?: string;
+  compactAssistantQa?: string;
+  compactAssistantFiles?: string;
+  compactAssistantFootnote?: string;
   thinkingProcessing: string;
   progressWorking: string;
   progressOrganizing: string;
@@ -126,6 +130,7 @@ type ChatColumnText = {
 };
 
 interface ChatColumnProps {
+  variant?: "workbench" | "compact";
   statusEvents: AgentStatusEvent[];
   toolEvents: ToolEvent[];
   /** All processing stage events for Execution Trace rendering */
@@ -397,7 +402,7 @@ function findSelectedOaOptionIdInMessages(messages: ChatMsg[], question: string,
   return null;
 }
 
-export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], isStreaming, agentStatus, draft, directReply, visibleReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onDocumentsChanged, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, oaOptionsLoading, currentStage, sessionLoading, canvasParagraphContext, onClearCanvasParagraphContext, text }: ChatColumnProps) {
+export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, processingEvents = [], isStreaming, agentStatus, draft, directReply, visibleReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onDocumentsChanged, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, oaOptionsLoading, currentStage, sessionLoading, canvasParagraphContext, onClearCanvasParagraphContext, text }: ChatColumnProps) {
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
@@ -1110,7 +1115,7 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
   const isEmpty = messages.length === 0 && !isStreaming && !hasDraft && !sessionLoading;
 
   return (
-    <div className="chat-col" style={{ position: "relative" }} onDragEnter={handleDragEnter} onDragLeave={handleDragLeave} onDragOver={handleDragOver} onDrop={handleDrop}>
+    <div className={`chat-col chat-col--${variant}`} style={{ position: "relative" }} onDragEnter={handleDragEnter} onDragLeave={handleDragLeave} onDragOver={handleDragOver} onDrop={handleDrop}>
       <div className="chat-messages">
         {sessionLoading && messages.length === 0 ? (
           <div className="chat-history-skeleton" aria-label="正在加载历史会话">
@@ -1139,7 +1144,7 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
             </div>
           </div>
         ) : isEmpty ? (
-          <EmptyState suggestions={suggestions} onSuggest={(q) => { setInput(q); textareaRef.current?.focus(); }} text={text} onFileDrop={(droppedFiles) => { handleFilesAdded(droppedFiles); }} onTranslationDrop={handleTranslationDrop} />
+          <EmptyState variant={variant} suggestions={suggestions} onSuggest={(q) => { setInput(q); textareaRef.current?.focus(); }} text={text} onFileDrop={(droppedFiles) => { handleFilesAdded(droppedFiles); }} onTranslationDrop={handleTranslationDrop} />
         ) : (
           <>
             {messages.map((msg) => (
@@ -1163,10 +1168,10 @@ export function ChatColumn({ statusEvents, toolEvents, processingEvents = [], is
                   )}
                   {msg.role === "assistant" && msg.metadata && ((msg.metadata.processingEvents?.length ?? 0) > 0 || (msg.metadata.toolEvents?.length ?? 0) > 0) && (
                     <ExecutionTrace
-                      processingEvents={Object.values((msg.metadata.processingEvents || []).reduce((acc, e) => {
+                      processingEvents={(Object.values((msg.metadata.processingEvents || []).reduce((acc, e) => {
                         acc[e.stage] = e;
                         return acc;
-                      }, {} as Record<string, any>)).map(e => ({
+                      }, {} as Record<string, ProcessingStageEvent>)) as ProcessingStageEvent[]).map((e) => ({
                         ...e,
                         status: e.status === "running" ? "done" : e.status
                       }))}
@@ -1878,7 +1883,7 @@ const SUGGESTION_ICONS: { variant: "oa" | "translate" | "case"; icon: React.Reac
   { variant: "case",      icon: <IconFolder     size={13} /> },
 ];
 
-function EmptyState({ suggestions, onSuggest, text, onFileDrop, onTranslationDrop }: { suggestions: Suggestion[]; onSuggest: (q: string) => void; text: ChatColumnText; onFileDrop?: (files: File[]) => void; onTranslationDrop?: (files: File[]) => void }) {
+function EmptyState({ variant, suggestions, onSuggest, text, onFileDrop, onTranslationDrop }: { variant: "workbench" | "compact"; suggestions: Suggestion[]; onSuggest: (q: string) => void; text: ChatColumnText; onFileDrop?: (files: File[]) => void; onTranslationDrop?: (files: File[]) => void }) {
   const [dropActive, setDropActive] = useState(false);
 
   function handleDragOver(e: React.DragEvent) { e.preventDefault(); setDropActive(true); }
@@ -1890,6 +1895,23 @@ function EmptyState({ suggestions, onSuggest, text, onFileDrop, onTranslationDro
       f.name.toLowerCase().endsWith(".pdf") || f.name.toLowerCase().endsWith(".docx") || f.name.toLowerCase().endsWith(".doc") || f.name.toLowerCase().endsWith(".txt") || f.type.startsWith("image/"),
     );
     if (dropped.length > 0 && onTranslationDrop) onTranslationDrop(dropped);
+  }
+
+  if (variant === "compact") {
+    return (
+      <div className="chat-empty chat-empty--compact">
+        <div className="chat-empty-inner">
+          <div className="chat-empty-logo"><Sparkles size={19} /></div>
+          <h2>{text.emptyTitle}</h2>
+          <p>{text.compactAssistantDesc ?? "日常法律问题、案件思路或文件内容，都可以直接问我。"}</p>
+          <div className="fm-compact-capabilities" aria-label="助手能力">
+            <span><Sparkles size={13} /> {text.compactAssistantQa ?? "日常问答"}</span>
+            <span><BookOpen size={13} /> {text.compactAssistantFiles ?? "附件阅读"}</span>
+          </div>
+          <p className="chat-empty-footnote">{text.compactAssistantFootnote ?? "需要生成正式文书时，请进入交付工作台。"}</p>
+        </div>
+      </div>
+    );
   }
 
   return (
