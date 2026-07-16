@@ -10247,7 +10247,7 @@ button.fm-doc-entry {
 .fm-canvas-file-status.catalog { color:#0d9488;background:rgba(13,148,136,0.1); }
 .fm-canvas-file-status.processing { color:#d97706;background:rgba(253,230,138,0.4); }
 .fm-canvas-file-status.failed { color:#dc2626;background:rgba(254,202,202,0.4); }
-.fm-canvas-empty-hint { display:flex;flex-direction:column;align-items:center;gap:10px;padding:32px;border:1.5px dashed var(--border-strong);border-radius:12px;color:var(--ink-faint);text-align:center; }
+.canvas-empty-hint { display:flex;flex-direction:column;align-items:center;gap:10px;padding:32px;border:1.5px dashed var(--border-strong);border-radius:12px;color:var(--ink-faint);text-align:center; }
 .fm-canvas-empty-hint p { font-size:0.82rem;margin:0;color:var(--ink-muted); }
 
 /* Dynamic Tasks */
@@ -10294,3 +10294,128 @@ button.fm-doc-entry {
 .fm-exec-tool-icon { display:grid;place-items:center;font-size:0.7rem; }
 .fm-exec-tool-name { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .fm-exec-tool-latency { font-size:0.62rem;color:var(--ink-faint);flex-shrink:0; }
+
+textarea {
+  resize: none;
+}
+
+/* === PREMIUM TASTE OVERRIDES === */
+
+/* Session Selection (taste-skill aligned) */
+.fm-left-session {
+  display: flex !important;
+  align-items: center !important;
+  width: 100% !important;
+  gap: 12px !important;
+  padding: 10px 14px !important;
+  margin-bottom: 4px;
+  text-align: left !important;
+  border-radius: 8px !important;
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  transition: all 0.2s var(--ease-out) !important;
+  position: relative;
+}
+.fm-left-session:hover {
+  background: var(--surface-2) !important;
+}
+.fm-left-session.active {
+  background: var(--surface-1) !important;
+  border-color: var(--surface-4) !important;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.04) !important;
+}
+/* Active indicator */
+.fm-left-session.active::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 16px;
+  background: var(--brand);
+  border-radius: 4px;
+}
+.fm-left-session strong {
+  font-size: 0.82rem !important;
+  font-weight: 600 !important;
+  color: var(--ink) !important;
+  letter-spacing: -0.01em !important;
+  display: block;
+  line-height: 1.4;
+}
+.fm-left-session p {
+  font-size: 0.72rem !important;
+  color: var(--ink-faint) !important;
+  font-family: var(--font-mono) !important;
+  margin-top: 2px !important;
+}
+.fm-left-session svg {
+  color: var(--ink-muted) !important;
+  width: 16px !important;
+  height: 16px !important;
+  flex-shrink: 0;
+}
+.fm-left-session.active svg {
+  color: var(--brand) !important;
+}
+
+/* Timeline Rows (taste-skill aligned) */
+.fm-timeline {
+  display: flex;
+  flex-direction: column;
+  padding-left: 14px;
+}
+.fm-timeline-row {
+  position: relative !important;
+  width: 100% !important;
+  padding: 0 0 24px 20px !important;
+  border-left: 2px solid var(--surface-4) !important;
+  gap: 0 !important;
+  margin: 0 !important;
+  align-items: flex-start !important;
+}
+.fm-timeline-row:last-child {
+  border-left-color: transparent !important;
+  padding-bottom: 0 !important;
+}
+/* The timeline dot */
+.fm-timeline-row > span {
+  position: absolute !important;
+  left: -5px !important;
+  top: 4px !important;
+  width: 8px !important;
+  height: 8px !important;
+  border-radius: 50% !important;
+  background: var(--surface-4) !important;
+  box-shadow: 0 0 0 4px var(--paper-bg) !important;
+}
+.fm-timeline-row.complete > span { background: #16a34a !important; }
+.fm-timeline-row.current > span { background: var(--brand) !important; box-shadow: 0 0 0 4px var(--brand-soft), 0 0 0 4px var(--paper-bg) !important; }
+.fm-timeline-row.upcoming > span { background: var(--surface-4) !important; }
+.fm-timeline-row.attention > span { background: #dc2626 !important; box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.08), 0 0 0 4px var(--paper-bg) !important; }
+
+/* Timeline Typography */
+.fm-timeline-row em {
+  font-family: var(--font-mono) !important;
+  font-size: 0.7rem !important;
+  color: var(--ink-faint) !important;
+  font-style: normal !important;
+  display: block !important;
+  margin-bottom: 4px !important;
+  letter-spacing: 0.02em !important;
+}
+.fm-timeline-row strong {
+  font-size: 0.85rem !important;
+  font-weight: 600 !important;
+  color: var(--ink) !important;
+  display: block !important;
+  line-height: 1.4 !important;
+}
+.fm-timeline-row small {
+  font-size: 0.75rem !important;
+  color: var(--ink-muted) !important;
+  display: block !important;
+  margin-top: 4px !important;
+  line-height: 1.5 !important;
+}
