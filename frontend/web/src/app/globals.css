@@ -10743,3 +10743,142 @@ textarea {
     animation: none;
   }
 }
+
+/* ====================================================================
+ * Lightweight document preview and calm chat composer states
+ * ==================================================================== */
+
+.fm-source-preview-open {
+  width: auto !important;
+  min-width: 30px;
+  padding: 0 9px;
+  gap: 6px;
+  text-decoration: none;
+}
+
+.fm-source-preview-open span {
+  font-size: 0.7rem;
+  font-weight: 720;
+  white-space: nowrap;
+}
+
+.fm-source-preview-body {
+  background:
+    radial-gradient(circle at 50% 0%, rgba(174, 104, 66, 0.055), transparent 32%),
+    #f8f3ed;
+}
+
+.fm-source-preview-body pre {
+  min-height: calc(100% - 48px);
+  border: 1px solid rgba(92, 70, 55, 0.12);
+  border-radius: 10px;
+  background: #fffefa;
+  box-shadow: 0 14px 36px rgba(92, 70, 55, 0.09);
+}
+
+.file-preview-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.file-preview-original-link {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-1);
+  color: var(--brand);
+  font-size: 0.72rem;
+  font-weight: 720;
+  text-decoration: none;
+}
+
+.file-preview-original-link:hover {
+  border-color: var(--paper-accent-border-strong);
+  background: var(--brand-soft);
+}
+
+.file-preview-quick-document {
+  min-height: 360px;
+  max-height: min(70vh, 720px);
+  overflow-y: auto;
+  padding: 18px;
+  background: #f8f3ed;
+}
+
+.file-preview-quick-note {
+  width: min(680px, 100%);
+  margin: 0 auto 12px;
+  padding: 9px 12px;
+  border: 1px solid rgba(174, 104, 66, 0.17);
+  border-radius: 8px;
+  background: rgba(255, 250, 243, 0.92);
+  color: var(--ink-muted);
+  font-size: 0.73rem;
+  line-height: 1.55;
+}
+
+.file-preview-quick-document .file-preview-doc-body {
+  width: min(680px, 100%);
+  min-height: 320px;
+  margin: 0 auto;
+  padding: 28px 32px;
+  border: 1px solid rgba(92, 70, 55, 0.11);
+  border-radius: 10px;
+  background: #fffefa;
+  box-shadow: 0 12px 30px rgba(92, 70, 55, 0.08);
+}
+
+.file-preview-plain-text {
+  width: min(680px, 100%);
+  min-height: 320px;
+  margin: 0 auto;
+  padding: 28px 32px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  border: 1px solid rgba(92, 70, 55, 0.11);
+  border-radius: 10px;
+  background: #fffefa;
+  color: var(--paper-ink-strong);
+  box-shadow: 0 12px 30px rgba(92, 70, 55, 0.08);
+  font-family: var(--font-body), "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 0.84rem;
+  line-height: 1.85;
+}
+
+/* The composer itself communicates focus; the textarea needs no orange box. */
+.fm-app .input-textarea:focus,
+.fm-app .input-textarea:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.fm-ai-panel .input-box:focus-within,
+.fm-ai-drawer .input-box:focus-within {
+  border-color: rgba(92, 70, 55, 0.18);
+  box-shadow: 0 5px 18px rgba(92, 70, 55, 0.1);
+}
+
+.input-textarea {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(117, 105, 96, 0.42) transparent;
+}
+
+.input-textarea::-webkit-scrollbar { width: 4px; }
+.input-textarea::-webkit-scrollbar-track { background: transparent; }
+.input-textarea::-webkit-scrollbar-thumb { border-radius: 999px; background: rgba(117, 105, 96, 0.34); }
+.input-textarea::-webkit-scrollbar-button { width: 0; height: 0; display: none; }
+
+@media (max-width: 720px) {
+  .fm-source-preview-open span,
+  .file-preview-original-link span { display: none; }
+  .fm-source-preview-open,
+  .file-preview-original-link { width: 30px !important; padding: 0; justify-content: center; }
+  .file-preview-quick-document .file-preview-doc-body { padding: 22px 18px; }
+  .file-preview-plain-text { padding: 22px 18px; }
+}

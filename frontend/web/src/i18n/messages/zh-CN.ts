@@ -117,7 +117,7 @@ const zhCN = {
     uploading: "上传中...",
     dropUpload: "拖拽以上传 PDF、Word 或图片",
     processingPlaceholder: "处理中...",
-    inputPlaceholder: "提出法律问题、描述案件，或拖拽文件到此处...",
+    inputPlaceholder: "输入问题，或添加文件…",
     removeFile: "移除文件",
     attachFile: "添加文件",
     send: "发送 (Enter)",

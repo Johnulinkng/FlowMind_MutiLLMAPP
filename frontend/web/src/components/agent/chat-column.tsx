@@ -8,6 +8,7 @@ import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { extractOaOptionsFromText, extractOaSelectedOptionFromText } from "@/lib/oa-options";
 import { preprocessMarkdownMath } from "@/lib/format";
 import { buildCanvasParagraphRevisionQuery, type CanvasParagraphContext } from "@/lib/canvas-revision";
+import { boundDocumentPreview, DOCUMENT_PREVIEW_CHAR_LIMIT } from "@/lib/document-preview";
 import type { ChatMsg } from "./chat-types";
 import { MarkdownCodeBlock } from "./markdown-code";
 import { BookOpen, Check, Sparkles, X } from "lucide-react";
@@ -424,9 +425,9 @@ export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, pr
   }, [isStreaming, messages]);
 
   // File preview floating window state
-  const [filePreview, setFilePreview] = useState<{ filename: string; text: string; docId?: string; type?: 'text' | 'pdf' | 'image' | 'office' } | null>(null);
+  const [filePreview, setFilePreview] = useState<{ filename: string; text: string; docId?: string; type?: 'text' | 'pdf' | 'image' | 'office'; partial?: boolean } | null>(null);
   const [filePreviewLoading, setFilePreviewLoading] = useState(false);
-  const [previewCache, setPreviewCache] = useState<Record<string, string>>({});
+  const [previewCache, setPreviewCache] = useState<Record<string, { text: string; partial: boolean }>>({});
   const [filePreviewStatus, setFilePreviewStatus] = useState<FilePreviewStatus>("idle");
   const filePreviewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const filePreviewRequestRef = useRef(0);
@@ -490,18 +491,19 @@ export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, pr
     const isPdf = ext === 'pdf';
     const isImage = ['png', 'jpg', 'jpeg', 'webp'].includes(ext ?? '');
     const isOffice = ['doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx'].includes(ext ?? '');
-    const textPreviewType: 'text' | 'office' = isOffice ? 'office' : 'text';
+    const textPreviewType: 'text' | 'office' | 'pdf' = isPdf ? 'pdf' : isOffice ? 'office' : 'text';
 
-    if (isPdf || isImage) {
+    if (isImage) {
       clearFilePreviewTimer();
-      setFilePreview({ filename, text: "", docId, type: isPdf ? 'pdf' : 'image' });
+      setFilePreview({ filename, text: "", docId, type: 'image' });
       setFilePreviewLoading(false);
       setFilePreviewStatus("success");
       return;
     }
 
     if (previewCache[docId]) {
-      setFilePreview({ filename, text: previewCache[docId]!, docId, type: textPreviewType });
+      const cachedPreview = previewCache[docId]!;
+      setFilePreview({ filename, text: cachedPreview.text, docId, type: textPreviewType, partial: cachedPreview.partial });
       setFilePreviewStatus("success");
       return;
     }
@@ -520,7 +522,7 @@ export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, pr
         );
         if (filePreviewRequestRef.current !== requestId) return;
 
-        let successPayload: { text?: string; ready?: boolean; parseStatus?: string } | null = null;
+        let successPayload: { text?: string; ready?: boolean; partial?: boolean; parseStatus?: string } | null = null;
         let errorPayload: DocumentTextErrorPayload | null = null;
         try {
           const body = await res.json() as any;
@@ -547,9 +549,11 @@ export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, pr
 
         if (res.ok) {
           setFilePreviewStatus("success");
-          const textToDisplay = stripPageBreakMarkers(successPayload?.text ?? "（无法读取文档内容）");
-          setPreviewCache(prev => ({ ...prev, [docId!]: textToDisplay }));
-          setFilePreview({ filename, text: textToDisplay, docId: docId!, type: textPreviewType });
+          const normalizedText = stripPageBreakMarkers(successPayload?.text ?? "（无法读取文档内容）");
+          const boundedPreview = boundDocumentPreview(normalizedText);
+          const previewPartial = successPayload?.partial === true || boundedPreview.truncated;
+          setPreviewCache(prev => ({ ...prev, [docId!]: { text: boundedPreview.text, partial: previewPartial } }));
+          setFilePreview({ filename, text: boundedPreview.text, docId: docId!, type: textPreviewType, partial: previewPartial });
           setFilePreviewLoading(false);
           clearFilePreviewTimer();
           return;
@@ -637,14 +641,19 @@ export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, pr
 
   useEffect(() => {
     if (textareaRef.current) {
-      textareaRef.current.style.height = "auto";
-      if (input) {
-        textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 220)}px`;
-      } else {
-        textareaRef.current.style.height = "24px";
+      const textarea = textareaRef.current;
+      const maxHeight = variant === "compact" ? 160 : 220;
+      textarea.style.height = "auto";
+      if (!input) {
+        textarea.style.height = "24px";
+        textarea.style.overflowY = "hidden";
+        return;
       }
+      const contentHeight = textarea.scrollHeight;
+      textarea.style.height = `${Math.min(contentHeight, maxHeight)}px`;
+      textarea.style.overflowY = contentHeight > maxHeight ? "auto" : "hidden";
     }
-  }, [input]);
+  }, [input, variant]);
 
   useEffect(() => {
     if (!canvasParagraphContext || isStreaming) return;
@@ -1605,7 +1614,7 @@ export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, pr
               disabled={isStreaming}
               placeholder={isStreaming ? text.processingPlaceholder : canvasParagraphContext ? "说明希望怎样修改这一段..." : text.inputPlaceholder}
               rows={1}
-              style={{ height: "24px" }}
+              style={{ height: "24px", overflowY: "hidden" }}
             />
 
             <div className="input-actions">
@@ -1754,11 +1763,24 @@ export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, pr
                 </span>
                 <span className="file-preview-filename">{filePreview.filename}</span>
               </div>
-              <button className="file-preview-close" onClick={closeFilePreview} aria-label="关闭预览">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
-                </svg>
-              </button>
+              <div className="file-preview-header-actions">
+                {filePreview.docId && (
+                  <a
+                    className="file-preview-original-link"
+                    href={`/api/v1/documents/${filePreview.docId}/raw`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <BookOpen size={14} />
+                    <span>打开原文件</span>
+                  </a>
+                )}
+                <button className="file-preview-close" onClick={closeFilePreview} aria-label="关闭预览">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+                  </svg>
+                </button>
+              </div>
             </div>
 
             {/* Status bar for processing */}
@@ -1777,7 +1799,20 @@ export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, pr
                   <span>加载中...</span>
                 </div>
               ) : filePreview.type === 'pdf' ? (
-                <iframe src={`/api/v1/documents/${filePreview.docId}/raw`} width="100%" height="100%" style={{ border: 'none', minHeight: '600px' }} title={filePreview.filename} />
+                <div className="file-preview-quick-document">
+                  <div className="file-preview-quick-note">
+                    {filePreview.partial || filePreview.text.length >= DOCUMENT_PREVIEW_CHAR_LIMIT
+                      ? "快速预览仅展示部分已提取内容；需要查看完整内容或核对版式时可打开原文件。"
+                      : "快速预览使用已提取文本，避免重复加载整份 PDF；需要核对版式时可打开原文件。"}
+                  </div>
+                  {filePreviewStatus === "failed" || filePreviewStatus === "load_error" ? (
+                    <div className="file-preview-error-state">
+                      <span>{filePreview.text || "PDF 预览暂不可用"}</span>
+                    </div>
+                  ) : (
+                    <pre className="file-preview-plain-text">{filePreview.text || "文件中暂无可预览文本。"}</pre>
+                  )}
+                </div>
               ) : filePreview.type === 'image' ? (
                 <div className="file-preview-image-wrap">
                   <img src={`/api/v1/documents/${filePreview.docId}/raw`} alt={filePreview.filename} />

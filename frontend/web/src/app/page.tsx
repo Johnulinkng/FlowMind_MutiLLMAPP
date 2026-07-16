@@ -16,6 +16,7 @@ import {
 } from "@/lib/canvas-artifacts";
 import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { normalizeNextRouterPath } from "@/lib/app-paths";
+import { boundDocumentPreview } from "@/lib/document-preview";
 import { reconcileSessionActivity } from "@/lib/session-activity";
 import { preloadTerminology, useTerminologyStore } from "@/lib/terminology-store";
 import type { CanvasParagraphContext, PendingCanvasParagraphRevision } from "@/lib/canvas-revision";
@@ -1741,7 +1742,7 @@ function SourceDocumentPreview({ document, onClose }: { document: CaseDocument; 
   const rawUrl = `/api/v1/documents/${encodeURIComponent(document.id)}/raw`;
 
   useEffect(() => {
-    if (isPdf || isImage) return;
+    if (isImage) return;
     const controller = new AbortController();
     let pollTimer: ReturnType<typeof setTimeout> | undefined;
     let attempts = 0;
@@ -1766,8 +1767,9 @@ function SourceDocumentPreview({ document, onClose }: { document: CaseDocument; 
           return;
         }
         if (!response.ok) throw new Error("preview failed");
-        setText(payload?.text || "");
-        setPartial(payload?.partial === true);
+        const boundedPreview = boundDocumentPreview(payload?.text || "");
+        setText(boundedPreview.text);
+        setPartial(payload?.partial === true || boundedPreview.truncated);
         setStatus("idle");
       } catch (error: any) {
         if (error?.name !== "AbortError") setStatus("error");
@@ -1778,7 +1780,17 @@ function SourceDocumentPreview({ document, onClose }: { document: CaseDocument; 
       controller.abort();
       if (pollTimer) clearTimeout(pollTimer);
     };
-  }, [document.id, isImage, isPdf, reloadKey]);
+  }, [document.id, isImage, reloadKey]);
+
+  const previewStatus = isImage
+    ? "图片预览"
+    : status === "loading"
+      ? "读取预览"
+      : status === "processing"
+        ? "准备预览"
+        : status === "error"
+          ? "预览不可用"
+          : "快速预览";
 
   return (
     <div className="fm-source-preview">
@@ -1787,7 +1799,7 @@ function SourceDocumentPreview({ document, onClose }: { document: CaseDocument; 
           <FileText size={17} />
           <span>
             <strong>{document.filename}</strong>
-            <em>{parseStatusLabel(document.parseStatus)}</em>
+            <em>{previewStatus}</em>
           </span>
         </div>
         <nav>
@@ -1796,8 +1808,9 @@ function SourceDocumentPreview({ document, onClose }: { document: CaseDocument; 
               <RotateCcw size={15} />
             </button>
           )}
-          <a href={rawUrl} target="_blank" rel="noreferrer" title="打开原文件" aria-label="打开原文件">
+          <a className="fm-source-preview-open" href={rawUrl} target="_blank" rel="noreferrer" title="打开原文件" aria-label="打开原文件">
             <Download size={15} />
+            <span>打开原文件</span>
           </a>
           <button type="button" onClick={onClose} title="关闭预览" aria-label="关闭预览">
             <X size={16} />
@@ -1805,9 +1818,7 @@ function SourceDocumentPreview({ document, onClose }: { document: CaseDocument; 
         </nav>
       </header>
       <div className="fm-source-preview-body">
-        {isPdf ? (
-          <iframe src={rawUrl} title={document.filename} />
-        ) : isImage ? (
+        {isImage ? (
           <img src={rawUrl} alt={document.filename} />
         ) : status === "loading" ? (
           <div className="fm-source-preview-state"><Loader2 size={17} className="spin" /> 正在读取文件</div>
@@ -1817,7 +1828,14 @@ function SourceDocumentPreview({ document, onClose }: { document: CaseDocument; 
           <div className="fm-source-preview-state error">文件预览失败，请重新读取或打开原文件。</div>
         ) : (
           <>
-            {partial && <div className="fm-source-preview-note">轻量预览：展示文件前 3 页及末页；真正用于生成任务时才会按需读取全文。</div>}
+            {isPdf && (
+              <div className="fm-source-preview-note">
+                {partial
+                  ? "快速预览仅展示部分已提取内容，避免反复加载整份 PDF。需要查看完整内容或核对版式时，请点击右上角“打开原文件”。"
+                  : "快速预览使用已提取的文本内容，避免反复加载整份 PDF。需要核对原始版式时，请点击右上角“打开原文件”。"}
+              </div>
+            )}
+            {!isPdf && partial && <div className="fm-source-preview-note">轻量预览：展示文件前 3 页及末页；真正用于生成任务时才会按需读取全文。</div>}
             <pre>{stripPageBreakMarkers(text) || "文件中暂无可预览文本。"}</pre>
           </>
         )}
@@ -2005,6 +2023,11 @@ export default function WorkbenchPage() {
   const didInitialActiveSessionSelectRef = useRef(false);
   const pendingSessionIdRef = useRef<string | null>(null);
   const canvasSaveRequestRef = useRef(0);
+
+  const navigateToShell = useCallback((view: ShellView) => {
+    setActiveSourceDocument(null);
+    setShellView(view);
+  }, []);
 
   // Release Notes State
   const [isReleaseNotesOpen, setIsReleaseNotesOpen] = useState(false);
@@ -3302,7 +3325,7 @@ export default function WorkbenchPage() {
           terminologyCount={terminology.terms.length}
           terminologyLoading={terminology.status === "idle" || terminology.status === "loading"}
           sessionTaskStatus={sessionTaskStatus}
-          onNavigate={setShellView}
+          onNavigate={navigateToShell}
           onOpenCase={handleSelectCase}
           onStartFlow={setFlowLauncherMode}
         />
@@ -3339,7 +3362,7 @@ export default function WorkbenchPage() {
   return (
     <div className="fm-app">
       <header className="fm-topbar">
-        <button className="fm-brand" onClick={() => setShellView("dashboard")} aria-label="回到仪表台">
+        <button className="fm-brand" onClick={() => navigateToShell("dashboard")} aria-label="回到仪表台">
           <span className="fm-brand-mark">FM</span>
           <span className="fm-brand-name">FlowMind</span>
           <span className="fm-brand-badge">{text.logoBadge}</span>
@@ -3348,7 +3371,7 @@ export default function WorkbenchPage() {
           {navItems.map((item) => {
             const active = shellView === item.id || (shellView === "case" && item.id === "cases");
             return (
-              <button key={item.id} className={active ? "active" : ""} onClick={() => setShellView(item.id)}>
+              <button key={item.id} className={active ? "active" : ""} onClick={() => navigateToShell(item.id)}>
                 {item.icon}
                 <span>{item.label}</span>
               </button>
@@ -3381,7 +3404,7 @@ export default function WorkbenchPage() {
       {shellView === "case" ? (
         <main className="fm-case-view">
           <div className="fm-case-topbar">
-            <button className="fm-back-btn" onClick={() => setShellView("dashboard")}>
+            <button className="fm-back-btn" onClick={() => navigateToShell("dashboard")}>
               <ArrowLeft size={15} />
               仪表台
             </button>
@@ -3509,15 +3532,9 @@ export default function WorkbenchPage() {
           onPromotedCase={handlePromotedGlobalSession}
           onEnterWorkspace={() => {
             setFlowLauncherMode(null);
-            setShellView("cases");
+            navigateToShell("cases");
           }}
         />
-      )}
-
-      {shellView !== "case" && activeSourceDocument && (
-        <div className="fm-source-preview-overlay">
-          <SourceDocumentPreview document={activeSourceDocument} onClose={() => setActiveSourceDocument(null)} />
-        </div>
       )}
 
       <ReleaseNotesModal

@@ -117,7 +117,7 @@ const en = {
     uploading: "Uploading...",
     dropUpload: "Drop to upload PDF, Word, or image",
     processingPlaceholder: "Processing...",
-    inputPlaceholder: "Ask a legal question, describe your case, or drag and drop a file...",
+    inputPlaceholder: "Ask a question or attach a file…",
     removeFile: "Remove file",
     attachFile: "Attach file",
     send: "Send (Enter)",
