@@ -952,7 +952,7 @@ export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, pr
             </div>
           </div>
         ) : isEmpty ? (
-          <EmptyState variant={variant} suggestions={suggestions} onSuggest={(q) => { setInput(q); textareaRef.current?.focus(); }} text={text} onFileDrop={(droppedFiles) => { handleFilesAdded(droppedFiles); }} onTranslationDrop={handleTranslationDrop} />
+          <EmptyState variant={variant} suggestions={suggestions} onSuggest={(q) => { setInput(q); textareaRef.current?.focus(); }} text={text} onFileDrop={(droppedFiles) => { handleFilesAdded(droppedFiles); }} onTranslationDrop={handleTranslationDrop} taskStatus={taskStatus} />
         ) : (
           <>
             {messages.map((msg) => (
@@ -1710,7 +1710,7 @@ const SUGGESTION_ICONS: { variant: "oa" | "translate" | "case"; icon: React.Reac
   { variant: "case",      icon: <IconFolder     size={13} /> },
 ];
 
-function EmptyState({ variant, suggestions, onSuggest, text, onFileDrop, onTranslationDrop }: { variant: "workbench" | "compact"; suggestions: Suggestion[]; onSuggest: (q: string) => void; text: ChatColumnText; onFileDrop?: (files: File[]) => void; onTranslationDrop?: (files: File[]) => void }) {
+function EmptyState({ variant, suggestions, onSuggest, text, onFileDrop, onTranslationDrop, taskStatus }: { variant: "workbench" | "compact"; suggestions: Suggestion[]; onSuggest: (q: string) => void; text: ChatColumnText; onFileDrop?: (files: File[]) => void; onTranslationDrop?: (files: File[]) => void; taskStatus?: ChatColumnProps["taskStatus"] }) {
   const [dropActive, setDropActive] = useState(false);
 
   function handleDragOver(e: React.DragEvent) { e.preventDefault(); setDropActive(true); }
