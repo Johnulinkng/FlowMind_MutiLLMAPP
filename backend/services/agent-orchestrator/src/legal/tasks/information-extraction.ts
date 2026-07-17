@@ -161,7 +161,7 @@ export async function processMemoryAnalysis(lawyerId: string, conversation: stri
     const prompt = buildMemoryAnalyzerPrompt(existingPrefs, conversation);
     const messages: LLMMessage[] = [
         { role: "system", content: prompt },
-        { role: "user", content: "Analyze the conversation above and output updated key-value JSON preferences." }
+        { role: "user", content: "Follow the system instructions and return only the updated preference list." }
     ];
 
     try {

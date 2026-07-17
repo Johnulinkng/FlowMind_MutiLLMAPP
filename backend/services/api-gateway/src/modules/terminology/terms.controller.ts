@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Delete, Param, Body, Req, Query } from "@nestjs/common";
+import { Controller, Get, Post, Patch, Delete, Param, Body, Req, Query } from "@nestjs/common";
 import { TermsService } from "./terms.service";
 import { AuthService } from "../auth/auth.service";
 import { AgentClientService } from "../agent/agent.service";
@@ -19,7 +19,13 @@ const AddTermSchema = z.object({
   ko: z.string().optional(),
   terms: LanguageTermMapSchema,
   domain: z.string().optional(),
-  source: z.string().optional()
+  source: z.string().optional(),
+  sourceLanguage: z.enum(["zh", "en", "ja", "ko"]).optional(),
+  targetLanguage: z.enum(["zh", "en", "ja", "ko"]).optional(),
+  projectId: z.string().max(200).optional(),
+  patentFamilyId: z.string().max(200).optional(),
+  confidence: z.number().min(0).max(1).optional(),
+  confirmationLevel: z.enum(["unreviewed", "suggested", "confirmed", "rejected"]).optional()
 }).refine((value) => {
   const terms = value.terms ?? {};
   const filled = [value.zh, value.en, value.ja, value.ko, terms.zh, terms.en, terms.ja, terms.ko]
@@ -36,6 +42,22 @@ const ImportExcelSchema = z.object({
 
 const BulkTermSchema = z.object({
   terms: z.array(AddTermSchema).min(1).max(100)
+});
+
+const UpdateTermSchema = z.object({
+  zh: z.string().optional(),
+  en: z.string().optional(),
+  ja: z.string().optional(),
+  ko: z.string().optional(),
+  terms: LanguageTermMapSchema,
+  domain: z.string().optional(),
+  sourceLanguage: z.enum(["zh", "en", "ja", "ko"]).optional(),
+  targetLanguage: z.enum(["zh", "en", "ja", "ko"]).optional(),
+  projectId: z.string().max(200).optional(),
+  patentFamilyId: z.string().max(200).optional(),
+  confidence: z.number().min(0).max(1).optional(),
+  confirmationLevel: z.enum(["unreviewed", "suggested", "confirmed", "rejected"]).optional(),
+  isPreferred: z.boolean().optional()
 });
 
 const ExtractEditTermSchema = z.object({
@@ -89,6 +111,13 @@ export class TermsController {
           terms.push(await this.termsService.addTerm(user.orgId, user.id, term));
       }
       return { terms, saved: terms.length };
+  }
+
+  @Patch(":id")
+  async updateTerm(@Param("id") id: string, @Body() rawBody: unknown, @Req() request: FastifyRequest) {
+      const user = await this.authService.requireAuth(request);
+      const parsed = UpdateTermSchema.parse(rawBody);
+      return this.termsService.updateTerm(user.orgId, user.id, id, parsed);
   }
 
   @Post("extract-edit")

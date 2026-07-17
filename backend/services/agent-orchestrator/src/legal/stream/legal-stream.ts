@@ -1,10 +1,11 @@
 import { getBus } from "./agent-bus";
 import { DeepAgent } from "../base-agent";
 import { globalVFS } from "../middleware/filesystem";
-import { buildCanvasParagraphRevisionPrompt, buildInlineTranslationSourceExtractionPrompt, buildMissingTranslationSourceReplyPrompt, buildOaDraftCompletionReplyPrompt, buildTranslationCompletionReplyPrompt, buildUnifiedAgentPrompt, buildOaAnalysisPrompt, buildOaStrategyPlannerPrompt, buildOaStrategyFallbackPrompt, buildOaDraftInstructionPrompt } from "../prompts";
+import { LEGAL_PROMPT_VERSION, buildCanvasParagraphRevisionPrompt, buildInlineTranslationSourceExtractionPrompt, buildMissingTranslationSourceReplyPrompt, buildOaDraftCompletionReplyPrompt, buildTranslationCompletionReplyPrompt, buildUnifiedAgentPrompt, buildOaAnalysisPrompt, buildOaStrategyPlannerPrompt, buildOaStrategyFallbackPrompt, buildOaDraftInstructionPrompt } from "../prompts";
 import type { PromptContext } from "../prompts";
 import { resolveModelByRole } from "../llm/model-routing";
 import { chatCompletion, chatCompletionStream } from "../llm/client";
+import { triggerTranslationQA } from "../tasks/translation-qa";
 
 // Tools
 import { search_laws, search_cases, search_patents, write_file, write_canvas_artifacts, read_file, write_todos, translate_document, draft_oa_reply, fetch_prior_art, propose_oa_strategies, read_document_section, read_canvas_draft } from "../tools";
@@ -259,24 +260,6 @@ function normalizeOaStrategyPayload(raw: any): OaStrategyPayload | null {
     };
 }
 
-function clipSourceForOa(source: TranslationSource, maxChars: number): { text: string; truncated: boolean } {
-    const text = source.text.trim();
-    if (text.length <= maxChars) return { text, truncated: false };
-
-    const tailChars = Math.min(4_000, Math.floor(maxChars * 0.25));
-    const headChars = Math.max(1_000, maxChars - tailChars);
-    return {
-        text: [
-            text.slice(0, headChars),
-            "",
-            `...(中间 ${text.length - headChars - tailChars} 字已省略，保留本文件开头和结尾供综合判断)...`,
-            "",
-            text.slice(text.length - tailChars),
-        ].join("\n"),
-        truncated: true,
-    };
-}
-
 function mergeSources(primary: TranslationSource[], secondary: TranslationSource[]): TranslationSource[] {
     const seen = new Set<string>();
     const merged: TranslationSource[] = [];
@@ -289,14 +272,12 @@ function mergeSources(primary: TranslationSource[], secondary: TranslationSource
     return merged;
 }
 
-function buildOaDocumentContext(sources: TranslationSource[], maxChars = 160_000): OaDocumentContext {
+function buildOaDocumentContext(sources: TranslationSource[]): OaDocumentContext {
     const usable = sources.filter((source) => source.text.trim().length > 0);
     if (usable.length === 0) {
         return { text: "", sourceCount: 0, titles: [], totalChars: 0, truncated: false };
     }
 
-    const perSourceBudget = Math.max(10_000, Math.floor(maxChars / usable.length));
-    let truncated = false;
     const titles = usable.map((source) => source.title);
     const totalChars = usable.reduce((sum, source) => sum + source.text.trim().length, 0);
     const sections: string[] = [
@@ -311,9 +292,7 @@ function buildOaDocumentContext(sources: TranslationSource[], maxChars = 160_000
     ];
 
     usable.forEach((source, index) => {
-        const clipped = clipSourceForOa(source, perSourceBudget);
-        truncated = truncated || clipped.truncated;
-        sections.push("", `[DOCUMENT ${index + 1}: ${source.title}]`, clipped.text);
+        sections.push("", `[DOCUMENT ${index + 1}: ${source.title}]`, source.text.trim());
     });
 
     return {
@@ -321,7 +300,7 @@ function buildOaDocumentContext(sources: TranslationSource[], maxChars = 160_000
         sourceCount: usable.length,
         titles,
         totalChars,
-        truncated,
+        truncated: false,
     };
 }
 
@@ -413,22 +392,8 @@ export async function generateOaStrategyPayload(
             throw new Error(`Failed to parse analysis JSON from response: ${rawAnalysis}`);
         }
     } catch (e: any) {
-        // 降级异常 1：Step 2 解析完全失败时，构建 dummy analysis 兜底，防止策略链路崩溃
         console.warn(`[OAContext] Step 2 JSON analysis failed: ${e?.message || e}`);
-        analysis = {
-            oa_round: 1,
-            context_truncated: documentContext.truncated,
-            mischaracterized_terms: [],
-            missing_subject: false,
-            spec_support: [],
-            claim_spec_gap: {
-                exists: false,
-                feature: "",
-                spec_location: "",
-                claim_text_covers_this: false,
-            },
-            caseNotes: `前置分析失败，转为无澄清策略。大模型分析原始建议：${e?.message || "JSON 解析错误"}`
-        };
+        return null;
     }
 
     // 输出结构化分析结果日志以供审计排查
@@ -551,8 +516,9 @@ async function generateOaStrategyFallbackText(userQuery: string, documentContext
         4096,
         0.2
     );
-    return cleanShortText(response.choices?.[0]?.message?.content) ||
-        `I read ${documentContext.sourceCount} attached file(s), but the structured strategy cards failed to generate. Please ask me to continue drafting the OA response strategy.`;
+    const content = cleanShortText(response.choices?.[0]?.message?.content);
+    if (!content) throw new Error("OA strategy fallback model returned empty content.");
+    return content;
 }
 
 async function runOaStrategyFastPath(threadId: string, userQuery: string, promptContext?: PromptContext): Promise<void> {
@@ -566,11 +532,20 @@ async function runOaStrategyFastPath(threadId: string, userQuery: string, prompt
     const payload = context.text ? await generateOaStrategyPayload(userQuery, promptContext, context) : null;
     if (context.text && !payload) {
         const fallback = await generateOaStrategyFallbackText(userQuery, context);
+        bus?.emit_workflow_stage("oa_strategy", "degraded", {
+            code: "OA_STRATEGY_STRUCTURED_OUTPUT_FAILED",
+            message: "Structured strategy generation failed; a model-generated plain-text strategy was returned.",
+        });
+        bus?.emit_task_outcome("degraded", { strategyFormat: "plain_text" });
         bus?.emit_reply_chunk(fallback);
         return;
     }
     if (!payload) {
-        bus?.emit_reply_chunk("请先上传审查意见通知书或相关 OA 文件，我再帮你整理可选答复策略。");
+        bus?.emit_workflow_stage("oa_file_read", "failed", {
+            code: "OA_CONTEXT_MISSING",
+            message: "No readable OA attachment text was available.",
+        });
+        bus?.emit_status("assistant", "error", "请先上传可读取的审查意见通知书或相关 OA 文件。");
         return;
     }
 
@@ -599,6 +574,8 @@ async function runOaStrategyFastPath(threadId: string, userQuery: string, prompt
     }
 
     bus?.emit_tool("propose_oa_strategies", "success", String(payload.options.length), Date.now() - startedAt);
+    bus?.emit_workflow_stage("oa_strategy", "success", { optionCount: payload.options.length });
+    bus?.emit_task_outcome("success", { optionCount: payload.options.length });
     bus?.emit_status("assistant", "done", "OA strategy cards ready");
 }
 
@@ -674,11 +651,19 @@ async function runOaDraftFastPath(threadId: string, userQuery: string, promptCon
         __structuredHistory: promptContext?.structuredHistory,
         __currentUserQuery: userQuery,
         __orgId: promptContext?.orgId,
+        __oaDocumentIndex: promptContext?.oaDocumentIndex,
+        __oaCoverageManifest: promptContext?.oaCoverageManifest,
     });
 
     if ((result as any)?.error) {
         bus?.emit_status("drafter", "error", String((result as any).error));
         bus?.emit_reply_chunk("这次 OA 正式答复文件没有生成成功，请稍后重试或补充审查意见文件。");
+        return;
+    }
+
+    if ((result as any)?.status === "review_required") {
+        bus?.emit_reply_chunk("OA 答复草稿已生成，但质量校验在自动返工后仍有未通过项，当前状态为“待律师复核”，不会标记为完成。请根据画布中的一致性与形式合规自查逐项确认。 ");
+        bus?.emit_status("assistant", "done", "OA draft requires lawyer review");
         return;
     }
 
@@ -838,26 +823,10 @@ async function runTranslationFastPath(
     bus.emit_status("translator", "start", sources.length > 1 ? `Translating ${sources.length} files...` : "Translating document...");
 
     const translatedDocs: Array<TranslationSource & { draft: string; draftSegmentsJson: string; segmentsJson: string }> = [];
+    let translationQaDegraded = false;
 
     let overallTargetLanguage = normalizeTargetLanguage(promptContext?.translationTargetLanguage) || sources[0]?.targetLanguage;
-    const hasChineseText = sources.some(s => /[\u4e00-\u9fa5]/.test(s.text));
-    const isBilingualRequested = /中英|英中|对齐|双语|bilingual/i.test(userQuery);
-
-    if (isBilingualRequested) {
-        overallTargetLanguage = hasChineseText ? "en" : "zh";
-    } else if (!overallTargetLanguage) {
-        overallTargetLanguage = hasChineseText ? "en" : "zh";
-    } else if (overallTargetLanguage === "zh" && hasChineseText) {
-        const strictTranslateToChinese = /翻译成?中文|译成?中文|转成?中文/i.test(userQuery);
-        if (!strictTranslateToChinese) {
-            overallTargetLanguage = "en";
-        }
-    } else if (overallTargetLanguage === "en" && !hasChineseText) {
-        const strictTranslateToEnglish = /翻译成?英文|译成?英文|转成?英文|translate to english/i.test(userQuery);
-        if (!strictTranslateToEnglish) {
-            overallTargetLanguage = "zh";
-        }
-    }
+    if (!overallTargetLanguage) overallTargetLanguage = sources.some(source => /[\u3400-\u9fff]/.test(source.text)) ? "en" : "zh";
 
     for (let index = 0; index < sources.length; index++) {
         const source = sources[index]!;
@@ -873,6 +842,7 @@ async function runTranslationFastPath(
             __attachmentDocIds: source.docId ? [source.docId] : [],
             __translationTerminology: promptContext?.translationTerminology ?? [],
             __translationTargetLanguage: overallTargetLanguage,
+            __translationStylePreferences: promptContext?.userPreferences || "",
             __currentUserQuery: userQuery,
             __isFastPath: true,
         });
@@ -938,15 +908,41 @@ async function runTranslationFastPath(
         bus.emit_vfs("draft.txt", combinedDraft);
         bus.emit_vfs("translation_edits.json", "{}");
         bus.emit_draft_snapshot(combinedDraft);
+        bus.emit_workflow_stage("translation_qa", "running", { documentCount: translatedDocs.length });
+        try {
+            await triggerTranslationQA(threadId, overallTargetLanguage);
+            bus.emit_workflow_stage("translation_qa", "success", { documentCount: translatedDocs.length });
+        } catch (error: any) {
+            translationQaDegraded = true;
+            bus.emit_workflow_stage("translation_qa", "degraded", { message: String(error?.message || error) });
+        }
+        bus.emit_task_outcome(translationQaDegraded ? "degraded" : "success", {
+            workflow: "translation",
+            qaStatus: translationQaDegraded ? "degraded" : "success",
+            documentCount: translatedDocs.length,
+        });
         bus.emit_status("translator", "done", "Translation complete");
-        await emitTranslationSummary(threadId, userQuery, combinedSource, combinedDraft);
+        await emitTranslationSummary(threadId, userQuery, combinedSource, globalVFS.read("draft.txt") || combinedDraft);
         return;
     }
 
     globalVFS.write("translation_edits.json", "{}");
     bus.emit_vfs("translation_edits.json", "{}");
+    bus.emit_workflow_stage("translation_qa", "running", { documentCount: 1 });
+    try {
+        await triggerTranslationQA(threadId, overallTargetLanguage);
+        bus.emit_workflow_stage("translation_qa", "success", { documentCount: 1 });
+    } catch (error: any) {
+        translationQaDegraded = true;
+        bus.emit_workflow_stage("translation_qa", "degraded", { message: String(error?.message || error) });
+    }
+    bus.emit_task_outcome(translationQaDegraded ? "degraded" : "success", {
+        workflow: "translation",
+        qaStatus: translationQaDegraded ? "degraded" : "success",
+        documentCount: 1,
+    });
     bus.emit_status("translator", "done", "Translation complete");
-    await emitTranslationSummary(threadId, userQuery, translatedDocs[0]!.text, translatedDocs[0]!.draft);
+    await emitTranslationSummary(threadId, userQuery, translatedDocs[0]!.text, globalVFS.read("draft.txt") || translatedDocs[0]!.draft);
 }
 
 export async function runLegalStream(
@@ -959,6 +955,21 @@ export async function runLegalStream(
 
     globalVFS.clear(threadId);
     globalVFS.attachThread(threadId);
+
+    bus.emit_runtime_audit({
+        promptVersion: LEGAL_PROMPT_VERSION,
+        modelVersions: {
+            unified: resolveModelByRole("unified"),
+            supervisor: resolveModelByRole("supervisor"),
+            drafting: resolveModelByRole("drafting"),
+            translation: resolveModelByRole("translation"),
+            intent: resolveModelByRole("intent"),
+            extraction: resolveModelByRole("extraction"),
+            research: resolveModelByRole("research"),
+            review: resolveModelByRole("review"),
+            vision: resolveModelByRole("vision"),
+        },
+    });
 
     if (promptContext?.previousVfsFiles) {
         for (const [filePath, content] of Object.entries(promptContext.previousVfsFiles)) {

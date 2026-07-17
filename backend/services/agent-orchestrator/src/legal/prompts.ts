@@ -4,6 +4,7 @@
  * All system prompts for the DeepAgent orchestration layer.
  * Adjust persona, formatting, or memory injection here.
  */
+export const LEGAL_PROMPT_VERSION = "legal-prompts-2026-07-17-v1";
 
 // ---------------------------------------------------------------------------
 // 1. Memory / Context Injection Helpers
@@ -26,6 +27,8 @@ export interface PromptContext {
    oaDocumentContextText?: string;
    oaDocumentContextTitles?: string[];
    oaDocumentContextSourceCount?: number;
+   oaDocumentIndex?: Array<Record<string, unknown>>;
+   oaCoverageManifest?: Record<string, unknown>;
    orgId?: string;
    userId?: string;
    previousVfsFiles?: Record<string, string>;
@@ -73,6 +76,13 @@ export interface TranslationTerminologyEntry {
    ko?: string;
    domain?: string;
    source?: string;
+   sourceLanguage?: SupportedTranslationLanguage;
+   targetLanguage?: SupportedTranslationLanguage;
+   projectId?: string;
+   patentFamilyId?: string;
+   confidence?: number;
+   confirmationLevel?: string;
+   version?: number;
 }
 
 export type LegalClassifiedIntent = "translation" | "patent_oa_strategy" | "patent_oa_draft" | "canvas_paragraph_revision" | "other";
@@ -153,7 +163,7 @@ function injectContext(basePrompt: string, ctx?: PromptContext): string {
    return prompt;
 }
 
-export function buildTranslationSystemPrompt(targetLanguage: string, glossaryText = "", standardGuidance = ""): string {
+export function buildTranslationSystemPrompt(targetLanguage: string, glossaryText = "", standardGuidance = "", stylePreferences = ""): string {
    const normalizedTarget = targetLanguage.trim().toLowerCase();
    const isEnglish = normalizedTarget === "en" || normalizedTarget === "english";
    const isChinese = normalizedTarget === "zh" || normalizedTarget === "chinese" || targetLanguage.includes("中");
@@ -179,6 +189,9 @@ export function buildTranslationSystemPrompt(targetLanguage: string, glossaryTex
    }
    if (standardGuidance.trim()) {
       lines.push("下面是系统内置的专利翻译规范。它来自专利翻译规范和权项表达规则，用于补充固定术语、条件术语、权利要求法律措辞、格式和异常处理要求。若与用户确认的术语表冲突，以用户确认的术语表为准；否则严格遵守。注意：条件术语不是普通替换词，必须先判断所在部分和上下文再选择译法:\n" + standardGuidance.trim());
+   }
+   if (stylePreferences.trim()) {
+      lines.push("下面是用户长期确认的翻译与行文偏好。只采用与当前翻译任务相关且不损害准确性、术语一致性或原文结构的偏好；若偏好与原文事实或已确认术语冲突，以原文事实和已确认术语为准:\n" + stylePreferences.trim());
    }
    return lines.join("\n");
 }
@@ -209,6 +222,37 @@ export function buildTranslationCompletionReplyPrompt(): string {
       "Tell the user naturally that the translation is ready in the canvas and can be reviewed, edited, or exported there.",
       "Only mention canvas readiness and the next review actions. Keep the response professional and within 1-2 sentences.",
    ].join("\n");
+}
+
+export function buildTranslationQASystemPrompt(): string {
+   return "You are FlowMind's patent translation quality reviewer. Check only evidence present in the supplied source-target segments. Return valid JSON and never invent terminology or source meaning.";
+}
+
+export function buildTranslationScopeSelectionPrompt(): string {
+   return [
+      "You select which document segments should be translated.",
+      "Default to all segments unless the user's request clearly asks for a subset.",
+      "Return JSON only: {\"mode\":\"all\"} or {\"mode\":\"selected\",\"segmentIds\":[\"seg_0001\"]}.",
+      "If unsure, use mode all.",
+   ].join(" ");
+}
+
+export function buildTranslationQATerminologyPrompt(candidatesJson: string): string {
+   return [
+      "Review repeated source terms and their target renderings for terminology drift.",
+      "Return JSON: {\"issues\":[{\"term\":\"...\",\"message\":\"...\",\"severity\":\"warn\"|\"danger\",\"conflictSegments\":[\"seg_id\"]}]}",
+      "Do not flag legitimate context-sensitive inflections. Flag only material inconsistency that a patent translator should review.",
+      candidatesJson,
+   ].join("\n\n");
+}
+
+export function buildTranslationQASlidingWindowPrompt(windowJson: string): string {
+   return [
+      "Review this ordered patent translation window for mistranslation, omitted meaning, inconsistent references, terminology drift, and target-language grammar.",
+      "Return JSON: {\"fixes\":[{\"segmentId\":\"...\",\"type\":\"...\",\"before\":\"exact target substring\",\"after\":\"replacement\",\"reason\":\"...\"}],\"issues\":[{\"segmentId\":\"...\",\"type\":\"...\",\"severity\":\"warn\"|\"danger\",\"message\":\"...\",\"conflictSegments\":[\"seg_id\"]}]}",
+      "Only propose an automatic fix when before is an exact substring and the correction is unambiguous. Put uncertain matters in issues instead.",
+      windowJson,
+   ].join("\n\n");
 }
 
 export function buildOaDraftCompletionReplyPrompt(): string {
@@ -522,13 +566,35 @@ export const buildOALegalReasoningExtractionPrompt = () =>
    - 创造性与组合动机：为什么组合动机不足或成立，至少从技术领域、要解决的技术问题、技术手段兼容性、反向教导/改造成本、公知常识证据这几个角度判断。
    - 策略承接：用户选择的 option 为什么适合，哪些点交给 Stage 1 写成正式法律文字，哪些点证据不足只能谨慎表达。
 
-   返回 JSON。字段可以按案情自由组织，不必被固定 schema 限死；但请尽量包含：
+   返回 JSON。允许按案情增加字段，但下面的案件控制字段和答复矩阵必须保留；无法从原文确认时填写 status="needs_review" 和 evidence，不得猜值：
    {
-     "applicationInfo": {},
+     "applicationInfo": {
+       "applicationNo": {"value":"", "evidence":"文件名/页码/段落", "status":"verified|needs_review"},
+       "noticeNo": {"value":"", "evidence":"文件名/页码/段落", "status":"verified|needs_review"},
+       "issueDate": {"value":"", "evidence":"文件名/页码/段落", "status":"verified|needs_review"},
+       "replyDeadline": {"value":"", "evidence":"文件名/页码/段落", "status":"verified|needs_review"}
+     },
+     "currentClaimVersion": {"label":"当前权利要求版本", "evidence":"文件名/页码/段落", "status":"verified|needs_review"},
+     "fileCoverage": {"expectedDocIds":[], "readableDocIds":[], "missingDocIds":[], "status":"success|degraded|failed"},
      "selectedOptionUnderstanding": {},
      "rejectionMap": [],
      "priorArtReasoning": [],
      "combinationMotivationAnalysis": [],
+     "responseMatrix": [{
+       "claim":"权利要求编号及版本",
+       "rejectionPoint":"逐项驳回点",
+       "evidence":["通知书/对比文件/本申请的页码或段落证据"],
+       "response":"拟答复主张",
+       "amendment":"无修改或具体修改",
+       "specificationBasis":["说明书页码/段落/附图依据"],
+       "status":"covered|needs_review"
+     }],
+     "formalValidation": {
+       "allRejectionPointsCovered":{"status":"verified|needs_review", "evidence":""},
+       "noNewMatter":{"status":"verified|needs_review", "evidence":""},
+       "replacementPages":{"status":"verified|not_applicable|needs_review", "evidence":""},
+       "amendmentComparison":{"status":"verified|not_applicable|needs_review", "evidence":""}
+     },
      "writingDirectives": [],
      "retrievalQueries": ["给 RAG 检索用的短查询，围绕法条、审查指南、创造性/组合动机、关键 prior art 术语"],
      "stage0Checklist": [
@@ -539,6 +605,12 @@ export const buildOALegalReasoningExtractionPrompt = () =>
      ],
      "openRisks": []
    }`;
+
+export const buildOAMapEvidenceSystemPrompt = () =>
+   `You extract only verifiable legal facts, technical features, rejection clauses, cited evidence, and specification disclosures from the supplied chunk. Preserve page, paragraph, claim, and document references. Mark uncertainty explicitly and never invent missing evidence.`;
+
+export const buildOAReduceEvidenceSystemPrompt = () =>
+   `You consolidate chunk-level findings into one traceable legal evidence map. Preserve source references and conflicts, distinguish verified facts from unresolved gaps, and do not turn missing evidence into a positive finding.`;
 
 /**
  * Shared "implied disclosure" legal red-line block.
@@ -725,6 +797,13 @@ export const buildOATextFinalQualityInstructions = () =>
 
 请做术语一致性复核：如果 Stage 0 的主线是“目标地理位置/目的地”与“当前位置”之间的区别，不要把目标位置误写成拍摄者所在位置；如果 Stage 0 禁止某个事实表述，最终正文也必须避开。`;
 
+export const buildOAQualityRevisionPrompt = () =>
+   `你是负责 OA 文书返工的资深专利代理师。当前正文没有通过质量校验。请根据输入中的 currentDraft、qualityFeedback、法律推理报告、权利要求修改方案和 originalEvidenceContext，完整修订正文。
+
+保留已经正确且有证据支撑的论证，只针对反馈逐项补足或纠正；任何新增事实、对比文件公开内容、说明书依据或权利要求文字都必须能从原文证据定位，无法定位就标【待律师核实】。不得删除尚未解决的驳回点，不得用空泛套话拉长篇幅。
+
+只输出修订后的 Markdown 正文，不要解释返工过程，不要输出 JSON 或代码块。`;
+
 export const buildMemoryAnalyzerPrompt = (existingPrefs: string, conversation: string) =>
    `You are a legal assistant memory analyzer.
    Your job is to read the latest conversation between a lawyer (User) and the AI (Assistant).
@@ -891,7 +970,7 @@ export function buildOaAnalysisPrompt(isTruncated: boolean): string {
       "}",
       "注意：如果说明书内容未能提供足够且具体的支撑段落（例如未明确记载被曲解的名词或执行主体），请将 spec_support 留空数组。",
       "注意：如果没有发现“说明书有更精确表述但权利要求未覆盖”的差异，请将 claim_spec_gap.exists 设为 false，feature/spec_location 用空字符串，claim_text_covers_this 按事实填写。"
-   ].join("\\n");
+   ].join("\n");
 }
 
 export function buildOaStrategyPlannerPrompt(analysisJsonStr: string): string {
@@ -908,7 +987,7 @@ export function buildOaStrategyPlannerPrompt(analysisJsonStr: string): string {
       "开头提一句你综合阅读了关键文件，并用一句话说明推荐路线来自哪些内容信号。",
       "使用与用户相同的语言。不要出现 Markdown 代码块包裹 JSON。",
       '【格式红线】如果属性值中需要引用技术名词或说明书原文，请务必使用中文单书名号「」或中文双引号“”代替英文双引号，绝对不要在 JSON 中输出未经转义的英文双引号 \\"，以防破坏结构。'
-   ].join("\\n");
+   ].join("\n");
 }
 
 export function buildOaStrategyFallbackPrompt(): string {
@@ -917,7 +996,7 @@ export function buildOaStrategyFallbackPrompt(): string {
       "分析 OA 材料的驳回理由，给出答复策略。",
       "【关键指导】在建议修改权项时，优先考虑补充执行主体或澄清技术名词，避免总是建议合并从权。",
       "使用与用户相同的语言。不要说文件找不到，材料就在下方。"
-   ].join("\\n");
+   ].join("\n");
 }
 
 export function buildOaDraftInstructionPrompt(): string {
@@ -927,5 +1006,5 @@ export function buildOaDraftInstructionPrompt(): string {
       "如果用户明确选择了“澄清式修改”，在 strategyInstruction 中【必须】带上该策略涉及的具体名词和说明书支撑段落，将其穿透传递给后续撰写环节；",
       "如果用户没选策略，请默认采取【创造性争辩 + 适度修改】的路线。",
       "【关键指导】这里的适度修改优先指补充执行主体或明确技术词义（如果有依据的话），而非简单合并从权。"
-   ].join("\\n");
+   ].join("\n");
 }

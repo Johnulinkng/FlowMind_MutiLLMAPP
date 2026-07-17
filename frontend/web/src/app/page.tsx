@@ -47,7 +47,34 @@ interface Session {
   isActive?: boolean;
 }
 
-type SessionTaskStatus = "processing" | "completed";
+type SessionTaskStatus = "processing" | "awaiting_input" | "completed" | "degraded" | "review_required" | "failed" | "cancelled";
+
+function toSessionTaskStatus(value: unknown): SessionTaskStatus | undefined {
+  switch (String(value || "")) {
+    case "queued":
+    case "running":
+    case "retryable":
+      return "processing";
+    case "awaiting_input":
+    case "degraded":
+    case "review_required":
+    case "failed":
+    case "cancelled":
+      return String(value) as SessionTaskStatus;
+    case "success":
+      return "completed";
+    default:
+      return undefined;
+  }
+}
+
+function sessionTaskLabel(status: SessionTaskStatus | undefined) {
+  if (status === "awaiting_input") return "待确认术语";
+  if (status === "review_required") return "待律师复核";
+  if (status === "degraded") return "有降级项";
+  if (status === "failed") return "失败";
+  return "";
+}
 
 interface Case {
   id: string;
@@ -1427,6 +1454,9 @@ function GlobalAiEntry({
                 oaOptionsLoading={globalAgent.state.oaOptionsLoading}
                 currentStage={globalAgent.state.currentStage}
                 sessionLoading={false}
+                terminologyPreflight={globalAgent.state.terminologyPreflight}
+                onConfirmTerminology={globalAgent.confirmTerminology}
+                taskStatus={globalAgent.state.taskStatus}
                 onClearCanvasParagraphContext={() => {}}
                 text={chatText}
               />
@@ -1543,6 +1573,7 @@ function CaseLeftPanel({
                   }}>
                     {status === "processing" ? <Loader2 size={13} className="history-status-spinner" /> : <MessageSquare size={13} />}
                     <span>{session.title}</span>
+                    {sessionTaskLabel(status) && <small className={`history-task-label ${status}`}>{sessionTaskLabel(status)}</small>}
                   </button>
                 );
               })}
@@ -1605,8 +1636,9 @@ function CaseLeftPanel({
                 <button key={session.id} className={`fm-left-session${session.id === activeSessionId ? " active" : ""}`} onClick={() => {
                   if (session.id !== activeSessionId) onSelectSession(session.id);
                 }}>
-                  {status === "processing" ? <Loader2 size={13} className="history-status-spinner" /> : <MessageSquare size={13} />}
-                  <span>{session.title}</span>
+                    {status === "processing" ? <Loader2 size={13} className="history-status-spinner" /> : <MessageSquare size={13} />}
+                    <span>{session.title}</span>
+                    {sessionTaskLabel(status) && <small className={`history-task-label ${status}`}>{sessionTaskLabel(status)}</small>}
                 </button>
               );
             })}
@@ -1984,7 +2016,7 @@ const KnowledgeFullView = () => {
 };
 
 export default function WorkbenchPage() {
-  const { state, run, abort, reset, clearCanvasParagraphRevision } = useAgentStream();
+  const { state, run, abort, reset, clearCanvasParagraphRevision, confirmTerminology } = useAgentStream();
   const terminology = useTerminologyStore();
   const { messages } = useI18n();
   const text = messages.workbench;
@@ -2078,10 +2110,18 @@ export default function WorkbenchPage() {
     ]);
     if (!sessRes.ok) return [];
     let activeSessionIds: string[] | null = null;
+    let remoteTaskStatuses: Record<string, SessionTaskStatus> = {};
     if (activeRes?.ok) {
-      const payload = await activeRes.json().catch(() => null) as { activeSessionIds?: unknown } | null;
+      const payload = await activeRes.json().catch(() => null) as { activeSessionIds?: unknown; sessionTaskStatuses?: unknown } | null;
       if (Array.isArray(payload?.activeSessionIds)) {
         activeSessionIds = payload.activeSessionIds.filter((id): id is string => typeof id === "string");
+      }
+      if (payload?.sessionTaskStatuses && typeof payload.sessionTaskStatuses === "object") {
+        remoteTaskStatuses = Object.fromEntries(
+          Object.entries(payload.sessionTaskStatuses as Record<string, unknown>)
+            .map(([sessionId, status]) => [sessionId, toSessionTaskStatus(status)] as const)
+            .filter((entry): entry is readonly [string, SessionTaskStatus] => Boolean(entry[1]))
+        );
       }
     }
     const remoteSessions = reconcileSessionActivity(
@@ -2106,6 +2146,12 @@ export default function WorkbenchPage() {
           changed = true;
           continue;
         }
+        const remoteStatus = remoteTaskStatuses[sessionId];
+        if (remoteStatus) {
+          next[sessionId] = remoteStatus;
+          if (status !== remoteStatus) changed = true;
+          continue;
+        }
         if (activeIds.has(sessionId)) {
           next[sessionId] = "processing";
           if (status !== "processing") changed = true;
@@ -2116,14 +2162,15 @@ export default function WorkbenchPage() {
           changed = true;
           continue;
         }
-        if (status === "completed") {
+        if (["completed", "degraded", "review_required", "failed", "cancelled", "awaiting_input"].includes(status)) {
           next[sessionId] = status;
         }
       }
 
       for (const sessionId of activeIds) {
-        if (next[sessionId] !== "processing") {
-          next[sessionId] = "processing";
+        const remoteStatus = remoteTaskStatuses[sessionId] || "processing";
+        if (next[sessionId] !== remoteStatus) {
+          next[sessionId] = remoteStatus;
           changed = true;
         }
       }
@@ -2923,6 +2970,15 @@ export default function WorkbenchPage() {
   }, [handleSelectCase, handleSelectSession, refreshCasesAfterCatalogChange, refreshSessions, run]);
 
   const handleCancelTask = useCallback(async () => {
+    if (state.taskId) {
+      await fetch(`/api/v1/legal/tasks/${encodeURIComponent(state.taskId)}/cancel`, {
+        method: "POST",
+        credentials: "include",
+      }).catch(() => null);
+      abort();
+      void refreshSessions(true);
+      return;
+    }
     const sessionId = state.sessionId || (activeSessionId && !activeSessionId.startsWith("pending_") ? activeSessionId : null);
     if (sessionId) {
       await fetch(`/api/v1/legal/sessions/${encodeURIComponent(sessionId)}/cancel`, {
@@ -2932,7 +2988,7 @@ export default function WorkbenchPage() {
     }
     abort();
     void refreshSessions(true);
-  }, [abort, activeSessionId, refreshSessions, state.sessionId]);
+  }, [abort, activeSessionId, refreshSessions, state.sessionId, state.taskId]);
 
 
   const activeCanvasContent = useMemo(() => {
@@ -3505,6 +3561,9 @@ export default function WorkbenchPage() {
                 sessionLoading={isSessionLoading}
                 canvasParagraphContext={canvasParagraphContext}
                 onClearCanvasParagraphContext={() => setCanvasParagraphContext(null)}
+                terminologyPreflight={state.terminologyPreflight}
+                onConfirmTerminology={confirmTerminology}
+                taskStatus={state.taskStatus}
                 text={messages.chatColumn}
               />
             </aside>

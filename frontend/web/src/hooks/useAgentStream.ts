@@ -91,6 +91,9 @@ export interface AgentStreamState {
     visibleReply: string;                  // cleaned reply for display (oa_options block stripped)
     isStreaming: boolean;
     sessionId: string | null;
+    taskId: string | null;
+    taskStatus: "queued" | "running" | "awaiting_input" | "retryable" | "success" | "degraded" | "failed" | "review_required" | "cancelled" | null;
+    terminologyPreflight: { status: "success" | "degraded"; candidates: Array<Record<string, any>>; awaitingConfirmation: boolean; error?: { code?: string; message?: string } } | null;
     promotedCase: { id: string; title: string } | null;
     error: string | null;
     /** Set when backend signals a canvas artifact is being produced */
@@ -122,6 +125,9 @@ const INITIAL_STATE: AgentStreamState = {
     visibleReply: "",
     isStreaming: false,
     sessionId: null,
+    taskId: null,
+    taskStatus: null,
+    terminologyPreflight: null,
     promotedCase: null,
     error: null,
     canvasIntent: null,
@@ -148,6 +154,7 @@ const INITIAL_STATE: AgentStreamState = {
 export function useAgentStream() {
     const [state, setState] = useState<AgentStreamState>(INITIAL_STATE);
     const abortRef = useRef<AbortController | null>(null);
+    const idempotencyRef = useRef<{ fingerprint: string; key: string; createdAt: number } | null>(null);
 
     const run = useCallback(async (query: string, sessionId?: string, caseId?: string) => {
         const normalizedQuery = query.trim();
@@ -185,9 +192,97 @@ export function useAgentStream() {
         });
 
         let currentSessionId = sessionId;
+        let currentTaskId: string | null = null;
         let lastError: any = null;
 
         const MAX_RETRIES = 2;
+
+        if (normalizedQuery) {
+            const fingerprint = `${normalizedQuery}\n${sessionId || ""}\n${caseId || ""}`;
+            const previousSubmission = idempotencyRef.current;
+            const idempotencyKey = previousSubmission &&
+                previousSubmission.fingerprint === fingerprint &&
+                Date.now() - previousSubmission.createdAt < 10_000
+                ? previousSubmission.key
+                : globalThis.crypto.randomUUID();
+            idempotencyRef.current = { fingerprint, key: idempotencyKey, createdAt: Date.now() };
+
+            for (let createAttempt = 0; createAttempt <= MAX_RETRIES; createAttempt += 1) {
+                try {
+                    const response = await fetch("/api/v1/legal/tasks", {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json",
+                            "Idempotency-Key": idempotencyKey,
+                        },
+                        credentials: "include",
+                        cache: "no-store",
+                        body: JSON.stringify({
+                            idempotencyKey,
+                            query: normalizedQuery,
+                            sessionId,
+                            caseId,
+                        }),
+                    });
+                    if (response.status === 401) {
+                        if (typeof window !== "undefined") window.location.href = withAppBasePath("/login");
+                        return;
+                    }
+                    if (!response.ok) {
+                        const text = await response.text().catch(() => "");
+                        throw new Error(`Task creation failed: ${response.status}${text ? ` — ${text}` : ""}`);
+                    }
+                    const payload = await response.json();
+                    currentTaskId = String(payload?.task?.id || "").trim() || null;
+                    currentSessionId = payload?.task?.sessionId || currentSessionId;
+                    if (!currentTaskId) throw new Error("Task creation returned no task id.");
+                    setState(prev => ({
+                        ...prev,
+                        taskId: currentTaskId,
+                        taskStatus: payload?.task?.status || "queued",
+                        sessionId: currentSessionId || null,
+                    }));
+                    break;
+                } catch (error) {
+                    lastError = error;
+                    if (createAttempt >= MAX_RETRIES) {
+                        const message = error instanceof Error ? error.message : "Task creation failed";
+                        setState(prev => ({ ...prev, error: message, isStreaming: false, agentStatus: "error" }));
+                        return;
+                    }
+                    await new Promise(resolve => setTimeout(resolve, 500 * (createAttempt + 1)));
+                }
+            }
+            // Navigating away only detaches this subscriber. The task already exists
+            // and remains recoverable from workflow_tasks.
+            if (controller.signal.aborted) return;
+        } else if (isAttachOnly && currentSessionId) {
+            try {
+                const response = await fetch(`/api/v1/legal/tasks?sessionId=${encodeURIComponent(currentSessionId)}&limit=10`, {
+                    credentials: "include",
+                    cache: "no-store",
+                    signal: controller.signal,
+                });
+                if (response.ok) {
+                    const payload = await response.json();
+                    const tasks = Array.isArray(payload?.tasks) ? payload.tasks : [];
+                    const resumable = tasks.find((task: any) =>
+                        ["queued", "running", "awaiting_input", "retryable"].includes(String(task?.status || ""))
+                    );
+                    if (resumable?.id) {
+                        currentTaskId = String(resumable.id);
+                        setState(prev => ({
+                            ...prev,
+                            taskId: currentTaskId,
+                            taskStatus: resumable.status,
+                        }));
+                    }
+                }
+            } catch (error: any) {
+                if (error?.name === "AbortError") return;
+                // Compatibility fallback below reattaches through the legacy session route.
+            }
+        }
 
         for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
             if (controller.signal.aborted) {
@@ -199,7 +294,9 @@ export function useAgentStream() {
             qs.set("q", query);
             if (currentSessionId) qs.set("sessionId", currentSessionId);
             if (caseId) qs.set("caseId", caseId);
-            const url = `/api/v1/legal/stream?${qs.toString()}`;
+            const url = currentTaskId
+                ? `/api/v1/legal/tasks/${encodeURIComponent(currentTaskId)}/events`
+                : `/api/v1/legal/stream?${qs.toString()}`;
 
             // Delay before retry (not on first attempt)
             if (attempt > 0) {
@@ -266,10 +363,16 @@ export function useAgentStream() {
                     setState(prev => ({ ...prev, sessionId: headerSessionId }));
                     currentSessionId = headerSessionId;
                 }
+                const headerTaskId = response.headers.get("x-task-id");
+                if (headerTaskId) {
+                    currentTaskId = headerTaskId;
+                    setState(prev => ({ ...prev, taskId: headerTaskId }));
+                }
 
                 const reader = response.body.getReader();
                 const decoder = new TextDecoder();
                 let buffer = "";
+                let taskWaiting = false;
 
                 while (true) {
                     const { done, value } = await reader.read();
@@ -293,14 +396,19 @@ export function useAgentStream() {
                         if (event.type === "session_created" && event.data?.sessionId) {
                             currentSessionId = event.data.sessionId;
                         }
+                        if (event.type === "task_waiting") taskWaiting = true;
 
                         setState(prev => applyEvent(prev, event));
                     }
                 }
 
+                if (taskWaiting) {
+                    throw new Error("Task execution is still active; reconnecting to its event stream.");
+                }
+
                 // Stream completed successfully — no retry needed
                 abortRef.current = null;
-                setState(prev => applyEvent(prev, { type: "done", data: {} }));
+                setState(prev => applyEvent(prev, { type: "done", data: { taskId: currentTaskId } }));
                 return;
             } catch (err: any) {
                 console.log(`[SSE-DEBUG] catch: name=${err.name}, message=${err.message}, attempt=${attempt + 1}/${MAX_RETRIES + 1}`);
@@ -338,11 +446,92 @@ export function useAgentStream() {
         setState(prev => ({ ...prev, canvasParagraphRevision: null }));
     }, []);
 
-    return { state, run, abort, reset, clearCanvasParagraphRevision };
+    const confirmTerminology = useCallback(async (terms: Array<Record<string, unknown>>) => {
+        const taskId = state.taskId;
+        if (!taskId) return;
+        const response = await fetch(`/api/v1/legal/tasks/${encodeURIComponent(taskId)}/terminology`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "include",
+            cache: "no-store",
+            body: JSON.stringify({ terms }),
+        });
+        if (!response.ok) {
+            const detail = await response.text().catch(() => "");
+            throw new Error(`Terminology confirmation failed: ${response.status}${detail ? ` — ${detail}` : ""}`);
+        }
+        const payload = await response.json();
+        setState(prev => ({
+            ...prev,
+            terminologyPreflight: null,
+            taskStatus: payload?.task?.status || "retryable",
+        }));
+        await run("", payload?.task?.sessionId || state.sessionId || undefined);
+    }, [run, state.sessionId, state.taskId]);
+
+    return { state, run, abort, reset, clearCanvasParagraphRevision, confirmTerminology };
 }
 
 function applyEvent(prev: AgentStreamState, event: { type: string; data: any; id?: string }): AgentStreamState {
     switch (event.type) {
+        case "task_snapshot": {
+            const task = event.data?.task;
+            if (!task) return prev;
+            const processingEvents = Object.entries(task.stages || {}).reduce<ProcessingStageEvent[]>((events, [stageName, raw]) => {
+                const stage = toProcessingStageCode(stageName);
+                if (!stage) return events;
+                const value = raw as any;
+                events.push({
+                    stage,
+                    status: value?.status === "success" ? "done" : value?.status === "failed" ? "error" : "running",
+                    ...(typeof value?.detail?.done === "number" ? { done: value.detail.done } : {}),
+                    ...(typeof value?.detail?.total === "number" ? { total: value.detail.total } : {}),
+                    ts: Date.parse(value?.startedAt || value?.finishedAt || task.updatedAt) || Date.now(),
+                });
+                return events;
+            }, []);
+            return {
+                ...prev,
+                taskId: String(task.id || prev.taskId || "") || null,
+                taskStatus: task.status || prev.taskStatus,
+                terminologyPreflight: task.terminologyPreflight?.candidates?.length
+                    ? {
+                        status: task.terminologyPreflight.status === "degraded" ? "degraded" : "success",
+                        candidates: task.terminologyPreflight.candidates,
+                        awaitingConfirmation: task.status === "awaiting_input",
+                    }
+                    : prev.terminologyPreflight,
+                sessionId: task.sessionId || prev.sessionId,
+                isStreaming: !["success", "degraded", "failed", "review_required", "cancelled"].includes(task.status),
+                processingEvents: processingEvents.length > 0 ? processingEvents : prev.processingEvents,
+                currentStage: processingEvents.at(-1) || prev.currentStage,
+            };
+        }
+        case "task_outcome": {
+            const status = String(event.data?.status || "");
+            if (!['success', 'degraded', 'review_required'].includes(status)) return prev;
+            return { ...prev, taskStatus: status as AgentStreamState["taskStatus"] };
+        }
+        case "terminology_preflight": {
+            return {
+                ...prev,
+                taskStatus: event.data?.awaitingConfirmation ? "awaiting_input" : prev.taskStatus,
+                terminologyPreflight: {
+                    status: event.data?.status === "degraded" ? "degraded" : "success",
+                    candidates: Array.isArray(event.data?.candidates) ? event.data.candidates : [],
+                    awaitingConfirmation: Boolean(event.data?.awaitingConfirmation),
+                    error: event.data?.error,
+                },
+            };
+        }
+        case "task_waiting": {
+            return {
+                ...prev,
+                taskId: event.data?.taskId || prev.taskId,
+                taskStatus: event.data?.status || "running",
+                isStreaming: true,
+            };
+        }
         case "processing_stage": {
             const stage = toProcessingStageCode(event.data?.stage);
             if (!stage) return prev;
@@ -613,16 +802,21 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any; id
             };
         }
         case "done": {
-            const finalProcessingEvents = prev.processingEvents.map(e => 
-                e.status === "running" ? { ...e, status: "done" as const } : e
+            const terminalTaskStatus = event.data?.taskStatus || prev.taskStatus;
+            const canMarkStagesDone = !["awaiting_input", "failed", "review_required", "cancelled"].includes(String(terminalTaskStatus || ""));
+            const finalProcessingEvents = prev.processingEvents.map(e =>
+                canMarkStagesDone && e.status === "running" ? { ...e, status: "done" as const } : e
             );
-            const finalCurrentStage = prev.currentStage?.status === "running"
+            const finalCurrentStage = canMarkStagesDone && prev.currentStage?.status === "running"
                 ? { ...prev.currentStage, status: "done" as const, ts: Date.now() }
                 : prev.currentStage;
+            const failed = terminalTaskStatus === "failed" || prev.agentStatus === "error";
             return {
                 ...prev,
+                taskId: event.data?.taskId || prev.taskId,
+                taskStatus: terminalTaskStatus || (prev.taskId ? "success" : prev.taskStatus),
                 isStreaming: false,
-                agentStatus: prev.agentStatus === "error" ? "error" : "done",
+                agentStatus: failed ? "error" : "done",
                 oaOptionsLoading: false,
                 currentStage: finalCurrentStage,
                 processingEvents: finalProcessingEvents.length > 0 

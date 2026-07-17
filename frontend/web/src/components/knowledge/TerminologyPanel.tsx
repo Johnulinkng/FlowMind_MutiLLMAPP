@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Search, Plus, Trash2, Loader2, UploadCloud, CheckCircle, AlertTriangle, Download } from "lucide-react";
+import { Search, Plus, Trash2, Loader2, UploadCloud, CheckCircle, AlertTriangle, Download, Pencil, Save, X } from "lucide-react";
 import styles from "./table.module.css";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
@@ -43,6 +43,9 @@ export default function TerminologyPanel() {
   const [form, setForm] = useState<AddForm>(EMPTY);
   const [addLoading, setAddLoading] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState<AddForm>(EMPTY);
+  const [editLoading, setEditLoading] = useState(false);
 
   // Uploader state
   const [uploadLoading, setUploadLoading] = useState(false);
@@ -104,6 +107,37 @@ export default function TerminologyPanel() {
   function promptDelete(term: Term) {
     setTermToDelete(term);
     setConfirmOpen(true);
+  }
+
+  function beginEdit(term: Term) {
+    setEditingId(term.id ?? term._id ?? null);
+    setEditForm({
+      zh: termValue(term, "zh"),
+      en: termValue(term, "en"),
+      ja: termValue(term, "ja"),
+      ko: termValue(term, "ko"),
+      domain: term.domain ?? "",
+    });
+  }
+
+  async function saveEdit(term: Term) {
+    const id = term.id ?? term._id ?? "";
+    if (!id || Object.values(editForm).slice(0, 4).filter(value => value.trim()).length < 2) return;
+    setEditLoading(true);
+    try {
+      const termsMap = { zh: editForm.zh.trim(), en: editForm.en.trim(), ja: editForm.ja.trim(), ko: editForm.ko.trim() };
+      const response = await fetch(`/api/v1/terminology/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ terms: termsMap, ...termsMap, domain: editForm.domain.trim(), confirmationLevel: "confirmed", isPreferred: true }),
+      });
+      if (!response.ok) throw new Error("Update failed");
+      setEditingId(null);
+      await refresh();
+    } finally {
+      setEditLoading(false);
+    }
   }
 
   async function handleDeleteConfirm() {
@@ -253,32 +287,41 @@ export default function TerminologyPanel() {
                 <th>韩文 (KO)</th>
                 <th>领域</th>
                 <th>来源</th>
-                <th style={{ width: 48 }}></th>
+                <th style={{ width: 92 }}></th>
               </tr>
             </thead>
             <tbody>
               {visibleTerms.map(t => {
                 const id = t.id ?? t._id ?? "";
+                const editing = editingId === id;
                 return (
                   <tr key={id}>
-                    <td className={styles.termZh}>{termValue(t, "zh") || "-"}</td>
-                    <td className={styles.termEn}>{termValue(t, "en") || "-"}</td>
-                    <td className={styles.termEn}>{termValue(t, "ja") || "-"}</td>
-                    <td className={styles.termEn}>{termValue(t, "ko") || "-"}</td>
-                    <td>{t.domain && <span className={styles.domainBadge}>{t.domain}</span>}</td>
-                    <td className={styles.sourceCol}>{t.source ?? "system"}</td>
+                    {LANGUAGE_ORDER.map(language => (
+                      <td key={language} className={language === "zh" ? styles.termZh : styles.termEn}>
+                        {editing
+                          ? <input className={styles.addInput} value={editForm[language]} onChange={event => setEditForm(current => ({ ...current, [language]: event.target.value }))} />
+                          : termValue(t, language) || "-"}
+                      </td>
+                    ))}
+                    <td>{editing
+                      ? <input className={styles.addInput} value={editForm.domain} onChange={event => setEditForm(current => ({ ...current, domain: event.target.value }))} />
+                      : t.domain && <span className={styles.domainBadge}>{t.domain}</span>}</td>
+                    <td className={styles.sourceCol}>
+                      {t.source ?? "system"}{t.version ? ` · v${t.version}` : ""}
+                      {t.conflictGroupId && <span title="存在冲突译法"> · {t.isPreferred === false ? "非首选" : "首选"}</span>}
+                    </td>
                     <td>
-                      <button
-                        className={styles.deleteBtn}
-                        disabled={deletingId === id}
-                        onClick={() => promptDelete(t)}
-                        title="Delete term"
-                      >
-                        {deletingId === id
-                          ? <Loader2 size={13} className={styles.spin} />
-                          : <Trash2 size={13} />
-                        }
-                      </button>
+                      <div style={{ display: "flex", gap: 4 }}>
+                        {editing ? <>
+                          <button className={styles.deleteBtn} disabled={editLoading} onClick={() => void saveEdit(t)} title="保存修改">{editLoading ? <Loader2 size={13} className={styles.spin} /> : <Save size={13} />}</button>
+                          <button className={styles.deleteBtn} onClick={() => setEditingId(null)} title="取消修改"><X size={13} /></button>
+                        </> : <>
+                          <button className={styles.deleteBtn} onClick={() => beginEdit(t)} title="编辑术语"><Pencil size={13} /></button>
+                          <button className={styles.deleteBtn} disabled={deletingId === id} onClick={() => promptDelete(t)} title="删除术语">
+                            {deletingId === id ? <Loader2 size={13} className={styles.spin} /> : <Trash2 size={13} />}
+                          </button>
+                        </>}
+                      </div>
                     </td>
                   </tr>
                 );

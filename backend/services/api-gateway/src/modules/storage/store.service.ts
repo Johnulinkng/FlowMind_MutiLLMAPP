@@ -113,6 +113,94 @@ export interface StoredActiveStream {
   updatedAt: Date;
 }
 
+export type WorkflowTaskStatus =
+  | "queued"
+  | "running"
+  | "awaiting_input"
+  | "retryable"
+  | "success"
+  | "degraded"
+  | "failed"
+  | "review_required"
+  | "cancelled";
+
+export type WorkflowStageStatus =
+  | "pending"
+  | "running"
+  | "success"
+  | "degraded"
+  | "failed"
+  | "review_required";
+
+export interface StoredWorkflowTaskStage {
+  status: WorkflowStageStatus;
+  attempt: number;
+  startedAt?: string;
+  finishedAt?: string;
+  detail?: Record<string, unknown>;
+  error?: { code: string; message: string };
+}
+
+export interface StoredWorkflowTask {
+  id: string;
+  idempotencyKey: string;
+  queryHash: string;
+  orgId: string;
+  userId: string;
+  query: string;
+  caseId?: string;
+  sessionId?: string;
+  threadId: string;
+  intent?: string;
+  targetLanguage?: string;
+  status: WorkflowTaskStatus;
+  currentStage?: string;
+  stages: Record<string, StoredWorkflowTaskStage>;
+  attempt: number;
+  maxAttempts: number;
+  leaseUntil?: Date;
+  userMessagePersistedAt?: string;
+  terminologyPreflight?: {
+    status: WorkflowStageStatus;
+    candidates: Array<Record<string, unknown>>;
+    confirmedAt?: string;
+  };
+  outcome?: Record<string, unknown>;
+  error?: { code: string; message: string; retryable: boolean };
+  audit: {
+    taskVersion: string;
+    promptVersion?: string;
+    modelVersion?: string;
+    modelVersions?: Record<string, string>;
+    fileHashes?: Array<{ docId: string; rawHash?: string; contentHash?: string }>;
+    permission?: {
+      orgId: string;
+      userId: string;
+      caseId?: string;
+      documentIds: string[];
+    };
+    thirdPartyProcessing?: Array<{
+      provider: string;
+      transport: string;
+      documentIds: string[];
+      retentionPolicy: "not_verified" | "provider_configured";
+    }>;
+  };
+  createdAt: string;
+  updatedAt: string;
+  startedAt?: string;
+  finishedAt?: string;
+}
+
+export interface StoredWorkflowTaskEvent {
+  id: string;
+  taskId: string;
+  seq: number;
+  type: string;
+  data: Record<string, unknown>;
+  createdAt: string;
+}
+
 export interface StoredUserPreference {
   id: string;
   lawyerId: string;
@@ -268,6 +356,22 @@ export interface StoredTerm {
   };
   domain: string;
   source: "system" | "import" | "manual" | "translation" | "source_preflight";
+  sourceLanguage?: "zh" | "en" | "ja" | "ko";
+  targetLanguage?: "zh" | "en" | "ja" | "ko";
+  projectId?: string;
+  patentFamilyId?: string;
+  confidence?: number;
+  confirmationLevel?: "unreviewed" | "suggested" | "confirmed" | "rejected";
+  version?: number;
+  status?: "active" | "quarantined";
+  isPreferred?: boolean;
+  conflictGroupId?: string;
+  revisionHistory?: Array<{
+    version: number;
+    terms: { zh?: string; en?: string; ja?: string; ko?: string };
+    changedAt: string;
+    changedBy: string;
+  }>;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -306,6 +410,8 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
   public terms!: Collection<StoredTerm>;
   public fileRegistry!: Collection<StoredFileRegistry>;
   public activeStreams!: Collection<StoredActiveStream>;
+  public workflowTasks!: Collection<StoredWorkflowTask>;
+  public workflowTaskEvents!: Collection<StoredWorkflowTaskEvent>;
 
   async onModuleInit() {
     this.client = new MongoClient(env.MONGODB_URI, {
@@ -333,6 +439,8 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
     this.terms = db.collection<StoredTerm>("terms");
     this.fileRegistry = db.collection<StoredFileRegistry>("file_registry");
     this.activeStreams = db.collection<StoredActiveStream>("active_streams");
+    this.workflowTasks = db.collection<StoredWorkflowTask>("workflow_tasks");
+    this.workflowTaskEvents = db.collection<StoredWorkflowTaskEvent>("workflow_task_events");
 
     // Older builds stored this TTL field as an ISO string, which MongoDB cannot
     // expire. Those rows cannot represent a live task after this process starts.
@@ -388,13 +496,23 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
       this.terms.createIndex({ id: 1 }, { unique: true }),
       this.terms.createIndex({ orgId: 1, userId: 1, zh: 1, en: 1 }),
       this.terms.createIndex({ orgId: 1, userId: 1, "terms.zh": 1, "terms.en": 1, "terms.ja": 1, "terms.ko": 1 }),
+      this.terms.createIndex({ orgId: 1, userId: 1, projectId: 1, patentFamilyId: 1, domain: 1, status: 1 }),
+      this.terms.createIndex({ orgId: 1, userId: 1, conflictGroupId: 1, isPreferred: 1 }),
 
       this.fileRegistry.createIndex({ raw_hash: 1 }, { unique: true }),
       this.fileRegistry.createIndex({ doc_id: 1 }),
 
       this.activeStreams.createIndex({ userId: 1, slotIndex: 1 }, { unique: true }),
       this.activeStreams.createIndex({ threadId: 1 }, { unique: true }),
-      this.activeStreams.createIndex({ updatedAt: 1 }, { expireAfterSeconds: 90 })
+      this.activeStreams.createIndex({ updatedAt: 1 }, { expireAfterSeconds: 90 }),
+
+      this.workflowTasks.createIndex({ id: 1 }, { unique: true }),
+      this.workflowTasks.createIndex({ userId: 1, idempotencyKey: 1 }, { unique: true }),
+      this.workflowTasks.createIndex({ userId: 1, sessionId: 1, updatedAt: -1 }),
+      this.workflowTasks.createIndex({ status: 1, leaseUntil: 1, updatedAt: 1 }),
+      this.workflowTaskEvents.createIndex({ id: 1 }, { unique: true }),
+      this.workflowTaskEvents.createIndex({ taskId: 1, seq: 1 }, { unique: true }),
+      this.workflowTaskEvents.createIndex({ taskId: 1, createdAt: 1 })
     ]);
 
     await Promise.all([

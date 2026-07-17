@@ -270,7 +270,9 @@ export class AgentClientService implements OnModuleDestroy {
       );
     } catch (err: any) {
       console.error("[AgentClientService] Source terminology extraction failed:", err?.message || err);
-      return { terms: [] };
+      const normalized = new Error(err?.message || "Source terminology extraction failed") as Error & { code?: string };
+      normalized.code = String(err?.code || err?.error?.code || "TERMINOLOGY_PREFLIGHT_FAILED");
+      throw normalized;
     }
   }
 

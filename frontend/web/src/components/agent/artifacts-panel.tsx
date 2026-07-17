@@ -1559,6 +1559,10 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                     ko: termValue(candidate, "ko") || undefined,
                     domain: "translation",
                     source: "translation",
+                    sourceLanguage: candidate.sourceLanguage,
+                    targetLanguage: candidate.targetLanguage,
+                    confidence: candidate.confidence,
+                    confirmationLevel: "confirmed",
                 })),
             }),
         });

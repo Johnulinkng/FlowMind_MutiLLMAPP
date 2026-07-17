@@ -172,10 +172,17 @@ Get current session info (check if logged in).
 
 ## 3. Legal Agent SSE Endpoint (Core AI Chat)
 
-### Endpoint
+### Task-first endpoints
 ```
-GET /api/v1/legal/stream?q=<url-encoded-query>&sessionId=<optional>&caseId=<optional>
+POST /api/v1/legal/tasks
+GET /api/v1/legal/tasks/:taskId/events
 ```
+
+New translation and OA work must first create a durable task. `POST /api/v1/legal/tasks` requires an `Idempotency-Key` header and accepts `{ query, sessionId?, caseId? }`. Reusing the same key with the same payload returns the existing task; reusing it with different content returns `409`. Creation schedules execution in the api-gateway's Mongo-backed workflow worker immediately; opening SSE is not required to start the task. The returned task survives page navigation, refresh, SSE disconnects, and api-gateway process replacement because status, leases, stages, audit data, and replayable events are persisted in MongoDB. The worker polls queued/retryable tasks and recovers expired leases after an interrupted process.
+
+`GET /api/v1/legal/tasks/:taskId/events` is the SSE execution/reconnect endpoint. A disconnected browser only detaches its transport; it does not cancel the task. Reconnect with the same task id to replay persisted events and attach to an active worker. Expired execution leases become `retryable`. Explicit retry and cancellation use `POST /api/v1/legal/tasks/:taskId/retry` and `POST /api/v1/legal/tasks/:taskId/cancel`.
+
+The legacy `GET /api/v1/legal/stream?q=...` entry remains for compatibility, but the workbench must use the task-first flow.
 
 ### Query Parameters
 
@@ -216,7 +223,10 @@ The backend will:
 ### Lifecycle
 
 ```
-Client opens GET /api/v1/legal/stream?q=...
+Client POSTs /api/v1/legal/tasks with Idempotency-Key
+            │
+            ▼
+Client opens GET /api/v1/legal/tasks/:taskId/events
             │
             ▼
 [session_created]                 ← Only if sessionId was not provided
@@ -232,12 +242,16 @@ Client opens GET /api/v1/legal/stream?q=...
 [done]                            ← close EventSource / abort fetch
 ```
 
+Task statuses are `queued | running | awaiting_input | retryable | success | degraded | failed | review_required | cancelled`. `done` closes only the current SSE response; UI completion comes from the persisted task status. `degraded` must display limitations, and `review_required` must display “待律师复核”, never “完成”. For translation terminology preflight, `awaiting_input` carries persisted candidates. The client confirms edited candidates through `POST /api/v1/legal/tasks/:taskId/terminology` and reconnects to the same task.
+
 ---
 
 ## 4. SSE Event Payload Spec
 
 All events have the shape `{ "type": string, "data": object }`.
 Switch on `type` to route each event to the correct UI component.
+
+Persistent task streams additionally emit `task_snapshot`, `task_stage`, `workflow_stage`, `task_outcome`, `terminology_preflight`, and `runtime_audit`. `workflow_stage.status` is `running | success | degraded | failed | review_required`; clients must not infer success from a content chunk. `runtime_audit` is persisted for diagnostics but must not expose model/provider internals in ordinary user-facing copy.
 
 ### A. `session_created`
 Emitted when a new session is auto-created (only if `sessionId` was not provided).
@@ -984,9 +998,36 @@ List all terms for the current user.
       "zh": "权利要求",
       "en": "Claims",
       "domain": "patent",
-      "source": "system"    // "system" | "import" | "manual"
+      "source": "system",
+      "terms": { "zh": "权利要求", "en": "Claims" },
+      "sourceLanguage": "zh",
+      "targetLanguage": "en",
+      "projectId": "case_abc123",
+      "patentFamilyId": "family_cn_001",
+      "confidence": 1,
+      "confirmationLevel": "confirmed",
+      "version": 2,
+      "status": "active",
+      "isPreferred": true,
+      "conflictGroupId": null
     }
   ]
+}
+```
+
+Terms support Chinese, English, Japanese, and Korean values. Governance scope and provenance fields are optional, but every stored term receives source/target language, source, confidence, confirmation level, status, preference, and version defaults. Conflicting translations for the same source term share a conflict group; only a confirmed preferred entry is injected into translation prompts. Rejected or quarantined entries are excluded.
+
+### PATCH /api/v1/terminology/:id
+Directly edit a user-owned term or its governance metadata. The update increments `version`, records bounded revision history, and can make one entry preferred within its conflict group.
+
+```typescript
+// Request
+{
+  "terms": { "zh": "权利要求", "en": "claim" },
+  "domain": "patent",
+  "confidence": 1,
+  "confirmationLevel": "confirmed",
+  "isPreferred": true
 }
 ```
 
@@ -1752,13 +1793,16 @@ The visible OA canvas renders the dynamic formal-deliverable artifacts first. Th
 For OA canvas rendering, `strategy_memo` / compliance artifacts remain in `canvas_artifacts.json` for history replay and diagnostics, but they are not rendered as full document tabs. The frontend surfaces the same content as a compact compliance/self-check entry in the run log and in the live processing status area, while the visible OA tabs stay focused on formal deliverables. The run log is user-facing: it must aggregate raw SSE `agent_status`, `processing_stage`, and `tool_execution` events into friendly stages, and must not show internal names such as `system`, `draft_oa_reply`, `orchestrator`, `geminiFileRefs`, or raw Stage numbers.
 Only true OA / Office Action reply workflows should use the OA two-tab canvas. General patent Q&A, claim explanation, prior-art search, summaries, and ordinary drafting remain normal document canvases unless the backend emits `oa_drafting`.
 
-Before formal OA canvas drafting, the backend runs a Stage 0 legal reasoning extraction step. Strategy cards are emitted live as `oa_options` SSE events and mirrored into a hidden `json:oa_options` reply block for history replay. Strategy-card clicks submit the full selected option as a `json:oa_selected_option` block; `draft_oa_reply` then uses Gemini File API references when available to produce a structured reasoning report. The two writing calls receive the Stage 0 report, RAG snippets, and a bounded `originalEvidenceContext` original-text evidence slice, so they can verify facts against source text without blowing the drafting model's context budget.
-After Stage 0, the first writing call produces the complete formal `意见陈述书`; a second, independent call produces the optional `权利要求书替换页`. The backend does not ask a later model pass to rewrite the entire opinion or run repeated density expansion. A deterministic quality review records missing structure/evidence signals for human review without silently replacing the generated document. The backend assembles `canvas_artifacts.json`, `opinion_response.txt`, and `claims_amendment.txt` from those prose stages, so the user-facing OA tabs contain document text rather than raw JSON. Progressive OA drafting opens and updates stable artifact ids:
+Before formal OA canvas drafting, the gateway exact-parses every current attachment, computes a content hash, and builds a per-file page/section index plus an explicit coverage manifest. It does not apply the ordinary chat front truncation to OA context. Large downstream stages may use bounded retrieval, but the complete indexed attachments remain available to `read_document_section` by document, page, or section for on-demand verification. File reading, Stage 0, and RAG each report `success | degraded | failed`; fixed fallback content must never be represented as success.
+
+Stage 0 returns a structured reasoning report containing application/notice/deadline evidence, current claim version, file coverage, and a `权利要求—驳回点—证据—答复—修改—说明书依据` response matrix. Strategy-card clicks submit the selected option as a `json:oa_selected_option` block. Drafting receives the Stage 0 report, retrieval results, full or indexed source evidence, and history context.
+
+After the initial opinion and optional claim-amendment stages, deterministic quality validation checks response-matrix coverage, current claim version, application/notice/deadline facts, item-by-item response coverage, no-new-matter risk, replacement pages, amendment comparison, and prose/evidence structure. A failed check carries concrete feedback into a full revision attempt. When retries reach the configured limit, artifacts and the durable task become `review_required`; the UI must not label them complete. Progressive OA drafting opens and updates stable artifact ids:
 - after Stage 0, emit `canvas_intent: "oa_drafting"` plus a `canvas_artifacts.json` snapshot containing a streaming `意见陈述书` tab, even if `content` is still empty;
 - while the opinion and claims calls run, emit `canvas_artifact_chunk` into stable `oa_opinion` and `oa_claims` ids so visible canvas text appears incrementally rather than waiting for the final VFS bundle;
 - after the opinion call, update that same tab with the complete formal prose and add a streaming `权利要求书替换页` tab;
 - after the claim-amendment call, mark available formal artifacts complete and write the compliance/self-check metadata.
-For diagnostics and historical canvas replay, OA drafting persists `oa_stage0_reasoning_report.json`, `oa_stage0_context.json`, and `oa_final_quality_review.json` in the hidden VFS metadata alongside `canvas_artifacts.json`; these files are not rendered as user-facing tabs. `oa_final_quality_review.json` records the deterministic quality assessment and never triggers a hidden whole-document rewrite.
+For diagnostics and historical canvas replay, OA drafting persists `oa_stage0_reasoning_report.json`, `oa_stage0_context.json`, `oa_response_matrix.json`, `oa_case_validation.json`, `oa_claim_amendment_plan.json`, and `oa_final_quality_review.json` in hidden VFS metadata alongside `canvas_artifacts.json`; these files are not rendered as user-facing tabs.
 
 OA and translation paragraph actions are click-activated, not hover-activated:
 - The first click selects and aligns the paragraph and shows `询问 AI` plus `编辑`; a second click enters the Tiptap paragraph editor.
@@ -1887,7 +1931,15 @@ When `canvasIntent === "translation"`, the dual-pane translation view supports p
 | `POST` | `/api/auth/logout` | Yes | Logout (clears cookie) |
 | `GET` | `/api/session` | No | Get current session |
 | `GET` | `/api/v1/legal/stream` | Yes | SSE legal agent stream |
-| `GET` | `/api/v1/legal/sessions/active` | Yes | List sessions currently running in this API process; authoritative for SSE reconnection |
+| `POST` | `/api/v1/legal/tasks` | Yes | Idempotently create a durable translation/OA task |
+| `GET` | `/api/v1/legal/tasks` | Yes | List the current user's durable workflow tasks |
+| `GET` | `/api/v1/legal/tasks/:taskId` | Yes | Get task status, stages, outcome, and audit |
+| `GET` | `/api/v1/legal/tasks/:taskId/events` | Yes | Start or reconnect persistent task SSE |
+| `GET` | `/api/v1/legal/tasks/:taskId/history` | Yes | Replay persisted task events |
+| `POST` | `/api/v1/legal/tasks/:taskId/retry` | Yes | Retry a retryable/failed durable task |
+| `POST` | `/api/v1/legal/tasks/:taskId/cancel` | Yes | Explicitly cancel a durable task |
+| `POST` | `/api/v1/legal/tasks/:taskId/terminology` | Yes | Confirm/edit terminology preflight and resume the same task |
+| `GET` | `/api/v1/legal/sessions/active` | Yes | List process-local streams plus latest persisted task status by session |
 | `POST` | `/api/v1/cases` | Yes | Create case |
 | `GET` | `/api/v1/cases` | Yes | List cases |
 | `GET` | `/api/v1/cases/:caseId` | Yes | Get case |
@@ -1913,6 +1965,7 @@ When `canvasIntent === "translation"`, the dual-pane translation view supports p
 | `GET` | `/api/v1/internal/documents/:docId/text` | No | Internal agent-only cached document text and parse readiness |
 | `GET` | `/api/v1/terminology` | Yes | List terms |
 | `POST` | `/api/v1/terminology` | Yes | Add term |
+| `PATCH` | `/api/v1/terminology/:id` | Yes | Versioned direct edit and preference/conflict resolution |
 | `POST` | `/api/v1/terminology/bulk` | Yes | Add multiple personal glossary terms |
 | `POST` | `/api/v1/terminology/extract-edit` | Yes | Extract glossary candidates from a paragraph edit |
 | `POST` | `/api/v1/terminology/import` | Yes | Import Excel terms |

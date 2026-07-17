@@ -1,7 +1,8 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { Controller, Get, Post, Param, Query, Req, Res } from "@nestjs/common";
+import { Body, Controller, Get, OnApplicationBootstrap, OnModuleDestroy, Post, Param, Query, Req, Res } from "@nestjs/common";
 import * as crypto from "node:crypto";
 import * as path from "node:path";
+import { EventEmitter } from "node:events";
 
 import { AuthService } from "../auth/auth.service";
 import { CasesService } from "../cases/cases.service";
@@ -10,7 +11,8 @@ import { TermsService } from "../terminology/terms.service";
 import { createBus, destroyBus, getBus } from "../../stream/agent-bus";
 import { AgentClientService } from "../agent/agent.service";
 import { DocumentsService } from "../cases/documents.service";
-import { StoreService } from "../storage/store.service";
+import { StoreService, type StoredUser, type StoredWorkflowTask } from "../storage/store.service";
+import { WorkflowTaskService } from "../tasks/workflow-task.service";
 import { deleteGeminiFile, isGeminiFileUploadAvailable, uploadToGemini } from "../cases/gemini-file";
 import type { ParseMode } from "../cases/parse-mode";
 import { ARTIFACT_VFS_PATHS, isCanvasPersistedVfsPath } from "./canvas-vfs-paths";
@@ -29,8 +31,9 @@ import {
     type IntentDocumentRef,
     type SessionWorkflowState,
 } from "./intent-context";
+import { buildOaEvidenceIndex, type OaDocumentReadFailure, type OaIndexedSource } from "./oa-document-index";
 const MAX_INLINE_DOCUMENT_CHARS = 400_000;
-const MAX_FILES_PER_REQUEST = 8;
+const MAX_FILES_PER_REQUEST = 32;
 const MAX_TOTAL_DOCUMENT_CHARS = 120_000;
 const MAX_SESSION_TITLE_CHARS = 60;
 const PARSE_MODE_STRATEGY_VERSION = "ziwen-intent-hard-fail-v2";
@@ -152,15 +155,19 @@ function readCanvasParagraphContext(query: string): { displayQuery: string; cont
 }
 
 @Controller("api/v1/legal")
-export class LegalStreamController {
+export class LegalStreamController implements OnApplicationBootstrap, OnModuleDestroy {
     private activeStreams = new Map<string, {
         promise: Promise<void>;
         unsubscribe: () => void;
         bus: any;
         userId: string;
         sessionId?: string;
+        taskId?: string;
         isCancelled?: boolean;
     }>();
+    private readonly launchingTaskIds = new Set<string>();
+    private workerTimer: NodeJS.Timeout | null = null;
+    private drainingRunnableTasks = false;
     constructor(
         private readonly authService: AuthService,
         private readonly casesService: CasesService,
@@ -168,8 +175,273 @@ export class LegalStreamController {
         private readonly memoryService: MemoryService,
         private readonly termsService: TermsService,
         private readonly agentClientService: AgentClientService,
-        private readonly storeService: StoreService
+        private readonly storeService: StoreService,
+        private readonly workflowTaskService: WorkflowTaskService
     ) { }
+
+    onApplicationBootstrap() {
+        void this.drainRunnableTasks();
+        this.workerTimer = setInterval(() => void this.drainRunnableTasks(), 5000);
+        this.workerTimer.unref?.();
+    }
+
+    onModuleDestroy() {
+        if (this.workerTimer) clearInterval(this.workerTimer);
+        this.workerTimer = null;
+    }
+
+    private async drainRunnableTasks() {
+        if (this.drainingRunnableTasks) return;
+        this.drainingRunnableTasks = true;
+        try {
+            const tasks = await this.workflowTaskService.listRunnable(20);
+            const userIds = Array.from(new Set(tasks.map(task => task.userId)));
+            const users = userIds.length > 0
+                ? await this.storeService.users.find({ id: { $in: userIds } }).toArray()
+                : [];
+            const usersById = new Map(users.map(user => [user.id, user]));
+            for (const task of tasks) {
+                const user = usersById.get(task.userId);
+                if (user) this.launchTaskExecution(task, user);
+            }
+        } catch (error: any) {
+            console.error(`[WorkflowTaskWorker] Failed to drain runnable tasks: ${error?.message || error}`);
+        } finally {
+            this.drainingRunnableTasks = false;
+        }
+    }
+
+    private launchTaskExecution(task: StoredWorkflowTask, user: StoredUser) {
+        if (!["queued", "retryable"].includes(task.status)) return;
+        if (this.launchingTaskIds.has(task.id) || this.activeStreams.has(task.threadId)) return;
+        this.launchingTaskIds.add(task.id);
+
+        queueMicrotask(() => {
+            const raw = new EventEmitter() as EventEmitter & {
+                writeHead: (...args: any[]) => void;
+                flushHeaders: () => void;
+                write: (...args: any[]) => boolean;
+                end: (...args: any[]) => void;
+            };
+            raw.writeHead = () => {};
+            raw.flushHeaders = () => {};
+            raw.write = () => true;
+            raw.end = () => {};
+            const backgroundRequest = { headers: {}, raw } as unknown as FastifyRequest;
+            const backgroundReply: any = {
+                raw,
+                statusCode: 200,
+                status(code: number) {
+                    this.statusCode = code;
+                    return this;
+                },
+                send(payload: unknown) {
+                    if (this.statusCode >= 400) {
+                        console.warn(`[WorkflowTaskWorker] task=${task.id} launch returned status=${this.statusCode} payload=${JSON.stringify(payload)}`);
+                    }
+                    return payload;
+                },
+            };
+            void this.stream(
+                backgroundRequest,
+                backgroundReply as FastifyReply,
+                task.query,
+                task.sessionId,
+                task.caseId,
+                task.id,
+                user,
+            ).catch((error: any) => {
+                console.error(`[WorkflowTaskWorker] task=${task.id} execution failed: ${error?.message || error}`);
+            }).finally(() => {
+                this.launchingTaskIds.delete(task.id);
+            });
+        });
+    }
+
+    private async waitForActiveTask(threadId: string, timeoutMs = 3000) {
+        const startedAt = Date.now();
+        while (!this.activeStreams.has(threadId) && Date.now() - startedAt < timeoutMs) {
+            await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        return this.activeStreams.has(threadId);
+    }
+
+    @Post("tasks")
+    async createTask(
+        @Req() request: FastifyRequest,
+        @Body() body: { idempotencyKey?: string; query?: string; sessionId?: string; caseId?: string }
+    ) {
+        const user = await this.authService.requireUser(request);
+        const headerKey = request.headers["idempotency-key"];
+        const idempotencyKey = String(body?.idempotencyKey || (Array.isArray(headerKey) ? headerKey[0] : headerKey) || "").trim();
+        const result = await this.workflowTaskService.create({
+            idempotencyKey,
+            orgId: user.orgId,
+            userId: user.id,
+            query: String(body?.query || ""),
+            sessionId: body?.sessionId,
+            caseId: body?.caseId,
+        });
+        this.launchTaskExecution(result.task, user);
+        return { task: result.task, created: result.created };
+    }
+
+    @Get("tasks")
+    async listTasks(
+        @Req() request: FastifyRequest,
+        @Query("sessionId") sessionId?: string,
+        @Query("limit") limit?: string,
+    ) {
+        const user = await this.authService.requireUser(request);
+        return {
+            tasks: await this.workflowTaskService.listOwned(user.id, sessionId, Number(limit || 20)),
+        };
+    }
+
+    @Get("tasks/:taskId")
+    async getTask(@Req() request: FastifyRequest, @Param("taskId") taskId: string) {
+        const user = await this.authService.requireUser(request);
+        const task = await this.workflowTaskService.getOwned(taskId, user.id);
+        return { task: await this.workflowTaskService.recoverExpiredLease(task) };
+    }
+
+    @Get("tasks/:taskId/history")
+    async getTaskHistory(
+        @Req() request: FastifyRequest,
+        @Param("taskId") taskId: string,
+        @Query("afterSeq") afterSeq?: string,
+    ) {
+        const user = await this.authService.requireUser(request);
+        await this.workflowTaskService.getOwned(taskId, user.id);
+        return { events: await this.workflowTaskService.listEvents(taskId, Number(afterSeq || 0)) };
+    }
+
+    @Get("tasks/:taskId/events")
+    async streamTaskEvents(
+        @Req() request: FastifyRequest,
+        @Res() reply: FastifyReply,
+        @Param("taskId") taskId: string,
+    ) {
+        const user = await this.authService.requireUser(request);
+        const loaded = await this.workflowTaskService.getOwned(taskId, user.id);
+        let task = await this.workflowTaskService.recoverExpiredLease(loaded);
+        if (task.status === "queued" || task.status === "retryable") {
+            this.launchTaskExecution(task, user);
+            await this.waitForActiveTask(task.threadId);
+            task = await this.workflowTaskService.getOwned(taskId, user.id);
+        }
+        if (task.status === "awaiting_input") {
+            reply.raw.writeHead(200, {
+                "Content-Type": "text/event-stream",
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Thread-Id": task.threadId,
+                ...(task.sessionId ? { "X-Session-Id": task.sessionId } : {}),
+                "X-Task-Id": task.id,
+            });
+            reply.raw.write(`data: ${JSON.stringify({ type: "task_snapshot", data: { task } })}\n\n`);
+            reply.raw.write(`data: ${JSON.stringify({
+                type: "terminology_preflight",
+                data: {
+                    status: "success",
+                    candidates: task.terminologyPreflight?.candidates || [],
+                    awaitingConfirmation: true,
+                },
+            })}\n\n`);
+            reply.raw.end(`data: ${JSON.stringify({ type: "done", data: { taskId, taskStatus: task.status } })}\n\n`);
+            return;
+        }
+        if (this.workflowTaskService.isTerminal(task.status)) {
+            reply.raw.writeHead(200, {
+                "Content-Type": "text/event-stream",
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Thread-Id": task.threadId,
+                ...(task.sessionId ? { "X-Session-Id": task.sessionId } : {}),
+                "X-Task-Id": task.id,
+            });
+            reply.raw.write(`data: ${JSON.stringify({ type: "task_snapshot", data: { task } })}\n\n`);
+            reply.raw.end(`data: ${JSON.stringify({ type: "done", data: { taskId, taskStatus: task.status } })}\n\n`);
+            return;
+        }
+        if (!this.activeStreams.has(task.threadId)) {
+            reply.raw.writeHead(200, {
+                "Content-Type": "text/event-stream",
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Thread-Id": task.threadId,
+                ...(task.sessionId ? { "X-Session-Id": task.sessionId } : {}),
+                "X-Task-Id": task.id,
+            });
+            reply.raw.write(`data: ${JSON.stringify({ type: "task_snapshot", data: { task } })}\n\n`);
+            reply.raw.write(`data: ${JSON.stringify({ type: "task_waiting", data: { taskId, status: task.status, retryAfterMs: 1500 } })}\n\n`);
+            reply.raw.end(`data: ${JSON.stringify({ type: "done", data: { taskId, taskStatus: task.status } })}\n\n`);
+            return;
+        }
+        return this.stream(request, reply, task.query, task.sessionId, task.caseId, task.id);
+    }
+
+    @Post("tasks/:taskId/retry")
+    async retryTask(@Req() request: FastifyRequest, @Param("taskId") taskId: string) {
+        const user = await this.authService.requireUser(request);
+        const task = await this.workflowTaskService.retry(taskId, user.id);
+        this.launchTaskExecution(task, user);
+        return { task };
+    }
+
+    @Post("tasks/:taskId/terminology")
+    async confirmTaskTerminology(
+        @Req() request: FastifyRequest,
+        @Param("taskId") taskId: string,
+        @Body() body: { terms?: Array<{ terms?: { zh?: string; en?: string; ja?: string; ko?: string }; zh?: string; en?: string; ja?: string; ko?: string; domain?: string; sourceLanguage?: "zh" | "en" | "ja" | "ko"; targetLanguage?: "zh" | "en" | "ja" | "ko"; confidence?: number; confirmationLevel?: "unreviewed" | "suggested" | "confirmed" | "rejected" }> },
+    ) {
+        const user = await this.authService.requireUser(request);
+        const task = await this.workflowTaskService.getOwned(taskId, user.id);
+        if (task.status !== "awaiting_input") return { task, saved: 0 };
+
+        let saved = 0;
+        for (const candidate of Array.isArray(body?.terms) ? body.terms.slice(0, 100) : []) {
+            const terms = {
+                zh: String(candidate?.terms?.zh ?? candidate?.zh ?? "").trim().slice(0, 500),
+                en: String(candidate?.terms?.en ?? candidate?.en ?? "").trim().slice(0, 500),
+                ja: String(candidate?.terms?.ja ?? candidate?.ja ?? "").trim().slice(0, 500),
+                ko: String(candidate?.terms?.ko ?? candidate?.ko ?? "").trim().slice(0, 500),
+            };
+            if (Object.values(terms).filter(Boolean).length < 2) continue;
+            await this.termsService.addTerm(user.orgId, user.id, {
+                terms,
+                domain: String(candidate?.domain || "patent").trim().slice(0, 100) || "patent",
+                source: "source_preflight",
+                sourceLanguage: candidate.sourceLanguage,
+                targetLanguage: candidate.targetLanguage,
+                projectId: task.caseId,
+                confidence: candidate.confidence,
+                confirmationLevel: candidate.confirmationLevel || "confirmed",
+            });
+            saved += 1;
+        }
+        const resumedTask = await this.workflowTaskService.confirmTerminology(taskId, user.id);
+        this.launchTaskExecution(resumedTask, user);
+        return { task: resumedTask, saved };
+    }
+
+    @Post("tasks/:taskId/cancel")
+    async cancelTask(@Req() request: FastifyRequest, @Param("taskId") taskId: string) {
+        const user = await this.authService.requireUser(request);
+        const task = await this.workflowTaskService.getOwned(taskId, user.id);
+        const stream = this.activeStreams.get(task.threadId);
+        if (stream && stream.userId === user.id) {
+            stream.isCancelled = true;
+            stream.unsubscribe();
+            stream.bus.emit("event", {
+                type: "agent_status",
+                data: { agent: "system", status: "done", message: "任务已取消", cancelled: true, ts: Date.now() },
+            });
+            stream.bus.emit("event", { type: "done", data: { cancelled: true, taskId, ts: Date.now() } });
+        }
+        await this.workflowTaskService.cancel(taskId);
+        return { success: true };
+    }
 
     @Get("stream")
     async stream(
@@ -177,9 +449,11 @@ export class LegalStreamController {
         @Res() reply: FastifyReply,
         @Query("q") query: string,
         @Query("sessionId") sessionId?: string,
-        @Query("caseId") caseId?: string
+        @Query("caseId") caseId?: string,
+        @Query("taskId") taskId?: string,
+        authenticatedUser?: StoredUser,
     ) {
-        const user = await this.authService.requireUser(request);
+        const user = authenticatedUser || await this.authService.requireUser(request);
 
         let currentSessionId = sessionId;
         let workspaceCaseId = caseId;
@@ -187,12 +461,22 @@ export class LegalStreamController {
         let existingSessionFound = false;
         let threadId = `thread_${crypto.randomUUID().replace(/-/g, "")}`;
         const startMs = Date.now();
+        let workflowTask: StoredWorkflowTask | null = taskId
+            ? await this.workflowTaskService.getOwned(taskId, user.id)
+            : null;
+        if (workflowTask) {
+            workflowTask = await this.workflowTaskService.recoverExpiredLease(workflowTask);
+            currentSessionId = workflowTask.sessionId || currentSessionId;
+            workspaceCaseId = workflowTask.caseId || workspaceCaseId;
+            query = workflowTask.query;
+            threadId = workflowTask.threadId;
+        }
 
         if (currentSessionId) {
             try {
                 const session = await this.casesService.getSession(currentSessionId, user.id);
                 existingSessionFound = true;
-                if (session?.threadId) {
+                if (session?.threadId && !workflowTask) {
                     threadId = session.threadId;
                 }
                 if (session?.caseId) {
@@ -222,6 +506,20 @@ export class LegalStreamController {
 
         if (!active && !query?.trim()) {
             return reply.status(400).send({ error: "Query parameter 'q' is required for new requests." });
+        }
+
+        if (!active && workflowTask && this.workflowTaskService.isTerminal(workflowTask.status)) {
+            reply.raw.writeHead(200, {
+                "Content-Type": "text/event-stream",
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Thread-Id": threadId,
+                ...(currentSessionId ? { "X-Session-Id": currentSessionId } : {}),
+                "X-Task-Id": workflowTask.id,
+            });
+            reply.raw.write(`data: ${JSON.stringify({ type: "task_snapshot", data: { task: workflowTask } })}\n\n`);
+            reply.raw.end(`data: ${JSON.stringify({ type: "done", data: { taskId: workflowTask.id, taskStatus: workflowTask.status } })}\n\n`);
+            return;
         }
 
         let slotIndex = -1;
@@ -266,6 +564,11 @@ export class LegalStreamController {
                 fallbackSessionTitle = rawTitle || "新对话";
                 currentSessionId = (await this.casesService.createSession(requestedPersistentCaseId, user.id, fallbackSessionTitle, threadId)).id;
             }
+            if (workflowTask && currentSessionId) {
+                await this.casesService.updateSessionThreadId(currentSessionId, threadId);
+                await this.workflowTaskService.attachSession(workflowTask.id, currentSessionId, workspaceCaseId);
+                workflowTask = await this.workflowTaskService.getOwned(workflowTask.id, user.id);
+            }
         } catch (err: any) {
             if (slotIndex !== -1) {
                 await this.storeService.activeStreams.deleteOne({ threadId }).catch(() => {});
@@ -285,6 +588,7 @@ export class LegalStreamController {
             "Connection": "keep-alive",
             "X-Thread-Id": threadId,
             ...(currentSessionId ? { "X-Session-Id": currentSessionId } : {}),
+            ...(workflowTask ? { "X-Task-Id": workflowTask.id } : {}),
         });
         reply.raw.flushHeaders?.();
 
@@ -335,6 +639,19 @@ export class LegalStreamController {
             return;
         }
 
+
+        if (workflowTask) {
+            const claimed = await this.workflowTaskService.claim(workflowTask.id, user.id);
+            if (!claimed) {
+                reply.raw.end(`data: ${JSON.stringify({
+                    type: "task_waiting",
+                    data: { taskId: workflowTask.id, status: workflowTask.status, retryAfterMs: 1500 },
+                })}\n\n`);
+                return;
+            }
+            workflowTask = claimed;
+        }
+
         const bus = createBus(threadId);
         
         let clientConnected = true;
@@ -344,8 +661,27 @@ export class LegalStreamController {
             clientConnected = false;
         });
 
+        let taskExecutionError: { code: string; message: string } | null = null;
+        let taskReportedOutcome: { status: "success" | "degraded" | "review_required"; detail?: Record<string, unknown> } | null = null;
+        let taskPausedForTerminology = false;
         const write = (event: { type: string; data: any }) => {
             bus.emit("event", event);
+            if (workflowTask) {
+                if (event.type === "agent_status" && event.data?.status === "error") {
+                    taskExecutionError = {
+                        code: String(event.data?.code || "LEGAL_STREAM_ERROR"),
+                        message: String(event.data?.message || "Legal workflow failed"),
+                    };
+                } else if (event.type === "task_outcome") {
+                    const status = String(event.data?.status || "");
+                    if (status === "success" || status === "degraded" || status === "review_required") {
+                        taskReportedOutcome = { status, detail: event.data };
+                    }
+                }
+                if (["document_parse_mode", "intent_classification_failed", "task_outcome", "terminology_preflight"].includes(event.type)) {
+                    void this.workflowTaskService.recordEvent(workflowTask.id, event.type, event.data || {}).catch(() => {});
+                }
+            }
         };
 
         // Set up write function
@@ -440,6 +776,9 @@ export class LegalStreamController {
         };
 
         writeEarly({ type: "connected", data: { threadId, ts: Date.now() } });
+        if (workflowTask) {
+            writeEarly({ type: "task_snapshot", data: { task: workflowTask } });
+        }
         if (currentSessionId) {
             writeEarly({ type: "session_created", data: { sessionId: currentSessionId } });
         }
@@ -450,13 +789,19 @@ export class LegalStreamController {
         }
 
         try {
-            // Always save user's current query
-            await this.casesService.saveMessage(
-                currentSessionId,
-                "user",
-                canvasRequest.displayQuery || normalizedQuery,
-                canvasRequest.context ? { canvasContext: canvasRequest.context } : undefined
-            );
+            // A recovered task reuses the original user message instead of duplicating it.
+            if (!workflowTask?.userMessagePersistedAt) {
+                await this.casesService.saveMessage(
+                    currentSessionId,
+                    "user",
+                    canvasRequest.displayQuery || normalizedQuery,
+                    canvasRequest.context ? { canvasContext: canvasRequest.context } : undefined
+                );
+                if (workflowTask) {
+                    await this.workflowTaskService.markUserMessagePersisted(workflowTask.id);
+                    workflowTask.userMessagePersistedAt = new Date().toISOString();
+                }
+            }
 
             if (isNewSession && currentSessionId) {
                 const sessionIdForTitle = currentSessionId;
@@ -485,6 +830,7 @@ export class LegalStreamController {
         let parseMode: ParseMode = "default";
         let classifiedIntent: LegalStreamIntent = "other";
         let isTranslationIntent = false;
+        let isOaWorkflow = false;
         let translationTargetLanguage: string | null = null;
         let translationSourceScope: "attached_files" | "inline_text" | "none" = "none";
         const imageBase64Uris: string[] = [];
@@ -493,6 +839,9 @@ export class LegalStreamController {
         const attachmentDocIds: string[] = [];
         let currentTurnAttachmentDocIds: string[] = [];
         const translationSourceParseModeByDocId: Record<string, ParseMode> = {};
+        const translationSourceTexts: Array<{ docId: string; filename: string; text: string }> = [];
+        const oaSourceTexts: OaIndexedSource[] = [];
+        const oaReadFailures: OaDocumentReadFailure[] = [];
 
         // Track the first resolved docId for canvas metadata persistence
         let resolvedDocId: string | null = null;
@@ -536,10 +885,53 @@ export class LegalStreamController {
                 }
             }
             write({ type: "processing_stage", data: { stage, status, ...extra, ts: Date.now() } });
+            if (workflowTask) {
+                const persistedStatus = status === "done" ? "success" : status === "error" ? "failed" : "running";
+                void this.workflowTaskService.updateStage(
+                    workflowTask.id,
+                    stage,
+                    persistedStatus,
+                    extra,
+                    status === "error" ? { code: "STAGE_FAILED", message: `${stage} failed` } : undefined,
+                ).catch(() => {});
+            }
         };
 
         const onEvent = (event: any) => {
             if (this.activeStreams.get(threadId)?.isCancelled && event.data?.cancelled !== true) return;
+
+            if (workflowTask && event.type === "agent_status" && event.data?.status === "error") {
+                taskExecutionError = {
+                    code: String(event.data?.code || "LEGAL_STREAM_ERROR"),
+                    message: String(event.data?.message || "Legal workflow failed"),
+                };
+                void this.workflowTaskService.recordEvent(workflowTask.id, "agent_status", event.data || {}).catch(() => {});
+            } else if (workflowTask && event.type === "workflow_stage") {
+                const status = String(event.data?.status || "running");
+                if (["running", "success", "degraded", "failed", "review_required"].includes(status)) {
+                    void this.workflowTaskService.updateStage(
+                        workflowTask.id,
+                        String(event.data?.stage || "workflow"),
+                        status as any,
+                        event.data?.detail || {},
+                        status === "failed"
+                            ? { code: String(event.data?.detail?.code || "WORKFLOW_STAGE_FAILED"), message: String(event.data?.detail?.message || "Workflow stage failed") }
+                            : undefined,
+                    ).catch(() => {});
+                }
+                void this.workflowTaskService.recordEvent(workflowTask.id, "workflow_stage", event.data || {}).catch(() => {});
+            } else if (workflowTask && event.type === "task_outcome") {
+                const status = String(event.data?.status || "");
+                if (status === "success" || status === "degraded" || status === "review_required") {
+                    taskReportedOutcome = { status, detail: event.data };
+                }
+                void this.workflowTaskService.recordEvent(workflowTask.id, "task_outcome", event.data || {}).catch(() => {});
+            } else if (workflowTask && event.type === "runtime_audit") {
+                void this.workflowTaskService.setRuntimeAudit(workflowTask.id, {
+                    promptVersion: event.data?.promptVersion,
+                    modelVersions: event.data?.modelVersions,
+                }).catch(() => {});
+            }
 
             if (event.type === "tool_execution") {
                 const toolName = event.data?.tool_name;
@@ -664,6 +1056,7 @@ export class LegalStreamController {
                 const intent = await this.agentClientService.classifyLegalIntent(classifierQuery);
                 isTranslationIntent = Boolean(intent?.isTranslation || intent?.intent === "translation");
                 classifiedIntent = normalizeLegalStreamIntent(intent?.intent, isTranslationIntent);
+                isOaWorkflow = classifiedIntent === "patent_oa_strategy" || classifiedIntent === "patent_oa_draft";
                 const workflowPatch: Partial<NonNullable<SessionWorkflowState>> = {
                     lastIntent: classifiedIntent,
                     canvasIntent: canvasWorkspace.intent,
@@ -688,6 +1081,15 @@ export class LegalStreamController {
                 translationSourceScope = intent?.sourceScope === "attached_files" || intent?.sourceScope === "inline_text"
                     ? intent.sourceScope
                     : "none";
+                if (workflowTask) {
+                    await this.workflowTaskService.setIntent(
+                        workflowTask.id,
+                        classifiedIntent,
+                        translationTargetLanguage,
+                    );
+                    workflowTask.intent = classifiedIntent;
+                    workflowTask.targetLanguage = translationTargetLanguage || undefined;
+                }
                 if (isTranslationIntent && !shouldEmitStages) {
                     shouldEmitStages = true;
                     write({ type: "processing_stage", data: { stage: "intent_classifying", status: "running", ts: Date.now() - 500 } });
@@ -809,6 +1211,14 @@ export class LegalStreamController {
                                 `[LegalStream] Non-translation Word attachment text extraction failed for ${docRecord.filename}; continuing with other attachments: ${err?.message || err}`
                             );
                             textDocBlocks.push(`[附件文档: ${filename}]\n(该附件文本解析失败，已继续基于其它可解析附件处理：${err?.message || err})`);
+                            if (isOaWorkflow) {
+                                oaReadFailures.push({
+                                    docId,
+                                    filename,
+                                    code: String(err?.code || "DOCUMENT_READ_FAILED"),
+                                    message: String(err?.message || err),
+                                });
+                            }
                         } else {
                             if (sourceParseMode !== "exact") throw err;
                             console.warn(
@@ -820,6 +1230,12 @@ export class LegalStreamController {
 
                     if (shouldInlineExtractedDocument(isTranslationIntent, text)) {
                         textDocBlocks.push(`[附件文档: ${filename}]\n${text.trim().substring(0, MAX_INLINE_DOCUMENT_CHARS)}`);
+                    }
+                    if (isTranslationIntent && text.trim()) {
+                        translationSourceTexts.push({ docId, filename, text });
+                    }
+                    if (isOaWorkflow && text.trim()) {
+                        oaSourceTexts.push({ docId, filename, text, parseMode: sourceParseMode });
                     }
                 } else {
                     let uploadState: GeminiUploadState = "skipped";
@@ -875,6 +1291,14 @@ export class LegalStreamController {
                                     `[LegalStream] Non-translation attachment text extraction failed for ${docRecord.filename}; continuing with other attachments: ${err?.message || err}`
                                 );
                                 textDocBlocks.push(`[附件文档: ${filename}]\n(该附件文本解析失败，已继续基于其它可解析附件处理：${err?.message || err})`);
+                                if (isOaWorkflow) {
+                                    oaReadFailures.push({
+                                        docId,
+                                        filename,
+                                        code: String(err?.code || "DOCUMENT_READ_FAILED"),
+                                        message: String(err?.message || err),
+                                    });
+                                }
                             } else {
                                 if (sourceParseMode !== "exact") throw err;
                                 console.warn(
@@ -885,6 +1309,12 @@ export class LegalStreamController {
                         }
                         if (shouldInlineExtractedDocument(isTranslationIntent, text)) {
                             textDocBlocks.push(`[附件文档: ${filename}]\n${text.trim().substring(0, MAX_INLINE_DOCUMENT_CHARS)}`);
+                        }
+                        if (isTranslationIntent && text.trim()) {
+                            translationSourceTexts.push({ docId, filename, text });
+                        }
+                        if (isOaWorkflow && text.trim()) {
+                            oaSourceTexts.push({ docId, filename, text, parseMode: sourceParseMode });
                         }
                     }
                 }
@@ -1002,7 +1432,82 @@ export class LegalStreamController {
             const prefs = await this.casesService.getUserPreferences(user.id);
 
             // Personal terminology glossary: isolated per user inside the org.
-            const terms = await this.termsService.listTerms(user.orgId, user.id);
+            const terminologyCase = workspaceCaseId
+                ? await this.casesService.getCase(workspaceCaseId, user.orgId, user.id).catch(() => null)
+                : null;
+            const allTerms = await this.termsService.listTerms(user.orgId, user.id);
+            const terms = allTerms.filter(term =>
+                term.status !== "quarantined" &&
+                term.confirmationLevel !== "rejected" &&
+                term.isPreferred !== false &&
+                (!term.projectId || term.projectId === workspaceCaseId) &&
+                (!term.patentFamilyId || term.patentFamilyId === terminologyCase?.patentNo)
+            );
+            if (isTranslationIntent && workflowTask && !workflowTask.terminologyPreflight?.confirmedAt) {
+                const sourceText = (
+                    translationSourceTexts.length > 0
+                        ? translationSourceTexts.map(source => `[${source.filename}]\n${source.text}`).join("\n\n")
+                        : expandedQuery
+                ).slice(0, 80_000);
+                if (sourceText.trim()) {
+                    await this.workflowTaskService.updateStage(workflowTask.id, "terminology_preflight", "running", {
+                        sourceDocumentCount: translationSourceTexts.length,
+                    });
+                    try {
+                        const supportedTargetLanguage = ["zh", "en", "ja", "ko"].includes(String(translationTargetLanguage || ""))
+                            ? translationTargetLanguage as "zh" | "en" | "ja" | "ko"
+                            : undefined;
+                        const extraction = await this.agentClientService.extractTerminologyFromSource({
+                            sourceText,
+                            targetLanguage: supportedTargetLanguage,
+                            maxTerms: 50,
+                            existingTerminology: terms.map(term => ({
+                                terms: term.terms,
+                                zh: term.zh,
+                                en: term.en,
+                                ja: term.ja,
+                                ko: term.ko,
+                            })),
+                        });
+                        const candidates = (Array.isArray(extraction?.terms) ? extraction.terms : [])
+                            .filter((candidate: unknown) => candidate && typeof candidate === "object")
+                            .slice(0, 50) as Array<Record<string, unknown>>;
+                        if (candidates.length > 0) {
+                            await this.workflowTaskService.awaitTerminologyInput(workflowTask.id, candidates);
+                            workflowTask.status = "awaiting_input";
+                            workflowTask.terminologyPreflight = { status: "success", candidates };
+                            taskPausedForTerminology = true;
+                            write({
+                                type: "terminology_preflight",
+                                data: { status: "success", candidates, awaitingConfirmation: true },
+                            });
+                            write({ type: "done", data: { taskId: workflowTask.id, taskStatus: "awaiting_input" } });
+                            return;
+                        }
+                        await this.workflowTaskService.saveTerminologyPreflight(workflowTask.id, "success", []);
+                        await this.workflowTaskService.updateStage(workflowTask.id, "terminology_preflight", "success", {
+                            candidateCount: 0,
+                        });
+                    } catch (error: any) {
+                        const preflightError = {
+                            code: String(error?.code || "TERMINOLOGY_PREFLIGHT_FAILED"),
+                            message: String(error?.message || "Terminology preflight failed"),
+                        };
+                        await this.workflowTaskService.saveTerminologyPreflight(workflowTask.id, "degraded", []);
+                        await this.workflowTaskService.updateStage(
+                            workflowTask.id,
+                            "terminology_preflight",
+                            "degraded",
+                            { continuedWithoutNewCandidates: true },
+                            preflightError,
+                        );
+                        write({
+                            type: "terminology_preflight",
+                            data: { status: "degraded", candidates: [], error: preflightError },
+                        });
+                    }
+                }
+            }
             const languageOrder = ["zh", "en", "ja", "ko"] as const;
             const normalizeTermMap = (term: any) => ({
                 zh: String(term?.terms?.zh ?? term?.zh ?? "").trim(),
@@ -1017,12 +1522,39 @@ export class LegalStreamController {
                         .filter(lang => termMap[lang])
                         .map(lang => `${lang}: ${termMap[lang]}`)
                         .join(" | ");
-                    const meta = [t.domain, t.source].filter(Boolean).join(", ");
+                    const meta = [
+                        t.domain,
+                        t.source,
+                        t.projectId ? `project=${t.projectId}` : "",
+                        t.patentFamilyId ? `family=${t.patentFamilyId}` : "",
+                        t.confirmationLevel ? `confirmation=${t.confirmationLevel}` : "",
+                        t.version ? `v${t.version}` : "",
+                    ].filter(Boolean).join(", ");
                     return pairs ? `- ${pairs}${meta ? ` (${meta})` : ""}` : "";
                 }).filter(Boolean).join("\n")
                 : "";
 
-            const boundedTextDocBlocks = limitDocumentContextBlocks(textDocBlocks, MAX_TOTAL_DOCUMENT_CHARS);
+            const boundedTextDocBlocks = isOaWorkflow
+                ? textDocBlocks.filter(block => String(block || "").trim())
+                : limitDocumentContextBlocks(textDocBlocks, MAX_TOTAL_DOCUMENT_CHARS);
+            const oaEvidence = isOaWorkflow
+                ? buildOaEvidenceIndex(attachmentDocIds, oaSourceTexts, oaReadFailures)
+                : null;
+            if (workflowTask && oaEvidence) {
+                await this.workflowTaskService.setFileAudit(
+                    workflowTask.id,
+                    oaEvidence.documentIndex.map(document => ({ docId: document.docId, contentHash: document.contentHash })),
+                );
+                await this.workflowTaskService.updateStage(
+                    workflowTask.id,
+                    "file_coverage",
+                    oaEvidence.coverage.status,
+                    oaEvidence.coverage,
+                    oaEvidence.coverage.status === "failed"
+                        ? { code: "OA_FILE_COVERAGE_FAILED", message: "No OA attachment produced readable exact text." }
+                        : undefined,
+                );
+            }
             const caseCatalogRecords = workspaceCaseId
                 ? await this.documentsService.listDocumentCatalog(workspaceCaseId, user.id)
                 : [];
@@ -1070,7 +1602,14 @@ export class LegalStreamController {
                         ja: termMap.ja,
                         ko: termMap.ko,
                         domain: t.domain,
-                        source: t.source
+                        source: t.source,
+                        sourceLanguage: t.sourceLanguage,
+                        targetLanguage: t.targetLanguage,
+                        projectId: t.projectId,
+                        patentFamilyId: t.patentFamilyId,
+                        confidence: t.confidence,
+                        confirmationLevel: t.confirmationLevel,
+                        version: t.version,
                     };
                 }),
                 fileUris: imageBase64Uris,   // vision images
@@ -1089,7 +1628,25 @@ export class LegalStreamController {
                 canvasWorkspace,
                 sessionWorkflow,
                 canvasParagraphContext: canvasRequest.context,
+                oaDocumentIndex: oaEvidence?.documentIndex,
+                oaCoverageManifest: oaEvidence?.coverage,
             };
+            if (workflowTask) {
+                await this.workflowTaskService.setRuntimeAudit(workflowTask.id, {
+                    permission: {
+                        orgId: user.orgId,
+                        userId: user.id,
+                        ...(workspaceCaseId ? { caseId: workspaceCaseId } : {}),
+                        documentIds: Array.from(hydratedDocIds),
+                    },
+                    thirdPartyProcessing: geminiFileRefs.length > 0 ? [{
+                        provider: "Google Gemini File API",
+                        transport: "temporary_file_reference",
+                        documentIds: attachmentDocIds,
+                        retentionPolicy: "not_verified",
+                    }] : [],
+                });
+            }
 
             if (
                 !isTranslationIntent &&
@@ -1226,6 +1783,25 @@ export class LegalStreamController {
             write({ type: "agent_status", data: { agent: "system", status: "error", code, message, parseMode } });
             write({ type: "done", data: {} });
         } finally {
+            if (workflowTask && !taskPausedForTerminology) {
+                const cancelled = Boolean(this.activeStreams.get(threadId)?.isCancelled);
+                if (cancelled) {
+                    await this.workflowTaskService.cancel(workflowTask.id).catch(() => {});
+                } else if (taskExecutionError) {
+                    await this.workflowTaskService.fail(workflowTask.id, taskExecutionError, true).catch(() => {});
+                } else if (taskReportedOutcome) {
+                    await this.workflowTaskService.complete(
+                        workflowTask.id,
+                        taskReportedOutcome.status,
+                        taskReportedOutcome.detail,
+                    ).catch(() => {});
+                } else {
+                    await this.workflowTaskService.complete(workflowTask.id, "success", {
+                        sessionId: currentSessionId,
+                        caseId: workspaceCaseId,
+                    }).catch(() => {});
+                }
+            }
             if (sseHeartbeat) clearInterval(sseHeartbeat);
             bus.off("event", onEvent);
             reply.raw.end();
@@ -1237,7 +1813,15 @@ export class LegalStreamController {
         }
         })();
 
-        this.activeStreams.set(threadId, { promise: runPromise, unsubscribe: () => {}, bus, userId: user.id, sessionId: currentSessionId, isCancelled: false });
+        this.activeStreams.set(threadId, {
+            promise: runPromise,
+            unsubscribe: () => {},
+            bus,
+            userId: user.id,
+            sessionId: currentSessionId,
+            taskId: workflowTask?.id,
+            isCancelled: false,
+        });
         
         let dbHeartbeat: NodeJS.Timeout | null = null;
         if (slotIndex !== -1) {
@@ -1246,6 +1830,9 @@ export class LegalStreamController {
                     { threadId },
                     { $set: { updatedAt: new Date() } }
                 ).catch(() => {});
+                if (workflowTask) {
+                    this.workflowTaskService.renewLease(workflowTask.id).catch(() => {});
+                }
             }, 30000);
         }
 
@@ -1264,13 +1851,22 @@ export class LegalStreamController {
     @Get("sessions/active")
     async getActiveSessions(@Req() request: FastifyRequest) {
         const user = await this.authService.requireUser(request);
-        const activeSessionIds: string[] = [];
+        const activeSessionIds = new Set<string>();
         for (const stream of this.activeStreams.values()) {
             if (stream.userId === user.id && !stream.isCancelled && stream.sessionId) {
-                activeSessionIds.push(stream.sessionId);
+                activeSessionIds.add(stream.sessionId);
             }
         }
-        return { activeSessionIds };
+        const recentTasks = await this.workflowTaskService.listOwned(user.id, undefined, 100);
+        const sessionTaskStatuses: Record<string, string> = {};
+        for (const task of recentTasks) {
+            if (!task.sessionId || sessionTaskStatuses[task.sessionId]) continue;
+            sessionTaskStatuses[task.sessionId] = task.status;
+            if (["queued", "running", "awaiting_input", "retryable"].includes(task.status)) {
+                activeSessionIds.add(task.sessionId);
+            }
+        }
+        return { activeSessionIds: Array.from(activeSessionIds), sessionTaskStatuses };
     }
 
     @Post("sessions/:sessionId/cancel")
@@ -1315,6 +1911,9 @@ export class LegalStreamController {
                 // The Mongo slot can be released immediately. Keep the local cancellation
                 // marker until runPromise exits so no late result can be persisted.
                 this.storeService.activeStreams.deleteOne({ threadId: targetThreadId }).catch(() => {});
+                if (stream.taskId) {
+                    await this.workflowTaskService.cancel(stream.taskId).catch(() => {});
+                }
             }
         }
 

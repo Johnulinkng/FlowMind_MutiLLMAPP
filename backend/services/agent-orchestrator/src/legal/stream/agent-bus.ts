@@ -117,6 +117,27 @@ export class AgentBus extends EventEmitter {
             data: { reason, failedSegmentIds, ts: Date.now() },
         });
     }
+
+    emit_workflow_stage(stage: string, status: "running" | "success" | "degraded" | "failed" | "review_required", detail?: Record<string, unknown>) {
+        this.emit("event", {
+            type: "workflow_stage",
+            data: { stage, status, detail: detail || {}, ts: Date.now() },
+        });
+    }
+
+    emit_task_outcome(status: "success" | "degraded" | "review_required", detail?: Record<string, unknown>) {
+        this.emit("event", {
+            type: "task_outcome",
+            data: { status, ...(detail || {}), ts: Date.now() },
+        });
+    }
+
+    emit_runtime_audit(detail: Record<string, unknown>) {
+        this.emit("event", {
+            type: "runtime_audit",
+            data: { ...detail, ts: Date.now() },
+        });
+    }
 }
 
 /**

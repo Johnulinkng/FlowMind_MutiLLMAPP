@@ -7,8 +7,11 @@ import {
     buildOATextFinalQualityInstructions,
     buildMapStagePrompt,
     buildReduceStagePrompt,
+    buildOAMapEvidenceSystemPrompt,
+    buildOAReduceEvidenceSystemPrompt,
     buildOATextIncrementalArgumentPrompt,
     buildOATextIncrementalClaimsPrompt,
+    buildOAQualityRevisionPrompt,
 } from "../prompts";
 import { chatCompletion, chatCompletionStream, type LLMMessage } from "../llm/client";
 import { resolveModelByRole } from "../llm/model-routing";
@@ -22,7 +25,6 @@ function getMaxDocumentContextChars(): number {
 
 const MAX_HISTORY_CONTEXT_CHARS = 20_000;
 const MAX_DOWNSTREAM_HISTORY_CONTEXT_CHARS = Number(process.env.OA_DOWNSTREAM_HISTORY_CONTEXT_CHARS || 8_000);
-const MAX_STAGE0_TEXT_FALLBACK_CHARS = 120_000;
 const MAX_RAG_CONTEXT_CHARS = 45_000;
 const MAX_RETRIEVAL_QUERIES = 4;
 const OA_STAGE_TIMEOUT_MS = Number(process.env.OA_STAGE_TIMEOUT_MS || 360_000);
@@ -52,7 +54,11 @@ type GeminiFileRef = {
 
 type Stage0Result = {
     report: any;
+    status: "success" | "degraded";
+    errors: Array<{ code: string; message: string }>;
     retrievalContext: string;
+    ragStatus: "success" | "degraded" | "failed";
+    ragErrors: Array<{ collection: string; query: string; message: string }>;
     checklist: string[];
     usedGeminiFileRefs: boolean;
     geminiFileRefCount: number;
@@ -71,6 +77,15 @@ type OaFinalOpinionQualityReview = {
         hasClaimAmendmentBasis: boolean;
         hasConclusion: boolean;
         hasCodeFence: boolean;
+        hasResponseMatrix: boolean;
+        hasCurrentClaimVersionCheck: boolean;
+        hasApplicationMetadataCheck: boolean;
+        hasDeadlineCheck: boolean;
+        hasNoticeCheck: boolean;
+        hasItemByItemCoverageCheck: boolean;
+        hasNoNewMatterCheck: boolean;
+        hasReplacementPageCheck: boolean;
+        hasAmendmentComparisonCheck: boolean;
     };
 };
 
@@ -313,7 +328,7 @@ export async function runMapReduceContextExtraction(
                 const res = await chatCompletion(
                     mapModel,
                     [
-                        { role: "system", content: "You extract key legal facts, technical features, rejection clauses, precedents, and disclosures." },
+                        { role: "system", content: buildOAMapEvidenceSystemPrompt() },
                         { role: "user", content: prompt }
                     ],
                     undefined,
@@ -344,7 +359,7 @@ export async function runMapReduceContextExtraction(
         const res = await chatCompletion(
             mainModel,
             [
-                { role: "system", content: "You synthesize multiple chunk summaries into a single global legal evidence map." },
+                { role: "system", content: buildOAReduceEvidenceSystemPrompt() },
                 { role: "user", content: reducePrompt }
             ],
             undefined,
@@ -677,10 +692,19 @@ export function assessFinalOpinionQuality(
     finalOpinionText: string,
     argumentDraft: any,
     amendmentPlan: any,
+    stage0Report?: any,
 ): OaFinalOpinionQualityReview {
     const text = cleanGeneratedDraftText(finalOpinionText);
     const argumentText = extractArgumentText(argumentDraft);
     const shouldAmendClaims = Boolean(amendmentPlan?.shouldAmendClaims);
+    const responseMatrix = Array.isArray(stage0Report?.responseMatrix) ? stage0Report.responseMatrix : [];
+    const hasVerifiedStatus = (value: any, allowNotApplicable = false) => {
+        const status = String(value?.status || "").trim();
+        return status === "verified" || (allowNotApplicable && status === "not_applicable");
+    };
+    const applicationInfo = stage0Report?.applicationInfo || {};
+    const formalValidation = stage0Report?.formalValidation || {};
+    const enforceCaseChecks = Boolean(stage0Report);
     const metrics = {
         finalChars: text.length,
         argumentChars: argumentText.length,
@@ -690,6 +714,15 @@ export function assessFinalOpinionQuality(
         hasClaimAmendmentBasis: !shouldAmendClaims || containsAny(text, ["修改依据", "修改目的", "不超范围", "第三十三条", "33条"]),
         hasConclusion: containsAny(text, ["结论", "授权", "授予专利权", "恳请审查员"]),
         hasCodeFence: text.includes("```"),
+        hasResponseMatrix: !enforceCaseChecks || responseMatrix.length > 0,
+        hasCurrentClaimVersionCheck: !enforceCaseChecks || hasVerifiedStatus(stage0Report?.currentClaimVersion),
+        hasApplicationMetadataCheck: !enforceCaseChecks || hasVerifiedStatus(applicationInfo.applicationNo),
+        hasDeadlineCheck: !enforceCaseChecks || hasVerifiedStatus(applicationInfo.replyDeadline),
+        hasNoticeCheck: !enforceCaseChecks || hasVerifiedStatus(applicationInfo.noticeNo) || hasVerifiedStatus(applicationInfo.issueDate),
+        hasItemByItemCoverageCheck: !enforceCaseChecks || hasVerifiedStatus(formalValidation.allRejectionPointsCovered),
+        hasNoNewMatterCheck: !enforceCaseChecks || hasVerifiedStatus(formalValidation.noNewMatter),
+        hasReplacementPageCheck: !enforceCaseChecks || hasVerifiedStatus(formalValidation.replacementPages, true),
+        hasAmendmentComparisonCheck: !enforceCaseChecks || hasVerifiedStatus(formalValidation.amendmentComparison, true),
     };
     const reasons: string[] = [];
 
@@ -714,6 +747,15 @@ export function assessFinalOpinionQuality(
     if (metrics.hasCodeFence) {
         reasons.push("final opinion contains code fences");
     }
+    if (!metrics.hasResponseMatrix) reasons.push("claim-rejection-evidence-response-amendment-basis matrix is missing");
+    if (!metrics.hasCurrentClaimVersionCheck) reasons.push("current claim version is not verified");
+    if (!metrics.hasApplicationMetadataCheck) reasons.push("application number is not verified");
+    if (!metrics.hasDeadlineCheck) reasons.push("reply deadline is not verified");
+    if (!metrics.hasNoticeCheck) reasons.push("notice number or issue date is not verified");
+    if (!metrics.hasItemByItemCoverageCheck) reasons.push("item-by-item rejection coverage is not verified");
+    if (!metrics.hasNoNewMatterCheck) reasons.push("no-new-matter check is not verified");
+    if (!metrics.hasReplacementPageCheck) reasons.push("replacement-page requirement is not verified");
+    if (!metrics.hasAmendmentComparisonCheck) reasons.push("amendment comparison is not verified");
 
     return {
         shouldExpand: reasons.length > 0,
@@ -752,27 +794,40 @@ function buildTextStageArtifacts(opinionText: string, amendmentPlan: any, qualit
     return normalizeCanvasArtifacts(artifacts);
 }
 
-async function fetchDocumentContextFromIds(docIds: string[], parseMode: string, maxChars: number): Promise<string> {
-    if (docIds.length === 0) return "";
+async function fetchDocumentContextFromIds(docIds: string[], parseMode: string): Promise<{
+    text: string;
+    status: "success" | "degraded" | "failed";
+    failures: Array<{ docId: string; message: string }>;
+}> {
+    if (docIds.length === 0) return { text: "", status: "failed", failures: [] };
 
     const apiGatewayUrl = process.env.API_GATEWAY_URL || "http://api-gateway:4300";
     const chunks: string[] = [];
+    const failures: Array<{ docId: string; message: string }> = [];
 
     for (const docId of docIds) {
         try {
             const res = await fetch(`${apiGatewayUrl}/api/v1/internal/documents/${docId}/text?parseMode=${encodeURIComponent(parseMode || "default")}`);
-            if (!res.ok) continue;
+            if (!res.ok) {
+                failures.push({ docId, message: `Document read returned HTTP ${res.status}` });
+                continue;
+            }
             const data = await res.json() as any;
             const text = typeof data?.text === "string" ? data.text.trim() : "";
             if (text) {
                 chunks.push(`[附件文档: ${docId}]\n${text}`);
-            }
+            } else failures.push({ docId, message: "Document read returned empty text" });
         } catch (err: any) {
             console.warn(`[draft_oa_reply] Failed to fetch document text for ${docId}: ${err?.message || err}`);
+            failures.push({ docId, message: String(err?.message || err) });
         }
     }
 
-    return clipText(chunks.join("\n\n"), maxChars);
+    return {
+        text: chunks.join("\n\n"),
+        status: chunks.length === 0 ? "failed" : failures.length > 0 ? "degraded" : "success",
+        failures,
+    };
 }
 
 async function withStageTimeout<T>(stageName: string, work: Promise<T>): Promise<T> {
@@ -871,6 +926,14 @@ function getStage0GeminiModel(): string {
     return configured.startsWith("gemini/") ? configured : `gemini/${configured}`;
 }
 
+export function parseStage0StructuredReport(content: string, finishReason: string, stageName: string): any {
+    const parsed = parseJsonObject(content);
+    if (!parsed) {
+        throw new Error(`${stageName} returned non-JSON content (finish_reason=${finishReason}, chars=${content.length})`);
+    }
+    return parsed;
+}
+
 async function runStage0WithGeminiFiles(payload: Record<string, any>, geminiFileRefs: GeminiFileRef[]): Promise<any> {
     const messages: LLMMessage[] = [
         { role: "system", content: buildOALegalReasoningExtractionPrompt() },
@@ -890,12 +953,7 @@ async function runStage0WithGeminiFiles(payload: Record<string, any>, geminiFile
     );
     const raw = response.choices[0]?.message?.content;
     const content = typeof raw === "string" ? raw : JSON.stringify(raw ?? "");
-    const parsed = parseJsonObject(content);
-    if (!parsed) {
-        const finishReason = String(response.choices[0]?.finish_reason || "unknown");
-        throw new Error(`stage0_legal_reasoning returned non-JSON content (finish_reason=${finishReason}, chars=${content.length})`);
-    }
-    return parsed;
+    return parseStage0StructuredReport(content, String(response.choices[0]?.finish_reason || "unknown"), "stage0_legal_reasoning");
 }
 
 async function runStage0WithTextFallback(payload: Record<string, any>): Promise<any> {
@@ -909,30 +967,7 @@ async function runStage0WithTextFallback(payload: Record<string, any>): Promise<
     );
     const raw = response.choices[0]?.message?.content;
     const content = typeof raw === "string" ? raw : JSON.stringify(raw ?? "");
-    const parsed = parseJsonObject(content);
-    if (!parsed) {
-        const finishReason = String(response.choices[0]?.finish_reason || "unknown");
-        throw new Error(`stage0_legal_reasoning_text_fallback returned non-JSON content (finish_reason=${finishReason}, chars=${content.length})`);
-    }
-    return parsed;
-}
-
-function fallbackStage0Report(reason: string, payload: Record<string, any>, geminiFileRefs: GeminiFileRef[]): any {
-    return {
-        stage0Fallback: true,
-        reason,
-        selectedOptionUnderstanding: payload.selectedOaOption ?? payload.strategyInstruction ?? "",
-        writingDirectives: [
-            "Stage 0 未能完整生成结构化报告，后续阶段只能基于策略指令、会话上下文和可用 RAG 段落谨慎起草。",
-            "证据不足的位置请明确标注为待核实，不要补造对比文件或说明书事实。",
-        ],
-        retrievalQueries: [
-            "专利审查指南 创造性 组合动机 技术启示",
-            "审查意见答复 创造性 区别特征 技术问题",
-        ],
-        stage0Checklist: buildStage0Checklist(geminiFileRefs, false, Boolean(payload.selectedOaOption)),
-        openRisks: ["Stage 0 reasoning fallback was used."],
-    };
+    return parseStage0StructuredReport(content, String(response.choices[0]?.finish_reason || "unknown"), "stage0_legal_reasoning_text_fallback");
 }
 
 function collectStringValues(value: unknown, out: string[] = []): string[] {
@@ -977,9 +1012,16 @@ function extractRetrievalQueries(report: any, fallbackSeed: string): string[] {
         : ["专利审查指南 创造性 组合动机 技术启示", "审查意见答复 区别特征 技术效果"];
 }
 
-async function collectReasoningRagContext(report: any, fallbackSeed: string): Promise<{ context: string; queries: string[] }> {
+async function collectReasoningRagContext(report: any, fallbackSeed: string): Promise<{
+    context: string;
+    queries: string[];
+    status: "success" | "degraded" | "failed";
+    errors: Array<{ collection: string; query: string; message: string }>;
+}> {
     const queries = extractRetrievalQueries(report, fallbackSeed);
     const blocks: string[] = [];
+    const errors: Array<{ collection: string; query: string; message: string }> = [];
+    let successfulSearches = 0;
     for (const query of queries) {
         const searches = [
             ["laws_collection", "法律/审查指南"],
@@ -988,17 +1030,21 @@ async function collectReasoningRagContext(report: any, fallbackSeed: string): Pr
         for (const [collection, label] of searches) {
             try {
                 const result = await searchKnowledgeBase(collection, query, 2);
+                successfulSearches += 1;
                 if (result.trim()) {
                     blocks.push(`【${label} RAG｜${query}】\n${result.trim()}`);
                 }
             } catch (err: any) {
                 console.warn(`[draft_oa_reply] RAG search failed collection=${collection} query=${query}: ${err?.message || err}`);
+                errors.push({ collection, query, message: String(err?.message || err) });
             }
         }
     }
     return {
         queries,
         context: clipText(blocks.join("\n\n"), getRagContextCharBudget()),
+        status: successfulSearches === 0 ? "failed" : errors.length > 0 || blocks.length === 0 ? "degraded" : "success",
+        errors,
     };
 }
 
@@ -1031,11 +1077,12 @@ export function buildOaDraftingContextFromReasoning(report: any, retrievalContex
 async function runStage0Reasoning(payload: Record<string, any>, geminiFileRefs: GeminiFileRef[]): Promise<Stage0Result> {
     let report: any | null = null;
     let usedGeminiFileRefs = false;
+    const errors: Array<{ code: string; message: string }> = [];
     const stage0Payload = {
         ...payload,
         documentContextFallback: geminiFileRefs.length > 0
             ? "(Gemini File API references are attached to this Stage 0 call; raw document text is intentionally not duplicated here.)"
-            : clipText(payload.documentContext, MAX_STAGE0_TEXT_FALLBACK_CHARS),
+            : String(payload.documentContext || ""),
         documentContext: undefined,
         stage0InputChecklist: buildStage0Checklist(geminiFileRefs, geminiFileRefs.length > 0, Boolean(payload.selectedOaOption)),
     };
@@ -1046,6 +1093,7 @@ async function runStage0Reasoning(payload: Record<string, any>, geminiFileRefs: 
             usedGeminiFileRefs = true;
         } catch (err: any) {
             console.warn(`[draft_oa_reply] Stage 0 Gemini File API failed: ${err?.message || err}`);
+            errors.push({ code: "STAGE0_GEMINI_FAILED", message: String(err?.message || err) });
         }
     }
 
@@ -1053,12 +1101,18 @@ async function runStage0Reasoning(payload: Record<string, any>, geminiFileRefs: 
         try {
             report = await runStage0WithTextFallback({
                 ...stage0Payload,
-                documentContextFallback: clipText(payload.documentContext, MAX_STAGE0_TEXT_FALLBACK_CHARS),
+                documentContextFallback: String(payload.documentContext || ""),
             });
         } catch (err: any) {
             console.warn(`[draft_oa_reply] Stage 0 text fallback failed: ${err?.message || err}`);
-            report = fallbackStage0Report(err?.message || "unknown Stage 0 failure", stage0Payload, geminiFileRefs);
+            errors.push({ code: "STAGE0_TEXT_FAILED", message: String(err?.message || err) });
         }
+    }
+
+    if (!report) {
+        const failure = new Error(`Stage 0 failed without a verifiable structured report: ${errors.map(error => error.message).join("; ")}`) as Error & { code?: string };
+        failure.code = "STAGE0_FAILED";
+        throw failure;
     }
 
     const retrieval = await collectReasoningRagContext(
@@ -1071,7 +1125,11 @@ async function runStage0Reasoning(payload: Record<string, any>, geminiFileRefs: 
     const checklist = buildStage0Checklist(geminiFileRefs, usedGeminiFileRefs, Boolean(payload.selectedOaOption));
     return {
         report,
+        status: errors.length > 0 ? "degraded" : "success",
+        errors,
         retrievalContext: retrieval.context,
+        ragStatus: retrieval.status,
+        ragErrors: retrieval.errors,
         retrievalQueries: retrieval.queries,
         checklist,
         usedGeminiFileRefs,
@@ -1354,11 +1412,11 @@ export const draft_oa_reply = {
         if (!strategyInstruction) {
             return { error: "strategyInstruction is required for OA drafting." };
         }
+        const bus = typeof args.__threadId === "string" ? getBus(args.__threadId) : null;
 
         try {
             const existingOpinion = globalVFS.read("opinion_response.txt") || "";
             const existingClaims = globalVFS.read("claims_amendment.txt") || "";
-            const bus = typeof args.__threadId === "string" ? getBus(args.__threadId) : null;
             const attachmentDocIds = Array.isArray(args.__attachmentDocIds)
                 ? args.__attachmentDocIds.filter((id: any): id is string => typeof id === "string" && id.length > 0)
                 : [];
@@ -1368,10 +1426,33 @@ export const draft_oa_reply = {
                 ?? extractSelectedOaOption(args.strategyInstruction)
                 ?? extractSelectedOaOption(args.__currentUserQuery);
             const parseMode = String(args.__parseMode || "default");
-            const maxDocChars = getMaxDocumentContextChars();
-            let rawDocumentContext = clipText(args.__documentContext, maxDocChars);
+            const suppliedCoverage = args.__oaCoverageManifest && typeof args.__oaCoverageManifest === "object"
+                ? args.__oaCoverageManifest as Record<string, any>
+                : null;
+            let rawDocumentContext = typeof args.__documentContext === "string" ? args.__documentContext.trim() : "";
+            let fileReadStatus: "success" | "degraded" | "failed" = suppliedCoverage?.status === "failed"
+                ? "failed"
+                : suppliedCoverage?.status === "degraded"
+                    ? "degraded"
+                    : rawDocumentContext
+                        ? "success"
+                        : "failed";
+            let fileReadFailures = Array.isArray(suppliedCoverage?.failures) ? suppliedCoverage.failures : [];
             if (!rawDocumentContext && attachmentDocIds.length > 0) {
-                rawDocumentContext = await fetchDocumentContextFromIds(attachmentDocIds, parseMode, maxDocChars);
+                const fetched = await fetchDocumentContextFromIds(attachmentDocIds, parseMode);
+                rawDocumentContext = fetched.text;
+                fileReadStatus = fetched.status;
+                fileReadFailures = fetched.failures;
+            }
+            bus?.emit_workflow_stage("oa_file_read", fileReadStatus, {
+                expectedDocumentCount: attachmentDocIds.length,
+                readableDocumentCount: Number(suppliedCoverage?.readableDocumentCount || (rawDocumentContext ? attachmentDocIds.length : 0)),
+                failures: fileReadFailures,
+            });
+            if (fileReadStatus === "failed" || !rawDocumentContext) {
+                const failure = new Error("OA drafting stopped because no verifiable attachment text was available.") as Error & { code?: string };
+                failure.code = "OA_FILE_READ_FAILED";
+                throw failure;
             }
 
             const stage0Input = {
@@ -1381,6 +1462,8 @@ export const draft_oa_reply = {
                 currentUserRequest,
                 conversationContext: stringifyHistory(args.__structuredHistory),
                 documentContext: rawDocumentContext,
+                documentIndex: Array.isArray(args.__oaDocumentIndex) ? args.__oaDocumentIndex : [],
+                coverageManifest: suppliedCoverage,
                 today: getFlowMindToday(),
             };
 
@@ -1397,8 +1480,18 @@ export const draft_oa_reply = {
                 ),
             ]);
             console.log(`[draft_oa_reply] stage=stage0_legal_reasoning start geminiFileRefs=${geminiFileRefs.length} selectedOption=${Boolean(selectedOaOption)}`);
+            bus?.emit_workflow_stage("oa_stage0", "running", {
+                documentChars: rawDocumentContext.length,
+                indexedDocumentCount: Array.isArray(args.__oaDocumentIndex) ? args.__oaDocumentIndex.length : 0,
+            });
             const stage0 = await runStage0Reasoning(stage0Input, geminiFileRefs);
-            console.log(`[draft_oa_reply] stage=stage0_legal_reasoning success usedGeminiFileRefs=${stage0.usedGeminiFileRefs} ragQueries=${stage0.retrievalQueries.length}`);
+            bus?.emit_workflow_stage("oa_stage0", stage0.status, { errors: stage0.errors });
+            bus?.emit_workflow_stage("oa_rag", stage0.ragStatus, {
+                queryCount: stage0.retrievalQueries.length,
+                contextChars: stage0.retrievalContext.length,
+                errors: stage0.ragErrors,
+            });
+            console.log(`[draft_oa_reply] stage=stage0_legal_reasoning ${stage0.status} usedGeminiFileRefs=${stage0.usedGeminiFileRefs} ragStatus=${stage0.ragStatus} ragQueries=${stage0.retrievalQueries.length}`);
             globalVFS.write("oa_stage0_reasoning_report.json", JSON.stringify(stage0.report, null, 2));
             const downstreamHistoryContext = stringifyHistory(args.__structuredHistory, MAX_DOWNSTREAM_HISTORY_CONTEXT_CHARS);
 
@@ -1485,6 +1578,10 @@ export const draft_oa_reply = {
                 usedGeminiFileRefs: stage0.usedGeminiFileRefs,
                 geminiFileRefCount: stage0.geminiFileRefCount,
                 retrievalQueries: stage0.retrievalQueries,
+                stage0Status: stage0.status,
+                stage0Errors: stage0.errors,
+                ragStatus: stage0.ragStatus,
+                ragErrors: stage0.ragErrors,
                 retrievalContextChars: stage0.retrievalContext.length,
                 retrievalContextBudgetChars: getRagContextCharBudget(),
                 rawDocumentContextChars: rawDocumentContext.length,
@@ -1599,8 +1696,15 @@ export const draft_oa_reply = {
             const amendmentPlan = buildClaimAmendmentFromText(claimAmendmentText);
             globalVFS.write("oa_claim_amendment.md", claimAmendmentText);
             globalVFS.write("oa_claim_amendment_plan.json", JSON.stringify(amendmentPlan, null, 2));
+            globalVFS.write("oa_response_matrix.json", JSON.stringify(stage0.report?.responseMatrix || [], null, 2));
+            globalVFS.write("oa_case_validation.json", JSON.stringify({
+                applicationInfo: stage0.report?.applicationInfo || {},
+                currentClaimVersion: stage0.report?.currentClaimVersion || {},
+                formalValidation: stage0.report?.formalValidation || {},
+                fileCoverage: stage0.report?.fileCoverage || suppliedCoverage || {},
+            }, null, 2));
 
-            const integrationComplete = true;
+            let integrationComplete = false;
             const stageArtifacts = buildTextStageArtifacts(
                 argumentText,
                 amendmentPlan,
@@ -1611,32 +1715,93 @@ export const draft_oa_reply = {
                 writeOaCanvasArtifacts(buildOaStageArtifacts(
                     stageArtifacts,
                     {
-                        oa_opinion: "complete",
-                        oa_claims: "complete",
+                        oa_opinion: "streaming",
+                        oa_claims: "streaming",
                         strategy_memo: "streaming",
                     },
                     {
-                        oa_opinion: "意见陈述书已生成。",
-                        oa_claims: "权利要求修改稿已完成核查。",
+                        oa_opinion: "意见陈述书初稿已生成，等待质量校验。",
+                        oa_claims: "权利要求修改稿已生成，等待一致性校验。",
                         strategy_memo: "正在生成一致性与形式合规自查。",
                     }
                 ));
             }
 
-            const finalOpinionText = argumentText;
-            globalVFS.write("oa_final_opinion.md", finalOpinionText);
-            const finalQualityReview = assessFinalOpinionQuality(finalOpinionText, argumentDraft, amendmentPlan);
-            globalVFS.write("oa_final_quality_review.json", JSON.stringify(finalQualityReview, null, 2));
-            if (finalQualityReview.shouldExpand) {
+            let finalOpinionText = argumentText;
+            let finalArgumentDraft = argumentDraft;
+            let finalQualityReview = assessFinalOpinionQuality(finalOpinionText, finalArgumentDraft, amendmentPlan, stage0.report);
+            const maxQualityRetries = Math.max(1, Number(process.env.OA_QUALITY_MAX_RETRIES || 2));
+            let qualityRetry = 0;
+            bus?.emit_workflow_stage("oa_quality_review", "running", { attempt: 1, maxRetries: maxQualityRetries });
+            while (finalQualityReview.shouldExpand && qualityRetry < maxQualityRetries) {
+                qualityRetry += 1;
                 console.warn(
-                    `[draft_oa_reply] deterministic quality review needs attention reasons=${finalQualityReview.reasons.join("; ")} metrics=${JSON.stringify(finalQualityReview.metrics)}`
+                    `[draft_oa_reply] quality retry=${qualityRetry}/${maxQualityRetries} reasons=${finalQualityReview.reasons.join("; ")} metrics=${JSON.stringify(finalQualityReview.metrics)}`
                 );
+                bus?.emit_workflow_stage("oa_quality_review", "degraded", {
+                    attempt: qualityRetry,
+                    maxRetries: maxQualityRetries,
+                    feedback: finalQualityReview.reasons,
+                    metrics: finalQualityReview.metrics,
+                });
+                bus?.emit_status("drafter", "working", `质量校验未通过，正在根据反馈进行第 ${qualityRetry} 次返工...`);
+                bus?.emit_draft_snapshot("");
+                bus?.emit_canvas_artifact_chunk({
+                    artifactId: "oa_opinion",
+                    title: "意见陈述书",
+                    kind: "oa_opinion",
+                    text: "",
+                    reset: true,
+                });
+                const revised = await runTextStage(
+                    "final_opinion",
+                    buildOAQualityRevisionPrompt(),
+                    {
+                        ...payloadBase,
+                        currentDraft: finalOpinionText,
+                        qualityFeedback: finalQualityReview,
+                        amendmentPlan,
+                        originalEvidenceContext: downstreamOriginalEvidenceContext.final_opinion,
+                        revisionAttempt: qualityRetry,
+                    },
+                    getTextStageMaxTokens("final_opinion"),
+                    (text: string) => {
+                        bus?.emit_chunk(text);
+                        bus?.emit_canvas_artifact_chunk({ artifactId: "oa_opinion", title: "意见陈述书", kind: "oa_opinion", text });
+                    },
+                );
+                if (revised.trim()) {
+                    finalOpinionText = revised;
+                    finalArgumentDraft = buildArgumentDraftFromText(revised) || finalArgumentDraft;
+                }
+                finalQualityReview = assessFinalOpinionQuality(finalOpinionText, finalArgumentDraft, amendmentPlan, stage0.report);
+                globalVFS.write(`oa_quality_revision_${qualityRetry}.md`, finalOpinionText);
+                globalVFS.write(`oa_quality_review_${qualityRetry}.json`, JSON.stringify(finalQualityReview, null, 2));
             }
+
+            integrationComplete = !finalQualityReview.shouldExpand;
+            globalVFS.write("oa_final_opinion.md", finalOpinionText);
+            globalVFS.write("oa_final_quality_review.json", JSON.stringify({
+                ...finalQualityReview,
+                attempts: qualityRetry + 1,
+                maxRetries: maxQualityRetries,
+                status: integrationComplete ? "success" : "review_required",
+            }, null, 2));
+            bus?.emit_workflow_stage(
+                "oa_quality_review",
+                integrationComplete ? "success" : "review_required",
+                {
+                    attempts: qualityRetry + 1,
+                    maxRetries: maxQualityRetries,
+                    feedback: finalQualityReview.reasons,
+                    metrics: finalQualityReview.metrics,
+                },
+            );
 
             const artifacts = buildTextStageArtifacts(
                 finalOpinionText,
                 amendmentPlan,
-                buildQualityMemo(stage0, argumentDraft, amendmentPlan, integrationComplete)
+                buildQualityMemo(stage0, finalArgumentDraft, amendmentPlan, integrationComplete)
             );
             if (artifacts.length === 0) {
                 const reason = "OA drafting pipeline produced no canvas artifacts.";
@@ -1644,10 +1809,33 @@ export const draft_oa_reply = {
                 return { error: reason };
             }
 
-            const mapped = writeOaCanvasArtifacts(artifacts);
+            const finalArtifacts = integrationComplete
+                ? artifacts
+                : buildOaStageArtifacts(
+                    artifacts,
+                    { oa_opinion: "review_required", oa_claims: "review_required", strategy_memo: "review_required" },
+                    {
+                        oa_opinion: "质量校验达到自动返工上限，待律师复核。",
+                        oa_claims: "请律师核对修改范围、替换页与说明书依据。",
+                        strategy_memo: "存在未通过项，请按自查反馈复核。",
+                    },
+                );
+            const mapped = writeOaCanvasArtifacts(finalArtifacts);
+            const hasDegradedDependency = fileReadStatus === "degraded" || stage0.status === "degraded" || stage0.ragStatus !== "success";
+            const taskOutcome = integrationComplete
+                ? hasDegradedDependency ? "degraded" : "success"
+                : "review_required";
+            bus?.emit_task_outcome(taskOutcome, {
+                qualityAttempts: qualityRetry + 1,
+                qualityFeedback: finalQualityReview.reasons,
+                stage0Status: stage0.status,
+                ragStatus: stage0.ragStatus,
+                fileReadStatus,
+            });
 
             return {
-                status: "drafted",
+                status: integrationComplete ? "drafted" : "review_required",
+                taskOutcome,
                 intent: "oa_drafting",
                 artifactCount: artifacts.length,
                 titles: artifacts.map((artifact) => artifact.title),
@@ -1663,6 +1851,10 @@ export const draft_oa_reply = {
             };
         } catch (err: any) {
             const reason = `OA drafting pipeline failed: ${err?.message || err}`;
+            bus?.emit_workflow_stage("oa_pipeline", "failed", {
+                code: String(err?.code || "OA_DRAFT_PIPELINE_FAILED"),
+                message: reason,
+            });
             writeOaDraftFailureArtifact(reason);
             return { error: reason };
         }

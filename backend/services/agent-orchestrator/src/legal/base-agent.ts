@@ -203,9 +203,10 @@ export class DeepAgent {
                 properties.path = { type: "string", description: "Virtual workspace file path, such as facts.txt or draft.txt." };
                 required.push("path");
             } else if (t.name === "read_document_section") {
-                properties.query = { type: "string", description: "Search query or keyword to find within the documents." };
+                properties.query = { type: "string", description: "Optional search query or keyword to find within the documents." };
                 properties.docId = { type: "string", description: "Optional document ID or filename to restrict search." };
-                required.push("query");
+                properties.pageNumber = { type: "number", description: "Optional indexed page number to read exactly." };
+                properties.sectionId = { type: "string", description: "Optional section id from the OA document index." };
             } else if (t.name === "read_canvas_draft") {
                 // No properties needed
             } else if (t.name === "write_file") {
@@ -475,9 +476,12 @@ export class DeepAgent {
                             if (opts.promptContext?.attachmentDocIds) args.__attachmentDocIds = opts.promptContext.attachmentDocIds;
                             if (opts.promptContext?.geminiFileRefs) args.__geminiFileRefs = opts.promptContext.geminiFileRefs;
                             if (opts.promptContext?.translationTerminology) args.__translationTerminology = opts.promptContext.translationTerminology;
+                            if (opts.promptContext?.userPreferences) args.__translationStylePreferences = opts.promptContext.userPreferences;
                             if (docBlocks.length > 0) args.__documentContext = docBlocks.join("\n\n");
                             if (opts.promptContext?.structuredHistory) args.__structuredHistory = opts.promptContext.structuredHistory;
                             if (opts.promptContext?.availableDocuments) args.__availableDocuments = opts.promptContext.availableDocuments;
+                            if (opts.promptContext?.oaDocumentIndex) args.__oaDocumentIndex = opts.promptContext.oaDocumentIndex;
+                            if (opts.promptContext?.oaCoverageManifest) args.__oaCoverageManifest = opts.promptContext.oaCoverageManifest;
                             args.__currentUserQuery = Array.isArray(currentInput)
                                 ? JSON.stringify(currentInput)
                                 : (typeof currentInput === "string" ? currentInput : JSON.stringify(currentInput));

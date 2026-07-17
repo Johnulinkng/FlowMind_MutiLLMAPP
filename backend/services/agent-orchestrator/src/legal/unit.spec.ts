@@ -389,6 +389,7 @@ test("draft_oa_reply: final opinion quality gate", async (t) => {
         buildArgumentDraftFromText,
         buildClaimAmendmentFromText,
         assessFinalOpinionQuality,
+        parseStage0StructuredReport,
     } = await import("./tools/draft_oa_reply");
 
     await t.test("flags sparse drafts and accepts dense drafts", () => {
@@ -410,6 +411,35 @@ test("draft_oa_reply: final opinion quality gate", async (t) => {
         const dense = assessFinalOpinionQuality(denseText, argumentDraft, amendmentPlan);
         assert.equal(dense.shouldExpand, false);
     });
+
+    await t.test("rejects invalid Stage 0 JSON instead of fabricating a success report", () => {
+        assert.throws(
+            () => parseStage0StructuredReport("not-json", "stop", "stage0_fault_injection"),
+            /non-JSON content/,
+        );
+    });
+
+    await t.test("requires the OA response matrix and formal case checks", () => {
+        const denseText = [
+            "### 一、修改概述\n修改依据、修改目的和不超范围理由。",
+            "### 二、审查意见\n审查员基于 D1、D2、D3 作出创造性评价。",
+            "### 三、区别技术特征\n本申请区别技术特征明确。",
+            "### 四、组合动机\n组合动机和结合启示不足。",
+            "### 五、技术效果\n组合后仍得不到本申请效果。",
+            "### 六、结论\n恳请审查员认可创造性并授予专利权。",
+            "D1 D2 D3 对比文件 审查员 组合动机 结合启示 修改依据 修改目的 结论 授予专利权。".repeat(260),
+        ].join("\n\n");
+        const review = assessFinalOpinionQuality(
+            denseText,
+            buildArgumentDraftFromText("D1 and D3 argument. ".repeat(220)),
+            buildClaimAmendmentFromText("1. amended claim text"),
+            { applicationInfo: {}, formalValidation: {}, responseMatrix: [] },
+        );
+        assert.equal(review.shouldExpand, true);
+        assert.ok(review.reasons.includes("claim-rejection-evidence-response-amendment-basis matrix is missing"));
+        assert.ok(review.reasons.includes("current claim version is not verified"));
+        assert.ok(review.reasons.includes("no-new-matter check is not verified"));
+    });
 });
 
 test("translate_document: input validation", async (t) => {
@@ -420,6 +450,46 @@ test("translate_document: input validation", async (t) => {
         assert.ok(result.error, "Should return error when threadId is missing");
         assert.ok(result.error.includes("threadId"), "Error should mention threadId");
     });
+});
+
+test("translation QA: reviews persisted segments and records a verifiable status", async () => {
+    const originalFetch = globalThis.fetch;
+    const originalReviewModel = process.env.LEGAL_MODEL_REVIEW;
+    process.env.LEGAL_MODEL_REVIEW = "test-review-model";
+    const { triggerTranslationQA } = await import("./tasks/translation-qa");
+    const { globalVFS } = await import("./tools/draft_oa_reply");
+    const { createBus, destroyBus } = await import("./stream/agent-bus");
+    const threadId = "test_translation_qa_status";
+    createBus(threadId);
+    globalThis.fetch = (async (input: string | URL | Request) => {
+        if (String(input).includes("/chat/completions")) {
+            return new Response(JSON.stringify({
+                choices: [{ message: { content: '{"issues":[],"fixes":[]}' }, finish_reason: "stop" }],
+            }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch;
+
+    try {
+        await globalVFS.runWithThread(threadId, async () => {
+            globalVFS.write("segments.json", JSON.stringify([
+                { id: "seg_0001", order: 0, source: "一种信号处理装置" },
+            ]));
+            globalVFS.write("draft_segments.json", JSON.stringify({
+                seg_0001: { target: "A signal processing apparatus", status: "translated" },
+            }));
+            globalVFS.write("draft.txt", "A signal processing apparatus");
+            await triggerTranslationQA(threadId, "en");
+            const reviewed = JSON.parse(globalVFS.read("draft_segments.json") || "{}");
+            assert.strictEqual(reviewed.__qaStatus?.status, "complete");
+            assert.strictEqual(reviewed.__qaStatus?.reviewedSegments, 1);
+            assert.strictEqual(reviewed.seg_0001?.status, "reviewed");
+        });
+    } finally {
+        globalThis.fetch = originalFetch;
+        process.env.LEGAL_MODEL_REVIEW = originalReviewModel;
+        destroyBus(threadId);
+    }
 });
 
 // ─── 4. AgentBus event emission ──────────────────────────────────────────────
@@ -1289,9 +1359,20 @@ test("draft_oa_reply: Situation B and duplicate claims tab test", async (t) => {
             if (urlStr.includes("/chat/completions")) {
                 const body = JSON.parse(init.body);
                 systemPrompts.push(body.messages[0].content);
+                const isStage0 = String(body.messages[0].content || "").includes("Stage 0 法律推理提取引擎");
                 return new Response(JSON.stringify({
                     choices: [{
-                        message: { content: "### 争辩理由\n\n【事实对照】测试" },
+                        message: {
+                            content: isStage0
+                                ? JSON.stringify({
+                                    applicationInfo: {},
+                                    currentClaimVersion: { status: "needs_review" },
+                                    responseMatrix: [],
+                                    formalValidation: {},
+                                    retrievalQueries: ["创造性 组合动机"],
+                                })
+                                : "### 争辩理由\n\n【事实对照】测试",
+                        },
                         finish_reason: "stop"
                     }]
                 }), { status: 200 });
@@ -1383,6 +1464,36 @@ test("VFS and cyclic reading tools integration", async (t) => {
             assert.ok(result.matchedSections[0].includes("第 42 段"));
             assert.ok(requestedUrls[0]!.includes("/api/v1/internal/documents/doc_oa/text"));
             assert.ok(requestedUrls[0]!.includes("wait=true"));
+        } finally {
+            globalThis.fetch = originalFetch;
+        }
+    });
+
+    await t.test("read_document_section reads an indexed OA page with exact parsing", async () => {
+        const originalFetch = globalThis.fetch;
+        const requestedUrls: string[] = [];
+        globalThis.fetch = (async (input: string | URL | Request) => {
+            requestedUrls.push(String(input));
+            return new Response(JSON.stringify({ ready: true, text: "PAGE_ONEPAGE_TWO" }), {
+                status: 200,
+                headers: { "Content-Type": "application/json" },
+            });
+        }) as typeof fetch;
+        try {
+            const result = await read_document_section.execute({
+                docId: "doc_oa",
+                pageNumber: 2,
+                __documentContext: "[附件文档: oa.pdf]\nfront text that must not be returned",
+                __availableDocuments: [{ docId: "doc_oa", filename: "oa.pdf" }],
+                __oaDocumentIndex: [{
+                    docId: "doc_oa",
+                    pages: [{ pageNumber: 2, start: 8, end: 16 }],
+                    sections: [],
+                }],
+            });
+            assert.strictEqual(result.status, "success");
+            assert.ok(result.matchedSections[0].includes("PAGE_TWO"));
+            assert.ok(requestedUrls[0]!.includes("parseMode=exact"));
         } finally {
             globalThis.fetch = originalFetch;
         }

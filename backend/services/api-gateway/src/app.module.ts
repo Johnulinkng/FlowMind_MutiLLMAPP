@@ -22,6 +22,7 @@ import { ArchiveImportService } from "./modules/cases/archive-import.service";
 import { TermsController } from "./modules/terminology/terms.controller";
 import { TermsService } from "./modules/terminology/terms.service";
 import { KnowledgeController } from "./modules/knowledge/knowledge.controller";
+import { WorkflowTaskService } from "./modules/tasks/workflow-task.service";
 
 @Module({
   controllers: [
@@ -48,7 +49,8 @@ import { KnowledgeController } from "./modules/knowledge/knowledge.controller";
     DocumentProcessor,
     ExportService,
     ArchiveImportService,
-    TermsService
+    TermsService,
+    WorkflowTaskService
   ]
 })
 export class AppModule { }

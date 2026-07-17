@@ -24,10 +24,10 @@ function findExcerpts(text: string, query: string, label: string): string[] {
     return excerpts;
 }
 
-async function fetchDocumentText(docId: string): Promise<{ ready: boolean; text: string }> {
+async function fetchDocumentText(docId: string, parseMode: string): Promise<{ ready: boolean; text: string }> {
     const apiGatewayUrl = process.env.API_GATEWAY_URL || "http://api-gateway:4300";
     const response = await fetch(
-        `${apiGatewayUrl}/api/v1/internal/documents/${encodeURIComponent(docId)}/text?parseMode=default&wait=true`,
+        `${apiGatewayUrl}/api/v1/internal/documents/${encodeURIComponent(docId)}/text?parseMode=${encodeURIComponent(parseMode)}&wait=true`,
     );
     if (response.status === 202) return { ready: false, text: "" };
     if (!response.ok) throw new Error(`Document read failed with status ${response.status}`);
@@ -41,7 +41,11 @@ export const read_document_section: Tool = {
     execute: async (args) => {
         const query: string = String(args.query || args.keyword || "").trim();
         const docId: string = String(args.docId || "").trim();
+        const pageNumber = Number.isFinite(Number(args.pageNumber)) ? Number(args.pageNumber) : null;
+        const sectionId = String(args.sectionId || "").trim();
+        const parseMode = args.__parseMode === "exact" || pageNumber != null || sectionId ? "exact" : "default";
         const docContext: string = args.__documentContext || "";
+        const documentIndex = Array.isArray(args.__oaDocumentIndex) ? args.__oaDocumentIndex : [];
         const availableDocuments: AvailableDocument[] = Array.isArray(args.__availableDocuments)
             ? args.__availableDocuments
                 .map((document: any) => ({
@@ -51,42 +55,62 @@ export const read_document_section: Tool = {
                 .filter((document: AvailableDocument) => document.docId)
             : [];
 
+        if (!query && !docId && pageNumber == null && !sectionId) {
+            return { error: "Specify a document, page, section, or query before reading document evidence.", status: "failed" };
+        }
+
         // Split by blocks using lookahead for the custom headers
         const blocks = docContext.split(/(?=\[附件文档:\s*[^\]]+\])/);
         const matchedBlocks: string[] = [];
 
-        for (const block of blocks) {
-            if (docId && !block.toLowerCase().includes(docId.toLowerCase())) {
-                continue;
-            }
-            if (query) {
-                matchedBlocks.push(...findExcerpts(block, query, "inline document"));
-            } else {
-                // Return first 4000 characters of the matched block
-                matchedBlocks.push(block.substring(0, 4000));
+        if (pageNumber == null && !sectionId) {
+            for (const block of blocks) {
+                if (docId && !block.toLowerCase().includes(docId.toLowerCase())) {
+                    continue;
+                }
+                if (query) {
+                    matchedBlocks.push(...findExcerpts(block, query, "inline document"));
+                } else {
+                    matchedBlocks.push(block.substring(0, 4000));
+                }
             }
         }
 
         if (matchedBlocks.length > 0) {
-            return { matchedSections: matchedBlocks.slice(0, 4), source: "inline_context" };
+            return { status: "success", matchedSections: matchedBlocks.slice(0, 4), source: "inline_context" };
         }
 
         const selectedDocuments = availableDocuments
             .filter((document) => !docId || document.docId === docId || document.filename.toLowerCase().includes(docId.toLowerCase()))
             .slice(0, docId ? 1 : 3);
         if (selectedDocuments.length === 0) {
-            return { message: "No matching document is available in the current case workspace." };
+            return { error: "No matching document is available in the current case workspace.", status: "failed" };
         }
 
         const pendingDocuments: string[] = [];
+        const missingIndexedRanges: string[] = [];
         for (const document of selectedDocuments) {
             try {
-                const payload = await fetchDocumentText(document.docId);
+                const payload = await fetchDocumentText(document.docId, parseMode);
                 if (!payload.ready) {
                     pendingDocuments.push(document.filename);
                     continue;
                 }
-                matchedBlocks.push(...findExcerpts(payload.text, query, document.filename));
+                const indexEntry = documentIndex.find((entry: any) => String(entry?.docId || "") === document.docId);
+                const indexedRange = sectionId
+                    ? indexEntry?.sections?.find((section: any) => String(section?.id || "") === sectionId)
+                    : pageNumber != null
+                        ? indexEntry?.pages?.find((page: any) => Number(page?.pageNumber) === pageNumber)
+                        : null;
+                if (indexedRange && Number.isFinite(indexedRange.start) && Number.isFinite(indexedRange.end)) {
+                    const start = Math.max(0, Number(indexedRange.start));
+                    const end = Math.min(payload.text.length, Number(indexedRange.end));
+                    matchedBlocks.push(`[${document.filename} · ${sectionId || `page ${pageNumber}`}]\n${payload.text.slice(start, end)}`);
+                } else if (pageNumber != null || sectionId) {
+                    missingIndexedRanges.push(`${document.filename}: ${sectionId || `page ${pageNumber}`}`);
+                } else {
+                    matchedBlocks.push(...findExcerpts(payload.text, query, document.filename));
+                }
                 if (matchedBlocks.length >= 4) break;
             } catch (error: any) {
                 console.warn(`[read_document_section] ${document.docId}: ${error?.message || error}`);
@@ -94,11 +118,14 @@ export const read_document_section: Tool = {
         }
 
         if (matchedBlocks.length > 0) {
-            return { matchedSections: matchedBlocks.slice(0, 4), source: "document_workspace" };
+            return { status: "success", matchedSections: matchedBlocks.slice(0, 4), source: "document_workspace", parseMode };
         }
         if (pendingDocuments.length > 0) {
-            return { message: `Document parsing is still in progress: ${pendingDocuments.join(", ")}` };
+            return { error: `Document parsing is still in progress: ${pendingDocuments.join(", ")}`, status: "failed", retryable: true };
         }
-        return { message: "No matching sections found for the specified query or document." };
+        if (missingIndexedRanges.length > 0) {
+            return { error: `The requested indexed range was not found: ${missingIndexedRanges.join(", ")}`, status: "degraded", parseMode };
+        }
+        return { status: "degraded", message: "No matching sections found for the specified query or document." };
     }
 };

@@ -2,7 +2,7 @@ import type { TranslationSegment, TranslationSegmentMeta } from "@flowmind/contr
 import { chatCompletion, type LLMMessage } from "../llm/client";
 import { resolveModelByRole } from "../llm/model-routing";
 import { getBus } from "../stream/agent-bus";
-import { buildTranslationSystemPrompt, type SupportedTranslationLanguage, type TranslationTerminologyEntry, type TranslationTermMap } from "../prompts";
+import { buildTranslationScopeSelectionPrompt, buildTranslationSystemPrompt, type SupportedTranslationLanguage, type TranslationTerminologyEntry, type TranslationTermMap } from "../prompts";
 import { buildPatentTranslationStandardGuidance } from "./patent-translation-standards";
 
 export interface DraftSegmentValue {
@@ -22,6 +22,7 @@ export interface SegmentedTranslationOptions {
     scopeInstruction?: string;
     glossary?: TranslationTerminologyEntry[];
     targetLanguage?: string;
+    stylePreferences?: string;
 }
 
 interface TranslationBatch {
@@ -737,15 +738,6 @@ function formatGlossaryForBatch(
     return rows.join("\n");
 }
 
-function scopeSelectionSystemPrompt(): string {
-    return [
-        "You select which document segments should be translated.",
-        "Default to all segments unless the user's request clearly asks for a subset.",
-        "Return JSON only: {\"mode\":\"all\"} or {\"mode\":\"selected\",\"segmentIds\":[\"seg_0001\"]}.",
-        "If unsure, use mode all.",
-    ].join(" ");
-}
-
 function scopeSelectionPayload(segments: TranslationSegment[], scopeInstruction: string) {
     return {
         userRequest: scopeInstruction,
@@ -788,7 +780,7 @@ async function selectSegmentsForTranslation(
         const response = await chatCompletion(
             resolveModelByRole("translation"),
             [
-                { role: "system", content: scopeSelectionSystemPrompt() },
+                { role: "system", content: buildTranslationScopeSelectionPrompt() },
                 { role: "user", content: JSON.stringify(scopeSelectionPayload(segments, instruction)) },
             ],
             undefined,
@@ -842,13 +834,14 @@ async function translateBatchOnce(
     batch: TranslationBatch,
     batchSegments: TranslationSegment[],
     targetLanguage: SupportedTranslationLanguage,
-    glossary: TranslationTerminologyEntry[] = []
+    glossary: TranslationTerminologyEntry[] = [],
+    stylePreferences = "",
 ): Promise<Record<string, string>> {
     const glossaryText = formatGlossaryForBatch(batchSegments, targetLanguage, glossary);
     const sourceLanguage = detectTextLanguage(batchSegments.map((segment) => segment.source).join("\n"));
     const standardGuidance = buildPatentTranslationStandardGuidance(batchSegments, sourceLanguage, targetLanguage);
     const messages: LLMMessage[] = [
-        { role: "system", content: buildTranslationSystemPrompt(targetLanguage, glossaryText, standardGuidance) },
+        { role: "system", content: buildTranslationSystemPrompt(targetLanguage, glossaryText, standardGuidance, stylePreferences) },
         { role: "user", content: JSON.stringify(batchPromptPayload(batchSegments, batch)) },
     ];
 
@@ -904,7 +897,8 @@ async function translateBatch(
     batch: TranslationBatch,
     segmentMap: Map<string, TranslationSegment>,
     targetLanguage: SupportedTranslationLanguage,
-    glossary: TranslationTerminologyEntry[] = []
+    glossary: TranslationTerminologyEntry[] = [],
+    stylePreferences = "",
 ): Promise<Record<string, string>> {
     const batchSegments = batch.segmentIds.map((id) => segmentMap.get(id)).filter((v): v is TranslationSegment => Boolean(v));
 
@@ -912,7 +906,7 @@ async function translateBatch(
     let results: Record<string, string> = {};
     for (let attempt = 0; attempt <= TRANSLATE_BATCH_MAX_RETRIES; attempt++) {
         try {
-            results = await translateBatchOnce(batch, batchSegments, targetLanguage, glossary);
+            results = await translateBatchOnce(batch, batchSegments, targetLanguage, glossary, stylePreferences);
             const missing = missingSegmentIds(batch, results);
             if (missing.length === 0) return results;
 
@@ -940,7 +934,7 @@ async function translateBatch(
             const repairBatch = buildRepairBatch(batch, segmentIds, repairRound, chunkIndex + 1);
             const repairSegments = segmentIds.map((id) => segmentMap.get(id)).filter((v): v is TranslationSegment => Boolean(v));
             try {
-                const repaired = await translateBatchOnce(repairBatch, repairSegments, targetLanguage, glossary);
+                const repaired = await translateBatchOnce(repairBatch, repairSegments, targetLanguage, glossary, stylePreferences);
                 results = { ...results, ...repaired };
             } catch (err: any) {
                 lastError = err;
@@ -968,7 +962,7 @@ async function translateBatch(
                     nextSummaries: batch.contextWindow.nextSummaries,
                 }
             };
-            const singleResult = await translateBatchOnce(singleBatch, [seg], targetLanguage, glossary);
+            const singleResult = await translateBatchOnce(singleBatch, [seg], targetLanguage, glossary, stylePreferences);
             if (singleResult[segmentId]) {
                 results[segmentId] = singleResult[segmentId];
                 console.log(`[translateBatch] Successfully translated segment ${segmentId} individually.`);
@@ -1024,6 +1018,7 @@ export async function runSegmentedTranslation(
         targetLanguage = detectTargetLanguage(selectedSourceText || sourceText);
     }
     const glossary = (options.glossary ?? []).map(normalizeGlossaryEntry).filter((entry): entry is TranslationTerminologyEntry => Boolean(entry));
+    const stylePreferences = String(options.stylePreferences || "").trim();
     const batches = buildBatches(segments);
     const segmentMap = new Map(segments.map((s) => [s.id, s]));
     const draftSegments: Record<string, DraftSegmentValue> = {};
@@ -1040,7 +1035,7 @@ export async function runSegmentedTranslation(
     let done = 0;
     const failedIds = new Set<string>();
     const runBatch = async (batch: TranslationBatch) => {
-        const results = await translateBatch(batch, segmentMap, targetLanguage, glossary);
+        const results = await translateBatch(batch, segmentMap, targetLanguage, glossary, stylePreferences);
         for (const segmentId of batch.segmentIds) {
             const target = (results[segmentId] ?? "").trim();
             if (!target) {

@@ -10882,3 +10882,20 @@ textarea {
   .file-preview-quick-document .file-preview-doc-body { padding: 22px 18px; }
   .file-preview-plain-text { padding: 22px 18px; }
 }
+.task-outcome-banner {
+  display: grid;
+  gap: 4px;
+  margin: 10px 14px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--amber, #b7791f) 35%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--amber, #b7791f) 9%, transparent);
+  color: var(--ink, #26231f);
+  font-size: 12px;
+}
+
+.task-outcome-banner span { color: var(--ink-muted, #6d675f); line-height: 1.5; }
+.task-outcome-banner.review_required { border-color: rgba(184, 92, 82, 0.4); background: rgba(184, 92, 82, 0.08); }
+.history-task-label { margin-left: auto; font-size: 10px; color: var(--ink-muted); white-space: nowrap; }
+.history-task-label.review_required, .history-task-label.failed { color: var(--red, #b85c52); }
+.history-task-label.awaiting_input, .history-task-label.degraded { color: var(--amber, #a06b16); }

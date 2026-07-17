@@ -3,7 +3,7 @@ export interface CanvasArtifact {
     title: string;
     kind: string;
     content: string;
-    status?: "pending" | "streaming" | "complete";
+    status?: "pending" | "streaming" | "complete" | "review_required";
     progressLabel?: string;
 }
 
@@ -81,7 +81,7 @@ export function normalizeCanvasArtifacts(rawArtifacts: any[]): CanvasArtifact[] 
 }
 
 function normalizeArtifactStatus(value: unknown): CanvasArtifact["status"] | undefined {
-    return value === "pending" || value === "streaming" || value === "complete" ? value : undefined;
+    return value === "pending" || value === "streaming" || value === "complete" || value === "review_required" ? value : undefined;
 }
 
 export function isOaIntent(intent: string | null | undefined): boolean {

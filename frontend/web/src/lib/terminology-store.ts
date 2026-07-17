@@ -13,6 +13,16 @@ export type TerminologyTerm = {
   terms?: Partial<Record<TerminologyLanguage, string>>;
   domain?: string;
   source?: string;
+  sourceLanguage?: TerminologyLanguage;
+  targetLanguage?: TerminologyLanguage;
+  projectId?: string;
+  patentFamilyId?: string;
+  confidence?: number;
+  confirmationLevel?: "unreviewed" | "suggested" | "confirmed" | "rejected";
+  version?: number;
+  status?: "active" | "quarantined";
+  isPreferred?: boolean;
+  conflictGroupId?: string;
 };
 
 type TerminologySnapshot = {

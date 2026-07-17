@@ -2,6 +2,7 @@ import { globalVFS } from "../middleware/filesystem";
 import { getBus } from "../stream/agent-bus";
 import { chatCompletion, type LLMMessage } from "../llm/client";
 import { resolveModelByRole } from "../llm/model-routing";
+import { buildTranslationQASlidingWindowPrompt, buildTranslationQASystemPrompt, buildTranslationQATerminologyPrompt } from "../prompts";
 
 interface Segment {
     id: string;
@@ -260,12 +261,13 @@ export async function triggerTranslationQA(threadId: string, targetLanguage = "z
         try {
             // Check if multi-document manifest exists
             const manifestRaw = globalVFS.read("translation_manifest.json");
+            let allPassed = true;
             if (manifestRaw) {
                 try {
                     const manifest = JSON.parse(manifestRaw);
                     console.log(`[QA Agent] Found translation manifest with ${manifest.documents?.length} documents`);
                     for (const doc of manifest.documents || []) {
-                        await runQAOnDocumentPaths(threadId, doc.segmentsPath, doc.draftSegmentsPath, doc.draftPath, targetLanguage);
+                        allPassed = (await runQAOnDocumentPaths(threadId, doc.segmentsPath, doc.draftSegmentsPath, doc.draftPath, targetLanguage)) && allPassed;
                     }
                     // Reconstruct the root draft.txt
                     const combinedDraft = (manifest.documents || [])
@@ -278,11 +280,13 @@ export async function triggerTranslationQA(threadId: string, targetLanguage = "z
                     console.log(`[QA Agent] Multi-doc QA complete, updated combined draft.txt`);
                 } catch (err: any) {
                     console.error(`[QA Agent] Failed to parse translation manifest: ${err.message}`);
+                    allPassed = false;
                 }
             } else {
                 // Single document QA
-                await runQAOnDocumentPaths(threadId, "segments.json", "draft_segments.json", "draft.txt", targetLanguage);
+                allPassed = await runQAOnDocumentPaths(threadId, "segments.json", "draft_segments.json", "draft.txt", targetLanguage);
             }
+            if (!allPassed) throw new Error("Translation QA did not complete for every document.");
         } finally {
             // Always save to database at the end of the entire QA process!
             await saveVfsToDatabase(threadId);
@@ -296,7 +300,7 @@ async function runQAOnDocumentPaths(
     draftSegmentsPath: string,
     draftPath: string,
     targetLanguage: string
-): Promise<void> {
+): Promise<boolean> {
     const bus = getBus(threadId);
     console.log(`[QA Agent] Starting QA on document paths: segments=${segmentsPath}, draftSegments=${draftSegmentsPath}`);
 
@@ -308,11 +312,11 @@ async function runQAOnDocumentPaths(
         }
     } catch (err: any) {
         console.error(`[QA Agent] Failed to read/parse ${draftSegmentsPath}: ${err.message}`);
-        return;
+        return false;
     }
 
     // Set status to in_progress and write immediately so frontend can show "质检进行中..."
-    // draftSegmentsData.__qaStatus = { status: "in_progress", ts: Date.now() };
+    draftSegmentsData.__qaStatus = { status: "in_progress", ts: Date.now() };
     globalVFS.write(draftSegmentsPath, JSON.stringify(draftSegmentsData, null, 2));
     bus?.emit_vfs(draftSegmentsPath, JSON.stringify(draftSegmentsData, null, 2));
     await saveVfsToDatabase(threadId);
@@ -360,8 +364,6 @@ async function runQAOnDocumentPaths(
         // Filter and sort
         const sortedSegments = segments.slice().sort((a, b) => a.order - b.order);
 
-        // --- QA Agent Checks Disabled by User Request ---
-        /* 
         // Step 1: Candidate Terminology Drift
         const candidates = extractCandidates(sortedSegments);
         let terminologyIssues: any[] = [];
@@ -371,7 +373,7 @@ async function runQAOnDocumentPaths(
             const response = await chatCompletionWithRetry(
                 resolveModelByRole("review"),
                 [
-                    { role: "system", content: "You are an expert Patent Translation Quality Assurance Agent." },
+                    { role: "system", content: buildTranslationQASystemPrompt() },
                     { role: "user", content: termPrompt }
                 ],
                 4096,
@@ -437,7 +439,7 @@ async function runQAOnDocumentPaths(
             const response = await chatCompletionWithRetry(
                 resolveModelByRole("review"),
                 [
-                    { role: "system", content: "You are an expert Patent Translation Quality Assurance Agent." },
+                        { role: "system", content: buildTranslationQASystemPrompt() },
                     { role: "user", content: windowPrompt }
                 ],
                 4096,
@@ -490,9 +492,6 @@ async function runQAOnDocumentPaths(
                 }
             }
         }, concurrencyLimit);
-        */
-        // --- End of Disabled QA Agent Checks ---
-
         // Set status of all processed segments to "reviewed"
         for (const seg of sortedSegments) {
             seg.status = "reviewed";
@@ -511,7 +510,13 @@ async function runQAOnDocumentPaths(
         }
 
         // Add final status metadata
-        // nextDraftSegments.__qaStatus = { status: "complete", ts: Date.now() };
+        nextDraftSegments.__qaStatus = {
+            status: "complete",
+            ts: Date.now(),
+            reviewedSegments: sortedSegments.length,
+            issueCount: sortedSegments.reduce((sum, segment) => sum + (segment.reviewIssues?.length || 0), 0),
+            autoFixCount: sortedSegments.reduce((sum, segment) => sum + (segment.changes?.length || 0), 0),
+        };
 
         // Save back to VFS
         globalVFS.write(draftSegmentsPath, JSON.stringify(nextDraftSegments, null, 2));
@@ -524,11 +529,13 @@ async function runQAOnDocumentPaths(
         bus?.emit_draft_snapshot(nextDraftText);
 
         console.log(`[QA Agent] QA finished successfully for ${draftSegmentsPath}`);
+        return true;
     } catch (err: any) {
         console.error(`[QA Agent] QA execution failed for ${draftSegmentsPath}: ${err.message}`);
         // Fallback error status in VFS
-        // draftSegmentsData.__qaStatus = { status: "failed", error: err.message, ts: Date.now() };
+        draftSegmentsData.__qaStatus = { status: "failed", error: err.message, ts: Date.now() };
         globalVFS.write(draftSegmentsPath, JSON.stringify(draftSegmentsData, null, 2));
         bus?.emit_vfs(draftSegmentsPath, JSON.stringify(draftSegmentsData, null, 2));
+        return false;
     }
 }
