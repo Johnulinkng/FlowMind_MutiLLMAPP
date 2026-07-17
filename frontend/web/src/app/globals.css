@@ -8807,7 +8807,41 @@ button.fm-doc-entry {
 .fm-ai-panel .chat-col { background: #fffdf9; }
 
 .fm-case-columns {
-  grid-template-columns: 250px minmax(460px, 1fr) minmax(360px, 400px);
+  grid-template-columns: 250px minmax(420px, 1fr) 10px minmax(320px, var(--fm-ai-panel-width, 400px));
+}
+
+.fm-ai-panel-resizer {
+  position: relative;
+  z-index: 2;
+  min-width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+  background: transparent;
+}
+
+.fm-ai-panel-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 2px;
+  border-radius: 999px;
+  background: transparent;
+  transition: background var(--t-fast), box-shadow var(--t-fast);
+}
+
+.fm-ai-panel-resizer:hover::after,
+.fm-ai-panel-resizer:focus-visible::after,
+.fm-resizing-ai-panel .fm-ai-panel-resizer::after {
+  background: var(--brand);
+  box-shadow: 0 0 0 3px rgba(30, 58, 138, 0.12);
+}
+
+.fm-resizing-ai-panel,
+.fm-resizing-ai-panel * {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 
 .fm-case-middle { background: #fdf9f3; border-right: 1px solid var(--surface-4); }
@@ -9407,7 +9441,7 @@ button.fm-doc-entry {
 
 @media (max-width: 1180px) {
   .fm-case-columns {
-    grid-template-columns: 224px minmax(380px, 1fr) minmax(320px, 360px);
+    grid-template-columns: 224px minmax(0, 1fr) 10px minmax(300px, var(--fm-ai-panel-width, 360px));
   }
 }
 
@@ -9415,6 +9449,8 @@ button.fm-doc-entry {
   .fm-case-columns {
     grid-template-columns: 1fr;
   }
+
+  .fm-ai-panel-resizer { display: none; }
 }
 
 @media (max-width: 720px) {
@@ -9929,7 +9965,7 @@ button.fm-doc-entry {
 /* Keep the three work surfaces visible on normal laptop widths. */
 @media (min-width: 961px) and (max-width: 1200px) {
   .fm-case-columns {
-    grid-template-columns: 220px minmax(0, 1fr) minmax(300px, 340px);
+    grid-template-columns: 220px minmax(0, 1fr) 10px minmax(300px, var(--fm-ai-panel-width, 340px));
     grid-template-rows: minmax(0, 1fr);
   }
 }

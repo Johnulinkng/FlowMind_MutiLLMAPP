@@ -2036,8 +2036,7 @@ function ExecutionTrace({ processingEvents, toolEvents, agentStatus, currentStag
           {!hasStages ? (
             <div className="exec-stage-row running">
               <span className="exec-stage-icon">⏳</span>
-              <span className="exec-stage-label">准备处理请求...</span>
-              <span className="exec-dot-anim"><span /><span /><span /></span>
+              <span className="exec-stage-label">准备处理请求</span>
             </div>
           ) : (
             processingEvents.map(stage => {

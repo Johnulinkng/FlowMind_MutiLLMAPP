@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef, useMemo, type ReactNode } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import { useAgentStream } from "@/hooks/useAgentStream";
@@ -648,6 +648,7 @@ function DashboardSurface({
   sessionTaskStatus,
   onNavigate,
   onOpenCase,
+  onOpenSession,
   onStartFlow,
 }: {
   userName: string;
@@ -661,6 +662,7 @@ function DashboardSurface({
   sessionTaskStatus: Record<string, SessionTaskStatus>;
   onNavigate: (view: ShellView) => void;
   onOpenCase: (caseId: string) => void;
+  onOpenSession: (session: Session) => void;
   onStartFlow: (flow: QuickFlow) => void;
 }) {
   const activeSessions = sessions.filter((session) => session.isActive || sessionTaskStatus[session.id] === "processing");
@@ -733,7 +735,7 @@ function DashboardSurface({
           {loading && Array.from({ length: 3 }, (_, index) => <DashboardSkeleton key={index} variant="todo" />)}
           {!loading && !hasTodos && <div className="fm-empty-line">暂无紧急期限或进行中的任务。</div>}
           {!loading && activeSessions.slice(0, 4).map((session) => (
-            <button key={session.id} className="fm-todo-item" onClick={() => session.caseId && onOpenCase(session.caseId)}>
+            <button key={session.id} className="fm-todo-item" onClick={() => onOpenSession(session)}>
               <span className="fm-todo-check active"><Loader2 size={13} /></span>
               <span className="fm-todo-body">
                 <span className="fm-todo-label">{session.title}</span>
@@ -2087,15 +2089,70 @@ export default function WorkbenchPage() {
   const [canvasContentOverrides, setCanvasContentOverrides] = useState<Record<string, CanvasContent>>({});
   const [canvasParagraphContext, setCanvasParagraphContext] = useState<CanvasParagraphContext | null>(null);
   const [submittedCanvasParagraphContext, setSubmittedCanvasParagraphContext] = useState<CanvasParagraphContext | null>(null);
+  const [aiPanelWidth, setAiPanelWidth] = useState(400);
   const router = useRouter();
   const didInitialActiveSessionSelectRef = useRef(false);
   const pendingSessionIdRef = useRef<string | null>(null);
   const canvasSaveRequestRef = useRef(0);
+  const adoptedPromotedCaseRef = useRef<string | null>(null);
 
   const navigateToShell = useCallback((view: ShellView) => {
     setActiveSourceDocument(null);
     setShellView(view);
   }, []);
+
+  const clampAiPanelWidth = useCallback((value: number, containerWidth = typeof window === "undefined" ? 1440 : window.innerWidth) => {
+    const minimum = containerWidth <= 1200 ? 300 : 320;
+    const leftColumn = containerWidth <= 1200 ? 224 : 250;
+    const middleMinimum = containerWidth <= 1200 ? 360 : 420;
+    const maximum = Math.max(minimum, Math.min(560, containerWidth - leftColumn - middleMinimum - 10));
+    return Math.min(maximum, Math.max(minimum, Math.round(value)));
+  }, []);
+
+  useEffect(() => {
+    const stored = Number(window.localStorage.getItem("flowmind_ai_panel_width"));
+    setAiPanelWidth(clampAiPanelWidth(Number.isFinite(stored) ? stored : 400));
+    const handleWindowResize = () => setAiPanelWidth((current) => clampAiPanelWidth(current));
+    window.addEventListener("resize", handleWindowResize);
+    return () => window.removeEventListener("resize", handleWindowResize);
+  }, [clampAiPanelWidth]);
+
+  useEffect(() => {
+    window.localStorage.setItem("flowmind_ai_panel_width", String(aiPanelWidth));
+  }, [aiPanelWidth]);
+
+  const handleAiPanelResizeStart = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (window.innerWidth <= 960) return;
+    const divider = event.currentTarget;
+    const container = divider.parentElement;
+    if (!container) return;
+
+    event.preventDefault();
+    divider.setPointerCapture(event.pointerId);
+    document.body.classList.add("fm-resizing-ai-panel");
+    const updateWidth = (clientX: number) => {
+      const bounds = container.getBoundingClientRect();
+      setAiPanelWidth(clampAiPanelWidth(bounds.right - clientX, bounds.width));
+    };
+    const stopResize = () => {
+      document.body.classList.remove("fm-resizing-ai-panel");
+      window.removeEventListener("pointermove", moveResize);
+      window.removeEventListener("pointerup", stopResize);
+      window.removeEventListener("pointercancel", stopResize);
+    };
+    const moveResize = (moveEvent: PointerEvent) => updateWidth(moveEvent.clientX);
+    updateWidth(event.clientX);
+    window.addEventListener("pointermove", moveResize);
+    window.addEventListener("pointerup", stopResize);
+    window.addEventListener("pointercancel", stopResize);
+  }, [clampAiPanelWidth]);
+
+  const handleAiPanelResizeKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const delta = event.key === "ArrowLeft" ? 24 : -24;
+    setAiPanelWidth((current) => clampAiPanelWidth(current + delta));
+  }, [clampAiPanelWidth]);
 
   // Release Notes State
   const [isReleaseNotesOpen, setIsReleaseNotesOpen] = useState(false);
@@ -2640,6 +2697,7 @@ export default function WorkbenchPage() {
         } else {
           setChatMessages(hydratedMessages);
           setActiveCanvasMsgId(null);
+          setCanvasDismissed(!hydratedMessages.some((message) => Boolean(message.canvasContent)));
         }
       }
     } catch {
@@ -2964,8 +3022,8 @@ export default function WorkbenchPage() {
 
   const handleSelectCase = useCallback(async (caseId: string, resumeActiveSession = true) => {
     const isChangingCase = caseId !== activeCaseId;
-    collapseCanvas();
     if (isChangingCase) {
+      collapseCanvas();
       abort();
       reset();
       pendingSessionIdRef.current = null;
@@ -3007,6 +3065,20 @@ export default function WorkbenchPage() {
     void handleSelectCase(caseId, false);
   }, [handleSelectCase]);
 
+  const handleOpenDashboardSession = useCallback((session: Session) => {
+    void (async () => {
+      if (session.id === activeSessionId && session.caseId === activeCaseId) {
+        setShellView("case");
+        setCanvasDismissed(false);
+        return;
+      }
+      if (session.caseId) {
+        await handleSelectCase(session.caseId, false);
+      }
+      await handleSelectSession(session.id);
+    })();
+  }, [activeCaseId, activeSessionId, handleSelectCase, handleSelectSession]);
+
   const handlePromotedGlobalSession = useCallback((caseId: string, sessionId: string) => {
     void (async () => {
       await Promise.all([
@@ -3018,6 +3090,28 @@ export default function WorkbenchPage() {
       void run("", sessionId, caseId);
     })();
   }, [handleSelectCase, handleSelectSession, refreshCasesAfterCatalogChange, refreshSessions, run]);
+
+  // Workbench chat can also begin as a case-less conversation. When the backend
+  // promotes a model-confirmed canvas flow, adopt that case without aborting the
+  // active task; this preserves its streaming canvas and gives it a stable home.
+  useEffect(() => {
+    const promoted = state.promotedCase;
+    if (!promoted || adoptedPromotedCaseRef.current === promoted.id) return;
+    adoptedPromotedCaseRef.current = promoted.id;
+
+    const sessionId = state.sessionId ?? activeSessionId;
+    setActiveCaseId(promoted.id);
+    setActiveCaseDetail(cases.find((item) => item.id === promoted.id) ?? null);
+    setShellView("case");
+    setCanvasDismissed(false);
+    if (sessionId) {
+      setActiveSessionId(sessionId);
+      setSessions((current) => current.map((session) =>
+        session.id === sessionId ? { ...session, caseId: promoted.id } : session
+      ));
+    }
+    void Promise.all([refreshCasesAfterCatalogChange(), refreshSessions(false)]);
+  }, [activeSessionId, cases, refreshCasesAfterCatalogChange, refreshSessions, state.promotedCase, state.sessionId]);
 
   const handleCancelTask = useCallback(async () => {
     if (state.taskId) {
@@ -3429,6 +3523,7 @@ export default function WorkbenchPage() {
           sessionTaskStatus={sessionTaskStatus}
           onNavigate={navigateToShell}
           onOpenCase={handleSelectCase}
+          onOpenSession={handleOpenDashboardSession}
           onStartFlow={setFlowLauncherMode}
         />
       );
@@ -3527,7 +3622,7 @@ export default function WorkbenchPage() {
             )}
           </div>
 
-          <div className="fm-case-columns">
+          <div className="fm-case-columns" style={{ "--fm-ai-panel-width": `${aiPanelWidth}px` } as CSSProperties}>
             <CaseLeftPanel
               activeTab={caseLeftTab}
               setActiveTab={setCaseLeftTab}
@@ -3582,6 +3677,16 @@ export default function WorkbenchPage() {
                 />
               )}
             </section>
+
+            <div
+              className="fm-ai-panel-resizer"
+              role="separator"
+              aria-label="调整 AI 助手宽度"
+              aria-orientation="vertical"
+              tabIndex={0}
+              onPointerDown={handleAiPanelResizeStart}
+              onKeyDown={handleAiPanelResizeKeyDown}
+            />
 
             <aside className="fm-ai-panel">
               <ChatColumn

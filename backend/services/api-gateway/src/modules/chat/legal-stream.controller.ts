@@ -682,7 +682,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                         taskReportedOutcome = { status, detail: event.data };
                     }
                 }
-                if (["document_parse_mode", "intent_classification_failed", "task_outcome", "terminology_preflight"].includes(event.type)) {
+                if (["document_parse_mode", "intent_classification_failed", "task_outcome", "terminology_preflight", "canvas_intent", "case_created"].includes(event.type)) {
                     void this.workflowTaskService.recordEvent(workflowTask.id, event.type, event.data || {}).catch(() => {});
                 }
             }
@@ -774,6 +774,16 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 fallbackSessionTitle || "新案件"
             );
             sessionCaseId = promotedCase.id;
+
+            // A task may have started from the global assistant with a temporary
+            // upload namespace. Once its session becomes a real workspace, keep
+            // the durable task pointed at that workspace as well so the task list
+            // and any later reconnect share the same recoverable destination.
+            if (workflowTask) {
+                await this.workflowTaskService.attachSession(workflowTask.id, currentSessionId, promotedCase.id);
+                workflowTask.caseId = promotedCase.id;
+                workflowTask.sessionId = currentSessionId;
+            }
 
             const sessionMessages = await this.casesService.getMessages(currentSessionId);
             const attachedDocIds = uniqueDocIds(sessionMessages.flatMap(message => extractStorageDocIds(message.content || "")));
@@ -1164,6 +1174,13 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 }
                 if (shouldEmitStages) {
                     emitProcessingStage("intent_classifying", "done");
+                }
+                // Translation is a canvas-producing delivery flow. Promote it as
+                // soon as the LLM has made that decision, before exact document
+                // extraction starts, so a long-running file task always has a
+                // workspace users can re-enter from the dashboard.
+                if (classifiedIntent === "translation") {
+                    write({ type: "canvas_intent", data: { intent: "translation" } });
                 }
                 if (classifiedIntent === "patent_oa_draft" && classifierAttachmentDocIds.length > 0) {
                     write({ type: "canvas_intent", data: { intent: "oa_drafting" } });
