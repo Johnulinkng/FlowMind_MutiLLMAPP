@@ -872,6 +872,10 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
         // Create and subscribe to the bus BEFORE runLegalStream so events are captured
         let lastRunningProcessingStage: string | null = null;
         let didEmitReplyGenerationStage = false;
+        const workflowPersistencePromises: Array<Promise<unknown>> = [];
+        const persistWorkflowMutation = (promise: Promise<unknown>) => {
+            workflowPersistencePromises.push(promise.catch(() => undefined));
+        };
         const emitProcessingStage = (stage: string, status: "running" | "done" | "error", extra?: { done?: number; total?: number }) => {
             if (!shouldEmitStages || this.activeStreams.get(threadId)?.isCancelled) return;
             if (status === "running") {
@@ -887,20 +891,36 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
             write({ type: "processing_stage", data: { stage, status, ...extra, ts: Date.now() } });
             if (workflowTask) {
                 const persistedStatus = status === "done" ? "success" : status === "error" ? "failed" : "running";
-                void this.workflowTaskService.updateStage(
+                persistWorkflowMutation(this.workflowTaskService.updateStage(
                     workflowTask.id,
                     stage,
                     persistedStatus,
                     extra,
                     status === "error" ? { code: "STAGE_FAILED", message: `${stage} failed` } : undefined,
-                ).catch(() => {});
+                ));
             }
         };
 
         const onEvent = (event: any) => {
             if (this.activeStreams.get(threadId)?.isCancelled && event.data?.cancelled !== true) return;
 
-            if (workflowTask && event.type === "agent_status" && event.data?.status === "error") {
+            if (workflowTask && event.type === "processing_stage") {
+                const stage = String(event.data?.stage || "workflow");
+                const status = String(event.data?.status || "running");
+                if (["running", "done", "error"].includes(status)) {
+                    const persistedStatus = status === "done" ? "success" : status === "error" ? "failed" : "running";
+                    persistWorkflowMutation(this.workflowTaskService.updateStage(
+                        workflowTask.id,
+                        stage,
+                        persistedStatus,
+                        {
+                            ...(typeof event.data?.done === "number" ? { done: event.data.done } : {}),
+                            ...(typeof event.data?.total === "number" ? { total: event.data.total } : {}),
+                        },
+                        status === "error" ? { code: "STAGE_FAILED", message: `${stage} failed` } : undefined,
+                    ));
+                }
+            } else if (workflowTask && event.type === "agent_status" && event.data?.status === "error") {
                 taskExecutionError = {
                     code: String(event.data?.code || "LEGAL_STREAM_ERROR"),
                     message: String(event.data?.message || "Legal workflow failed"),
@@ -1784,6 +1804,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
             write({ type: "done", data: {} });
         } finally {
             if (workflowTask && !taskPausedForTerminology) {
+                await Promise.allSettled(workflowPersistencePromises);
                 const cancelled = Boolean(this.activeStreams.get(threadId)?.isCancelled);
                 if (cancelled) {
                     await this.workflowTaskService.cancel(workflowTask.id).catch(() => {});

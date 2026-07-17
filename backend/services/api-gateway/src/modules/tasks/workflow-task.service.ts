@@ -266,11 +266,13 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
       ...(detail ? { detail } : {}),
       ...(error ? { error } : {}),
     };
-    await this.store.workflowTasks.updateOne(
-      { id: taskId },
+    const result = await this.store.workflowTasks.updateOne(
+      { id: taskId, status: { $nin: Array.from(TERMINAL_STATUSES) } },
       { $set: { currentStage: stage, [`stages.${stage}`]: value, updatedAt: now } },
     );
-    await this.recordEvent(taskId, "task_stage", { stage, status, detail, error });
+    if (result.modifiedCount > 0) {
+      await this.recordEvent(taskId, "task_stage", { stage, status, detail, error });
+    }
   }
 
   async saveTerminologyPreflight(taskId: string, status: WorkflowStageStatus, candidates: Array<Record<string, unknown>>) {
@@ -336,15 +338,45 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
 
   async complete(taskId: string, status: Extract<WorkflowTaskStatus, "success" | "degraded" | "review_required">, outcome?: Record<string, unknown>) {
     const now = new Date().toISOString();
+    const task = await this.store.workflowTasks.findOne(
+      { id: taskId, status: "running" },
+      { projection: { stages: 1 } },
+    );
+    if (!task) return;
+    const unresolvedStages = Object.entries(task.stages || {})
+      .filter(([, stage]) => stage.status === "running")
+      .map(([stageName]) => stageName);
+    const effectiveStatus = status === "success" && unresolvedStages.length > 0 ? "degraded" : status;
+    const normalizedOutcome = {
+      ...(outcome || {}),
+      ...(unresolvedStages.length > 0
+        ? { unresolvedStages, stageFinalization: "degraded_missing_terminal_event" }
+        : {}),
+    };
+    const terminalStageStatus: WorkflowStageStatus = effectiveStatus === "success" ? "success" : effectiveStatus;
+    const terminalStageUpdates = Object.fromEntries(unresolvedStages.flatMap(stageName => [
+      [`stages.${stageName}.status`, terminalStageStatus],
+      [`stages.${stageName}.finishedAt`, now],
+      [`stages.${stageName}.error`, {
+        code: "STAGE_TERMINATED_WITHOUT_FINAL_EVENT",
+        message: "The workflow ended before this stage emitted a verifiable terminal event.",
+      }],
+    ]));
     const result = await this.store.workflowTasks.updateOne(
       { id: taskId, status: "running" },
       {
-        $set: { status, outcome: outcome || {}, updatedAt: now, finishedAt: now },
+        $set: {
+          status: effectiveStatus,
+          outcome: normalizedOutcome,
+          updatedAt: now,
+          finishedAt: now,
+          ...terminalStageUpdates,
+        },
         $unset: { leaseUntil: "", error: "" },
       },
     );
     if (result.modifiedCount > 0) {
-      await this.recordEvent(taskId, "task_status", { status, outcome });
+      await this.recordEvent(taskId, "task_status", { status: effectiveStatus, outcome: normalizedOutcome });
     }
   }
 
