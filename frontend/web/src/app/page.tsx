@@ -76,6 +76,12 @@ function sessionTaskLabel(status: SessionTaskStatus | undefined) {
   return "";
 }
 
+function toAgentTaskStatus(status: SessionTaskStatus | undefined): Parameters<typeof ChatColumn>[0]["taskStatus"] {
+  if (status === "processing") return "running";
+  if (status === "completed") return "success";
+  return status ?? null;
+}
+
 interface Case {
   id: string;
   title: string;
@@ -2175,6 +2181,12 @@ export default function WorkbenchPage() {
         }
       }
 
+      for (const [sessionId, remoteStatus] of Object.entries(remoteTaskStatuses)) {
+        if (!nextIds.has(sessionId) || next[sessionId] === remoteStatus) continue;
+        next[sessionId] = remoteStatus;
+        changed = true;
+      }
+
       if (Object.keys(next).length !== Object.keys(prev).length) changed = true;
       return changed ? next : prev;
     });
@@ -3563,7 +3575,7 @@ export default function WorkbenchPage() {
                 onClearCanvasParagraphContext={() => setCanvasParagraphContext(null)}
                 terminologyPreflight={state.terminologyPreflight}
                 onConfirmTerminology={confirmTerminology}
-                taskStatus={state.taskStatus}
+                taskStatus={state.taskStatus ?? toAgentTaskStatus(activeSessionId ? sessionTaskStatus[activeSessionId] : undefined)}
                 text={messages.chatColumn}
               />
             </aside>
