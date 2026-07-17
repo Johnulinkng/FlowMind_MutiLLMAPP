@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException, OnModuleInit } from "@nestjs/common";
+import { ConflictException, Injectable, NotFoundException, OnApplicationBootstrap } from "@nestjs/common";
 import * as crypto from "node:crypto";
 
 import {
@@ -29,10 +29,10 @@ export interface CreateWorkflowTaskInput {
 }
 
 @Injectable()
-export class WorkflowTaskService implements OnModuleInit {
+export class WorkflowTaskService implements OnApplicationBootstrap {
   constructor(private readonly store: StoreService) {}
 
-  async onModuleInit() {
+  async onApplicationBootstrap() {
     const now = new Date();
     await this.store.workflowTasks.updateMany(
       { status: "running", leaseUntil: { $lte: now } },
