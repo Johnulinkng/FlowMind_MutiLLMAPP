@@ -1887,6 +1887,7 @@ function CaseCanvasHome({
   docs,
   sessions,
   workspaceDocuments,
+  isLoading,
   onViewDocument,
   onPreviewSource,
 }: {
@@ -1894,12 +1895,40 @@ function CaseCanvasHome({
   docs: CaseDocument[];
   sessions: Session[];
   workspaceDocuments: WorkspaceDocument[];
+  isLoading: boolean;
   onViewDocument: (document: WorkspaceDocument) => void;
   onPreviewSource: (document: CaseDocument) => void;
 }) {
   const tone = caseTone(activeCase);
   const deadlineDays = daysUntil(activeCase?.deadlineAt || activeCase?.replyDeadline);
   const workflowTasks = activeCase?.workflowTasks ?? [];
+
+  // ── Loading skeleton ──
+  if (isLoading) {
+    return (
+      <div className="fm-canvas-home fm-canvas-home--loading">
+        <div className="fm-canvas-home-skeleton">
+          <div className="fm-canvas-skeleton-hero" />
+          <div className="fm-canvas-skeleton-section">
+            <div className="fm-canvas-skeleton-label" />
+            <div className="fm-canvas-skeleton-grid">
+              <div className="fm-canvas-skeleton-card" />
+              <div className="fm-canvas-skeleton-card" />
+              <div className="fm-canvas-skeleton-card" />
+            </div>
+          </div>
+          <div className="fm-canvas-skeleton-section">
+            <div className="fm-canvas-skeleton-label" />
+            <div className="fm-canvas-skeleton-files">
+              <div className="fm-canvas-skeleton-file" />
+              <div className="fm-canvas-skeleton-file" />
+              <div className="fm-canvas-skeleton-file" />
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // ── No case selected ──
   if (!activeCase) {
@@ -2043,6 +2072,7 @@ export default function WorkbenchPage() {
   const [workspaceDocuments, setWorkspaceDocuments] = useState<CaseDocument[]>([]);
   const [caseArtifacts, setCaseArtifacts] = useState<CaseArtifact[]>([]);
   const [workspaceDocumentsLoading, setWorkspaceDocumentsLoading] = useState(true);
+  const [isCaseDataLoading, setIsCaseDataLoading] = useState(false);
   const [flowLauncherMode, setFlowLauncherMode] = useState<FlowLauncherMode | null>(null);
   const [canvasSaveStatus, setCanvasSaveStatus] = useState<CanvasSaveStatus>("idle");
   const [userName, setUserName] = useState("User");
@@ -2249,9 +2279,11 @@ export default function WorkbenchPage() {
     if (!authReady || !activeCaseId) {
       setActiveCaseDocuments([]);
       setCaseArtifacts([]);
+      setIsCaseDataLoading(false);
       return;
     }
     let active = true;
+    setIsCaseDataLoading(true);
     void (async () => {
       try {
         const [caseRes, docsRes, artifactsRes] = await Promise.all([
@@ -2274,6 +2306,8 @@ export default function WorkbenchPage() {
           setActiveCaseDocuments([]);
           setCaseArtifacts([]);
         }
+      } finally {
+        if (active) setIsCaseDataLoading(false);
       }
     })();
     return () => { active = false; };
@@ -2939,6 +2973,10 @@ export default function WorkbenchPage() {
       setChatMessages([]);
       setCanvasContentOverrides({});
       setCanvasSaveStatus("idle");
+      // Immediately clear stale case data so the canvas home does not flicker old content
+      setActiveCaseDocuments([]);
+      setCaseArtifacts([]);
+      setIsCaseDataLoading(true);
     }
     setActiveCaseId(caseId);
     setActiveCaseDetail(cases.find((item) => item.id === caseId) ?? null);
@@ -3538,6 +3576,7 @@ export default function WorkbenchPage() {
                   docs={activeCaseDocuments}
                   sessions={activeCaseSessionList}
                   workspaceDocuments={activeWorkspaceDocuments}
+                  isLoading={isCaseDataLoading}
                   onViewDocument={handleViewDocument}
                   onPreviewSource={handlePreviewSource}
                 />

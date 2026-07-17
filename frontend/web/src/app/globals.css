@@ -9950,6 +9950,18 @@ button.fm-doc-entry {
   background: linear-gradient(180deg, rgba(30, 58, 138, 0.035), transparent);
 }
 
+.fm-ai-banner.loading { cursor: default; }
+/* Loading: keep dot animated with a calmer breathing pulse */
+.fm-ai-banner.loading .fm-pulse-dot {
+  background: rgba(255, 255, 255, 0.55);
+  box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.1);
+  animation: fm-banner-loading-pulse 1.5s ease-in-out infinite;
+}
+@keyframes fm-banner-loading-pulse {
+  0%, 100% { transform: scale(0.82); opacity: 0.48; box-shadow: 0 0 0 4px rgba(255,255,255,0.08); }
+  50%       { transform: scale(1.18); opacity: 1;    box-shadow: 0 0 0 9px rgba(255,255,255,0.15); }
+}
+
 .fm-ai-shortcuts button {
   min-width: 0;
   min-height: 34px;
@@ -10899,3 +10911,114 @@ textarea {
 .history-task-label { margin-left: auto; font-size: 10px; color: var(--ink-muted); white-space: nowrap; }
 .history-task-label.review_required, .history-task-label.failed { color: var(--red, #b85c52); }
 .history-task-label.awaiting_input, .history-task-label.degraded { color: var(--amber, #a06b16); }
+
+/* ====================================================================
+ * Override: banner loading pulse (animated, not static)
+ * ==================================================================== */
+/* These rules win due to source order — they come after the old static rule */
+.fm-ai-banner.loading .fm-pulse-dot {
+  background: rgba(255, 255, 255, 0.6) !important;
+  box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.12) !important;
+  animation: fm-banner-loading-pulse 1.5s ease-in-out infinite !important;
+  opacity: 1 !important;
+}
+
+/* ====================================================================
+ * Canvas-home loading skeleton
+ * Shown while switching cases — prevents stale artifact flicker
+ * ==================================================================== */
+
+/* Canvas-home shimmer keyframe (reuses same timing as dashboard) */
+@keyframes fm-canvas-shimmer {
+  from { background-position: 120% 0; }
+  to   { background-position: -120% 0; }
+}
+
+.fm-canvas-home--loading {
+  align-items: stretch;
+  justify-content: flex-start;
+}
+
+.fm-canvas-home-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  width: min(760px, 100%);
+  margin: 0 auto;
+}
+
+/* Shimmer mixin via shared class */
+.fm-canvas-skeleton-hero,
+.fm-canvas-skeleton-label,
+.fm-canvas-skeleton-card,
+.fm-canvas-skeleton-file {
+  border-radius: 10px;
+  background: linear-gradient(
+    90deg,
+    rgba(148, 163, 184, 0.10) 20%,
+    rgba(255, 255, 255, 0.72) 50%,
+    rgba(148, 163, 184, 0.10) 80%
+  );
+  background-size: 220% 100%;
+  animation: fm-canvas-shimmer 1.5s ease-in-out infinite;
+}
+
+/* Hero banner placeholder */
+.fm-canvas-skeleton-hero {
+  height: 88px;
+  border-radius: 12px;
+  animation-delay: 0ms;
+}
+
+/* Section: label + content */
+.fm-canvas-skeleton-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fm-canvas-skeleton-label {
+  width: 120px;
+  height: 10px;
+  border-radius: 999px;
+  animation-delay: 80ms;
+}
+
+/* Doc card grid */
+.fm-canvas-skeleton-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.fm-canvas-skeleton-card {
+  height: 80px;
+  border-radius: 10px;
+}
+
+.fm-canvas-skeleton-card:nth-child(1) { animation-delay: 0ms; }
+.fm-canvas-skeleton-card:nth-child(2) { animation-delay: 120ms; }
+.fm-canvas-skeleton-card:nth-child(3) { animation-delay: 240ms; }
+
+/* File list */
+.fm-canvas-skeleton-files {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.fm-canvas-skeleton-file {
+  height: 42px;
+  border-radius: 8px;
+}
+
+.fm-canvas-skeleton-file:nth-child(1) { animation-delay: 0ms;   width: 100%; }
+.fm-canvas-skeleton-file:nth-child(2) { animation-delay: 90ms;  width: 88%;  }
+.fm-canvas-skeleton-file:nth-child(3) { animation-delay: 180ms; width: 76%;  }
+
+@media (prefers-reduced-motion: reduce) {
+  .fm-canvas-skeleton-hero,
+  .fm-canvas-skeleton-label,
+  .fm-canvas-skeleton-card,
+  .fm-canvas-skeleton-file { animation: none; }
+}
