@@ -987,6 +987,7 @@ export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, pr
                       agentStatus="done"
                       isStreaming={false}
                       thought={thought ?? undefined}
+                      taskStatus={taskStatus}
                       text={text}
                     />
                   )}
@@ -1217,6 +1218,7 @@ export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, pr
                 currentStage={currentStage}
                 isStreaming={isStreaming}
                 thought={thought ? { ...thought, tools: toolEvents } : undefined}
+                taskStatus={taskStatus}
                 text={text}
               />
             )}
@@ -1905,10 +1907,11 @@ type ExecTraceProps = {
   currentStage?: ProcessingStageEvent | null;
   isStreaming: boolean;
   thought?: AgentThought;
+  taskStatus?: ChatColumnProps["taskStatus"];
   text: ChatColumnText;
 };
 
-function ExecutionTrace({ processingEvents, toolEvents, agentStatus, currentStage, isStreaming, thought }: ExecTraceProps) {
+function ExecutionTrace({ processingEvents, toolEvents, agentStatus, currentStage, isStreaming, thought, taskStatus }: ExecTraceProps) {
   const [collapsed, setCollapsed] = useState(!isStreaming);
   const [expandedStages, setExpandedStages] = useState<Set<string>>(new Set());
   const [tick, setTick] = useState(0);
@@ -1987,11 +1990,18 @@ function ExecutionTrace({ processingEvents, toolEvents, agentStatus, currentStag
   }
 
   const allDone = hasStages && processingEvents.every(e => e.status === "done");
-  const hasError = processingEvents.some(e => e.status === "error");
+  const reviewRequired = taskStatus === "review_required";
+  const degraded = taskStatus === "degraded";
+  const hasError = processingEvents.some(e => e.status === "error") || taskStatus === "failed" || taskStatus === "cancelled";
+  const displayDone = allDone && !reviewRequired && !degraded && !hasError;
   const activeStage = processingEvents.find(e => e.status === "running");
   const activeStageName = activeStage ? (STAGE_LABELS_MAP[activeStage.stage] ?? "处理中") : null;
 
-  const headerLabel = allDone
+  const headerLabel = reviewRequired
+    ? "自动质检未通过，待律师复核"
+    : degraded
+      ? "任务已生成，但存在降级项"
+      : displayDone
     ? "全部步骤已完成"
     : hasError ? "处理过程中出现异常"
     : hasStages
@@ -1999,19 +2009,19 @@ function ExecutionTrace({ processingEvents, toolEvents, agentStatus, currentStag
       : (agentStatus === "researcher" ? "资料检索中" : "初始化中");
 
   return (
-    <div className={`exec-trace-card ${allDone ? "done" : hasError ? "error" : "running"}`}>
+    <div className={`exec-trace-card ${displayDone ? "done" : hasError || reviewRequired || degraded ? "error" : "running"}`}>
       {/* Header */}
       <div className="exec-trace-card-header" onClick={() => setCollapsed(c => !c)}>
         <div className="exec-trace-card-status">
-          {allDone ? (
+          {displayDone ? (
             <span className="exec-badge done">✓</span>
-          ) : hasError ? (
+          ) : hasError || reviewRequired || degraded ? (
             <span className="exec-badge error">✕</span>
           ) : (
             <span className="exec-badge-spinner" />
           )}
           <span className="exec-header-label">{headerLabel}</span>
-          {!allDone && isStreaming && activeStage && activeStage.ts && (
+          {!displayDone && isStreaming && activeStage && activeStage.ts && (
             <span className="exec-header-elapsed">
               {Math.max(0, Math.floor((Date.now() - activeStage.ts) / 1000))}s
             </span>
