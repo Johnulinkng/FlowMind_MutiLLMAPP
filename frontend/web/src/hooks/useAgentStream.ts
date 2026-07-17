@@ -269,12 +269,16 @@ export function useAgentStream() {
                     const resumable = tasks.find((task: any) =>
                         ["queued", "running", "awaiting_input", "retryable"].includes(String(task?.status || ""))
                     );
-                    if (resumable?.id) {
-                        currentTaskId = String(resumable.id);
+                    // Re-attach terminal tasks too. Their persisted snapshot is the
+                    // source of truth for review_required/degraded/failed after a
+                    // refresh, even though no execution needs to resume.
+                    const taskToAttach = resumable || tasks[0];
+                    if (taskToAttach?.id) {
+                        currentTaskId = String(taskToAttach.id);
                         setState(prev => ({
                             ...prev,
                             taskId: currentTaskId,
-                            taskStatus: resumable.status,
+                            taskStatus: taskToAttach.status,
                         }));
                     }
                 }
