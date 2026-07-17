@@ -164,8 +164,10 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
         sessionId?: string;
         taskId?: string;
         isCancelled?: boolean;
+        leaseLost?: boolean;
     }>();
     private readonly launchingTaskIds = new Set<string>();
+    private readonly workerId = `gateway_${process.env.HOSTNAME || "local"}_${crypto.randomUUID().replace(/-/g, "")}`;
     private workerTimer: NodeJS.Timeout | null = null;
     private drainingRunnableTasks = false;
     constructor(
@@ -440,6 +442,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
             stream.bus.emit("event", { type: "done", data: { cancelled: true, taskId, ts: Date.now() } });
         }
         await this.workflowTaskService.cancel(taskId);
+        await this.casesService.purgeWorkflowTaskOutputs(taskId);
         return { success: true };
     }
 
@@ -641,7 +644,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
 
 
         if (workflowTask) {
-            const claimed = await this.workflowTaskService.claim(workflowTask.id, user.id);
+            const claimed = await this.workflowTaskService.claim(workflowTask.id, user.id, this.workerId);
             if (!claimed) {
                 reply.raw.end(`data: ${JSON.stringify({
                     type: "task_waiting",
@@ -662,6 +665,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
         });
 
         let taskExecutionError: { code: string; message: string } | null = null;
+        let taskExecutionRetryable = true;
         let taskReportedOutcome: { status: "success" | "degraded" | "review_required"; detail?: Record<string, unknown> } | null = null;
         let taskPausedForTerminology = false;
         const write = (event: { type: string; data: any }) => {
@@ -689,6 +693,26 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
         let finalDraftBuffer = "";
         let finalCanvasIntent: string | null = null;
         const finalVfsFiles: Record<string, string> = {};
+        const workflowPersistencePromises: Array<Promise<unknown>> = [];
+        const checkpointPersistenceChains = new Map<string, Promise<unknown>>();
+        const persistWorkflowMutation = (promise: Promise<unknown>) => {
+            workflowPersistencePromises.push(promise.catch(() => undefined));
+        };
+        const persistWorkflowCheckpoint = (path: string, content: string) => {
+            if (!workflowTask?.executionId) return;
+            const previous = checkpointPersistenceChains.get(path) || Promise.resolve();
+            const next = previous
+                .catch(() => undefined)
+                .then(() => this.workflowTaskService.saveCheckpoint(
+                    workflowTask!.id,
+                    workflowTask!.executionId!,
+                    workflowTask!.attempt,
+                    path,
+                    content,
+                ));
+            checkpointPersistenceChains.set(path, next);
+            persistWorkflowMutation(next);
+        };
         let generatedDraft = false;
         let requestCanvasCasePromotion: () => void = () => {};
 
@@ -704,6 +728,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                     const content = typeof event.data?.content === "string" ? event.data.content : "";
                     if (path && isCanvasPersistedVfsPath(path)) {
                         finalVfsFiles[path] = content;
+                        persistWorkflowCheckpoint(path, content);
                     }
                     if (ARTIFACT_VFS_PATHS.has(path)) {
                         generatedDraft = true;
@@ -872,10 +897,6 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
         // Create and subscribe to the bus BEFORE runLegalStream so events are captured
         let lastRunningProcessingStage: string | null = null;
         let didEmitReplyGenerationStage = false;
-        const workflowPersistencePromises: Array<Promise<unknown>> = [];
-        const persistWorkflowMutation = (promise: Promise<unknown>) => {
-            workflowPersistencePromises.push(promise.catch(() => undefined));
-        };
         const emitProcessingStage = (stage: string, status: "running" | "done" | "error", extra?: { done?: number; total?: number }) => {
             if (!shouldEmitStages || this.activeStreams.get(threadId)?.isCancelled) return;
             if (status === "running") {
@@ -897,6 +918,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                     persistedStatus,
                     extra,
                     status === "error" ? { code: "STAGE_FAILED", message: `${stage} failed` } : undefined,
+                    workflowTask.executionId,
                 ));
             }
         };
@@ -918,6 +940,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                             ...(typeof event.data?.total === "number" ? { total: event.data.total } : {}),
                         },
                         status === "error" ? { code: "STAGE_FAILED", message: `${stage} failed` } : undefined,
+                        workflowTask.executionId,
                     ));
                 }
             } else if (workflowTask && event.type === "agent_status" && event.data?.status === "error") {
@@ -929,7 +952,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
             } else if (workflowTask && event.type === "workflow_stage") {
                 const status = String(event.data?.status || "running");
                 if (["running", "success", "degraded", "failed", "review_required"].includes(status)) {
-                    void this.workflowTaskService.updateStage(
+                    persistWorkflowMutation(this.workflowTaskService.updateStage(
                         workflowTask.id,
                         String(event.data?.stage || "workflow"),
                         status as any,
@@ -937,7 +960,8 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                         status === "failed"
                             ? { code: String(event.data?.detail?.code || "WORKFLOW_STAGE_FAILED"), message: String(event.data?.detail?.message || "Workflow stage failed") }
                             : undefined,
-                    ).catch(() => {});
+                        workflowTask.executionId,
+                    ));
                 }
                 void this.workflowTaskService.recordEvent(workflowTask.id, "workflow_stage", event.data || {}).catch(() => {});
             } else if (workflowTask && event.type === "task_outcome") {
@@ -951,6 +975,12 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                     promptVersion: event.data?.promptVersion,
                     modelVersions: event.data?.modelVersions,
                 }).catch(() => {});
+            } else if (workflowTask && event.type === "translation_prompt_audit") {
+                void this.workflowTaskService.recordEvent(
+                    workflowTask.id,
+                    "translation_prompt_audit",
+                    event.data || {},
+                ).catch(() => {});
             }
 
             if (event.type === "tool_execution") {
@@ -1020,6 +1050,24 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                             // ignore parsing error
                         }
                     }
+                }
+            }
+            if (workflowTask) {
+                const checkpoints = await this.workflowTaskService.listCheckpoints(workflowTask.id);
+                for (const checkpoint of checkpoints) {
+                    if (isCanvasPersistedVfsPath(checkpoint.path)) {
+                        previousVfsFiles[checkpoint.path] = checkpoint.content;
+                    }
+                }
+                if (checkpoints.length > 0) {
+                    write({
+                        type: "task_resume",
+                        data: {
+                            taskId: workflowTask.id,
+                            checkpointCount: checkpoints.length,
+                            paths: checkpoints.map(checkpoint => checkpoint.path),
+                        },
+                    });
                 }
             }
             const canvasWorkspace = summarizeCanvasWorkspace(previousVfsFiles);
@@ -1191,11 +1239,26 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
 
             // Guard: limit file count per request
             if (attachmentDocIds.length > MAX_FILES_PER_REQUEST) {
+                taskExecutionError = {
+                    code: "ATTACHMENT_LIMIT_EXCEEDED",
+                    message: `The task contains ${attachmentDocIds.length} attachments; the verified limit is ${MAX_FILES_PER_REQUEST}.`,
+                };
+                taskExecutionRetryable = false;
+                if (workflowTask) {
+                    await this.workflowTaskService.updateStage(
+                        workflowTask.id,
+                        "file_coverage",
+                        "failed",
+                        { attachmentCount: attachmentDocIds.length, maximum: MAX_FILES_PER_REQUEST },
+                        taskExecutionError,
+                        workflowTask.executionId,
+                    );
+                }
                 write({
                     type: "reply_chunk",
                     data: { text: `⚠️ 单次最多支持 ${MAX_FILES_PER_REQUEST} 个文件，当前附件数量为 ${attachmentDocIds.length}。请减少文件后重试。` }
                 });
-                write({ type: "done", data: {} });
+                write({ type: "done", data: { taskStatus: "failed", code: taskExecutionError.code } });
                 return;
             }
 
@@ -1468,11 +1531,12 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                     translationSourceTexts.length > 0
                         ? translationSourceTexts.map(source => `[${source.filename}]\n${source.text}`).join("\n\n")
                         : expandedQuery
-                ).slice(0, 80_000);
+                );
                 if (sourceText.trim()) {
                     await this.workflowTaskService.updateStage(workflowTask.id, "terminology_preflight", "running", {
                         sourceDocumentCount: translationSourceTexts.length,
-                    });
+                        sourceCharacters: sourceText.length,
+                    }, undefined, workflowTask.executionId);
                     try {
                         const supportedTargetLanguage = ["zh", "en", "ja", "ko"].includes(String(translationTargetLanguage || ""))
                             ? translationTargetLanguage as "zh" | "en" | "ja" | "ko"
@@ -1493,7 +1557,15 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                             .filter((candidate: unknown) => candidate && typeof candidate === "object")
                             .slice(0, 50) as Array<Record<string, unknown>>;
                         if (candidates.length > 0) {
-                            await this.workflowTaskService.awaitTerminologyInput(workflowTask.id, candidates);
+                            await this.workflowTaskService.awaitTerminologyInput(
+                                workflowTask.id,
+                                candidates,
+                                workflowTask.executionId,
+                                {
+                                    scannedCharacters: Number(extraction?.scannedCharacters || sourceText.length),
+                                    chunkCount: Number(extraction?.chunkCount || 1),
+                                },
+                            );
                             workflowTask.status = "awaiting_input";
                             workflowTask.terminologyPreflight = { status: "success", candidates };
                             taskPausedForTerminology = true;
@@ -1504,22 +1576,25 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                             write({ type: "done", data: { taskId: workflowTask.id, taskStatus: "awaiting_input" } });
                             return;
                         }
-                        await this.workflowTaskService.saveTerminologyPreflight(workflowTask.id, "success", []);
+                        await this.workflowTaskService.saveTerminologyPreflight(workflowTask.id, "success", [], workflowTask.executionId);
                         await this.workflowTaskService.updateStage(workflowTask.id, "terminology_preflight", "success", {
                             candidateCount: 0,
-                        });
+                            scannedCharacters: Number(extraction?.scannedCharacters || sourceText.length),
+                            chunkCount: Number(extraction?.chunkCount || 1),
+                        }, undefined, workflowTask.executionId);
                     } catch (error: any) {
                         const preflightError = {
                             code: String(error?.code || "TERMINOLOGY_PREFLIGHT_FAILED"),
                             message: String(error?.message || "Terminology preflight failed"),
                         };
-                        await this.workflowTaskService.saveTerminologyPreflight(workflowTask.id, "degraded", []);
+                        await this.workflowTaskService.saveTerminologyPreflight(workflowTask.id, "degraded", [], workflowTask.executionId);
                         await this.workflowTaskService.updateStage(
                             workflowTask.id,
                             "terminology_preflight",
                             "degraded",
                             { continuedWithoutNewCandidates: true },
                             preflightError,
+                            workflowTask.executionId,
                         );
                         write({
                             type: "terminology_preflight",
@@ -1573,6 +1648,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                     oaEvidence.coverage.status === "failed"
                         ? { code: "OA_FILE_COVERAGE_FAILED", message: "No OA attachment produced readable exact text." }
                         : undefined,
+                    workflowTask.executionId,
                 );
             }
             const caseCatalogRecords = workspaceCaseId
@@ -1630,6 +1706,8 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                         confidence: t.confidence,
                         confirmationLevel: t.confirmationLevel,
                         version: t.version,
+                        isPreferred: t.isPreferred,
+                        updatedAt: t.updatedAt,
                     };
                 }),
                 fileUris: imageBase64Uris,   // vision images
@@ -1650,6 +1728,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 canvasParagraphContext: canvasRequest.context,
                 oaDocumentIndex: oaEvidence?.documentIndex,
                 oaCoverageManifest: oaEvidence?.coverage,
+                workflowExecutionId: workflowTask?.executionId,
             };
             if (workflowTask) {
                 await this.workflowTaskService.setRuntimeAudit(workflowTask.id, {
@@ -1692,7 +1771,8 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
             // Document processing done — keep the heartbeat running during LLM execution
             // to prevent Caddy/NAT from dropping the connection during long generation pauses.
 
-            if (this.activeStreams.get(threadId)?.isCancelled) return;
+            if (this.activeStreams.get(threadId)?.isCancelled || this.activeStreams.get(threadId)?.leaseLost) return;
+            if (workflowTask?.executionId && !(await this.workflowTaskService.isExecutionWritable(workflowTask.id, workflowTask.executionId))) return;
 
             const agentRes = this.agentClientService.streamLegalRequest(threadId, expandedQuery, promptContext, bus);
             const streamInfo = this.activeStreams.get(threadId);
@@ -1700,7 +1780,8 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 streamInfo.unsubscribe = agentRes.unsubscribe;
             }
             await agentRes.promise;
-            if (this.activeStreams.get(threadId)?.isCancelled) return;
+            if (this.activeStreams.get(threadId)?.isCancelled || this.activeStreams.get(threadId)?.leaseLost) return;
+            if (workflowTask?.executionId && !(await this.workflowTaskService.isExecutionWritable(workflowTask.id, workflowTask.executionId))) return;
             if (casePromotionPromise) await casePromotionPromise;
 
             // Persist the agent's finalized answer back into MongoDB
@@ -1742,12 +1823,27 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 }
             }
 
-            if (finalMsgToSave) {
+            let executionWritable = !workflowTask?.executionId || await this.workflowTaskService.isExecutionWritable(
+                workflowTask.id,
+                workflowTask.executionId,
+            );
+            if (finalMsgToSave && executionWritable) {
                 const streamInfo = this.activeStreams.get(threadId);
-                if (!streamInfo?.isCancelled) {
+                if (!streamInfo?.isCancelled && !streamInfo?.leaseLost) {
                     const processingEvents = bus.eventCache.filter(e => e.type === "processing_stage").map(e => e.data);
                     const toolEvents = bus.eventCache.filter(e => e.type === "tool_execution").map(e => e.data);
-                    await this.casesService.saveMessage(currentSessionId, "assistant", finalMsgToSave.trim(), { processingEvents, toolEvents }, threadId);
+                    await this.casesService.saveMessage(currentSessionId, "assistant", finalMsgToSave.trim(), {
+                        processingEvents,
+                        toolEvents,
+                        ...(workflowTask ? {
+                            workflowTaskId: workflowTask.id,
+                            workflowExecutionId: workflowTask.executionId,
+                        } : {}),
+                    }, threadId);
+                    if (workflowTask?.executionId && !(await this.workflowTaskService.isExecutionWritable(workflowTask.id, workflowTask.executionId))) {
+                        executionWritable = false;
+                        await this.casesService.purgeWorkflowTaskOutputs(workflowTask.id);
+                    }
                 }
             }
 
@@ -1758,7 +1854,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
             const promptTokens = Math.ceil(promptChars * 0.75) || 10;
             const completionTokens = Math.ceil(responseChars * 0.75) || 10;
             
-            await this.storeService.appendUsage({
+            if (executionWritable) await this.storeService.appendUsage({
                 id: `usage_${crypto.randomUUID().replace(/-/g, "")}`,
                 userId: user.id,
                 userLabel: user.displayName || user.id,
@@ -1774,11 +1870,15 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 totalTokens: promptTokens + completionTokens,
                 responseCost: (promptTokens + completionTokens) * 0.000005,
                 promptPreview: normalizedQuery.slice(0, 160),
-                error: ""
+                error: "",
+                ...(workflowTask ? {
+                    workflowTaskId: workflowTask.id,
+                    workflowExecutionId: workflowTask.executionId,
+                } : {}),
             }).catch(() => {});
 
             // After successful generation, background extract long-term preferences
-            this.memoryService.extractUserPreferences(user.id, currentSessionId).catch(() => { });
+            if (executionWritable) this.memoryService.extractUserPreferences(user.id, currentSessionId).catch(() => { });
 
         } catch (err: any) {
             emitProcessingStage(lastRunningProcessingStage ?? "business_processing", "error");
@@ -1807,20 +1907,27 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 await Promise.allSettled(workflowPersistencePromises);
                 const cancelled = Boolean(this.activeStreams.get(threadId)?.isCancelled);
                 if (cancelled) {
-                    await this.workflowTaskService.cancel(workflowTask.id).catch(() => {});
+                    await this.workflowTaskService.cancel(workflowTask.id, workflowTask.executionId).catch(() => {});
+                    await this.casesService.purgeWorkflowTaskOutputs(workflowTask.id).catch(() => {});
                 } else if (taskExecutionError) {
-                    await this.workflowTaskService.fail(workflowTask.id, taskExecutionError, true).catch(() => {});
+                    await this.workflowTaskService.fail(
+                        workflowTask.id,
+                        taskExecutionError,
+                        taskExecutionRetryable,
+                        workflowTask.executionId,
+                    ).catch(() => {});
                 } else if (taskReportedOutcome) {
                     await this.workflowTaskService.complete(
                         workflowTask.id,
                         taskReportedOutcome.status,
                         taskReportedOutcome.detail,
+                        workflowTask.executionId,
                     ).catch(() => {});
                 } else {
                     await this.workflowTaskService.complete(workflowTask.id, "success", {
                         sessionId: currentSessionId,
                         caseId: workspaceCaseId,
-                    }).catch(() => {});
+                    }, workflowTask.executionId).catch(() => {});
                 }
             }
             if (sseHeartbeat) clearInterval(sseHeartbeat);
@@ -1852,7 +1959,13 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                     { $set: { updatedAt: new Date() } }
                 ).catch(() => {});
                 if (workflowTask) {
-                    this.workflowTaskService.renewLease(workflowTask.id).catch(() => {});
+                    this.workflowTaskService.renewLease(workflowTask.id, workflowTask.executionId || "").then(renewed => {
+                        if (renewed) return;
+                        const current = this.activeStreams.get(threadId);
+                        if (!current) return;
+                        current.leaseLost = true;
+                        current.unsubscribe();
+                    }).catch(() => {});
                 }
             }, 30000);
         }
@@ -1934,6 +2047,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 this.storeService.activeStreams.deleteOne({ threadId: targetThreadId }).catch(() => {});
                 if (stream.taskId) {
                     await this.workflowTaskService.cancel(stream.taskId).catch(() => {});
+                    await this.casesService.purgeWorkflowTaskOutputs(stream.taskId).catch(() => {});
                 }
             }
         }

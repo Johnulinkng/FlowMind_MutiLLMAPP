@@ -27,6 +27,11 @@ RUN rm -rf frontend/web/.next
 RUN npm run build --workspace @flowmind/web
 
 FROM node:22-alpine AS runtime
+ARG VCS_REF=unknown
+ARG BUILD_DATE=unknown
+LABEL org.opencontainers.image.revision=$VCS_REF \
+      org.opencontainers.image.created=$BUILD_DATE \
+      org.opencontainers.image.source-path="frontend/web"
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000

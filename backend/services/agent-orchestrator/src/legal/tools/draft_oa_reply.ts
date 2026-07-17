@@ -13,11 +13,13 @@ import {
     buildOATextIncrementalClaimsPrompt,
     buildOAQualityRevisionPrompt,
 } from "../prompts";
+import * as crypto from "node:crypto";
 import { chatCompletion, chatCompletionStream, type LLMMessage } from "../llm/client";
 import { resolveModelByRole } from "../llm/model-routing";
 import { mapOaArtifactsToDualDocs, normalizeCanvasArtifacts, type CanvasArtifact } from "../oa-artifacts";
 import { getBus } from "../stream/agent-bus";
-import { searchKnowledgeBase, ensureVectorCollection, getEmbedding, qdrant } from "../rag/qdrant.service";
+import { searchKnowledgeBaseWithEvidence, ensureVectorCollection, getEmbedding, qdrant } from "../rag/qdrant.service";
+import { throwIfExecutionCancelled } from "../stream/cancellation";
 
 function getMaxDocumentContextChars(): number {
     return 2_000_000;
@@ -41,6 +43,10 @@ const ALLOWED_OA_KINDS = new Set([
     "document",
 ]);
 
+function createContentHash(value: string): string {
+    return crypto.createHash("sha256").update(String(value || "")).digest("hex");
+}
+
 type CoercedArtifact = CanvasArtifact & {
     rawKind?: string;
 };
@@ -63,11 +69,13 @@ type Stage0Result = {
     usedGeminiFileRefs: boolean;
     geminiFileRefCount: number;
     retrievalQueries: string[];
+    ragDiagnostics: Array<Record<string, unknown>>;
 };
 
 type OaFinalOpinionQualityReview = {
     shouldExpand: boolean;
     reasons: string[];
+    advisories: string[];
     metrics: {
         finalChars: number;
         argumentChars: number;
@@ -86,8 +94,119 @@ type OaFinalOpinionQualityReview = {
         hasNoNewMatterCheck: boolean;
         hasReplacementPageCheck: boolean;
         hasAmendmentComparisonCheck: boolean;
+        hasCitationAccuracyCheck: boolean;
     };
 };
+
+type OaEvidenceValidation = {
+    status: "verified" | "needs_review";
+    anchorCount: number;
+    verifiedAnchorCount: number;
+    errors: Array<{
+        matrixIndex: number;
+        field: "evidence" | "specificationBasis";
+        anchorIndex: number;
+        code: string;
+        message: string;
+    }>;
+};
+
+function normalizeEvidenceText(value: unknown): string {
+    return String(value || "").split(/\s+/).join("").trim();
+}
+
+function extractIndexedDocumentText(rawContext: string, document: any, documentIndex: any[]): string {
+    const ordinal = documentIndex.findIndex((entry) => String(entry?.docId || "") === String(document?.docId || ""));
+    const header = `[DOCUMENT ${ordinal + 1}: ${String(document?.filename || "")}]`;
+    const headerStart = rawContext.indexOf(header);
+    if (headerStart < 0) return "";
+    const contentStart = rawContext.indexOf("\n", headerStart + header.length);
+    if (contentStart < 0) return "";
+    const nextHeader = rawContext.indexOf("\n[DOCUMENT ", contentStart + 1);
+    return rawContext.slice(contentStart + 1, nextHeader < 0 ? rawContext.length : nextHeader).trim();
+}
+
+function extractEvidenceRange(documentText: string, document: any, anchor: any): string {
+    const pageNumber = Number(anchor?.pageNumber);
+    if (Number.isFinite(pageNumber)) {
+        const page = Array.isArray(document?.pages)
+            ? document.pages.find((item: any) => Number(item?.pageNumber) === pageNumber)
+            : null;
+        if (!page) return "";
+        const marker = `<§§FM_PAGE:${pageNumber}§§>`;
+        const markerStart = documentText.indexOf(marker);
+        if (markerStart >= 0) {
+            const start = markerStart + marker.length;
+            const end = documentText.indexOf("<§§FM_PAGE:", start);
+            return documentText.slice(start, end < 0 ? documentText.length : end);
+        }
+        return documentText.slice(Number(page.start || 0), Number(page.end || documentText.length));
+    }
+    const sectionId = String(anchor?.sectionId || "").trim();
+    if (sectionId) {
+        const section = Array.isArray(document?.sections)
+            ? document.sections.find((item: any) => String(item?.id || "") === sectionId)
+            : null;
+        if (!section) return "";
+        return documentText.slice(Number(section.start || 0), Number(section.end || documentText.length));
+    }
+    return "";
+}
+
+export function validateStage0EvidenceAnchors(report: any, documentIndex: any[], rawContext: string): OaEvidenceValidation {
+    const matrix = Array.isArray(report?.responseMatrix) ? report.responseMatrix : [];
+    const errors: OaEvidenceValidation["errors"] = [];
+    let anchorCount = 0;
+    let verifiedAnchorCount = 0;
+    matrix.forEach((item: any, matrixIndex: number) => {
+        (["evidence", "specificationBasis"] as const).forEach((field) => {
+            const anchors = Array.isArray(item?.[field]) ? item[field] : [];
+            if (anchors.length === 0) {
+                errors.push({ matrixIndex, field, anchorIndex: -1, code: "EVIDENCE_ANCHOR_MISSING", message: `${field} has no evidence anchor.` });
+                return;
+            }
+            anchors.forEach((anchor: any, anchorIndex: number) => {
+                anchorCount += 1;
+                if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)) {
+                    errors.push({ matrixIndex, field, anchorIndex, code: "EVIDENCE_ANCHOR_UNSTRUCTURED", message: "Evidence must include docId, page/section and quote." });
+                    return;
+                }
+                const docId = String(anchor.docId || "").trim();
+                const filename = String(anchor.filename || "").trim();
+                const quote = normalizeEvidenceText(anchor.quote);
+                const document = documentIndex.find((entry: any) => String(entry?.docId || "") === docId);
+                if (!document) {
+                    errors.push({ matrixIndex, field, anchorIndex, code: "EVIDENCE_DOCUMENT_UNKNOWN", message: `Unknown document id: ${docId || "(empty)"}.` });
+                    return;
+                }
+                if (filename && filename !== String(document.filename || "")) {
+                    errors.push({ matrixIndex, field, anchorIndex, code: "EVIDENCE_FILENAME_MISMATCH", message: `Filename does not match document ${docId}.` });
+                    return;
+                }
+                const documentText = extractIndexedDocumentText(rawContext, document, documentIndex);
+                const rangeText = extractEvidenceRange(documentText, document, anchor);
+                if (!rangeText) {
+                    errors.push({ matrixIndex, field, anchorIndex, code: "EVIDENCE_RANGE_UNKNOWN", message: "Page or section does not exist in the document index." });
+                    return;
+                }
+                if (quote.length < 8 || !normalizeEvidenceText(rangeText).includes(quote)) {
+                    errors.push({ matrixIndex, field, anchorIndex, code: "EVIDENCE_QUOTE_NOT_FOUND", message: "Quoted text was not found in the cited page or section." });
+                    return;
+                }
+                verifiedAnchorCount += 1;
+            });
+        });
+    });
+    if (matrix.length === 0) {
+        errors.push({ matrixIndex: -1, field: "evidence", anchorIndex: -1, code: "RESPONSE_MATRIX_MISSING", message: "Response matrix is missing." });
+    }
+    return {
+        status: errors.length === 0 && anchorCount > 0 ? "verified" : "needs_review",
+        anchorCount,
+        verifiedAnchorCount,
+        errors,
+    };
+}
 
 function getFlowMindToday(): string {
     const timeZone = process.env.FLOWMIND_TIMEZONE || process.env.TZ || "Asia/Shanghai";
@@ -705,6 +824,21 @@ export function assessFinalOpinionQuality(
     const applicationInfo = stage0Report?.applicationInfo || {};
     const formalValidation = stage0Report?.formalValidation || {};
     const enforceCaseChecks = Boolean(stage0Report);
+    const deadline = applicationInfo.replyDeadline || {};
+    const deadlineKind = String(deadline.kind || "").trim();
+    const deadlineDerivation = deadline.derivation || {};
+    const hasVerifiedDeadline = hasVerifiedStatus(deadline) && (
+        (deadlineKind === "original_fact" && Boolean(String(deadline.evidence || "").trim()))
+        || (
+            deadlineKind === "derived"
+            && Boolean(String(deadlineDerivation.inputDate || "").trim())
+            && Boolean(String(deadlineDerivation.inputEvidence || "").trim())
+            && Boolean(String(deadlineDerivation.ruleId || "").trim())
+            && Boolean(String(deadlineDerivation.ruleVersion || "").trim())
+            && Array.isArray(deadlineDerivation.steps)
+            && deadlineDerivation.steps.length > 0
+        )
+    );
     const metrics = {
         finalChars: text.length,
         argumentChars: argumentText.length,
@@ -717,32 +851,34 @@ export function assessFinalOpinionQuality(
         hasResponseMatrix: !enforceCaseChecks || responseMatrix.length > 0,
         hasCurrentClaimVersionCheck: !enforceCaseChecks || hasVerifiedStatus(stage0Report?.currentClaimVersion),
         hasApplicationMetadataCheck: !enforceCaseChecks || hasVerifiedStatus(applicationInfo.applicationNo),
-        hasDeadlineCheck: !enforceCaseChecks || hasVerifiedStatus(applicationInfo.replyDeadline),
+        hasDeadlineCheck: !enforceCaseChecks || hasVerifiedDeadline,
         hasNoticeCheck: !enforceCaseChecks || hasVerifiedStatus(applicationInfo.noticeNo) || hasVerifiedStatus(applicationInfo.issueDate),
         hasItemByItemCoverageCheck: !enforceCaseChecks || hasVerifiedStatus(formalValidation.allRejectionPointsCovered),
         hasNoNewMatterCheck: !enforceCaseChecks || hasVerifiedStatus(formalValidation.noNewMatter),
         hasReplacementPageCheck: !enforceCaseChecks || hasVerifiedStatus(formalValidation.replacementPages, true),
         hasAmendmentComparisonCheck: !enforceCaseChecks || hasVerifiedStatus(formalValidation.amendmentComparison, true),
+        hasCitationAccuracyCheck: !enforceCaseChecks || hasVerifiedStatus(formalValidation.citationAccuracy),
     };
     const reasons: string[] = [];
+    const advisories: string[] = [];
 
     if (metrics.finalChars < MIN_FINAL_OPINION_CHARS) {
-        reasons.push(`final opinion is shorter than ${MIN_FINAL_OPINION_CHARS} chars`);
+        advisories.push(`final opinion is shorter than the soft ${MIN_FINAL_OPINION_CHARS}-char drafting target`);
     }
     if (metrics.headingCount < 6) {
-        reasons.push("final opinion has too few structured argument sections");
+        advisories.push("final opinion may benefit from more structured argument sections");
     }
     if (!metrics.hasPriorArtMarkers) {
-        reasons.push("final opinion lacks prior-art/examiner markers");
+        advisories.push("final opinion lacks explicit prior-art/examiner markers; confirm whether this OA contains a prior-art rejection");
     }
     if (!metrics.hasCombinationReasoning) {
-        reasons.push("final opinion lacks combination-motivation reasoning");
+        advisories.push("final opinion lacks combination-motivation reasoning; confirm whether inventive step is at issue");
     }
     if (!metrics.hasClaimAmendmentBasis) {
         reasons.push("final opinion lacks claim-amendment basis discussion");
     }
     if (!metrics.hasConclusion) {
-        reasons.push("final opinion lacks conclusion/allowance request");
+        advisories.push("final opinion lacks a clear conclusion/allowance request");
     }
     if (metrics.hasCodeFence) {
         reasons.push("final opinion contains code fences");
@@ -756,10 +892,12 @@ export function assessFinalOpinionQuality(
     if (!metrics.hasNoNewMatterCheck) reasons.push("no-new-matter check is not verified");
     if (!metrics.hasReplacementPageCheck) reasons.push("replacement-page requirement is not verified");
     if (!metrics.hasAmendmentComparisonCheck) reasons.push("amendment comparison is not verified");
+    if (!metrics.hasCitationAccuracyCheck) reasons.push("evidence citations are not verified against indexed source pages/sections");
 
     return {
         shouldExpand: reasons.length > 0,
         reasons,
+        advisories,
         metrics,
     };
 }
@@ -1017,11 +1155,20 @@ async function collectReasoningRagContext(report: any, fallbackSeed: string): Pr
     queries: string[];
     status: "success" | "degraded" | "failed";
     errors: Array<{ collection: string; query: string; message: string }>;
+    diagnostics: Array<Record<string, unknown>>;
 }> {
     const queries = extractRetrievalQueries(report, fallbackSeed);
     const blocks: string[] = [];
     const errors: Array<{ collection: string; query: string; message: string }> = [];
     let successfulSearches = 0;
+    let relevantHits = 0;
+    let provenanceComplete = true;
+    const diagnostics: Array<Record<string, unknown>> = [];
+    const minimumPoints: Record<string, number> = {
+        laws_collection: Math.max(1, Number(process.env.OA_RAG_MIN_LAW_POINTS || 20)),
+        patents_collection: Math.max(1, Number(process.env.OA_RAG_MIN_PATENT_POINTS || 20)),
+    };
+    const minimumScore = Number(process.env.OA_RAG_MIN_SCORE || 0.35);
     for (const query of queries) {
         const searches = [
             ["laws_collection", "法律/审查指南"],
@@ -1029,10 +1176,30 @@ async function collectReasoningRagContext(report: any, fallbackSeed: string): Pr
         ] as const;
         for (const [collection, label] of searches) {
             try {
-                const result = await searchKnowledgeBase(collection, query, 2);
+                const result = await searchKnowledgeBaseWithEvidence(collection, query, 2);
+                const requiredPoints = minimumPoints[collection] ?? 1;
                 successfulSearches += 1;
-                if (result.trim()) {
-                    blocks.push(`【${label} RAG｜${query}】\n${result.trim()}`);
+                const acceptedHits = result.hits.filter(hit => hit.score >= minimumScore);
+                relevantHits += acceptedHits.length;
+                const collectionReady = result.pointsCount >= requiredPoints;
+                const hitsHaveProvenance = acceptedHits.every(hit => Boolean(hit.source && hit.version));
+                provenanceComplete = provenanceComplete && hitsHaveProvenance;
+                diagnostics.push({
+                    collection,
+                    query,
+                    pointsCount: result.pointsCount,
+                    minimumPoints: requiredPoints,
+                    collectionReady,
+                    returnedHits: result.hits.length,
+                    acceptedHits: acceptedHits.length,
+                    minimumScore,
+                    provenanceComplete: hitsHaveProvenance,
+                });
+                if (acceptedHits.length > 0) {
+                    blocks.push(`【${label} RAG｜${query}】\n${acceptedHits.map(hit => [
+                        `[${hit.source || "来源待核实"}｜版本 ${hit.version || "待核实"}｜${hit.locator || hit.id}｜score=${hit.score.toFixed(3)}]`,
+                        hit.text,
+                    ].join("\n")).join("\n\n")}`);
                 }
             } catch (err: any) {
                 console.warn(`[draft_oa_reply] RAG search failed collection=${collection} query=${query}: ${err?.message || err}`);
@@ -1040,11 +1207,17 @@ async function collectReasoningRagContext(report: any, fallbackSeed: string): Pr
             }
         }
     }
+    const collectionCoverageReady = diagnostics.length > 0 && diagnostics.every(item => item.collectionReady === true);
     return {
         queries,
         context: clipText(blocks.join("\n\n"), getRagContextCharBudget()),
-        status: successfulSearches === 0 ? "failed" : errors.length > 0 || blocks.length === 0 ? "degraded" : "success",
+        status: successfulSearches === 0 || relevantHits === 0
+            ? "failed"
+            : errors.length > 0 || !collectionCoverageReady || !provenanceComplete
+                ? "degraded"
+                : "success",
         errors,
+        diagnostics,
     };
 }
 
@@ -1115,6 +1288,25 @@ async function runStage0Reasoning(payload: Record<string, any>, geminiFileRefs: 
         throw failure;
     }
 
+    const documentIndex = Array.isArray(payload.documentIndex) ? payload.documentIndex : [];
+    const evidenceValidation = validateStage0EvidenceAnchors(report, documentIndex, String(payload.documentContext || ""));
+    report.formalValidation = report.formalValidation && typeof report.formalValidation === "object"
+        ? report.formalValidation
+        : {};
+    report.formalValidation.citationAccuracy = {
+        status: evidenceValidation.status,
+        evidence: evidenceValidation.status === "verified"
+            ? `${evidenceValidation.verifiedAnchorCount}/${evidenceValidation.anchorCount} evidence anchors matched indexed source ranges.`
+            : `${evidenceValidation.errors.length} evidence anchor validation error(s).`,
+    };
+    report.evidenceValidation = evidenceValidation;
+    if (evidenceValidation.status !== "verified") {
+        errors.push({
+            code: "STAGE0_EVIDENCE_INVALID",
+            message: `${evidenceValidation.errors.length} Stage 0 evidence anchor(s) could not be verified.`,
+        });
+    }
+
     const retrieval = await collectReasoningRagContext(
         report,
         [
@@ -1131,6 +1323,7 @@ async function runStage0Reasoning(payload: Record<string, any>, geminiFileRefs: 
         ragStatus: retrieval.status,
         ragErrors: retrieval.errors,
         retrievalQueries: retrieval.queries,
+        ragDiagnostics: retrieval.diagnostics,
         checklist,
         usedGeminiFileRefs,
         geminiFileRefCount: geminiFileRefs.length,
@@ -1413,8 +1606,14 @@ export const draft_oa_reply = {
             return { error: "strategyInstruction is required for OA drafting." };
         }
         const bus = typeof args.__threadId === "string" ? getBus(args.__threadId) : null;
+        const assertActive = () => {
+            if (typeof args.__threadId === "string") {
+                throwIfExecutionCancelled(args.__threadId, args.__workflowExecutionId);
+            }
+        };
 
         try {
+            assertActive();
             const existingOpinion = globalVFS.read("opinion_response.txt") || "";
             const existingClaims = globalVFS.read("claims_amendment.txt") || "";
             const attachmentDocIds = Array.isArray(args.__attachmentDocIds)
@@ -1485,14 +1684,17 @@ export const draft_oa_reply = {
                 indexedDocumentCount: Array.isArray(args.__oaDocumentIndex) ? args.__oaDocumentIndex.length : 0,
             });
             const stage0 = await runStage0Reasoning(stage0Input, geminiFileRefs);
+            assertActive();
             bus?.emit_workflow_stage("oa_stage0", stage0.status, { errors: stage0.errors });
             bus?.emit_workflow_stage("oa_rag", stage0.ragStatus, {
                 queryCount: stage0.retrievalQueries.length,
                 contextChars: stage0.retrievalContext.length,
                 errors: stage0.ragErrors,
+                diagnostics: stage0.ragDiagnostics,
             });
             console.log(`[draft_oa_reply] stage=stage0_legal_reasoning ${stage0.status} usedGeminiFileRefs=${stage0.usedGeminiFileRefs} ragStatus=${stage0.ragStatus} ragQueries=${stage0.retrievalQueries.length}`);
             globalVFS.write("oa_stage0_reasoning_report.json", JSON.stringify(stage0.report, null, 2));
+            globalVFS.write("oa_evidence_validation.json", JSON.stringify(stage0.report?.evidenceValidation || {}, null, 2));
             const downstreamHistoryContext = stringifyHistory(args.__structuredHistory, MAX_DOWNSTREAM_HISTORY_CONTEXT_CHARS);
 
             const currentSessionId = args.__threadId || args.sessionId || "global_session";
@@ -1582,6 +1784,7 @@ export const draft_oa_reply = {
                 stage0Errors: stage0.errors,
                 ragStatus: stage0.ragStatus,
                 ragErrors: stage0.ragErrors,
+                ragDiagnostics: stage0.ragDiagnostics,
                 retrievalContextChars: stage0.retrievalContext.length,
                 retrievalContextBudgetChars: getRagContextCharBudget(),
                 rawDocumentContextChars: rawDocumentContext.length,
@@ -1649,6 +1852,7 @@ export const draft_oa_reply = {
                     bus?.emit_canvas_artifact_chunk({ artifactId: "oa_opinion", title: "意见陈述书", kind: "oa_opinion", text });
                 }
             );
+            assertActive();
             const argumentDraft = buildArgumentDraftFromText(argumentText);
             if (!argumentDraft) {
                 const reason = "OA argument drafting stage produced no usable text.";
@@ -1693,6 +1897,7 @@ export const draft_oa_reply = {
                     bus?.emit_canvas_artifact_chunk({ artifactId: "oa_claims", title: "权利要求书替换页", kind: "oa_claims", text });
                 }
             );
+            assertActive();
             const amendmentPlan = buildClaimAmendmentFromText(claimAmendmentText);
             globalVFS.write("oa_claim_amendment.md", claimAmendmentText);
             globalVFS.write("oa_claim_amendment_plan.json", JSON.stringify(amendmentPlan, null, 2));
@@ -1702,6 +1907,14 @@ export const draft_oa_reply = {
                 currentClaimVersion: stage0.report?.currentClaimVersion || {},
                 formalValidation: stage0.report?.formalValidation || {},
                 fileCoverage: stage0.report?.fileCoverage || suppliedCoverage || {},
+            }, null, 2));
+            globalVFS.write("oa_derived_facts.json", JSON.stringify({
+                version: 1,
+                replyDeadline: stage0.report?.applicationInfo?.replyDeadline || {
+                    value: "",
+                    kind: "unknown",
+                    status: "needs_review",
+                },
             }, null, 2));
 
             let integrationComplete = false;
@@ -1734,6 +1947,7 @@ export const draft_oa_reply = {
             let qualityRetry = 0;
             bus?.emit_workflow_stage("oa_quality_review", "running", { attempt: 1, maxRetries: maxQualityRetries });
             while (finalQualityReview.shouldExpand && qualityRetry < maxQualityRetries) {
+                assertActive();
                 qualityRetry += 1;
                 console.warn(
                     `[draft_oa_reply] quality retry=${qualityRetry}/${maxQualityRetries} reasons=${finalQualityReview.reasons.join("; ")} metrics=${JSON.stringify(finalQualityReview.metrics)}`
@@ -1742,6 +1956,7 @@ export const draft_oa_reply = {
                     attempt: qualityRetry,
                     maxRetries: maxQualityRetries,
                     feedback: finalQualityReview.reasons,
+                    advisories: finalQualityReview.advisories,
                     metrics: finalQualityReview.metrics,
                 });
                 bus?.emit_status("drafter", "working", `质量校验未通过，正在根据反馈进行第 ${qualityRetry} 次返工...`);
@@ -1753,6 +1968,18 @@ export const draft_oa_reply = {
                     text: "",
                     reset: true,
                 });
+                const qualityInput = {
+                    revisionAttempt: qualityRetry,
+                    feedback: finalQualityReview.reasons,
+                    advisories: finalQualityReview.advisories,
+                    metricsBefore: finalQualityReview.metrics,
+                    currentDraftHash: createContentHash(finalOpinionText),
+                    amendmentPlanHash: createContentHash(JSON.stringify(amendmentPlan || {})),
+                    evidenceContextHash: createContentHash(downstreamOriginalEvidenceContext.final_opinion),
+                    promptVersion: "oa-quality-revision-v2",
+                };
+                globalVFS.write(`oa_quality_input_${qualityRetry}.json`, JSON.stringify(qualityInput, null, 2));
+                const qualityBefore = finalQualityReview;
                 const revised = await runTextStage(
                     "final_opinion",
                     buildOAQualityRevisionPrompt(),
@@ -1770,13 +1997,21 @@ export const draft_oa_reply = {
                         bus?.emit_canvas_artifact_chunk({ artifactId: "oa_opinion", title: "意见陈述书", kind: "oa_opinion", text });
                     },
                 );
+                assertActive();
                 if (revised.trim()) {
                     finalOpinionText = revised;
                     finalArgumentDraft = buildArgumentDraftFromText(revised) || finalArgumentDraft;
                 }
                 finalQualityReview = assessFinalOpinionQuality(finalOpinionText, finalArgumentDraft, amendmentPlan, stage0.report);
                 globalVFS.write(`oa_quality_revision_${qualityRetry}.md`, finalOpinionText);
-                globalVFS.write(`oa_quality_review_${qualityRetry}.json`, JSON.stringify(finalQualityReview, null, 2));
+                globalVFS.write(`oa_quality_review_${qualityRetry}.json`, JSON.stringify({
+                    before: qualityBefore,
+                    after: finalQualityReview,
+                    feedbackPassedToRevision: qualityBefore.reasons,
+                    draftChanged: qualityInput.currentDraftHash !== createContentHash(finalOpinionText),
+                    draftHashBefore: qualityInput.currentDraftHash,
+                    draftHashAfter: createContentHash(finalOpinionText),
+                }, null, 2));
             }
 
             integrationComplete = !finalQualityReview.shouldExpand;
@@ -1794,6 +2029,7 @@ export const draft_oa_reply = {
                     attempts: qualityRetry + 1,
                     maxRetries: maxQualityRetries,
                     feedback: finalQualityReview.reasons,
+                    advisories: finalQualityReview.advisories,
                     metrics: finalQualityReview.metrics,
                 },
             );
@@ -1823,7 +2059,7 @@ export const draft_oa_reply = {
             const mapped = writeOaCanvasArtifacts(finalArtifacts);
             const hasDegradedDependency = fileReadStatus === "degraded" || stage0.status === "degraded" || stage0.ragStatus !== "success";
             const taskOutcome = integrationComplete
-                ? hasDegradedDependency ? "degraded" : "success"
+                ? hasDegradedDependency ? "review_required" : "success"
                 : "review_required";
             bus?.emit_task_outcome(taskOutcome, {
                 qualityAttempts: qualityRetry + 1,
@@ -1834,7 +2070,7 @@ export const draft_oa_reply = {
             });
 
             return {
-                status: integrationComplete ? "drafted" : "review_required",
+                status: integrationComplete && !hasDegradedDependency ? "drafted" : "review_required",
                 taskOutcome,
                 intent: "oa_drafting",
                 artifactCount: artifacts.length,

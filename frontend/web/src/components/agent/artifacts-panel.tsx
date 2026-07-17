@@ -465,15 +465,8 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
     // Export dropdown state
     const [exportFormatMenuOpen, setExportFormatMenuOpen] = useState(false);
 
-    // Text-selection floating menu state
-    const [selectionMenu, setSelectionMenu] = useState<{
-        text: string;
-        x: number;
-        y: number;
-        saving: boolean;
-        saved: boolean;
-    } | null>(null);
 
+    // Text-selection floating menu state
     // Detect translation or audit intent
     const isTranslation = canvasIntent === "translation" || canvasIntent?.includes("translat") || canvasIntent?.includes("audit") || canvasIntent?.includes("review") || canvasIntent?.includes("审核");
     const parsedCanvasArtifacts = useMemo(() => parseCanvasArtifacts(vfsFiles?.["canvas_artifacts.json"]), [vfsFiles]);
@@ -1961,40 +1954,6 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
     }, [activeTransIndex, displayParagraphs.length]);
 
     // Handle text selection in translation area → show floating menu
-    function handleTranslationMouseUp(e: React.MouseEvent) {
-        const selection = window.getSelection();
-        const text = selection?.toString().trim() ?? "";
-        if (text.length < 2) {
-            setSelectionMenu(null);
-            return;
-        }
-        setSelectionMenu({ text, x: e.clientX, y: e.clientY, saving: false, saved: false });
-    }
-
-    // Save selected term to knowledge base
-    async function saveTermToKB() {
-        if (!selectionMenu) return;
-        setSelectionMenu(prev => prev ? { ...prev, saving: true } : null);
-        try {
-            // Detect if selected text is Chinese or English and fill both fields accordingly
-            const isChinese = /[\u4e00-\u9fa5]/.test(selectionMenu.text);
-            const payload = isChinese
-                ? { zh: selectionMenu.text, en: selectionMenu.text, source: "translation" }
-                : { zh: selectionMenu.text, en: selectionMenu.text, source: "translation" };
-            await fetch("/api/v1/terminology", {
-                method: "POST",
-                credentials: "include",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(payload),
-            });
-            await refreshTerminology().catch(() => []);
-            setSelectionMenu(prev => prev ? { ...prev, saving: false, saved: true } : null);
-            setTimeout(() => setSelectionMenu(null), 1200);
-        } catch {
-            setSelectionMenu(null);
-        }
-    }
-
     // Streaming layout measurement via pretext — no DOM reflow
     const [panelWidth, setPanelWidth] = useState(420);
     const { measureBlock, getHeight } = useStreamingLayout({
@@ -3011,23 +2970,6 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                     <div className="doc-generating-overlay">
                         <Loader2 size={14} className="spin" />
                         Translating...
-                    </div>
-                )}
-                {/* Floating selection menu */}
-                {selectionMenu && (
-                    <div
-                        className="translation-selection-menu"
-                        style={{ position: "fixed", left: selectionMenu.x, top: selectionMenu.y - 44, zIndex: 9999 }}
-                        onMouseDown={e => e.preventDefault()}
-                    >
-                        {selectionMenu.saved ? (
-                            <span className="tsm-saved">✓ 已存入知识库</span>
-                        ) : (
-                            <button className="tsm-btn" onClick={saveTermToKB} disabled={selectionMenu.saving}>
-                                {selectionMenu.saving ? "保存中..." : "📚 存入知识库"}
-                            </button>
-                        )}
-                        <button className="tsm-close" onClick={() => setSelectionMenu(null)}>✕</button>
                     </div>
                 )}
             </div>

@@ -6,6 +6,7 @@ import type { PromptContext } from "../prompts";
 import { resolveModelByRole } from "../llm/model-routing";
 import { chatCompletion, chatCompletionStream } from "../llm/client";
 import { triggerTranslationQA } from "../tasks/translation-qa";
+import { finishExecution, isExecutionCancelled, throwIfExecutionCancelled } from "./cancellation";
 
 // Tools
 import { search_laws, search_cases, search_patents, write_file, write_canvas_artifacts, read_file, write_todos, translate_document, draft_oa_reply, fetch_prior_art, propose_oa_strategies, read_document_section, read_canvas_draft } from "../tools";
@@ -635,6 +636,7 @@ async function generateOaDraftInstruction(userQuery: string, structuredHistory?:
 
 async function runOaDraftFastPath(threadId: string, userQuery: string, promptContext?: PromptContext): Promise<void> {
     const bus = getBus(threadId);
+    throwIfExecutionCancelled(threadId, promptContext?.workflowExecutionId);
     bus?.emit_status("drafter", "working", "正在准备 OA 正式答复文件...");
 
     const documentContext = await resolveOaDocumentContext(promptContext);
@@ -653,6 +655,7 @@ async function runOaDraftFastPath(threadId: string, userQuery: string, promptCon
         __orgId: promptContext?.orgId,
         __oaDocumentIndex: promptContext?.oaDocumentIndex,
         __oaCoverageManifest: promptContext?.oaCoverageManifest,
+        __workflowExecutionId: promptContext?.workflowExecutionId,
     });
 
     if ((result as any)?.error) {
@@ -811,6 +814,7 @@ async function runTranslationFastPath(
 ): Promise<void> {
     const bus = getBus(threadId);
     if (!bus) throw new Error(`No AgentBus found for thread ${threadId}`);
+    throwIfExecutionCancelled(threadId, promptContext?.workflowExecutionId);
 
     const sources = await resolveTranslationSources(userQuery, promptContext);
     if (sources.length === 0) {
@@ -823,13 +827,16 @@ async function runTranslationFastPath(
     bus.emit_status("translator", "start", sources.length > 1 ? `Translating ${sources.length} files...` : "Translating document...");
 
     const translatedDocs: Array<TranslationSource & { draft: string; draftSegmentsJson: string; segmentsJson: string }> = [];
-    let translationQaDegraded = false;
+    let translationQaStatus: "success" | "degraded" | "review_required" = "success";
 
     let overallTargetLanguage = normalizeTargetLanguage(promptContext?.translationTargetLanguage) || sources[0]?.targetLanguage;
     if (!overallTargetLanguage) overallTargetLanguage = sources.some(source => /[\u3400-\u9fff]/.test(source.text)) ? "en" : "zh";
 
     for (let index = 0; index < sources.length; index++) {
+        throwIfExecutionCancelled(threadId, promptContext?.workflowExecutionId);
         const source = sources[index]!;
+        const checkpointId = safeTranslationId(source.docId || source.id, `document_${index + 1}`);
+        const checkpointPrefix = sources.length > 1 ? `translations/${checkpointId}` : "";
         globalVFS.write("source.txt", source.text);
         bus.emit_vfs("source.txt", source.text);
         bus.emit_tool("translate_document", "running", source.title);
@@ -843,6 +850,7 @@ async function runTranslationFastPath(
             __translationTerminology: promptContext?.translationTerminology ?? [],
             __translationTargetLanguage: overallTargetLanguage,
             __translationStylePreferences: promptContext?.userPreferences || "",
+            __translationCheckpointPrefix: checkpointPrefix,
             __currentUserQuery: userQuery,
             __isFastPath: true,
         });
@@ -910,15 +918,20 @@ async function runTranslationFastPath(
         bus.emit_draft_snapshot(combinedDraft);
         bus.emit_workflow_stage("translation_qa", "running", { documentCount: translatedDocs.length });
         try {
-            await triggerTranslationQA(threadId, overallTargetLanguage);
-            bus.emit_workflow_stage("translation_qa", "success", { documentCount: translatedDocs.length });
+            const qaResult = await triggerTranslationQA(threadId, overallTargetLanguage);
+            translationQaStatus = qaResult.status;
+            bus.emit_workflow_stage("translation_qa", qaResult.status, {
+                documentCount: translatedDocs.length,
+                issueCount: qaResult.issueCount,
+                autoFixCount: qaResult.autoFixCount,
+            });
         } catch (error: any) {
-            translationQaDegraded = true;
+            translationQaStatus = "degraded";
             bus.emit_workflow_stage("translation_qa", "degraded", { message: String(error?.message || error) });
         }
-        bus.emit_task_outcome(translationQaDegraded ? "degraded" : "success", {
+        bus.emit_task_outcome(translationQaStatus, {
             workflow: "translation",
-            qaStatus: translationQaDegraded ? "degraded" : "success",
+            qaStatus: translationQaStatus,
             documentCount: translatedDocs.length,
         });
         bus.emit_status("translator", "done", "Translation complete");
@@ -930,15 +943,20 @@ async function runTranslationFastPath(
     bus.emit_vfs("translation_edits.json", "{}");
     bus.emit_workflow_stage("translation_qa", "running", { documentCount: 1 });
     try {
-        await triggerTranslationQA(threadId, overallTargetLanguage);
-        bus.emit_workflow_stage("translation_qa", "success", { documentCount: 1 });
+        const qaResult = await triggerTranslationQA(threadId, overallTargetLanguage);
+        translationQaStatus = qaResult.status;
+        bus.emit_workflow_stage("translation_qa", qaResult.status, {
+            documentCount: 1,
+            issueCount: qaResult.issueCount,
+            autoFixCount: qaResult.autoFixCount,
+        });
     } catch (error: any) {
-        translationQaDegraded = true;
+        translationQaStatus = "degraded";
         bus.emit_workflow_stage("translation_qa", "degraded", { message: String(error?.message || error) });
     }
-    bus.emit_task_outcome(translationQaDegraded ? "degraded" : "success", {
+    bus.emit_task_outcome(translationQaStatus, {
         workflow: "translation",
-        qaStatus: translationQaDegraded ? "degraded" : "success",
+        qaStatus: translationQaStatus,
         documentCount: 1,
     });
     bus.emit_status("translator", "done", "Translation complete");
@@ -1044,10 +1062,17 @@ export async function runLegalStream(
         });
 
     } catch (err: any) {
+        if (err?.code === "WORKFLOW_CANCELLED" || isExecutionCancelled(threadId, promptContext?.workflowExecutionId)) {
+            console.log(`[runLegalStream] Cancelled thread=${threadId}`);
+            bus.emit_done();
+            finishExecution(threadId, promptContext?.workflowExecutionId);
+            return;
+        }
         console.error(`[runLegalStream] ERROR for thread=${threadId}:`, err.message ?? err);
         console.error(`[runLegalStream] Stack:`, err.stack ?? "no stack");
         bus.emit_status("error", "error", err.message ?? "Unknown agent error");
     }
 
     bus.emit_done();
+    finishExecution(threadId, promptContext?.workflowExecutionId);
 }

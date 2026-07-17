@@ -118,6 +118,13 @@ export class AgentBus extends EventEmitter {
         });
     }
 
+    emit_translation_prompt_audit(detail: Record<string, unknown>) {
+        this.emit("event", {
+            type: "translation_prompt_audit",
+            data: { ...detail, ts: Date.now() },
+        });
+    }
+
     emit_workflow_stage(stage: string, status: "running" | "success" | "degraded" | "failed" | "review_required", detail?: Record<string, unknown>) {
         this.emit("event", {
             type: "workflow_stage",

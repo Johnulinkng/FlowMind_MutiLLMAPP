@@ -10,6 +10,7 @@ import { processDocumentExtraction, processDocumentVisionOcr, processMemoryAnaly
 import { extractTerminologyFromEdit, extractTerminologyFromSource } from "./legal/tasks/terminology-extraction";
 import { classifyLegalIntent } from "./legal/planning/intent-classifier";
 import { generateSessionTitle } from "./legal/planning/session-title-generator";
+import { beginExecution, cancelExecution } from "./legal/stream/cancellation";
 
 @Controller()
 export class AgentRuntimeController {
@@ -30,6 +31,7 @@ export class AgentRuntimeController {
     console.log(`[AgentController] Received agent.legal.stream: thread=${payload?.threadId}, query length=${payload?.userQuery?.length ?? 0}`);
     return new Observable((subscriber) => {
       const { threadId, userQuery, promptContext } = payload;
+      beginExecution(threadId, promptContext?.workflowExecutionId);
       
       const bus = createBus(threadId);
       let eventCount = 0;
@@ -58,6 +60,7 @@ export class AgentRuntimeController {
 
       return () => {
          console.log(`[AgentController] Teardown for thread=${threadId}, total events=${eventCount}`);
+         cancelExecution(threadId, promptContext?.workflowExecutionId);
          bus.removeAllListeners();
          destroyBus(threadId);
       };
@@ -67,6 +70,12 @@ export class AgentRuntimeController {
   @MessagePattern("agent.document.extract")
   async extractDocument(@Payload() payload: { filename?: string; text?: string; sourceScope?: "catalog" | "full" }) {
     return processDocumentExtraction(payload);
+  }
+
+  @MessagePattern("agent.legal.cancel")
+  cancelLegalRequest(@Payload() payload: { threadId?: string; executionId?: string }) {
+    const threadId = String(payload?.threadId || "").trim();
+    return { cancelled: threadId ? cancelExecution(threadId, payload?.executionId) : false };
   }
 
   @MessagePattern("agent.document.vision_ocr")

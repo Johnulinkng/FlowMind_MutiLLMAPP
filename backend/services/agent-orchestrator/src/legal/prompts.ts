@@ -63,6 +63,7 @@ export interface PromptContext {
       artifactTitles?: string[];
    } | null;
    canvasParagraphContext?: Record<string, unknown>;
+   workflowExecutionId?: string;
 }
 
 export type SupportedTranslationLanguage = "zh" | "en" | "ja" | "ko";
@@ -83,6 +84,8 @@ export interface TranslationTerminologyEntry {
    confidence?: number;
    confirmationLevel?: string;
    version?: number;
+   isPreferred?: boolean;
+   updatedAt?: string;
 }
 
 export type LegalClassifiedIntent = "translation" | "patent_oa_strategy" | "patent_oa_draft" | "canvas_paragraph_revision" | "other";
@@ -248,7 +251,7 @@ export function buildTranslationQATerminologyPrompt(candidatesJson: string): str
 
 export function buildTranslationQASlidingWindowPrompt(windowJson: string): string {
    return [
-      "Review this ordered patent translation window for mistranslation, omitted meaning, inconsistent references, terminology drift, and target-language grammar.",
+      "Review this ordered patent translation window for mistranslation, omitted meaning, terminology conflicts, claim antecedent-basis errors, changed claim dependencies, figure/reference-numeral errors, and target-language grammar.",
       "Return JSON: {\"fixes\":[{\"segmentId\":\"...\",\"type\":\"...\",\"before\":\"exact target substring\",\"after\":\"replacement\",\"reason\":\"...\"}],\"issues\":[{\"segmentId\":\"...\",\"type\":\"...\",\"severity\":\"warn\"|\"danger\",\"message\":\"...\",\"conflictSegments\":[\"seg_id\"]}]}",
       "Only propose an automatic fix when before is an exact substring and the correction is unambiguous. Put uncertain matters in issues instead.",
       windowJson,
@@ -572,7 +575,13 @@ export const buildOALegalReasoningExtractionPrompt = () =>
        "applicationNo": {"value":"", "evidence":"文件名/页码/段落", "status":"verified|needs_review"},
        "noticeNo": {"value":"", "evidence":"文件名/页码/段落", "status":"verified|needs_review"},
        "issueDate": {"value":"", "evidence":"文件名/页码/段落", "status":"verified|needs_review"},
-       "replyDeadline": {"value":"", "evidence":"文件名/页码/段落", "status":"verified|needs_review"}
+       "replyDeadline": {
+         "value":"",
+         "kind":"original_fact|derived|unknown",
+         "evidence":"仅当通知书明确写出期限时填写文件名/页码/段落；推导期限不得伪装成原文页码",
+         "derivation":{"inputDate":"发文日/送达日", "inputEvidence":"文件名/页码/段落", "ruleId":"规则标识", "ruleVersion":"规则版本/生效日", "ruleText":"适用规则", "steps":["推导步骤"], "computedAt":"ISO时间"},
+         "status":"verified|needs_review"
+       }
      },
      "currentClaimVersion": {"label":"当前权利要求版本", "evidence":"文件名/页码/段落", "status":"verified|needs_review"},
      "fileCoverage": {"expectedDocIds":[], "readableDocIds":[], "missingDocIds":[], "status":"success|degraded|failed"},
@@ -580,20 +589,21 @@ export const buildOALegalReasoningExtractionPrompt = () =>
      "rejectionMap": [],
      "priorArtReasoning": [],
      "combinationMotivationAnalysis": [],
-     "responseMatrix": [{
-       "claim":"权利要求编号及版本",
-       "rejectionPoint":"逐项驳回点",
-       "evidence":["通知书/对比文件/本申请的页码或段落证据"],
-       "response":"拟答复主张",
-       "amendment":"无修改或具体修改",
-       "specificationBasis":["说明书页码/段落/附图依据"],
-       "status":"covered|needs_review"
-     }],
-     "formalValidation": {
-       "allRejectionPointsCovered":{"status":"verified|needs_review", "evidence":""},
-       "noNewMatter":{"status":"verified|needs_review", "evidence":""},
-       "replacementPages":{"status":"verified|not_applicable|needs_review", "evidence":""},
-       "amendmentComparison":{"status":"verified|not_applicable|needs_review", "evidence":""}
+      "responseMatrix": [{
+        "claim":"权利要求编号及版本",
+        "rejectionPoint":"逐项驳回点",
+        "evidence":[{"docId":"documentIndex 中的 docId","filename":"原文件名","pageNumber":1,"sectionId":"可选的 section id","quote":"该页原文中的连续短引"}],
+        "response":"拟答复主张",
+        "amendment":"无修改或具体修改",
+        "specificationBasis":[{"docId":"documentIndex 中的 docId","filename":"原文件名","pageNumber":1,"sectionId":"可选的 section id","quote":"说明书原文中的连续短引"}],
+        "status":"covered|needs_review"
+      }],
+      "formalValidation": {
+        "allRejectionPointsCovered":{"status":"verified|needs_review", "evidence":""},
+        "noNewMatter":{"status":"verified|needs_review", "evidence":""},
+        "replacementPages":{"status":"verified|not_applicable|needs_review", "evidence":""},
+        "amendmentComparison":{"status":"verified|not_applicable|needs_review", "evidence":""},
+        "citationAccuracy":{"status":"verified|needs_review", "evidence":"由系统根据 docId、页码/章节和原文短引复核；模型不要自行宣称 verified"}
      },
      "writingDirectives": [],
      "retrievalQueries": ["给 RAG 检索用的短查询，围绕法条、审查指南、创造性/组合动机、关键 prior art 术语"],
@@ -604,7 +614,9 @@ export const buildOALegalReasoningExtractionPrompt = () =>
        "4. 已核对原文证据读取方式和事实依据"
      ],
      "openRisks": []
-   }`;
+   }
+
+   每个 responseMatrix.evidence 和 specificationBasis 都必须使用上述结构化锚点。quote 必须是对应页/章节里真实存在的连续原文，不得只写“见第X页”，不得把推理结论伪装成引文。原文事实与系统推导必须分开：只有通知书直接写出的内容才是 original_fact；根据发文日、送达日或法定期间计算出的日期必须是 derived，并完整保留输入日期、输入证据、适用规则、规则版本和逐步推导。缺少任一项时 status 必须是 needs_review。`;
 
 export const buildOAMapEvidenceSystemPrompt = () =>
    `You extract only verifiable legal facts, technical features, rejection clauses, cited evidence, and specification disclosures from the supplied chunk. Preserve page, paragraph, claim, and document references. Mark uncertainty explicitly and never invent missing evidence.`;
@@ -791,7 +803,7 @@ export const buildOATextArgumentQualityInstructions = () =>
 请特别避免泛泛表述。若 Stage 0 提到“目标位置 vs 当前位置”“计算主体错位”“D1 不是 GPS 定位”等红线或核心论点，正文中必须保留并展开，不得压缩成一句话。`;
 
 export const buildOATextFinalQualityInstructions = () =>
-   `最终质量要求：这不是摘要整理，而是正式《意见陈述书》正文。请保留并扩展 Stage 1 的主要论证密度，正文应明显长于普通摘要，通常不少于 6000 个中文字符；若原文证据不足，可以标【待核实】，但不要把已经形成的争辩压缩掉。
+   `最终质量要求：这不是摘要整理，而是正式《意见陈述书》正文。请保留并扩展 Stage 1 的主要论证密度；6000 个中文字符仅是复杂创造性案件的篇幅参考，不是通过门槛。篇幅服从实际驳回点、证据和修改内容；若原文证据不足，可以标【待核实】，但不要把已经形成的争辩压缩掉，也不要为凑字数添加套话。
 
 必须逐项覆盖：权利要求修改概述及依据、审查员创造性逻辑、D1/D2/D3 或相应对比文件的真实公开内容、区别技术特征、实际解决的技术问题、组合动机/结合启示不足、组合后仍得不到本申请技术效果、从属权利要求/装置权利要求/介质权利要求的处理、结论与附件说明。
 

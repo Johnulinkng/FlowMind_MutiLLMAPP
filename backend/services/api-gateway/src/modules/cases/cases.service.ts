@@ -631,6 +631,35 @@ export class CasesService {
     // --- Messages ---
 
     async saveMessage(sessionId: string, role: string, content: string, metadata?: any, threadId?: string) {
+        const workflowTaskId = typeof metadata?.workflowTaskId === "string" ? metadata.workflowTaskId.trim() : "";
+        if (workflowTaskId) {
+            const now = new Date().toISOString();
+            await this.store.messages.updateOne(
+                { "metadata.workflowTaskId": workflowTaskId, role: role as StoredMessage["role"] },
+                {
+                    $set: {
+                        sessionId,
+                        content,
+                        metadata,
+                        ...(threadId ? { threadId } : {}),
+                    },
+                    $setOnInsert: {
+                        id: this.createId("msg"),
+                        role: role as StoredMessage["role"],
+                        createdAt: now,
+                    },
+                },
+                { upsert: true },
+            );
+            const persisted = await this.store.messages.findOne({
+                "metadata.workflowTaskId": workflowTaskId,
+                role: role as StoredMessage["role"],
+            });
+            if (!persisted) throw new Error(`Workflow message persistence failed for task ${workflowTaskId}`);
+            await this.indexCanvasMessage(persisted);
+            await this.touchSessionAndCase(sessionId, now);
+            return persisted;
+        }
         const msg: StoredMessage = {
             id: this.createId("msg"),
             sessionId,
@@ -643,20 +672,36 @@ export class CasesService {
         await this.store.messages.insertOne(msg);
         await this.indexCanvasMessage(msg);
 
-        // Update session and case updatedAt timestamps to sort the active thread at the top
-        const now = msg.createdAt;
+        await this.touchSessionAndCase(sessionId, msg.createdAt);
+        return msg;
+    }
+
+    async purgeWorkflowTaskOutputs(taskId: string) {
+        const messages = await this.store.messages
+            .find({ "metadata.workflowTaskId": taskId }, { projection: { id: 1 } })
+            .toArray();
+        const messageIds = messages.map(message => message.id);
+        if (messageIds.length > 0) {
+            await this.store.caseArtifacts.deleteMany({ messageId: { $in: messageIds } });
+        }
+        await Promise.all([
+            this.store.messages.deleteMany({ "metadata.workflowTaskId": taskId }),
+            this.store.usageLogs.deleteMany({ workflowTaskId: taskId }),
+        ]);
+    }
+
+    private async touchSessionAndCase(sessionId: string, updatedAt: string) {
         await this.store.sessions.updateOne(
             { id: sessionId },
-            { $set: { updatedAt: now } }
+            { $set: { updatedAt } }
         );
         const session = await this.store.sessions.findOne({ id: sessionId });
-        if (session && session.caseId) {
+        if (session?.caseId) {
             await this.store.cases.updateOne(
                 { id: session.caseId },
-                { $set: { updatedAt: now } }
+                { $set: { updatedAt } }
             );
         }
-        return msg;
     }
 
     async getMessages(sessionId: string) {

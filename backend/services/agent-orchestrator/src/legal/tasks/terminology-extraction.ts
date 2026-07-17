@@ -481,7 +481,7 @@ export async function extractTerminologyFromEdit(
     }
 }
 
-export async function extractTerminologyFromSource(
+async function extractTerminologyFromSourceChunk(
     payload: SourceTerminologyExtractionRequest
 ): Promise<{ terms: SourceTerminologyCandidate[] }> {
     const sourceText = truncate(payload.sourceText, 12000);
@@ -559,4 +559,46 @@ export async function extractTerminologyFromSource(
         console.log(`[SourceTerminologyExtraction] Returning ${fallbackTerms.length} fallback terms after failure`);
         return { terms: fallbackTerms };
     }
+}
+
+export async function extractTerminologyFromSource(
+    payload: SourceTerminologyExtractionRequest
+): Promise<{ terms: SourceTerminologyCandidate[]; scannedCharacters: number; chunkCount: number }> {
+    const sourceText = String(payload.sourceText || "");
+    if (!sourceText.trim()) return { terms: [], scannedCharacters: 0, chunkCount: 0 };
+
+    const chunkSize = 12_000;
+    const overlap = 500;
+    const chunks: string[] = [];
+    for (let start = 0; start < sourceText.length; start += chunkSize - overlap) {
+        chunks.push(sourceText.slice(start, start + chunkSize));
+        if (start + chunkSize >= sourceText.length) break;
+    }
+
+    const collected: SourceTerminologyCandidate[] = [];
+    for (let index = 0; index < chunks.length; index += 1) {
+        const result = await extractTerminologyFromSourceChunk({
+            ...payload,
+            sourceText: chunks[index]!,
+            maxTerms: Math.min(12, Math.max(3, Number(payload.maxTerms) || 20)),
+        });
+        collected.push(...result.terms);
+    }
+
+    const seen = new Set<string>();
+    const terms = collected
+        .sort((left, right) => Number(right.confidence || 0) - Number(left.confidence || 0))
+        .filter(term => {
+            const key = termPairKey(term.sourceLanguage, term.sourceTerm, term.targetLanguage, term.targetTerm);
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+        })
+        .slice(0, Math.max(3, Math.min(50, Number(payload.maxTerms) || 20)));
+
+    return {
+        terms,
+        scannedCharacters: sourceText.length,
+        chunkCount: chunks.length,
+    };
 }

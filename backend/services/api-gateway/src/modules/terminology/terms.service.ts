@@ -57,6 +57,9 @@ export class TermsService {
         patentFamilyId?: string;
         confidence?: number;
         confirmationLevel?: "unreviewed" | "suggested" | "confirmed" | "rejected";
+        version?: number;
+        isPreferred?: boolean;
+        governanceMigration?: StoredTerm["governanceMigration"];
     }) {
         const terms = this.normalizeLanguageTerms(data);
         const filledCount = Object.values(terms).filter(Boolean).length;
@@ -64,6 +67,7 @@ export class TermsService {
         if (Object.values(terms).some(value => String(value || "").length > 500 || /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(String(value || "")))) {
             throw new BadRequestException("Term values contain invalid control characters or exceed 500 characters");
         }
+        this.validateLanguageAssignments(terms);
 
         const languages = Object.keys(terms) as Array<"zh" | "en" | "ja" | "ko">;
         const sourceLanguage = data.sourceLanguage && terms[data.sourceLanguage] ? data.sourceLanguage : languages[0];
@@ -119,10 +123,11 @@ export class TermsService {
             ...(data.patentFamilyId ? { patentFamilyId: data.patentFamilyId.trim() } : {}),
             confidence: Math.min(1, Math.max(0, Number.isFinite(data.confidence) ? Number(data.confidence) : confirmationLevel === "confirmed" ? 1 : 0.6)),
             confirmationLevel,
-            version: 1,
+            version: Math.max(1, Number(data.version) || 1),
             status: confirmationLevel === "rejected" ? "quarantined" : "active",
-            isPreferred: confirmationLevel === "confirmed",
+            isPreferred: data.isPreferred ?? confirmationLevel === "confirmed",
             ...(conflictGroupId ? { conflictGroupId } : {}),
+            ...(data.governanceMigration ? { governanceMigration: data.governanceMigration } : {}),
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
         };
@@ -166,6 +171,7 @@ export class TermsService {
         if (Object.values(terms).some(value => String(value || "").length > 500 || /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(String(value || "")))) {
             throw new BadRequestException("Term values contain invalid control characters or exceed 500 characters");
         }
+        this.validateLanguageAssignments(terms);
         const now = new Date().toISOString();
         const nextVersion = (existing.version || 1) + 1;
         const confirmationLevel = data.confirmationLevel || existing.confirmationLevel || "confirmed";
@@ -261,11 +267,24 @@ export class TermsService {
                 const idx = header.findIndex((cell: string) => aliases.includes(cell));
                 return idx >= 0 ? idx : fallback;
             };
+            const findOptionalColumn = (aliases: string[]) => {
+                const idx = header.findIndex((cell: string) => aliases.includes(cell));
+                return idx >= 0 ? idx : null;
+            };
             const zhCol = findColumn(["zh", "中文", "中文术语", "chinese"], 0);
             const enCol = findColumn(["en", "english", "英文", "英文术语"], 1);
             const jaCol = findColumn(["ja", "jp", "japanese", "日本語", "日文", "日语"], 2);
             const koCol = findColumn(["ko", "kr", "korean", "한국어", "韩文", "韩语"], 3);
             const domainCol = findColumn(["domain", "领域", "适用领域"], 4);
+            const sourceCol = findOptionalColumn(["source", "来源", "來源"]);
+            const confirmationCol = findOptionalColumn(["confirmationlevel", "confirmation_level", "确认等级", "確認等級"]);
+            const preferredCol = findOptionalColumn(["ispreferred", "is_preferred", "preferred", "首选", "首選"]);
+            const confidenceCol = findOptionalColumn(["confidence", "置信度", "信心"]);
+            const sourceLanguageCol = findOptionalColumn(["sourcelanguage", "source_language", "源语言", "來源語言"]);
+            const targetLanguageCol = findOptionalColumn(["targetlanguage", "target_language", "目标语言", "目標語言"]);
+            const projectCol = findOptionalColumn(["projectid", "project_id", "项目", "項目"]);
+            const familyCol = findOptionalColumn(["patentfamilyid", "patent_family_id", "专利族", "專利族"]);
+            const versionCol = findOptionalColumn(["version", "版本"]);
             for (let i = 1; i < rows.length; i++) {
                 const row = rows[i];
                 if (!Array.isArray(row)) continue;
@@ -276,6 +295,41 @@ export class TermsService {
                     ko: row[koCol] != null ? String(row[koCol]).trim() : "",
                 });
                 if (Object.values(terms).filter(Boolean).length < 2) continue;
+
+                const source = sourceCol == null ? "import" : String(row[sourceCol] || "import").trim().toLowerCase() || "import";
+                const explicitConfirmation = confirmationCol == null ? "" : String(row[confirmationCol] || "").trim().toLowerCase();
+                const validConfirmation = ["unreviewed", "suggested", "confirmed", "rejected"].includes(explicitConfirmation)
+                    ? explicitConfirmation as "unreviewed" | "suggested" | "confirmed" | "rejected"
+                    : null;
+                const userConfirmedSources = new Set(["manual", "translation", "translation_edit", "source_preflight"]);
+                const confirmationLevel = validConfirmation || (userConfirmedSources.has(source) ? "confirmed" : "suggested");
+                const governanceMigration: NonNullable<StoredTerm["governanceMigration"]> = {
+                    version: "terminology-governance-v1",
+                    decision: validConfirmation
+                        ? "preserved"
+                        : userConfirmedSources.has(source)
+                            ? "confirmed_by_user_action"
+                            : "suggested_unverified",
+                    reason: validConfirmation
+                        ? "The source file contained an explicit confirmation level."
+                        : userConfirmedSources.has(source)
+                            ? `Legacy source '${source}' is created only after an explicit user confirmation action.`
+                            : `Legacy source '${source}' does not prove user confirmation.`,
+                    migratedAt: new Date().toISOString(),
+                };
+                const languages = Object.keys(terms) as Array<"zh" | "en" | "ja" | "ko">;
+                const declaredSourceLanguage = sourceLanguageCol == null ? "" : String(row[sourceLanguageCol] || "").trim().toLowerCase();
+                const declaredTargetLanguage = targetLanguageCol == null ? "" : String(row[targetLanguageCol] || "").trim().toLowerCase();
+                const sourceLanguage = languages.includes(declaredSourceLanguage as any)
+                    ? declaredSourceLanguage as "zh" | "en" | "ja" | "ko"
+                    : languages[0];
+                const targetLanguage = languages.includes(declaredTargetLanguage as any) && declaredTargetLanguage !== sourceLanguage
+                    ? declaredTargetLanguage as "zh" | "en" | "ja" | "ko"
+                    : languages.find(language => language !== sourceLanguage);
+                const preferredRaw = preferredCol == null ? "" : String(row[preferredCol] ?? "").trim().toLowerCase();
+                const isPreferred = preferredRaw
+                    ? ["true", "1", "yes", "是"].includes(preferredRaw)
+                    : confirmationLevel === "confirmed";
                 
                 termsToInsert.push({
                     id: `term_${crypto.randomUUID().replace(/-/g, "")}`,
@@ -287,7 +341,19 @@ export class TermsService {
                     ...(terms.ko ? { ko: terms.ko } : {}),
                     terms,
                     domain: row[domainCol] != null ? String(row[domainCol]).trim() : "general",
-                    source: "import",
+                    source: source as StoredTerm["source"],
+                    sourceLanguage,
+                    targetLanguage,
+                    confirmationLevel,
+                    status: confirmationLevel === "rejected" ? "quarantined" : "active",
+                    isPreferred,
+                    confidence: confidenceCol == null
+                        ? (confirmationLevel === "confirmed" ? 1 : 0.6)
+                        : Math.max(0, Math.min(1, Number(row[confidenceCol]) || 0)),
+                    projectId: projectCol == null ? undefined : String(row[projectCol] || "").trim() || undefined,
+                    patentFamilyId: familyCol == null ? undefined : String(row[familyCol] || "").trim() || undefined,
+                    version: versionCol == null ? 1 : Math.max(1, Number(row[versionCol]) || 1),
+                    governanceMigration,
                     createdAt: new Date().toISOString(),
                 });
             }
@@ -310,6 +376,39 @@ export class TermsService {
 
         const csvText = buffer.toString("utf8").replace(/^\uFEFF/, "");
         return xlsx.read(csvText, { type: "string" });
+    }
+
+    private validateLanguageAssignments(terms: { zh?: string; en?: string; ja?: string; ko?: string }) {
+        const languageRows = Object.entries(terms).filter((row): row is ["zh" | "en" | "ja" | "ko", string] => Boolean(row[1]));
+        for (const [language, value] of languageRows) {
+            const han = (value.match(/[\u3400-\u9fff]/g) || []).length;
+            const kana = (value.match(/[\u3040-\u30ff]/g) || []).length;
+            const korean = (value.match(/[\uac00-\ud7af]/g) || []).length;
+            const latin = (value.match(/[A-Za-z]/g) || []).length;
+            if (language === "en" && han + kana + korean > latin) {
+                throw new BadRequestException("The English field appears to contain non-English text");
+            }
+            if (language === "zh" && (kana > 0 || korean > 0)) {
+                throw new BadRequestException("The Chinese field appears to contain Japanese or Korean text");
+            }
+            if (language === "ja" && korean > 0) {
+                throw new BadRequestException("The Japanese field appears to contain Korean text");
+            }
+            if (language === "ko" && kana > 0) {
+                throw new BadRequestException("The Korean field appears to contain Japanese text");
+            }
+        }
+
+        const normalized = languageRows.map(([language, value]) => ({ language, value: value.trim().toLocaleLowerCase() }));
+        for (let left = 0; left < normalized.length; left += 1) {
+            for (let right = left + 1; right < normalized.length; right += 1) {
+                if (normalized[left]!.value !== normalized[right]!.value) continue;
+                const portableToken = /^[A-Z0-9._/+\-]{2,20}$/.test(languageRows[left]![1]);
+                if (!portableToken) {
+                    throw new BadRequestException(`The ${normalized[left]!.language} and ${normalized[right]!.language} fields cannot contain the same translated term`);
+                }
+            }
+        }
     }
 
     async deleteTerm(orgId: string, userId: string, termId: string) {

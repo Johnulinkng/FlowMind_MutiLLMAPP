@@ -29,6 +29,9 @@ export type OaCoverageManifest = {
     expectedDocumentCount: number;
     readableDocumentCount: number;
     failedDocumentCount: number;
+    failureCount: number;
+    totalPageCount: number;
+    failedPageCount: number;
     allAttachmentsCovered: boolean;
     expectedDocIds: string[];
     readableDocIds: string[];
@@ -123,6 +126,21 @@ export function buildOaEvidenceIndex(
     const readableDocIds = documentIndex.map(document => document.docId);
     const unresolved = expected.filter(docId => !byDocId.has(docId));
     const normalizedFailures = [...failures];
+    const failedPages = documentIndex.flatMap(document => document.pages
+        .filter(page => page.ocrFailed)
+        .map(page => ({
+            docId: document.docId,
+            filename: document.filename,
+            pageNumber: page.pageNumber,
+        })));
+    for (const page of failedPages) {
+        normalizedFailures.push({
+            docId: page.docId,
+            filename: page.filename,
+            code: "PAGE_OCR_FAILED",
+            message: `OCR failed for page ${page.pageNumber ?? "unknown"}; OA evidence coverage is incomplete.`,
+        });
+    }
     for (const docId of unresolved) {
         if (normalizedFailures.some(failure => failure.docId === docId)) continue;
         normalizedFailures.push({
@@ -144,7 +162,10 @@ export function buildOaEvidenceIndex(
             status,
             expectedDocumentCount: expected.length,
             readableDocumentCount: documentIndex.length,
-            failedDocumentCount: normalizedFailures.length,
+            failedDocumentCount: new Set(normalizedFailures.map(failure => failure.docId)).size,
+            failureCount: normalizedFailures.length,
+            totalPageCount: documentIndex.reduce((sum, document) => sum + document.pages.length, 0),
+            failedPageCount: failedPages.length,
             allAttachmentsCovered,
             expectedDocIds: expected,
             readableDocIds,

@@ -10,6 +10,10 @@ import {
 
 const TASK_VERSION = "legal-workflow-v1";
 const LEASE_MS = 90_000;
+const AWAITING_INPUT_TIMEOUT_MS = Math.max(
+  60_000,
+  Number(process.env.WORKFLOW_AWAITING_INPUT_TIMEOUT_MS || 24 * 60 * 60 * 1000),
+);
 const MAX_PERSISTED_EVENT_BYTES = 24_000;
 const TERMINAL_STATUSES = new Set<WorkflowTaskStatus>([
   "success",
@@ -46,9 +50,10 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
             retryable: true,
           },
         },
-        $unset: { leaseUntil: "" },
+        $unset: { leaseUntil: "", leaseOwner: "", executionId: "" },
       },
     );
+    await this.expireAwaitingInput(now);
   }
 
   isTerminal(status: WorkflowTaskStatus) {
@@ -137,7 +142,7 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
             retryable: true,
           },
         },
-        $unset: { leaseUntil: "" },
+        $unset: { leaseUntil: "", leaseOwner: "", executionId: "" },
       },
     );
     return (await this.store.workflowTasks.findOne({ id: task.id })) || task;
@@ -145,6 +150,7 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
 
   async listRunnable(limit = 20) {
     const now = new Date();
+    await this.expireAwaitingInput(now);
     await this.store.workflowTasks.updateMany(
       { status: "running", leaseUntil: { $lte: now } },
       {
@@ -157,7 +163,7 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
             retryable: true,
           },
         },
-        $unset: { leaseUntil: "" },
+        $unset: { leaseUntil: "", leaseOwner: "", executionId: "" },
       },
     );
     return this.store.workflowTasks
@@ -167,9 +173,10 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
       .toArray();
   }
 
-  async claim(taskId: string, userId: string) {
+  async claim(taskId: string, userId: string, leaseOwner: string) {
     const now = new Date();
     const leaseUntil = new Date(now.getTime() + LEASE_MS);
+    const executionId = `exec_${crypto.randomUUID().replace(/-/g, "")}`;
     const result = await this.store.workflowTasks.findOneAndUpdate(
       {
         id: taskId,
@@ -183,11 +190,13 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
         $set: {
           status: "running",
           leaseUntil,
+          leaseOwner,
+          executionId,
           startedAt: now.toISOString(),
           updatedAt: now.toISOString(),
         },
         $inc: { attempt: 1 },
-        $unset: { error: "", finishedAt: "" },
+        $unset: { error: "", finishedAt: "", awaitingInputUntil: "" },
       },
       { returnDocument: "after" },
     );
@@ -196,12 +205,20 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
     return result;
   }
 
-  async renewLease(taskId: string) {
+  async renewLease(taskId: string, executionId: string) {
     const now = new Date();
-    await this.store.workflowTasks.updateOne(
-      { id: taskId, status: "running" },
+    const result = await this.store.workflowTasks.updateOne(
+      { id: taskId, status: "running", executionId },
       { $set: { leaseUntil: new Date(now.getTime() + LEASE_MS), updatedAt: now.toISOString() } },
     );
+    return result.modifiedCount === 1;
+  }
+
+  async isExecutionWritable(taskId: string, executionId: string) {
+    return Boolean(await this.store.workflowTasks.findOne(
+      { id: taskId, status: "running", executionId, leaseUntil: { $gt: new Date() } },
+      { projection: { id: 1 } },
+    ));
   }
 
   async attachSession(taskId: string, sessionId: string, caseId?: string) {
@@ -256,6 +273,7 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
     status: WorkflowStageStatus,
     detail?: Record<string, unknown>,
     error?: { code: string; message: string },
+    executionId?: string,
   ) {
     const now = new Date().toISOString();
     const task = await this.store.workflowTasks.findOne({ id: taskId }, { projection: { attempt: 1 } });
@@ -267,7 +285,11 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
       ...(error ? { error } : {}),
     };
     const result = await this.store.workflowTasks.updateOne(
-      { id: taskId, status: { $nin: Array.from(TERMINAL_STATUSES) } },
+      {
+        id: taskId,
+        status: { $nin: Array.from(TERMINAL_STATUSES) },
+        ...(executionId ? { executionId } : {}),
+      },
       { $set: { currentStage: stage, [`stages.${stage}`]: value, updatedAt: now } },
     );
     if (result.modifiedCount > 0) {
@@ -275,9 +297,9 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
     }
   }
 
-  async saveTerminologyPreflight(taskId: string, status: WorkflowStageStatus, candidates: Array<Record<string, unknown>>) {
+  async saveTerminologyPreflight(taskId: string, status: WorkflowStageStatus, candidates: Array<Record<string, unknown>>, executionId?: string) {
     await this.store.workflowTasks.updateOne(
-      { id: taskId },
+      { id: taskId, ...(executionId ? { executionId } : {}) },
       {
         $set: {
           terminologyPreflight: { status, candidates },
@@ -288,30 +310,38 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
     await this.recordEvent(taskId, "terminology_preflight", { status, candidates });
   }
 
-  async awaitTerminologyInput(taskId: string, candidates: Array<Record<string, unknown>>) {
+  async awaitTerminologyInput(
+    taskId: string,
+    candidates: Array<Record<string, unknown>>,
+    executionId?: string,
+    detail?: Record<string, unknown>,
+  ) {
     const now = new Date().toISOString();
+    const awaitingInputUntil = new Date(Date.now() + AWAITING_INPUT_TIMEOUT_MS);
     await this.store.workflowTasks.updateOne(
-      { id: taskId, status: "running" },
+      { id: taskId, status: "running", ...(executionId ? { executionId } : {}) },
       {
         $set: {
           status: "awaiting_input",
           currentStage: "terminology_preflight",
           terminologyPreflight: { status: "success", candidates },
+          awaitingInputUntil,
           "stages.terminology_preflight": {
             status: "success",
             attempt: 1,
             finishedAt: now,
-            detail: { candidateCount: candidates.length, awaitingConfirmation: true },
+            detail: { candidateCount: candidates.length, awaitingConfirmation: true, ...(detail || {}) },
           },
           updatedAt: now,
         },
-        $unset: { leaseUntil: "" },
+        $unset: { leaseUntil: "", leaseOwner: "", executionId: "" },
       },
     );
     await this.recordEvent(taskId, "terminology_preflight", {
       status: "success",
       candidates,
       awaitingConfirmation: true,
+      awaitingInputUntil: awaitingInputUntil.toISOString(),
     });
     await this.recordEvent(taskId, "task_status", { status: "awaiting_input" });
   }
@@ -330,16 +360,17 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
           "terminologyPreflight.confirmedAt": now,
           updatedAt: now,
         },
+        $unset: { awaitingInputUntil: "" },
       },
     );
     await this.recordEvent(taskId, "task_status", { status: "retryable", terminologyConfirmed: true });
     return this.getOwned(taskId, userId);
   }
 
-  async complete(taskId: string, status: Extract<WorkflowTaskStatus, "success" | "degraded" | "review_required">, outcome?: Record<string, unknown>) {
+  async complete(taskId: string, status: Extract<WorkflowTaskStatus, "success" | "degraded" | "review_required">, outcome?: Record<string, unknown>, executionId?: string) {
     const now = new Date().toISOString();
     const task = await this.store.workflowTasks.findOne(
-      { id: taskId, status: "running" },
+      { id: taskId, status: "running", ...(executionId ? { executionId } : {}) },
       { projection: { stages: 1 } },
     );
     if (!task) return;
@@ -363,7 +394,7 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
       }],
     ]));
     const result = await this.store.workflowTasks.updateOne(
-      { id: taskId, status: "running" },
+      { id: taskId, status: "running", ...(executionId ? { executionId } : {}) },
       {
         $set: {
           status: effectiveStatus,
@@ -372,7 +403,7 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
           finishedAt: now,
           ...terminalStageUpdates,
         },
-        $unset: { leaseUntil: "", error: "" },
+        $unset: { leaseUntil: "", leaseOwner: "", executionId: "", error: "" },
       },
     );
     if (result.modifiedCount > 0) {
@@ -380,39 +411,45 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
     }
   }
 
-  async fail(taskId: string, error: { code: string; message: string }, retryable: boolean) {
+  async fail(taskId: string, error: { code: string; message: string }, retryable: boolean, executionId?: string) {
     const task = await this.store.workflowTasks.findOne({ id: taskId }, { projection: { attempt: 1, maxAttempts: 1 } });
     const canRetry = retryable && (task?.attempt || 0) < (task?.maxAttempts || 3);
     const status: WorkflowTaskStatus = canRetry ? "retryable" : "failed";
     const now = new Date().toISOString();
     await this.store.workflowTasks.updateOne(
-      { id: taskId },
+      { id: taskId, ...(executionId ? { executionId } : {}) },
       {
         $set: { status, error: { ...error, retryable: canRetry }, updatedAt: now, ...(canRetry ? {} : { finishedAt: now }) },
-        $unset: { leaseUntil: "" },
+        $unset: { leaseUntil: "", leaseOwner: "", executionId: "" },
       },
     );
     await this.recordEvent(taskId, "task_status", { status, error: { ...error, retryable: canRetry } });
   }
 
-  async cancel(taskId: string) {
+  async cancel(taskId: string, executionId?: string) {
     const now = new Date().toISOString();
-    await this.store.workflowTasks.updateOne(
-      { id: taskId, status: { $nin: Array.from(TERMINAL_STATUSES) } },
-      { $set: { status: "cancelled", updatedAt: now, finishedAt: now }, $unset: { leaseUntil: "" } },
+    const result = await this.store.workflowTasks.updateOne(
+      {
+        id: taskId,
+        status: { $nin: Array.from(TERMINAL_STATUSES) },
+        ...(executionId ? { executionId } : {}),
+      },
+      { $set: { status: "cancelled", updatedAt: now, finishedAt: now }, $unset: { leaseUntil: "", leaseOwner: "", executionId: "", awaitingInputUntil: "" } },
     );
-    await this.recordEvent(taskId, "task_status", { status: "cancelled" });
+    if (result.modifiedCount > 0) {
+      await this.recordEvent(taskId, "task_status", { status: "cancelled" });
+    }
   }
 
   async retry(taskId: string, userId: string) {
     const task = await this.getOwned(taskId, userId);
-    if (task.status !== "retryable" && task.status !== "failed") {
+    if (!["retryable", "failed", "review_required", "cancelled"].includes(task.status)) {
       throw new ConflictException(`Task cannot be retried from status ${task.status}.`);
     }
     const now = new Date().toISOString();
     await this.store.workflowTasks.updateOne(
       { id: taskId, userId },
-      { $set: { status: "retryable", updatedAt: now }, $unset: { leaseUntil: "", finishedAt: "" } },
+      { $set: { status: "retryable", updatedAt: now }, $unset: { leaseUntil: "", leaseOwner: "", executionId: "", awaitingInputUntil: "", finishedAt: "" } },
     );
     await this.recordEvent(taskId, "task_status", { status: "retryable", requestedByUser: true });
     return this.getOwned(taskId, userId);
@@ -420,6 +457,91 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
 
   async listEvents(taskId: string, afterSeq = 0) {
     return this.store.workflowTaskEvents.find({ taskId, seq: { $gt: afterSeq } }).sort({ seq: 1 }).limit(500).toArray();
+  }
+
+  async saveCheckpoint(
+    taskId: string,
+    executionId: string,
+    executionAttempt: number,
+    path: string,
+    content: string,
+  ) {
+    if (!path.trim()) throw new ConflictException("Checkpoint path is required.");
+    if (!(await this.isExecutionWritable(taskId, executionId))) return false;
+    const now = new Date().toISOString();
+    try {
+      const result = await this.store.workflowTaskCheckpoints.updateOne(
+        {
+          taskId,
+          path,
+          $or: [
+            { executionAttempt: { $lte: executionAttempt } },
+            { executionAttempt: { $exists: false } },
+          ],
+        },
+        {
+          $set: {
+            content,
+            contentHash: this.hash(content),
+            executionId,
+            executionAttempt,
+            updatedAt: now,
+          },
+          $setOnInsert: {
+            id: `checkpoint_${crypto.randomUUID().replace(/-/g, "")}`,
+            taskId,
+            path,
+            createdAt: now,
+          },
+          $inc: { revision: 1 },
+        },
+        { upsert: true },
+      );
+      if (result.modifiedCount > 0 || result.upsertedCount > 0) {
+        await this.recordEvent(taskId, "task_checkpoint", {
+          path,
+          contentHash: this.hash(content),
+          byteLength: Buffer.byteLength(content, "utf8"),
+          executionAttempt,
+        });
+        return true;
+      }
+    } catch (error: any) {
+      if (error?.code !== 11000) throw error;
+    }
+    return false;
+  }
+
+  async listCheckpoints(taskId: string) {
+    return this.store.workflowTaskCheckpoints.find({ taskId }).sort({ path: 1 }).toArray();
+  }
+
+  private async expireAwaitingInput(now: Date) {
+    const expired = await this.store.workflowTasks
+      .find({ status: "awaiting_input", awaitingInputUntil: { $lte: now } }, { projection: { id: 1 } })
+      .toArray();
+    if (expired.length === 0) return;
+    const finishedAt = now.toISOString();
+    await this.store.workflowTasks.updateMany(
+      { id: { $in: expired.map(task => task.id) }, status: "awaiting_input", awaitingInputUntil: { $lte: now } },
+      {
+        $set: {
+          status: "review_required",
+          finishedAt,
+          updatedAt: finishedAt,
+          error: {
+            code: "AWAITING_INPUT_TIMEOUT",
+            message: "Terminology confirmation timed out; a lawyer must review or explicitly retry the task.",
+            retryable: false,
+          },
+        },
+        $unset: { awaitingInputUntil: "" },
+      },
+    );
+    await Promise.all(expired.map(task => this.recordEvent(task.id, "task_status", {
+      status: "review_required",
+      error: { code: "AWAITING_INPUT_TIMEOUT" },
+    })));
   }
 
   async recordEvent(taskId: string, type: string, data: Record<string, unknown>) {

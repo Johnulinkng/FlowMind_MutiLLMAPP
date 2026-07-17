@@ -1,9 +1,11 @@
 import type { TranslationSegment, TranslationSegmentMeta } from "@flowmind/contracts";
+import * as crypto from "node:crypto";
 import { chatCompletion, type LLMMessage } from "../llm/client";
 import { resolveModelByRole } from "../llm/model-routing";
 import { getBus } from "../stream/agent-bus";
 import { buildTranslationScopeSelectionPrompt, buildTranslationSystemPrompt, type SupportedTranslationLanguage, type TranslationTerminologyEntry, type TranslationTermMap } from "../prompts";
 import { buildPatentTranslationStandardGuidance } from "./patent-translation-standards";
+import { throwIfExecutionCancelled } from "../stream/cancellation";
 
 export interface DraftSegmentValue {
     target: string;
@@ -23,6 +25,12 @@ export interface SegmentedTranslationOptions {
     glossary?: TranslationTerminologyEntry[];
     targetLanguage?: string;
     stylePreferences?: string;
+    resumeDraftSegments?: Record<string, DraftSegmentValue | Record<string, unknown>>;
+    checkpointPaths?: {
+        segments: string;
+        draftSegments: string;
+        draft: string;
+    };
 }
 
 interface TranslationBatch {
@@ -678,6 +686,15 @@ function normalizeGlossaryEntry(entry: TranslationTerminologyEntry): Translation
         ko: cleanedTerms.ko,
         ...(entry.domain ? { domain: String(entry.domain).trim() } : {}),
         ...(entry.source ? { source: String(entry.source).trim() } : {}),
+        ...(entry.sourceLanguage ? { sourceLanguage: entry.sourceLanguage } : {}),
+        ...(entry.targetLanguage ? { targetLanguage: entry.targetLanguage } : {}),
+        ...(entry.projectId ? { projectId: String(entry.projectId).trim() } : {}),
+        ...(entry.patentFamilyId ? { patentFamilyId: String(entry.patentFamilyId).trim() } : {}),
+        ...(typeof entry.confidence === "number" ? { confidence: entry.confidence } : {}),
+        ...(entry.confirmationLevel ? { confirmationLevel: String(entry.confirmationLevel).trim() } : {}),
+        ...(typeof entry.version === "number" ? { version: entry.version } : {}),
+        ...(typeof entry.isPreferred === "boolean" ? { isPreferred: entry.isPreferred } : {}),
+        ...(entry.updatedAt ? { updatedAt: String(entry.updatedAt).trim() } : {}),
     };
 }
 
@@ -707,35 +724,61 @@ function sourceContainsTerm(sourceText: string, term: string): boolean {
     return false;
 }
 
-function formatGlossaryForBatch(
+function terminologyPriority(entry: TranslationTerminologyEntry): number {
+    const confirmation = String(entry.confirmationLevel || "").toLowerCase();
+    const confirmationScore = confirmation === "confirmed" ? 400 : confirmation === "suggested" ? 200 : confirmation === "unreviewed" ? 100 : 0;
+    const preferredScore = entry.isPreferred === true ? 80 : entry.isPreferred === false ? -200 : 0;
+    const sourceScore = String(entry.source || "").toLowerCase().includes("edit") ? 40 : 0;
+    const confidenceScore = Math.round(Math.max(0, Math.min(1, Number(entry.confidence || 0))) * 20);
+    const versionScore = Math.min(20, Math.max(0, Number(entry.version || 0)));
+    return confirmationScore + preferredScore + sourceScore + confidenceScore + versionScore;
+}
+
+export function selectGlossaryForBatch(
     batchSegments: TranslationSegment[],
     targetLanguage: SupportedTranslationLanguage,
     glossary: TranslationTerminologyEntry[] = []
-): string {
+): { text: string; selected: Array<{ source: string; target: string; priority: number; confirmationLevel?: string; origin?: string }> } {
     const sourceText = batchSegments.map((segment) => segment.source).join("\n");
     const sourceLanguage = detectTextLanguage(sourceText);
     const seen = new Set<string>();
+    const seenSource = new Set<string>();
     const rows: string[] = [];
+    const selected: Array<{ source: string; target: string; priority: number; confirmationLevel?: string; origin?: string }> = [];
 
-    for (const rawEntry of glossary) {
-        const entry = normalizeGlossaryEntry(rawEntry);
-        if (!entry) continue;
+    const ranked = glossary
+        .map(normalizeGlossaryEntry)
+        .filter((entry): entry is TranslationTerminologyEntry => Boolean(entry))
+        .sort((left, right) => terminologyPriority(right) - terminologyPriority(left));
+
+    for (const entry of ranked) {
 
         const sourceTerm = glossarySourceTerm(entry, sourceLanguage);
         const targetTerm = glossaryTargetTerm(entry, targetLanguage);
         if (!sourceTerm || !targetTerm || sourceTerm === targetTerm) continue;
         if (!sourceContainsTerm(sourceText, sourceTerm)) continue;
+        const sourceKey = sourceTerm.toLocaleLowerCase();
+        if (seenSource.has(sourceKey)) continue;
 
         const key = `${sourceTerm}\u0000${targetTerm}`;
         if (seen.has(key)) continue;
         seen.add(key);
+        seenSource.add(sourceKey);
 
-        const meta = [entry.domain, entry.source].filter(Boolean).join(", ");
+        const priority = terminologyPriority(entry);
+        const meta = [entry.domain, entry.source, entry.confirmationLevel ? `confirmation=${entry.confirmationLevel}` : "", `priority=${priority}`].filter(Boolean).join(", ");
         rows.push(`- ${sourceTerm} => ${targetTerm}${meta ? ` (${meta})` : ""}`);
+        selected.push({
+            source: sourceTerm,
+            target: targetTerm,
+            priority,
+            ...(entry.confirmationLevel ? { confirmationLevel: entry.confirmationLevel } : {}),
+            ...(entry.source ? { origin: entry.source } : {}),
+        });
         if (rows.length >= 80) break;
     }
 
-    return rows.join("\n");
+    return { text: rows.join("\n"), selected };
 }
 
 function scopeSelectionPayload(segments: TranslationSegment[], scopeInstruction: string) {
@@ -830,20 +873,60 @@ function buildRepairBatch(batch: TranslationBatch, segmentIds: string[], repairR
     };
 }
 
+export function buildTranslationBatchMessages(
+    batch: TranslationBatch,
+    batchSegments: TranslationSegment[],
+    targetLanguage: SupportedTranslationLanguage,
+    glossary: TranslationTerminologyEntry[] = [],
+    stylePreferences = "",
+): {
+    messages: LLMMessage[];
+    systemPrompt: string;
+    glossarySelection: ReturnType<typeof selectGlossaryForBatch>;
+} {
+    const glossarySelection = selectGlossaryForBatch(batchSegments, targetLanguage, glossary);
+    const sourceLanguage = detectTextLanguage(batchSegments.map(segment => segment.source).join("\n"));
+    const standardGuidance = buildPatentTranslationStandardGuidance(batchSegments, sourceLanguage, targetLanguage);
+    const systemPrompt = buildTranslationSystemPrompt(targetLanguage, glossarySelection.text, standardGuidance, stylePreferences);
+    return {
+        systemPrompt,
+        glossarySelection,
+        messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: JSON.stringify(batchPromptPayload(batchSegments, batch)) },
+        ],
+    };
+}
+
 async function translateBatchOnce(
     batch: TranslationBatch,
     batchSegments: TranslationSegment[],
     targetLanguage: SupportedTranslationLanguage,
     glossary: TranslationTerminologyEntry[] = [],
     stylePreferences = "",
+    threadId?: string,
 ): Promise<Record<string, string>> {
-    const glossaryText = formatGlossaryForBatch(batchSegments, targetLanguage, glossary);
-    const sourceLanguage = detectTextLanguage(batchSegments.map((segment) => segment.source).join("\n"));
-    const standardGuidance = buildPatentTranslationStandardGuidance(batchSegments, sourceLanguage, targetLanguage);
-    const messages: LLMMessage[] = [
-        { role: "system", content: buildTranslationSystemPrompt(targetLanguage, glossaryText, standardGuidance, stylePreferences) },
-        { role: "user", content: JSON.stringify(batchPromptPayload(batchSegments, batch)) },
-    ];
+    if (threadId) throwIfExecutionCancelled(threadId);
+    const { messages, systemPrompt, glossarySelection } = buildTranslationBatchMessages(
+        batch,
+        batchSegments,
+        targetLanguage,
+        glossary,
+        stylePreferences,
+    );
+    getBus(threadId || "")?.emit_translation_prompt_audit({
+        batchId: batch.batchId,
+        model: resolveModelByRole("translation"),
+        promptVersion: "segmented-translation-v2",
+        systemPromptHash: crypto.createHash("sha256").update(systemPrompt).digest("hex"),
+        glossaryCount: glossarySelection.selected.length,
+        selectedTerminology: glossarySelection.selected,
+        stylePreferencesApplied: Boolean(stylePreferences.trim()),
+        stylePreferencesHash: stylePreferences.trim()
+            ? crypto.createHash("sha256").update(stylePreferences.trim()).digest("hex")
+            : undefined,
+        ...(process.env.TRANSLATION_PROMPT_AUDIT_CONTENT === "1" ? { systemPrompt, userPrompt: messages[1]?.content } : {}),
+    });
 
     const response = await chatCompletion(
         resolveModelByRole("translation"),
@@ -899,14 +982,16 @@ async function translateBatch(
     targetLanguage: SupportedTranslationLanguage,
     glossary: TranslationTerminologyEntry[] = [],
     stylePreferences = "",
+    threadId?: string,
 ): Promise<Record<string, string>> {
     const batchSegments = batch.segmentIds.map((id) => segmentMap.get(id)).filter((v): v is TranslationSegment => Boolean(v));
 
     let lastError: Error | null = null;
     let results: Record<string, string> = {};
     for (let attempt = 0; attempt <= TRANSLATE_BATCH_MAX_RETRIES; attempt++) {
+        if (threadId) throwIfExecutionCancelled(threadId);
         try {
-            results = await translateBatchOnce(batch, batchSegments, targetLanguage, glossary, stylePreferences);
+            results = await translateBatchOnce(batch, batchSegments, targetLanguage, glossary, stylePreferences, threadId);
             const missing = missingSegmentIds(batch, results);
             if (missing.length === 0) return results;
 
@@ -930,11 +1015,12 @@ async function translateBatch(
         const chunks = chunkIds(missing, TRANSLATE_REPAIR_CHUNK_SIZE);
 
         for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
+            if (threadId) throwIfExecutionCancelled(threadId);
             const segmentIds = chunks[chunkIndex]!;
             const repairBatch = buildRepairBatch(batch, segmentIds, repairRound, chunkIndex + 1);
             const repairSegments = segmentIds.map((id) => segmentMap.get(id)).filter((v): v is TranslationSegment => Boolean(v));
             try {
-                const repaired = await translateBatchOnce(repairBatch, repairSegments, targetLanguage, glossary, stylePreferences);
+                const repaired = await translateBatchOnce(repairBatch, repairSegments, targetLanguage, glossary, stylePreferences, threadId);
                 results = { ...results, ...repaired };
             } catch (err: any) {
                 lastError = err;
@@ -948,6 +1034,7 @@ async function translateBatch(
 
     console.warn(`[translateBatch] ${batch.batchId} has ${remaining.length} remaining segments. Running individual segment translation fallback...`);
     for (const segmentId of remaining) {
+        if (threadId) throwIfExecutionCancelled(threadId);
         const seg = segmentMap.get(segmentId);
         if (!seg) continue;
         try {
@@ -962,7 +1049,7 @@ async function translateBatch(
                     nextSummaries: batch.contextWindow.nextSummaries,
                 }
             };
-            const singleResult = await translateBatchOnce(singleBatch, [seg], targetLanguage, glossary, stylePreferences);
+            const singleResult = await translateBatchOnce(singleBatch, [seg], targetLanguage, glossary, stylePreferences, threadId);
             if (singleResult[segmentId]) {
                 results[segmentId] = singleResult[segmentId];
                 console.log(`[translateBatch] Successfully translated segment ${segmentId} individually.`);
@@ -974,13 +1061,7 @@ async function translateBatch(
 
     const finalRemaining = missingSegmentIds(batch, results);
     if (finalRemaining.length > 0) {
-        console.warn(`[translateBatch] ${batch.batchId} failed after all retries, repairs, and individual fallbacks. Falling back to source text for ${finalRemaining.length} segments: ${finalRemaining.join(", ")}`);
-        for (const segmentId of finalRemaining) {
-            const seg = segmentMap.get(segmentId);
-            if (seg) {
-                results[segmentId] = seg.source;
-            }
-        }
+        console.warn(`[translateBatch] ${batch.batchId} failed after all retries, repairs, and individual fallbacks. Leaving ${finalRemaining.length} segments failed for QA/review: ${finalRemaining.join(", ")}`);
     }
 
     return results;
@@ -1022,6 +1103,30 @@ export async function runSegmentedTranslation(
     const batches = buildBatches(segments);
     const segmentMap = new Map(segments.map((s) => [s.id, s]));
     const draftSegments: Record<string, DraftSegmentValue> = {};
+    const resumeDraftSegments = options.resumeDraftSegments || {};
+    for (const segment of segments) {
+        const candidate = resumeDraftSegments[segment.id] as any;
+        const target = typeof candidate?.target === "string" ? candidate.target.trim() : "";
+        if (!target) continue;
+        if (looksCopiedFromSource(segment.source, target, targetLanguage)) continue;
+        draftSegments[segment.id] = {
+            target,
+            status: "translated",
+            batchId: String(candidate?.batchId || "resumed"),
+            updatedAt: String(candidate?.updatedAt || new Date().toISOString()),
+        };
+    }
+    const pendingBatches = batches
+        .map(batch => ({
+            ...batch,
+            segmentIds: batch.segmentIds.filter(segmentId => !draftSegments[segmentId]),
+        }))
+        .filter(batch => batch.segmentIds.length > 0);
+    const checkpointPaths = options.checkpointPaths || {
+        segments: "segments.json",
+        draftSegments: "draft_segments.json",
+        draft: "draft.txt",
+    };
 
     const meta: TranslationSegmentMeta[] = segments.map((s) => ({
         id: s.id,
@@ -1031,11 +1136,23 @@ export async function runSegmentedTranslation(
         pageNumber: s.pageNumber,
     }));
     bus?.emit_segment_parsed(segments.length, meta);
+    bus?.emit_vfs(checkpointPaths.segments, JSON.stringify(meta, null, 2));
+    if (Object.keys(draftSegments).length > 0) {
+        bus?.emit_vfs(checkpointPaths.draftSegments, JSON.stringify(draftSegments, null, 2));
+    }
 
-    let done = 0;
+    let done = Object.keys(draftSegments).length;
+    if (done > 0) {
+        bus?.emit_translation_progress({
+            done,
+            total: segments.length,
+            percent: segments.length > 0 ? Math.round((done / segments.length) * 100) : 100,
+        });
+    }
     const failedIds = new Set<string>();
     const runBatch = async (batch: TranslationBatch) => {
-        const results = await translateBatch(batch, segmentMap, targetLanguage, glossary, stylePreferences);
+        throwIfExecutionCancelled(threadId);
+        const results = await translateBatch(batch, segmentMap, targetLanguage, glossary, stylePreferences, threadId);
         for (const segmentId of batch.segmentIds) {
             const target = (results[segmentId] ?? "").trim();
             if (!target) {
@@ -1065,11 +1182,19 @@ export async function runSegmentedTranslation(
                 percent: segments.length > 0 ? Math.round((done / segments.length) * 100) : 100,
             });
         }
+        bus?.emit_vfs(checkpointPaths.draftSegments, JSON.stringify(draftSegments, null, 2));
+        const partialDraft = segments
+            .slice()
+            .sort((left, right) => left.order - right.order)
+            .map(segment => draftSegments[segment.id]?.target || "")
+            .filter(Boolean)
+            .join("\n\n");
+        bus?.emit_vfs(checkpointPaths.draft, partialDraft);
     };
 
     try {
         await runWithConcurrency(
-            batches,
+            pendingBatches,
             async (batch) => await runBatch(batch),
             DEFAULT_CONCURRENCY
         );

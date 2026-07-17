@@ -161,6 +161,12 @@ export class AgentClientService implements OnModuleDestroy {
     return {
       promise,
       unsubscribe: () => {
+        void firstValueFrom(
+          this.client.send("agent.legal.cancel", {
+            threadId,
+            executionId: promptContext?.workflowExecutionId,
+          }).pipe(timeout(5000))
+        ).catch(() => undefined);
         if (sub) sub.unsubscribe();
         settle?.();
       }

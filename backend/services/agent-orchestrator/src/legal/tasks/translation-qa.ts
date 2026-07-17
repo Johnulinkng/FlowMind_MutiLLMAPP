@@ -3,6 +3,8 @@ import { getBus } from "../stream/agent-bus";
 import { chatCompletion, type LLMMessage } from "../llm/client";
 import { resolveModelByRole } from "../llm/model-routing";
 import { buildTranslationQASlidingWindowPrompt, buildTranslationQASystemPrompt, buildTranslationQATerminologyPrompt } from "../prompts";
+import * as crypto from "node:crypto";
+import { throwIfExecutionCancelled } from "../stream/cancellation";
 
 interface Segment {
     id: string;
@@ -118,9 +120,11 @@ async function chatCompletionWithRetry(
     maxTokens: number,
     temperature = 0,
     options?: any,
-    maxRetries = 3
+    maxRetries = 3,
+    threadId?: string,
 ): Promise<any> {
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
+        if (threadId) throwIfExecutionCancelled(threadId);
         try {
             return await chatCompletion(model, messages, undefined, maxTokens, temperature, options);
         } catch (err: any) {
@@ -190,10 +194,8 @@ function extractCandidates(segments: Segment[]): TermCandidate[] {
 }
 
 async function saveVfsToDatabase(threadId: string): Promise<void> {
-    const apiGatewayUrl = process.env.API_GATEWAY_URL || "http://localhost:4300";
-    const url = `${apiGatewayUrl}/api/v1/internal/sessions/${threadId}/canvas`;
-
-    // Gather all persisted VFS files from globalVFS
+    // Workflow-task persistence is driven by VFS events in the Gateway. Re-emit
+    // the current snapshot instead of PATCHing a not-yet-created assistant message.
     const allPaths = globalVFS.list();
     const persistedFiles: Record<string, string> = {};
 
@@ -204,6 +206,7 @@ async function saveVfsToDatabase(threadId: string): Promise<void> {
             "opinion_response.txt",
             "claims_amendment.txt",
             "oa_stage0_reasoning_report.json",
+            "oa_evidence_validation.json",
             "oa_stage0_context.json",
             "oa_final_quality_review.json",
             "source.txt",
@@ -211,7 +214,9 @@ async function saveVfsToDatabase(threadId: string): Promise<void> {
             "segments.json",
             "draft_segments.json",
             "translation_manifest.json",
-            "translation_edits.json"
+            "translation_edits.json",
+            "translation_qa_versions.json",
+            "translation_review_items.json"
         ]);
         return set.has(path) || path.startsWith("translations/");
     }
@@ -225,35 +230,16 @@ async function saveVfsToDatabase(threadId: string): Promise<void> {
         }
     }
 
-    if (Object.keys(persistedFiles).length === 0) {
-        console.log(`[QA Agent] No files to save to DB for session ${threadId}`);
-        return;
-    }
-
-    console.log(`[QA Agent] Saving ${Object.keys(persistedFiles).length} files to DB for session ${threadId} via ${url}...`);
-
-    try {
-        const response = await fetch(url, {
-            method: "PATCH",
-            headers: {
-                "Content-Type": "application/json"
-            },
-            body: JSON.stringify({
-                vfsFiles: persistedFiles
-            })
-        });
-
-        if (!response.ok) {
-            console.error(`[QA Agent] Failed to save VFS to DB: status=${response.status}`);
-        } else {
-            console.log(`[QA Agent] Successfully saved VFS to DB for session ${threadId}`);
-        }
-    } catch (err: any) {
-        console.error(`[QA Agent] Error saving VFS to DB for session ${threadId}: ${err.message}`);
+    const bus = getBus(threadId);
+    for (const [path, content] of Object.entries(persistedFiles)) {
+        bus?.emit_vfs(path, content);
     }
 }
 
-export async function triggerTranslationQA(threadId: string, targetLanguage = "zh"): Promise<void> {
+export async function triggerTranslationQA(
+    threadId: string,
+    targetLanguage = "zh"
+): Promise<{ status: "success" | "review_required"; issueCount: number; autoFixCount: number }> {
     return globalVFS.runWithThread(threadId, async () => {
         const bus = getBus(threadId);
         console.log(`[QA Agent] Triggered QA for thread ${threadId}`);
@@ -262,12 +248,17 @@ export async function triggerTranslationQA(threadId: string, targetLanguage = "z
             // Check if multi-document manifest exists
             const manifestRaw = globalVFS.read("translation_manifest.json");
             let allPassed = true;
+            let issueCount = 0;
+            let autoFixCount = 0;
             if (manifestRaw) {
                 try {
                     const manifest = JSON.parse(manifestRaw);
                     console.log(`[QA Agent] Found translation manifest with ${manifest.documents?.length} documents`);
                     for (const doc of manifest.documents || []) {
-                        allPassed = (await runQAOnDocumentPaths(threadId, doc.segmentsPath, doc.draftSegmentsPath, doc.draftPath, targetLanguage)) && allPassed;
+                        const result = await runQAOnDocumentPaths(threadId, doc.segmentsPath, doc.draftSegmentsPath, doc.draftPath, targetLanguage);
+                        allPassed = result.completed && allPassed;
+                        issueCount += result.issueCount;
+                        autoFixCount += result.autoFixCount;
                     }
                     // Reconstruct the root draft.txt
                     const combinedDraft = (manifest.documents || [])
@@ -284,9 +275,17 @@ export async function triggerTranslationQA(threadId: string, targetLanguage = "z
                 }
             } else {
                 // Single document QA
-                allPassed = await runQAOnDocumentPaths(threadId, "segments.json", "draft_segments.json", "draft.txt", targetLanguage);
+                const result = await runQAOnDocumentPaths(threadId, "segments.json", "draft_segments.json", "draft.txt", targetLanguage);
+                allPassed = result.completed;
+                issueCount = result.issueCount;
+                autoFixCount = result.autoFixCount;
             }
             if (!allPassed) throw new Error("Translation QA did not complete for every document.");
+            return {
+                status: issueCount > 0 ? "review_required" : "success",
+                issueCount,
+                autoFixCount,
+            };
         } finally {
             // Always save to database at the end of the entire QA process!
             await saveVfsToDatabase(threadId);
@@ -300,7 +299,7 @@ async function runQAOnDocumentPaths(
     draftSegmentsPath: string,
     draftPath: string,
     targetLanguage: string
-): Promise<boolean> {
+): Promise<{ completed: boolean; issueCount: number; autoFixCount: number }> {
     const bus = getBus(threadId);
     console.log(`[QA Agent] Starting QA on document paths: segments=${segmentsPath}, draftSegments=${draftSegmentsPath}`);
 
@@ -312,7 +311,16 @@ async function runQAOnDocumentPaths(
         }
     } catch (err: any) {
         console.error(`[QA Agent] Failed to read/parse ${draftSegmentsPath}: ${err.message}`);
-        return false;
+        return { completed: false, issueCount: 0, autoFixCount: 0 };
+    }
+
+    const existingQaStatus = String((draftSegmentsData as any)?.__qaStatus?.status || "");
+    if (["complete", "review_required"].includes(existingQaStatus)) {
+        return {
+            completed: true,
+            issueCount: Number((draftSegmentsData as any).__qaStatus?.issueCount || 0),
+            autoFixCount: Number((draftSegmentsData as any).__qaStatus?.autoFixCount || 0),
+        };
     }
 
     // Set status to in_progress and write immediately so frontend can show "质检进行中..."
@@ -379,6 +387,8 @@ async function runQAOnDocumentPaths(
                 4096,
                 0,
                 { responseFormat: { type: "json_object" } }
+                ,3,
+                threadId,
             );
             const rawContent = response.choices[0]?.message?.content;
             const content = typeof rawContent === "string" ? rawContent : "{}";
@@ -445,6 +455,8 @@ async function runQAOnDocumentPaths(
                 4096,
                 0,
                 { responseFormat: { type: "json_object" } }
+                ,3,
+                threadId,
             );
 
             const rawContent = response.choices[0]?.message?.content;
@@ -509,13 +521,16 @@ async function runQAOnDocumentPaths(
             };
         }
 
+        const issueCount = sortedSegments.reduce((sum, segment) => sum + (segment.reviewIssues?.length || 0), 0);
+        const autoFixCount = sortedSegments.reduce((sum, segment) => sum + (segment.changes?.length || 0), 0);
+
         // Add final status metadata
         nextDraftSegments.__qaStatus = {
-            status: "complete",
+            status: issueCount > 0 ? "review_required" : "complete",
             ts: Date.now(),
             reviewedSegments: sortedSegments.length,
-            issueCount: sortedSegments.reduce((sum, segment) => sum + (segment.reviewIssues?.length || 0), 0),
-            autoFixCount: sortedSegments.reduce((sum, segment) => sum + (segment.changes?.length || 0), 0),
+            issueCount,
+            autoFixCount,
         };
 
         // Save back to VFS
@@ -528,14 +543,57 @@ async function runQAOnDocumentPaths(
         bus?.emit_vfs(draftPath, nextDraftText);
         bus?.emit_draft_snapshot(nextDraftText);
 
+        const prefix = draftSegmentsPath.includes("/")
+            ? draftSegmentsPath.slice(0, draftSegmentsPath.lastIndexOf("/") + 1)
+            : "";
+        const qaVersionsPath = `${prefix}translation_qa_versions.json`;
+        const reviewItemsPath = `${prefix}translation_review_items.json`;
+        const beforeDraft = sortedSegments
+            .map(segment => String((draftSegmentsData[segment.id] as any)?.target || ""))
+            .join("\n\n");
+        const segmentDiffs = sortedSegments
+            .map(segment => {
+                const before = String((draftSegmentsData[segment.id] as any)?.target || "");
+                return {
+                    segmentId: segment.id,
+                    before,
+                    after: segment.target,
+                    changed: before !== segment.target,
+                    changes: segment.changes || [],
+                    reviewIssues: segment.reviewIssues || [],
+                };
+            })
+            .filter(diff => diff.changed || diff.reviewIssues.length > 0);
+        const versions = {
+            version: 1,
+            createdAt: new Date().toISOString(),
+            drafts: [
+                { version: 1, stage: "before_qa", hash: crypto.createHash("sha256").update(beforeDraft).digest("hex") },
+                { version: 2, stage: issueCount > 0 ? "qa_review_required" : "qa_complete", hash: crypto.createHash("sha256").update(nextDraftText).digest("hex") },
+            ],
+            segmentDiffs,
+            issueCount,
+            autoFixCount,
+        };
+        const reviewItems = sortedSegments.flatMap(segment => (segment.reviewIssues || []).map(issue => ({
+            segmentId: segment.id,
+            source: segment.source,
+            target: segment.target,
+            ...issue,
+        })));
+        globalVFS.write(qaVersionsPath, JSON.stringify(versions, null, 2));
+        globalVFS.write(reviewItemsPath, JSON.stringify({ status: issueCount > 0 ? "review_required" : "complete", items: reviewItems }, null, 2));
+        bus?.emit_vfs(qaVersionsPath, JSON.stringify(versions, null, 2));
+        bus?.emit_vfs(reviewItemsPath, JSON.stringify({ status: issueCount > 0 ? "review_required" : "complete", items: reviewItems }, null, 2));
+
         console.log(`[QA Agent] QA finished successfully for ${draftSegmentsPath}`);
-        return true;
+        return { completed: true, issueCount, autoFixCount };
     } catch (err: any) {
         console.error(`[QA Agent] QA execution failed for ${draftSegmentsPath}: ${err.message}`);
         // Fallback error status in VFS
         draftSegmentsData.__qaStatus = { status: "failed", error: err.message, ts: Date.now() };
         globalVFS.write(draftSegmentsPath, JSON.stringify(draftSegmentsData, null, 2));
         bus?.emit_vfs(draftSegmentsPath, JSON.stringify(draftSegmentsData, null, 2));
-        return false;
+        return { completed: false, issueCount: 0, autoFixCount: 0 };
     }
 }

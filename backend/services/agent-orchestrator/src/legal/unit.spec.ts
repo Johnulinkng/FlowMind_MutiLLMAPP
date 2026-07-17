@@ -12,6 +12,12 @@
 import test = require("node:test");
 import assert = require("node:assert");
 
+// Unit tests replace the provider transport with deterministic local responses;
+// explicit role names keep model routing from depending on a developer .env.
+process.env.LEGAL_MODEL_INTENT ||= "test-intent-flash-model";
+process.env.LEGAL_MODEL_DRAFTING ||= "test-drafting-model";
+process.env.LEGAL_MODEL_UNIFIED ||= "test-unified-flash-model";
+
 // ─── 1. VirtualFileSystem ────────────────────────────────────────────────────
 test("VirtualFileSystem: read/write/list", async (t) => {
     const { FilesystemMiddleware, VirtualFileSystem } = await import("./middleware/filesystem");
@@ -50,7 +56,7 @@ test("VirtualFileSystem: read/write/list", async (t) => {
 
 // ─── 1.5 Segmented translation planner ───────────────────────────────────────
 test("Segmented translation: segmentation and batching", async (t) => {
-    const { buildSegments, buildBatches } = await import("./tasks/segmented-translation");
+    const { buildSegments, buildBatches, buildTranslationBatchMessages } = await import("./tasks/segmented-translation");
 
     await t.test("preserves code blocks containing double newlines as a single segment", () => {
         const input = [
@@ -127,6 +133,29 @@ test("Segmented translation: segmentation and batching", async (t) => {
         const flattened = batches.flatMap((b: any) => b.segmentIds);
         assert.strictEqual(flattened.length, segments.length, "All segments should be covered");
         assert.strictEqual(new Set(flattened).size, segments.length, "No segment should be duplicated");
+    });
+
+    await t.test("actual batch prompt caps glossary at 80, resolves conflicts, and injects style", () => {
+        const source = Array.from({ length: 100 }, (_, index) => `term${index}`).join(" ");
+        const segments = buildSegments(source);
+        const batch = buildBatches(segments, 20_000, 1_000, 6)[0]!;
+        const glossary: any[] = Array.from({ length: 100 }, (_, index) => ({
+            terms: { en: `term${index}`, zh: `术语${index}` },
+            confirmationLevel: "confirmed",
+            isPreferred: true,
+            version: 1,
+        }));
+        glossary.unshift({
+            terms: { en: "term0", zh: "错误译法" },
+            confirmationLevel: "suggested",
+            isPreferred: false,
+            version: 9,
+        });
+        const built = buildTranslationBatchMessages(batch, segments, "zh", glossary, "Prefer concise semicolon-separated claim clauses.");
+        assert.equal(built.glossarySelection.selected.length, 80);
+        assert.equal(built.glossarySelection.selected.find(term => term.source === "term0")?.target, "术语0");
+        assert.ok(built.systemPrompt.includes("Prefer concise semicolon-separated claim clauses."));
+        assert.equal(built.messages[0]?.content, built.systemPrompt);
     });
 });
 
@@ -390,6 +419,7 @@ test("draft_oa_reply: final opinion quality gate", async (t) => {
         buildClaimAmendmentFromText,
         assessFinalOpinionQuality,
         parseStage0StructuredReport,
+        validateStage0EvidenceAnchors,
     } = await import("./tools/draft_oa_reply");
 
     await t.test("flags sparse drafts and accepts dense drafts", () => {
@@ -397,7 +427,8 @@ test("draft_oa_reply: final opinion quality gate", async (t) => {
         const amendmentPlan = buildClaimAmendmentFromText("1. amended claim text");
         const sparse = assessFinalOpinionQuality("### 一、结论\nD1 与 D3 不能结合。", argumentDraft, amendmentPlan);
         assert.equal(sparse.shouldExpand, true);
-        assert.ok(sparse.reasons.some((reason: string) => reason.includes("shorter")));
+        assert.ok(!sparse.reasons.some((reason: string) => reason.includes("shorter")));
+        assert.ok(sparse.advisories.some((reason: string) => reason.includes("soft")));
 
         const denseText = [
             "### 一、修改概述\n修改依据、修改目的和不超范围理由。",
@@ -440,6 +471,60 @@ test("draft_oa_reply: final opinion quality gate", async (t) => {
         assert.ok(review.reasons.includes("current claim version is not verified"));
         assert.ok(review.reasons.includes("no-new-matter check is not verified"));
     });
+
+    await t.test("does not accept a calculated deadline disguised as a notice-page fact", () => {
+        const review = assessFinalOpinionQuality(
+            "### 结论\n修改依据、修改目的、不超范围，恳请审查员授予专利权。",
+            buildArgumentDraftFromText("完整争辩"),
+            buildClaimAmendmentFromText("1. amended claim text"),
+            {
+                applicationInfo: {
+                    applicationNo: { status: "verified" },
+                    noticeNo: { status: "verified" },
+                    replyDeadline: { value: "2026-08-01", kind: "derived", evidence: "通知书第2页", status: "verified" },
+                },
+                currentClaimVersion: { status: "verified" },
+                responseMatrix: [{}],
+                formalValidation: {
+                    allRejectionPointsCovered: { status: "verified" },
+                    noNewMatter: { status: "verified" },
+                    replacementPages: { status: "not_applicable" },
+                    amendmentComparison: { status: "not_applicable" },
+                },
+            },
+        );
+        assert.ok(review.reasons.includes("reply deadline is not verified"));
+    });
+
+    await t.test("verifies structured evidence against the cited indexed page and rejects wrong-page quotes", () => {
+        const pageOne = "审查员认为权利要求1相对于D1不具备创造性。";
+        const pageTwo = "说明书明确记载传感器在第二采样周期执行校准。";
+        const source = `<§§FM_PAGE:1§§>${pageOne}<§§FM_PAGE:2§§>${pageTwo}`;
+        const rawContext = `[ATTACHED DOCUMENTS SUMMARY]\nResolved files: 1\n\n[DOCUMENT 1: notice.pdf]\n${source}`;
+        const documentIndex = [{
+            docId: "doc_notice",
+            filename: "notice.pdf",
+            pages: [
+                { pageNumber: 1, start: 0, end: pageOne.length },
+                { pageNumber: 2, start: pageOne.length, end: source.length },
+            ],
+            sections: [],
+        }];
+        const report = {
+            responseMatrix: [{
+                evidence: [{ docId: "doc_notice", filename: "notice.pdf", pageNumber: 1, quote: "权利要求1相对于D1不具备创造性" }],
+                specificationBasis: [{ docId: "doc_notice", filename: "notice.pdf", pageNumber: 2, quote: "第二采样周期执行校准" }],
+            }],
+        };
+        const valid = validateStage0EvidenceAnchors(report, documentIndex, rawContext);
+        assert.equal(valid.status, "verified");
+        assert.equal(valid.verifiedAnchorCount, 2);
+
+        report.responseMatrix[0]!.evidence[0]!.pageNumber = 2;
+        const invalid = validateStage0EvidenceAnchors(report, documentIndex, rawContext);
+        assert.equal(invalid.status, "needs_review");
+        assert.ok(invalid.errors.some((error) => error.code === "EVIDENCE_QUOTE_NOT_FOUND"));
+    });
 });
 
 test("translate_document: input validation", async (t) => {
@@ -450,6 +535,44 @@ test("translate_document: input validation", async (t) => {
         assert.ok(result.error, "Should return error when threadId is missing");
         assert.ok(result.error.includes("threadId"), "Error should mention threadId");
     });
+});
+
+test("terminology preflight scans the tail of a source larger than the former limits", async () => {
+    const originalFetch = globalThis.fetch;
+    const originalModel = process.env.LEGAL_MODEL_EXTRACTION;
+    process.env.LEGAL_MODEL_EXTRACTION = "test-extraction-model";
+    globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+        const body = String(init?.body || "");
+        const content = body.includes("TAILTERM")
+            ? JSON.stringify({ terms: [{
+                sourceLanguage: "en",
+                targetLanguage: "zh",
+                sourceTerm: "TAILTERM",
+                targetTerm: "尾部术语",
+                terms: { en: "TAILTERM", zh: "尾部术语" },
+                confidence: 0.99,
+                frequency: 1,
+                context: "TAILTERM",
+                reason: "tail marker",
+            }] })
+            : JSON.stringify({ terms: [] });
+        return new Response(JSON.stringify({ choices: [{ message: { content }, finish_reason: "stop" }] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+        });
+    }) as typeof fetch;
+    try {
+        const { extractTerminologyFromSource } = await import("./tasks/terminology-extraction");
+        const sourceText = `${"ordinary patent content ".repeat(5_000)}\nTAILTERM`;
+        const result = await extractTerminologyFromSource({ sourceText, sourceLanguage: "en", targetLanguage: "zh", maxTerms: 50 });
+        assert.equal(result.scannedCharacters, sourceText.length);
+        assert.ok(result.chunkCount > 1);
+        assert.ok(result.terms.some(term => term.sourceTerm === "TAILTERM" && term.targetTerm === "尾部术语"));
+    } finally {
+        globalThis.fetch = originalFetch;
+        if (originalModel === undefined) delete process.env.LEGAL_MODEL_EXTRACTION;
+        else process.env.LEGAL_MODEL_EXTRACTION = originalModel;
+    }
 });
 
 test("translation QA: reviews persisted segments and records a verifiable status", async () => {
@@ -796,11 +919,12 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         assert.ok(opinionPrompt.includes("后续不会再让模型整篇重写"));
         assert.ok(amendmentPrompt.includes("不要只根据摘要改写权利要求"));
     });
-    await t.test("OA quality prompts require dense final prose", () => {
+    await t.test("OA quality prompts keep drafting depth but treat 6000 characters as guidance", () => {
         const argumentQuality = buildOATextArgumentQualityInstructions();
         const finalQuality = buildOATextFinalQualityInstructions();
         assert.ok(argumentQuality.includes("D1/D2/D3"));
-        assert.ok(finalQuality.includes("不少于 6000"));
+        assert.ok(finalQuality.includes("6000 个中文字符仅是"));
+        assert.ok(finalQuality.includes("不是通过门槛"));
     });
 });
 

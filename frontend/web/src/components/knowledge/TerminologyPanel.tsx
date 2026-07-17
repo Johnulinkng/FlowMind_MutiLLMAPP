@@ -202,8 +202,13 @@ export default function TerminologyPanel() {
   }
 
   function handleExport() {
-    const tsv = ["ZH\tEN\tJA\tKO\tDomain\tSource",
-      ...terms.map(t => `${termValue(t, "zh")}\t${termValue(t, "en")}\t${termValue(t, "ja")}\t${termValue(t, "ko")}\t${t.domain ?? ""}\t${t.source ?? "system"}`)
+    const cell = (value: unknown) => String(value ?? "").replace(/[\t\r\n]+/g, " ").trim();
+    const tsv = ["ZH\tEN\tJA\tKO\tDomain\tSource\tConfirmationLevel\tIsPreferred\tConfidence\tSourceLanguage\tTargetLanguage\tProjectId\tPatentFamilyId\tVersion",
+      ...terms.map(t => [
+        termValue(t, "zh"), termValue(t, "en"), termValue(t, "ja"), termValue(t, "ko"),
+        t.domain, t.source ?? "system", t.confirmationLevel, t.isPreferred, t.confidence,
+        t.sourceLanguage, t.targetLanguage, t.projectId, t.patentFamilyId, t.version,
+      ].map(cell).join("\t"))
     ].join("\n");
     const blob = new Blob([tsv], { type: "text/tab-separated-values" });
     const a = document.createElement("a");

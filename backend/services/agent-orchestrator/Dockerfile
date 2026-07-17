@@ -20,6 +20,11 @@ RUN npm run build --workspace @flowmind/contracts \
  && npm prune --omit=dev
 
 FROM node:22-bookworm-slim AS runtime
+ARG VCS_REF=unknown
+ARG BUILD_DATE=unknown
+LABEL org.opencontainers.image.revision=$VCS_REF \
+      org.opencontainers.image.created=$BUILD_DATE \
+      org.opencontainers.image.source-path="backend/services/agent-orchestrator"
 WORKDIR /app
 ENV NODE_ENV=production
 

@@ -82,7 +82,12 @@ export async function getEmbedding(text: string): Promise<number[]> {
 }
 
 export async function searchKnowledgeBase(collectionName: string, query: string, limit = 5) {
-    await ensureVectorCollection(collectionName, { recreateIfEmpty: true });
+    const result = await searchKnowledgeBaseWithEvidence(collectionName, query, limit);
+    return result.hits.map(hit => hit.text).join("\n\n---\n\n");
+}
+
+export async function searchKnowledgeBaseWithEvidence(collectionName: string, query: string, limit = 5) {
+    const collection = await ensureVectorCollection(collectionName, { recreateIfEmpty: true });
     const vector = await getEmbedding(query);
 
     const results = await qdrant.search(collectionName, {
@@ -91,5 +96,18 @@ export async function searchKnowledgeBase(collectionName: string, query: string,
         with_payload: true
     });
 
-    return results.map(r => r.payload?.text).join("\n\n---\n\n");
+    return {
+        collection: collectionName,
+        pointsCount: collection.pointsCount,
+        hits: results
+            .map(result => ({
+                id: String(result.id),
+                score: Number(result.score || 0),
+                text: String(result.payload?.text || "").trim(),
+                source: String(result.payload?.source || result.payload?.document || result.payload?.title || "").trim(),
+                version: String(result.payload?.version || result.payload?.effective_date || result.payload?.updated_at || "").trim(),
+                locator: String(result.payload?.locator || result.payload?.article || result.payload?.paragraph || "").trim(),
+            }))
+            .filter(hit => hit.text),
+    };
 }

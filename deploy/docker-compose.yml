@@ -85,6 +85,9 @@ services:
     build:
       context: ../
       dockerfile: backend/services/agent-orchestrator/Dockerfile
+      args:
+        VCS_REF: ${FLOWMIND_COMMIT_SHA:-unknown}
+        BUILD_DATE: ${FLOWMIND_BUILD_DATE:-unknown}
     image: flowmind-agent:local
     container_name: flowmind-agent-orchestrator
     restart: unless-stopped
@@ -123,6 +126,8 @@ services:
       API_GATEWAY_URL: http://api-gateway:4300
       REDIS_URL: redis://redis:6379
       TRANSLATION_BATCH_CONCURRENCY: ${TRANSLATION_BATCH_CONCURRENCY:-8}
+      # Test-only audit switch; enable on dev to retain the resolved segmented prompt.
+      TRANSLATION_PROMPT_AUDIT_CONTENT: ${TRANSLATION_PROMPT_AUDIT_CONTENT:-0}
     ports:
       - "4501:4501"
 
@@ -130,6 +135,9 @@ services:
     build:
       context: ../
       dockerfile: backend/services/api-gateway/Dockerfile
+      args:
+        VCS_REF: ${FLOWMIND_COMMIT_SHA:-unknown}
+        BUILD_DATE: ${FLOWMIND_BUILD_DATE:-unknown}
     image: flowmind-api:local
     container_name: flowmind-api-gateway
     restart: unless-stopped
@@ -176,7 +184,7 @@ services:
       GEMINI_FILE_TRANSPORT: ${GEMINI_FILE_TRANSPORT:-}
       GEMINI_INLINE_PDF_DPI: ${GEMINI_INLINE_PDF_DPI:-96}
       GEMINI_INLINE_TIMEOUT_MS: ${GEMINI_INLINE_TIMEOUT_MS:-120000}
-      ARK_API_KEY: ${ARK_API_KEY}
+      ARK_API_KEY: ${ARK_API_KEY:-}
       REDIS_URL: redis://redis:6379
       ALIYUN_ACCESS_KEY_ID: ${ALIYUN_ACCESS_KEY_ID}
       ALIYUN_ACCESS_KEY_SECRET: ${ALIYUN_ACCESS_KEY_SECRET}
@@ -206,6 +214,9 @@ services:
     build:
       context: ../
       dockerfile: frontend/web/Dockerfile
+      args:
+        VCS_REF: ${FLOWMIND_COMMIT_SHA:-unknown}
+        BUILD_DATE: ${FLOWMIND_BUILD_DATE:-unknown}
     image: flowmind-web:local
     container_name: flowmind-web
     restart: unless-stopped

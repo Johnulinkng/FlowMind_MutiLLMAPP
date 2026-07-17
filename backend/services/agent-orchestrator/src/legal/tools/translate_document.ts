@@ -45,11 +45,57 @@ export const translate_document: Tool = {
         
         if (!targetLanguage) targetLanguage = /[\u3400-\u9fff]/.test(source) ? "en" : "zh";
 
+        const checkpointPrefix = typeof args.__translationCheckpointPrefix === "string"
+            ? args.__translationCheckpointPrefix.replace(/\/+$/, "").trim()
+            : "";
+        const checkpointPaths = checkpointPrefix
+            ? {
+                segments: `${checkpointPrefix}/segments.json`,
+                draftSegments: `${checkpointPrefix}/draft_segments.json`,
+                draft: `${checkpointPrefix}/draft.txt`,
+            }
+            : {
+                segments: "segments.json",
+                draftSegments: "draft_segments.json",
+                draft: "draft.txt",
+            };
+        let resumeDraftSegments: Record<string, any> = {};
+        try {
+            const rawCheckpoint = globalVFS.read(checkpointPaths.draftSegments);
+            if (rawCheckpoint) resumeDraftSegments = JSON.parse(rawCheckpoint);
+        } catch {
+            resumeDraftSegments = {};
+        }
+        const resumedQaStatus = String((resumeDraftSegments as any)?.__qaStatus?.status || "");
+        const resumedSegmentsRaw = globalVFS.read(checkpointPaths.segments);
+        const resumedDraft = globalVFS.read(checkpointPaths.draft) || "";
+        if (["complete", "review_required"].includes(resumedQaStatus) && resumedSegmentsRaw && resumedDraft.trim()) {
+            const resumedSegments = JSON.parse(resumedSegmentsRaw) as any[];
+            globalVFS.write("segments.json", resumedSegmentsRaw);
+            globalVFS.write("draft_segments.json", JSON.stringify(resumeDraftSegments, null, 2));
+            globalVFS.write("draft.txt", resumedDraft);
+            bus?.emit_vfs("segments.json", resumedSegmentsRaw);
+            bus?.emit_vfs("draft_segments.json", JSON.stringify(resumeDraftSegments, null, 2));
+            bus?.emit_vfs("draft.txt", resumedDraft);
+            bus?.emit_draft_snapshot(resumedDraft);
+            return {
+                status: "translated",
+                artifact: "draft.txt",
+                segmentCount: resumedSegments.length,
+                segments: resumedSegments,
+                draftSegments: resumeDraftSegments,
+                draft: resumedDraft,
+                pipeline: "segmented_translation_resumed_after_qa",
+            };
+        }
+
         const result = await runSegmentedTranslation(source, __threadId, {
             scopeInstruction: typeof args.__currentUserQuery === "string" ? args.__currentUserQuery : undefined,
             glossary: Array.isArray(args.__translationTerminology) ? args.__translationTerminology : [],
             targetLanguage: targetLanguage,
             stylePreferences: typeof args.__translationStylePreferences === "string" ? args.__translationStylePreferences : "",
+            resumeDraftSegments,
+            checkpointPaths,
         });
         const selectedSource = result.segments
             .slice()
@@ -65,6 +111,12 @@ export const translate_document: Tool = {
         globalVFS.write("draft.txt", result.draft);
         bus?.emit_vfs("draft_segments.json", JSON.stringify(result.draftSegments, null, 2));
         bus?.emit_vfs("draft.txt", result.draft);
+        if (checkpointPrefix) {
+            globalVFS.write(checkpointPaths.draftSegments, JSON.stringify(result.draftSegments, null, 2));
+            globalVFS.write(checkpointPaths.draft, result.draft);
+            bus?.emit_vfs(checkpointPaths.draftSegments, JSON.stringify(result.draftSegments, null, 2));
+            bus?.emit_vfs(checkpointPaths.draft, result.draft);
+        }
 
         const meta: TranslationSegmentMeta[] = result.segments.map((s) => ({
             id: s.id,
@@ -75,6 +127,10 @@ export const translate_document: Tool = {
         }));
         globalVFS.write("segments.json", JSON.stringify(meta, null, 2));
         bus?.emit_vfs("segments.json", JSON.stringify(meta, null, 2));
+        if (checkpointPrefix) {
+            globalVFS.write(checkpointPaths.segments, JSON.stringify(meta, null, 2));
+            bus?.emit_vfs(checkpointPaths.segments, JSON.stringify(meta, null, 2));
+        }
 
         bus?.emit_draft_snapshot(result.draft);
 

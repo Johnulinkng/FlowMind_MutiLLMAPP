@@ -51,6 +51,8 @@ export interface UsageLogRecord {
   responseCost: number;
   promptPreview: string;
   error: string;
+  workflowTaskId?: string;
+  workflowExecutionId?: string;
 }
 
 export interface StoredCase {
@@ -102,6 +104,8 @@ export interface StoredMessage {
     toolEvents?: any[];
     isCancelled?: boolean;
     canvasContext?: Record<string, unknown>;
+    workflowTaskId?: string;
+    workflowExecutionId?: string;
   };
   threadId?: string;
 }
@@ -159,6 +163,9 @@ export interface StoredWorkflowTask {
   attempt: number;
   maxAttempts: number;
   leaseUntil?: Date;
+  leaseOwner?: string;
+  executionId?: string;
+  awaitingInputUntil?: Date;
   userMessagePersistedAt?: string;
   terminologyPreflight?: {
     status: WorkflowStageStatus;
@@ -199,6 +206,19 @@ export interface StoredWorkflowTaskEvent {
   type: string;
   data: Record<string, unknown>;
   createdAt: string;
+}
+
+export interface StoredWorkflowTaskCheckpoint {
+  id: string;
+  taskId: string;
+  path: string;
+  content: string;
+  contentHash: string;
+  executionId: string;
+  executionAttempt: number;
+  revision: number;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface StoredUserPreference {
@@ -372,6 +392,12 @@ export interface StoredTerm {
     changedAt: string;
     changedBy: string;
   }>;
+  governanceMigration?: {
+    version: string;
+    decision: "preserved" | "confirmed_by_user_action" | "suggested_unverified";
+    reason: string;
+    migratedAt: string;
+  };
   createdAt?: string;
   updatedAt?: string;
 }
@@ -412,6 +438,7 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
   public activeStreams!: Collection<StoredActiveStream>;
   public workflowTasks!: Collection<StoredWorkflowTask>;
   public workflowTaskEvents!: Collection<StoredWorkflowTaskEvent>;
+  public workflowTaskCheckpoints!: Collection<StoredWorkflowTaskCheckpoint>;
 
   async onModuleInit() {
     this.client = new MongoClient(env.MONGODB_URI, {
@@ -441,6 +468,7 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
     this.activeStreams = db.collection<StoredActiveStream>("active_streams");
     this.workflowTasks = db.collection<StoredWorkflowTask>("workflow_tasks");
     this.workflowTaskEvents = db.collection<StoredWorkflowTaskEvent>("workflow_task_events");
+    this.workflowTaskCheckpoints = db.collection<StoredWorkflowTaskCheckpoint>("workflow_task_checkpoints");
 
     // Older builds stored this TTL field as an ISO string, which MongoDB cannot
     // expire. Those rows cannot represent a live task after this process starts.
@@ -455,6 +483,10 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
       this.usageLogs.createIndex({ id: 1 }, { unique: true }),
       this.usageLogs.createIndex({ userId: 1, createdAt: -1 }),
       this.usageLogs.createIndex({ createdAt: -1 }),
+      this.usageLogs.createIndex(
+        { workflowTaskId: 1 },
+        { unique: true, partialFilterExpression: { workflowTaskId: { $type: "string" } } },
+      ),
 
       this.cases.createIndex({ id: 1 }, { unique: true }),
       this.cases.createIndex({ orgId: 1, lawyerId: 1 }),
@@ -466,6 +498,10 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
 
       this.messages.createIndex({ id: 1 }, { unique: true }),
       this.messages.createIndex({ sessionId: 1, createdAt: 1 }),
+      this.messages.createIndex(
+        { "metadata.workflowTaskId": 1, role: 1 },
+        { unique: true, partialFilterExpression: { "metadata.workflowTaskId": { $type: "string" } } },
+      ),
 
       this.caseArtifacts.createIndex({ id: 1 }, { unique: true }),
       this.caseArtifacts.createIndex({ caseId: 1, createdAt: -1 }),
@@ -512,7 +548,10 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
       this.workflowTasks.createIndex({ status: 1, leaseUntil: 1, updatedAt: 1 }),
       this.workflowTaskEvents.createIndex({ id: 1 }, { unique: true }),
       this.workflowTaskEvents.createIndex({ taskId: 1, seq: 1 }, { unique: true }),
-      this.workflowTaskEvents.createIndex({ taskId: 1, createdAt: 1 })
+      this.workflowTaskEvents.createIndex({ taskId: 1, createdAt: 1 }),
+      this.workflowTaskCheckpoints.createIndex({ id: 1 }, { unique: true }),
+      this.workflowTaskCheckpoints.createIndex({ taskId: 1, path: 1 }, { unique: true }),
+      this.workflowTaskCheckpoints.createIndex({ taskId: 1, updatedAt: -1 })
     ]);
 
     await Promise.all([
