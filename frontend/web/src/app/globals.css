@@ -9069,6 +9069,41 @@ button.fm-doc-entry {
 
 .fm-ai-panel .input-bar { padding: 6px 10px 10px; background: #fffdf9; }
 
+.fm-ai-panel .draft-ready-card {
+  width: 100%;
+  max-width: 100%;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 10px 12px;
+  padding: 14px 14px 13px 17px;
+  border-radius: 12px;
+}
+
+.fm-ai-panel .draft-ready-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+}
+
+.fm-ai-panel .draft-ready-copy {
+  grid-column: 2;
+  align-self: center;
+}
+
+.fm-ai-panel .draft-ready-copy strong,
+.fm-ai-panel .draft-ready-copy span {
+  display: block;
+  white-space: normal;
+}
+
+.fm-ai-panel .draft-ready-cta-btn {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-height: 34px;
+  justify-content: center;
+  padding: 7px 12px;
+}
+
 .fm-ai-panel .input-box {
   min-height: 52px;
   padding: 7px 9px;

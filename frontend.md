@@ -1788,6 +1788,8 @@ Standard drafting canvases use two tabs:
 
 Translation canvases replace those ambiguous labels with three explicit view tabs: `原译对照`, `原文`, and `译文`. All three render from the same aligned segment model; `原译对照` shows both synchronized panes, while the other two show a single full-width pane. The Canvas/AI boundary is a 6 px keyboard-accessible drag handle, and the chosen AI width remains stored in `flowmind_ai_panel_width`.
 
+The AI panel's canvas-ready card uses a stacked responsive layout inside the narrow resizable column, keeping its title and helper copy horizontal and giving the `打开画布` action a full-width row.
+
 `segments.json` entries preserve document structure as metadata. Markdown heading markers are not part of `source`; legacy checkpoints that still contain leading markers are normalized by the frontend before rendering:
 
 Exact OCR uses Markdown headings only for real document sections, never to imitate font size or represent page headers, field values, addresses, and visual line wraps. The segmented translator receives `type` / `headingLevel` separately and returns heading text without adding a `#` marker.
