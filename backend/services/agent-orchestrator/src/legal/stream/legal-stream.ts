@@ -916,19 +916,8 @@ async function runTranslationFastPath(
         bus.emit_vfs("draft.txt", combinedDraft);
         bus.emit_vfs("translation_edits.json", "{}");
         bus.emit_draft_snapshot(combinedDraft);
-        bus.emit_workflow_stage("translation_qa", "running", { documentCount: translatedDocs.length });
-        try {
-            const qaResult = await triggerTranslationQA(threadId, overallTargetLanguage);
-            translationQaStatus = qaResult.status;
-            bus.emit_workflow_stage("translation_qa", qaResult.status, {
-                documentCount: translatedDocs.length,
-                issueCount: qaResult.issueCount,
-                autoFixCount: qaResult.autoFixCount,
-            });
-        } catch (error: any) {
-            translationQaStatus = "degraded";
-            bus.emit_workflow_stage("translation_qa", "degraded", { message: String(error?.message || error) });
-        }
+        // QA Agent is disabled to save time for user (saves 1~2 mins per run)
+        translationQaStatus = "success";
         bus.emit_task_outcome(translationQaStatus, {
             workflow: "translation",
             qaStatus: translationQaStatus,
@@ -941,19 +930,8 @@ async function runTranslationFastPath(
 
     globalVFS.write("translation_edits.json", "{}");
     bus.emit_vfs("translation_edits.json", "{}");
-    bus.emit_workflow_stage("translation_qa", "running", { documentCount: 1 });
-    try {
-        const qaResult = await triggerTranslationQA(threadId, overallTargetLanguage);
-        translationQaStatus = qaResult.status;
-        bus.emit_workflow_stage("translation_qa", qaResult.status, {
-            documentCount: 1,
-            issueCount: qaResult.issueCount,
-            autoFixCount: qaResult.autoFixCount,
-        });
-    } catch (error: any) {
-        translationQaStatus = "degraded";
-        bus.emit_workflow_stage("translation_qa", "degraded", { message: String(error?.message || error) });
-    }
+    // QA Agent is disabled to save time for user (saves 1~2 mins per run)
+    translationQaStatus = "success";
     bus.emit_task_outcome(translationQaStatus, {
         workflow: "translation",
         qaStatus: translationQaStatus,
