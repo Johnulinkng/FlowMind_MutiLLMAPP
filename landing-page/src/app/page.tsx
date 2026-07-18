@@ -29,7 +29,7 @@ import { BorderBeam } from "@/components/ui/border-beam";
 import { AnimatedGridPattern } from "@/components/ui/animated-grid-pattern";
 import { cn } from "@/lib/utils";
 
-const appLoginUrl = "/workbench/login";
+const appLoginUrl = "/workbench";
 
 const NAV_LINKS = [
   { href: "#about", label: "理念" },
