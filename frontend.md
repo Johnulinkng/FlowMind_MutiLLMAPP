@@ -1779,12 +1779,31 @@ translate_document      ✓  1820ms
 
 ### ArtifactsPanel (`components/agent/artifacts-panel.tsx`)
 
-Two-tab canvas:
+Standard drafting canvases use two tabs:
 
 | Tab | Content | Source Data |
 |---|---|---|
 | `Document` | Full draft with typewriter caret, copy + export buttons | `state.draft`, `state.vfsFiles["draft.txt"]`, or OA files |
 | `Sources (N)` / `原文内容` | Original uploaded document text for translation/OA, otherwise reference citations | `sourceDocText`, `state.vfsFiles["source.txt"]`, then `state.vfsFiles["facts.txt"]` |
+
+Translation canvases replace those ambiguous labels with three explicit view tabs: `原译对照`, `原文`, and `译文`. All three render from the same aligned segment model; `原译对照` shows both synchronized panes, while the other two show a single full-width pane. The Canvas/AI boundary is a 6 px keyboard-accessible drag handle, and the chosen AI width remains stored in `flowmind_ai_panel_width`.
+
+`segments.json` entries preserve document structure as metadata. Markdown heading markers are not part of `source`; legacy checkpoints that still contain leading markers are normalized by the frontend before rendering:
+
+Exact OCR uses Markdown headings only for real document sections, never to imitate font size or represent page headers, field values, addresses, and visual line wraps. The segmented translator receives `type` / `headingLevel` separately and returns heading text without adding a `#` marker.
+
+```typescript
+type TranslationSegmentMeta = {
+  id: string;
+  order: number;
+  type: "heading" | "paragraph" | "list_item" | "table_row";
+  source?: string;
+  pageNumber?: number;
+  headingLevel?: number;
+  listKind?: "ordered" | "unordered" | "chinese_ordered";
+  tableRowIndex?: number;
+};
+```
 
 OA drafting uses a single backend tool contract that writes a structured artifact set to `canvas_artifacts.json`; legacy dual-file bindings are still persisted for export and history compatibility:
 - `opinion_response.txt` → `意见陈述书`
@@ -1845,6 +1864,8 @@ Two-column layout: brand panel left, auth form right. Tabs between Sign in / Reg
 - `POST /api/auth/register` with `{ displayName, identifier, password }`
 
 On success, `next` is normalized to a router-relative path before `router.replace(...)`. For example, `/workbench` becomes `/`, preventing Next from producing `/workbench/workbench` when it reapplies the configured base path.
+
+Public landing-page CTAs link directly to `/workbench/login?next=/workbench`. The workbench middleware also matches the exact base-path root, so an unauthenticated request to `/workbench` receives a server-side redirect before the dashboard bundle loads; authenticated requests to the login route return to the workbench root.
 
 ---
 

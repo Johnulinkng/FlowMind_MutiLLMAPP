@@ -189,3 +189,31 @@ export function cleanTranslationText(text: string): string {
 
   return normalizeSpacing(stripEchoedLineNumbers(cleaned));
 }
+
+/**
+ * Older translation checkpoints stored the Markdown heading marker inside the
+ * segment text. The segment type already carries that structure, so keeping
+ * the marker would make ReactMarkdown render every OCR line as a giant H1.
+ */
+export function normalizeTranslationSegmentText(
+  text: string,
+  type: "heading" | "paragraph" | "list_item" | "table_row",
+): string {
+  const cleaned = cleanTranslationText(text);
+  if (type !== "heading") return cleaned;
+
+  const trimmed = cleaned.trimStart();
+  let markerLength = 0;
+  while (markerLength < trimmed.length && markerLength < 6 && trimmed[markerLength] === "#") {
+    markerLength += 1;
+  }
+  if (markerLength === 0 || markerLength >= trimmed.length || trimmed[markerLength]!.trim() !== "") {
+    return cleaned;
+  }
+
+  let contentStart = markerLength;
+  while (contentStart < trimmed.length && !trimmed[contentStart]!.trim()) {
+    contentStart += 1;
+  }
+  return trimmed.slice(contentStart);
+}

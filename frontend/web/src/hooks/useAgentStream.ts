@@ -10,6 +10,10 @@ export interface TranslationSegmentMeta {
     order: number;
     type: "heading" | "paragraph" | "list_item" | "table_row";
     source?: string;
+    pageNumber?: number;
+    headingLevel?: number;
+    listKind?: "ordered" | "unordered" | "chinese_ordered";
+    tableRowIndex?: number;
 }
 
 export interface TranslationSegmentEvent {

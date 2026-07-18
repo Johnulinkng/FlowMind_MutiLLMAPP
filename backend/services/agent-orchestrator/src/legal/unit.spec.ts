@@ -97,6 +97,21 @@ test("Segmented translation: segmentation and batching", async (t) => {
         assert.ok(segments.some((s: any) => s.type === "list_item"));
         assert.ok(segments.some((s: any) => s.type === "table_row"));
         assert.strictEqual(segments[0]?.id, "seg_0001");
+        assert.strictEqual(segments[0]?.source, "Title");
+        assert.strictEqual(segments[0]?.headingLevel, 1);
+    });
+
+    await t.test("keeps heading semantics as metadata without leaking markdown markers into translation text", () => {
+        const segments = buildSegments("### Compact heading\n\nBody copy.");
+        const batch = buildBatches(segments, 20_000, 1_000, 6)[0]!;
+        const built = buildTranslationBatchMessages(batch, segments, "zh", [], "");
+        const payload = JSON.parse(String(built.messages[built.messages.length - 1]?.content || "{}"));
+
+        assert.strictEqual(segments[0]?.source, "Compact heading");
+        assert.strictEqual(segments[0]?.headingLevel, 3);
+        assert.strictEqual(payload.segments[0]?.source, "Compact heading");
+        assert.strictEqual(payload.segments[0]?.headingLevel, 3);
+        assert.ok(built.systemPrompt.includes("never prepend # markers"));
     });
 
     await t.test("buildSegments extracts page markers as metadata", () => {

@@ -230,6 +230,9 @@ export interface TranslationSegmentMeta {
   type: TranslationSegmentType;
   source?: string;
   pageNumber?: number;
+  headingLevel?: number;
+  listKind?: "ordered" | "unordered" | "chinese_ordered";
+  tableRowIndex?: number;
 }
 
 export interface TranslationSegmentEvent {

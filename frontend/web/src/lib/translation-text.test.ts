@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   cleanTranslationText,
   normalizeSpacing,
+  normalizeTranslationSegmentText,
   splitByFences,
   stripWrapperCodeFence,
 } from "./translation-text";
@@ -102,4 +103,11 @@ test("cleanTranslationText heals split words and fences", () => {
   assert.equal(cleanTranslationText("```markdow\nn\nbody\n```"), "```markdown\nbody\n```");
   assert.equal(cleanTranslationText("```mermai\nd\nbody\n```"), "```mermaid\nbody\n```");
   assert.equal(cleanTranslationText("<div alig\nn=\"center\">"), "<div align=\"center\">");
+});
+
+test("normalizeTranslationSegmentText removes legacy markdown markers from heading segments", () => {
+  assert.equal(normalizeTranslationSegmentText("# National Intellectual Property Administration", "heading"), "National Intellectual Property Administration");
+  assert.equal(normalizeTranslationSegmentText("### Compact subsection", "heading"), "Compact subsection");
+  assert.equal(normalizeTranslationSegmentText("#not-a-heading", "heading"), "#not-a-heading");
+  assert.equal(normalizeTranslationSegmentText("# Body text stays literal", "paragraph"), "# Body text stays literal");
 });

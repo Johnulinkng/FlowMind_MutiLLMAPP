@@ -225,7 +225,7 @@ async function uploadAndWait(
 export async function extractTextWithGemini(
     localPath: string,
     filename: string,
-    prompt = "你是一个精英级文档数据提取器。请精确提取该文档的所有原版文字内容、图表信息、排版结构。请务必使用 Markdown 格式（例如标题层级、列表、加粗等）完美还原文档的版式。不要做任何总结、省略或改变原意，仅仅输出格式化后的原始正文与数据即可。",
+    prompt = "请逐字提取文档中的正文、字段、表格和图示文字，不总结、不省略，也不要猜测看不清的内容。Markdown 只用于真实的章节标题、列表和表格；不要用 # 模拟字号，也不要把页眉页脚、字段值、地址或仅因版面换行分开的正文标成标题。",
     options?: { cancellationCheck?: GeminiCancellationCheck }
 ): Promise<string> {
     const totalStartMs = Date.now();

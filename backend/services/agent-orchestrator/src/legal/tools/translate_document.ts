@@ -124,6 +124,9 @@ export const translate_document: Tool = {
             type: s.type,
             source: s.source,
             pageNumber: s.pageNumber,
+            headingLevel: s.headingLevel,
+            listKind: s.listKind,
+            tableRowIndex: s.tableRowIndex,
         }));
         globalVFS.write("segments.json", JSON.stringify(meta, null, 2));
         bus?.emit_vfs("segments.json", JSON.stringify(meta, null, 2));

@@ -8,7 +8,7 @@ import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import { MarkdownCodeBlock } from "./markdown-code";
 import { getVisibleCanvasArtifacts, isOaDraftingIntent, parseCanvasArtifacts, resolveOaDualDocsFromVfs } from "@/lib/canvas-artifacts";
-import { cleanTranslationText, normalizeSpacing } from "@/lib/translation-text";
+import { cleanTranslationText, normalizeSpacing, normalizeTranslationSegmentText } from "@/lib/translation-text";
 import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
 import { derivePageBreaksFromSegments, parsePageBreakAnnotatedText, stripPageBreakMarkers, type ParsedPageBreak } from "@/lib/page-breaks";
 import type { CanvasParagraphContext, PendingCanvasParagraphRevision } from "@/lib/canvas-revision";
@@ -173,7 +173,16 @@ function AsyncMarkdown({ content, remarkPlugins, rehypePlugins, components }: an
     return renderedHtml || <div className="markdown-loading-skeleton" />;
 }
 
-type SourceSegment = { id: string; order: number; type: "heading" | "paragraph" | "list_item" | "table_row"; source?: string; pageNumber?: number | null };
+type SourceSegment = {
+    id: string;
+    order: number;
+    type: "heading" | "paragraph" | "list_item" | "table_row";
+    source?: string;
+    pageNumber?: number | null;
+    headingLevel?: number;
+    listKind?: "ordered" | "unordered" | "chinese_ordered";
+    tableRowIndex?: number;
+};
 type DraftSegment = {
     id: string;
     order: number;
@@ -205,12 +214,18 @@ function parseSourceSegmentsFromVfs(raw: string | null | undefined): SourceSegme
                 const order = typeof record.order === "number" && Number.isFinite(record.order) ? record.order : index;
                 const source = typeof record.source === "string" ? record.source : "";
                 const pageNumber = typeof record.pageNumber === "number" && Number.isFinite(record.pageNumber) ? record.pageNumber : null;
+                const headingLevel = typeof record.headingLevel === "number" && Number.isFinite(record.headingLevel) ? record.headingLevel : undefined;
+                const listKind = record.listKind === "ordered" || record.listKind === "unordered" || record.listKind === "chinese_ordered" ? record.listKind : undefined;
+                const tableRowIndex = typeof record.tableRowIndex === "number" && Number.isFinite(record.tableRowIndex) ? record.tableRowIndex : undefined;
                 return {
                     id,
                     order,
                     type: normalizeSourceSegmentType(record.type),
                     source,
                     pageNumber,
+                    headingLevel,
+                    listKind,
+                    tableRowIndex,
                 };
             })
             .filter((segment): segment is SourceSegment => Boolean(segment));
@@ -369,6 +384,7 @@ function countReadableChars(text: string): number {
 export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose, vfsFiles, onDiscuss, paragraphRevision, onDismissParagraphRevision, saveStatus = "idle", onCanvasDraftChange, onTranslationDraftChange, onSelectTranslationDoc }: ArtifactsPanelProps) {
     const MAX_TRANSLATION_EDIT_HEIGHT = 320;
     const [activeTab, setActiveTab] = useState<"document" | "sources">("document");
+    const [translationViewMode, setTranslationViewMode] = useState<"compare" | "source" | "target">("compare");
     const [copied, setCopied] = useState(false);
     const [isExpanded, setIsExpanded] = useState(false);
     const previewRef = useRef<HTMLDivElement>(null);
@@ -469,6 +485,9 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
     // Text-selection floating menu state
     // Detect translation or audit intent
     const isTranslation = canvasIntent === "translation" || canvasIntent?.includes("translat") || canvasIntent?.includes("audit") || canvasIntent?.includes("review") || canvasIntent?.includes("审核");
+    useEffect(() => {
+        if (isTranslation) setActiveTab("document");
+    }, [isTranslation]);
     const parsedCanvasArtifacts = useMemo(() => parseCanvasArtifacts(vfsFiles?.["canvas_artifacts.json"]), [vfsFiles]);
     // Detect OA drafting intent from either the stream marker or the artifact payload.
     const isOaDrafting = isOaDraftingIntent(canvasIntent) || isOaDraftingIntent(parsedCanvasArtifacts?.intent);
@@ -503,7 +522,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
             const chars = Array.from(clean);
             return chars.length > 36 ? `${chars.slice(0, 36).join("")}...` : clean;
         };
-        if (isTranslation) return translationActiveDocTitle ? `译文对比 · ${clip(translationActiveDocTitle)}` : "译文对比";
+        if (isTranslation) return translationActiveDocTitle ? `翻译工作区 · ${clip(translationActiveDocTitle)}` : "翻译工作区";
         if (activeArtifact?.title) {
             if (isOaDrafting && canvasArtifacts.length > 1) return `OA 答复 · ${clip(activeArtifact.title)}`;
             if (canvasArtifacts.length > 1) return `${clip(activeArtifact.title)} 等 ${canvasArtifacts.length} 份`;
@@ -642,7 +661,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
             return;
         }
 
-        const baseParagraphs = orderedSegments.map((seg) => stripPageBreakMarkers(cleanTranslationText(effectiveDraftSegments?.[seg.id]?.target ?? "")));
+        const baseParagraphs = orderedSegments.map((seg) => stripPageBreakMarkers(normalizeTranslationSegmentText(effectiveDraftSegments?.[seg.id]?.target ?? "", seg.type)));
         const translated = baseParagraphs.map((para, idx) => translationOverrides[idx] ?? para);
 
         setTranslatedParas((prev) => sameStringArray(prev, translated) ? prev : translated);
@@ -652,7 +671,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
     // Split source doc into paragraphs (by blank line or heading boundary)
     const sourceParagraphs = useMemo((): string[] => {
         if (segmentedMode) {
-            return orderedSegments.map((s) => s.source ?? "");
+            return orderedSegments.map((s) => normalizeTranslationSegmentText(s.source ?? "", s.type));
         }
         if (!sourceDocText) return [];
         const normalized = normalizeSpacing(sourceDocText);
@@ -2633,9 +2652,11 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
     function renderTranslationView() {
         const sourceRenderBlocks = buildRenderBlocks(sourceParagraphs, sourceBreaks);
         const translatedRenderBlocks = buildRenderBlocks(displayParagraphs, displayBreaks);
+        const showSourcePane = translationViewMode !== "target";
+        const showTargetPane = translationViewMode !== "source";
         return (
-            <div className={`translation-canvas${isExpanded ? " expanded" : ""}`} style={{ display: "flex", flexDirection: "row", flex: 1, overflow: "hidden", minHeight: 0 }}>
-                {true && (
+            <div className={`translation-canvas view-${translationViewMode}${isExpanded ? " expanded" : ""}`} style={{ display: "flex", flexDirection: "row", flex: 1, overflow: "hidden", minHeight: 0 }}>
+                {showSourcePane && (
                     <div
                         className="source-pane translation-pane translation-source-pane"
                         ref={sourcePaneRef}
@@ -2665,12 +2686,18 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                                     }
                                     const para = block.text;
                                     const idx = block.paragraphIndex;
+                                    const segment = orderedSegments[idx];
                                     return (
                                         <div
                                             key={`source-para-${idx}`}
                                             data-para-idx={idx}
                                             onClick={() => focusSourceParagraph(idx)}
-                                            className={`translation-source-block${activeSourceIndex === idx ? " active" : ""}`}
+                                            className={[
+                                                "translation-source-block",
+                                                segment ? `segment-${segment.type}` : "",
+                                                segment?.headingLevel ? `heading-level-${segment.headingLevel}` : "",
+                                                activeSourceIndex === idx ? "active" : "",
+                                            ].filter(Boolean).join(" ")}
                                         >
                                             {renderTerminologyMarkdown(stripPageBreakMarkers(para), "source")}
                                         </div>
@@ -2683,7 +2710,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                     </div>
                 )}
                 
-                <div
+                {showTargetPane && <div
                     ref={transPaneRef}
                     className="translation-pane translation-target-pane"
                     onScroll={() => handleScroll("right")}
@@ -2832,8 +2859,10 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                                             editingParagraph === idx ? "editing" : "",
                                             isEditedTranslation ? "edited" : "",
                                             hasSavedTerm ? "saved-term" : "",
-                                            isAutoFixed ? "auto-fixed" : "",
-                                            isRequiresReview ? "requires-review" : ""
+                                             isAutoFixed ? "auto-fixed" : "",
+                                             isRequiresReview ? "requires-review" : "",
+                                             segment ? `segment-${segment.type}` : "",
+                                             segment?.headingLevel ? `heading-level-${segment.headingLevel}` : ""
                                         ].filter(Boolean).join(" ")}
                                         data-trans-idx={idx}
                                         onClick={(event) => {
@@ -2944,7 +2973,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                     {isGenerating && draft && (
                         <span className="typewriter-caret" />
                     )}
-                </div>
+                </div>}
             </div>
         );
     }
@@ -3027,14 +3056,34 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                     </div>
                 )}
 
-                <div className="artifacts-tabs">
-                    <button className={`art-tab${activeTab === "document" ? " active" : ""}`} onClick={() => setActiveTab("document")}>
-                        {isTranslation ? "译文" : "正文"}
-                    </button>
-                    <button className={`art-tab${activeTab === "sources" ? " active" : ""}`} onClick={() => setActiveTab("sources")}>
-                        {isTranslation ? "原文" : "参考"} {sourceBlocks.length > 0 && `(${sourceBlocks.length})`}
-                    </button>
-                </div>
+                {isTranslation ? (
+                    <div className="artifacts-tabs translation-view-tabs" role="tablist" aria-label="翻译视图">
+                        {([
+                            ["compare", "原译对照"],
+                            ["source", "原文"],
+                            ["target", "译文"],
+                        ] as const).map(([mode, label]) => (
+                            <button
+                                key={mode}
+                                role="tab"
+                                aria-selected={translationViewMode === mode}
+                                className={`art-tab${translationViewMode === mode ? " active" : ""}`}
+                                onClick={() => { setActiveTab("document"); setTranslationViewMode(mode); }}
+                            >
+                                {label}
+                            </button>
+                        ))}
+                    </div>
+                ) : (
+                    <div className="artifacts-tabs">
+                        <button className={`art-tab${activeTab === "document" ? " active" : ""}`} onClick={() => setActiveTab("document")}>
+                            正文
+                        </button>
+                        <button className={`art-tab${activeTab === "sources" ? " active" : ""}`} onClick={() => setActiveTab("sources")}>
+                            参考 {sourceBlocks.length > 0 && `(${sourceBlocks.length})`}
+                        </button>
+                    </div>
+                )}
                 
                 <div style={{ flex: 1 }} />
 
@@ -3081,10 +3130,12 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                 <button
                     className={`art-expand-btn${translationCompareReady ? " translation-compare-ready" : ""}${isExpanded ? " active" : ""}`}
                     onClick={() => {
-                        // Compare mode lives in the document (译文) tab — switch
-                        // back automatically so expanding from the source tab
-                        // opens the dual-pane view instead of zooming the source.
-                        if (isTranslation && !isExpanded) setActiveTab("document");
+                        // Expanded translation review is most useful in the
+                        // aligned source-target comparison view.
+                        if (isTranslation && !isExpanded) {
+                            setActiveTab("document");
+                            setTranslationViewMode("compare");
+                        }
                         setIsExpanded(v => !v);
                     }}
                     title={isExpanded ? "Restore panel" : "Expand to full screen"}
@@ -3134,7 +3185,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                             <div key={i} className="canvas-skel-line" style={{ width: `${w}%`, animationDelay: `${i * 0.1}s` }} />
                         ))}
                     </div>
-                ) : activeTab === "document" ? (
+                ) : (isTranslation || activeTab === "document") ? (
                     (isTranslation || isOaDrafting || hasCanvasArtifacts) ? (
                         renderContent()
                     ) : (

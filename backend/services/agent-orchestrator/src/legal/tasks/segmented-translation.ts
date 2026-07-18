@@ -109,6 +109,22 @@ function isHeading(line: string): { yes: boolean; level?: number } {
     return { yes: false };
 }
 
+function stripMarkdownHeadingMarker(line: string): string {
+    const trimmed = line.trimStart();
+    let markerLength = 0;
+    while (markerLength < trimmed.length && markerLength < 6 && trimmed[markerLength] === "#") {
+        markerLength += 1;
+    }
+    if (markerLength === 0 || markerLength >= trimmed.length || trimmed[markerLength]!.trim() !== "") {
+        return line;
+    }
+    let contentStart = markerLength;
+    while (contentStart < trimmed.length && !trimmed[contentStart]!.trim()) {
+        contentStart += 1;
+    }
+    return trimmed.slice(contentStart);
+}
+
 function detectListKind(line: string): TranslationSegment["listKind"] | null {
     if (/^\s*[-*+]\s+\S/.test(line)) return "unordered";
     // We intentionally disable ordered list detection for legal/patent translations
@@ -319,7 +335,7 @@ export function buildSegments(sourceText: string): TranslationSegment[] {
             const heading = isHeading(line);
             if (heading.yes) {
                 flush();
-                segments.push(createSegment(line, order++, "heading", {
+                segments.push(createSegment(stripMarkdownHeadingMarker(line), order++, "heading", {
                     headingLevel: heading.level,
                     pageNumber: block.pageNumber ?? undefined,
                 }));
@@ -502,7 +518,15 @@ function batchPromptPayload(batchSegments: TranslationSegment[], batch: Translat
         sections: batch.contextWindow.sectionCatalog,
         previousContext: batch.contextWindow.prevSummaries,
         nextContext: batch.contextWindow.nextSummaries,
-        segments: batchSegments.map((s) => ({ id: s.id, order: s.order, type: s.type, source: s.source })),
+        segments: batchSegments.map((s) => ({
+            id: s.id,
+            order: s.order,
+            type: s.type,
+            source: s.source,
+            headingLevel: s.headingLevel,
+            listKind: s.listKind,
+            tableRowIndex: s.tableRowIndex,
+        })),
         outputSchema: { translations: translationsShape },
     };
 }
@@ -1134,6 +1158,9 @@ export async function runSegmentedTranslation(
         type: s.type,
         source: s.source,
         pageNumber: s.pageNumber,
+        headingLevel: s.headingLevel,
+        listKind: s.listKind,
+        tableRowIndex: s.tableRowIndex,
     }));
     bus?.emit_segment_parsed(segments.length, meta);
     bus?.emit_vfs(checkpointPaths.segments, JSON.stringify(meta, null, 2));

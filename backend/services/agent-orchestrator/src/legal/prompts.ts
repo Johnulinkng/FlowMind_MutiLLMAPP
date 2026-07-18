@@ -179,6 +179,7 @@ export function buildTranslationSystemPrompt(targetLanguage: string, glossaryTex
       `Translate the input segments accurately into ${langName} while strictly adhering to the style, structural formatting, and layout of the original text (such as Markdown formatting, tables, lists, HTML tags, math formulas, and Mermaid diagrams).`,
       "Return JSON only in this shape: {\"translations\":{\"seg_0001\":\"...\"}}.",
       "Ensure that all segment IDs are retained, segment boundaries are unchanged, and the translations preserve the original formatting without introducing outer markdown code fences inside the JSON string values.",
+      "Document structure is already carried by each segment's type and headingLevel metadata. For heading segments, translate only the visible text and never prepend # markers; preserve Markdown only when it is actual content such as a table, list, formula, HTML tag, or code block.",
       `For code blocks or Mermaid diagrams, keep their code block format (e.g. \`\`\`mermaid) and translate only the natural text labels inside the diagram structure.`,
       `Target language is ${langName}.`,
       "CRITICAL QUALITY RULES:",

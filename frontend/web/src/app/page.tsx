@@ -611,9 +611,10 @@ function recentCases(cases: Case[]): Case[] {
 function DashboardSkeleton({ variant }: { variant: "banner" | "todo" | "case" }) {
   if (variant === "banner") {
     return (
-      <span className="fm-dashboard-skeleton banner" aria-hidden="true">
-        <span className="fm-skeleton-line wide" />
-        <span className="fm-skeleton-line short" />
+      <span className="fm-dashboard-skeleton banner" role="status" aria-live="polite">
+        <span className="fm-skeleton-line wide" aria-hidden="true" />
+        <span className="fm-skeleton-line short" aria-hidden="true" />
+        <span className="fm-skeleton-status">正在同步案件、文件与术语</span>
       </span>
     );
   }
@@ -2105,7 +2106,7 @@ export default function WorkbenchPage() {
     const minimum = containerWidth <= 1200 ? 300 : 320;
     const leftColumn = containerWidth <= 1200 ? 224 : 250;
     const middleMinimum = containerWidth <= 1200 ? 360 : 420;
-    const maximum = Math.max(minimum, Math.min(560, containerWidth - leftColumn - middleMinimum - 10));
+    const maximum = Math.max(minimum, Math.min(560, containerWidth - leftColumn - middleMinimum - 6));
     return Math.min(maximum, Math.max(minimum, Math.round(value)));
   }, []);
 
