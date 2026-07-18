@@ -2295,42 +2295,50 @@ export default function WorkbenchPage() {
     }
   }, []);
 
-  // Step 1: verify session first — prevents 401 race on fresh login
+  // Pre-load all initial data (auth verification, cases, sessions, documents) in parallel
+  // to avoid serial fetch round-trips that delay initial rendering after login.
   useEffect(() => {
-    void (async () => {
-      try {
-        const res = await fetch("/api/session", { credentials: "include" });
-        if (!res.ok) { redirectToLogin(); return; }
-        const data = await res.json();
-        if (!data?.user) { redirectToLogin(); return; }
-        if (data.user.displayName) setUserName(data.user.displayName);
-        if (data.user.role) setUserRole(data.user.role);
-        setAuthReady(true);
-      } catch {
-        // network error — don't redirect to avoid loop if gateway is momentarily down
-      }
-    })();
-  }, [redirectToLogin]);
-
-  // Step 2: load sessions + cases only after auth is confirmed
-  useEffect(() => {
-    if (!authReady) return;
+    let active = true;
     void preloadTerminology().catch(() => {});
+
+    const authPromise = fetch("/api/session", { credentials: "include" })
+      .then(async (res) => {
+        if (!res.ok) throw new Error("unauthorized");
+        const data = await res.json();
+        if (!data?.user) throw new Error("unauthorized");
+        return data.user;
+      });
+
+    const dataPromise = Promise.all([
+      refreshSessions(false),
+      fetch("/api/v1/cases", { credentials: "include" }).then((res) => res.ok ? res.json() as Promise<Case[]> : null),
+      refreshWorkspaceDocuments(),
+    ]);
+
     void (async () => {
       try {
-        const [, caseRes] = await Promise.all([
-          refreshSessions(false),
-          fetch("/api/v1/cases", { credentials: "include" }),
-          refreshWorkspaceDocuments(),
-        ]);
-        if (caseRes.ok) setCases(await caseRes.json() as Case[]);
-      } catch {
-        // non-blocking
+        const [user, [_, casesData]] = await Promise.all([authPromise, dataPromise]);
+        if (!active) return;
+        if (user.displayName) setUserName(user.displayName);
+        if (user.role) setUserRole(user.role);
+        if (casesData) setCases(casesData);
+        setAuthReady(true);
+      } catch (err) {
+        if (!active) return;
+        if (err instanceof Error && err.message === "unauthorized") {
+          redirectToLogin();
+        }
       } finally {
-        setIsSidebarLoading(false);
+        if (active) {
+          setIsSidebarLoading(false);
+        }
       }
     })();
-  }, [authReady, refreshSessions, refreshWorkspaceDocuments]);
+
+    return () => {
+      active = false;
+    };
+  }, [redirectToLogin, refreshSessions, refreshWorkspaceDocuments]);
 
   useEffect(() => {
     if (!authReady || !activeCaseId) {
