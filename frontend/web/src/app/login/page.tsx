@@ -336,10 +336,8 @@ export default function LoginPage() {
         return;
       }
 
-      setTimeout(() => {
-        setLoading(false);
-        router.replace(resolveNextPath());
-      }, 1000);
+      setLoading(false);
+      router.replace(resolveNextPath());
     } catch (err: unknown) {
       const mapped = mapServerError(err instanceof Error ? err.message : "", text.fallbackError);
       applyMappedError(mapped);
@@ -447,10 +445,8 @@ export default function LoginPage() {
         return;
       }
 
-      setTimeout(() => {
-        setLoading(false);
-        router.replace(resolveNextPath());
-      }, 1000);
+      setLoading(false);
+      router.replace(resolveNextPath());
     } catch (err: unknown) {
       const mapped = mapServerError(err instanceof Error ? err.message : "", text.fallbackError);
       applyMappedError(mapped);

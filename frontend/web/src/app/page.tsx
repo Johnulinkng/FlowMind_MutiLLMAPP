@@ -2378,15 +2378,11 @@ export default function WorkbenchPage() {
     return () => window.clearInterval(timer);
   }, [authReady, refreshSessions]);
 
-  // Auto-select active session on initial load
-  useEffect(() => {
-    if (isSidebarLoading || activeSessionId || didInitialActiveSessionSelectRef.current) return;
-    didInitialActiveSessionSelectRef.current = true;
-    if (sessions.length > 0) {
-      const activeSess = sessions.find(s => s.isActive);
-      if (activeSess) handleSelectSession(activeSess.id);
-    }
-  }, [isSidebarLoading, sessions, activeSessionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // NOTE: Auto-select of active session on initial load has been intentionally
+  // removed. Active sessions are surfaced via the dashboard todo list and the
+  // user must explicitly click to resume them. Auto-opening caused the
+  // translation canvas to pop up immediately after login without any user
+  // interaction, and also caused the page to freeze.
 
   useEffect(() => {
     if (!authReady || !activeSessionId) return;

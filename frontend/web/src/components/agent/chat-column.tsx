@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useState, useRef, useCallback, useEffect, useMemo } from "react";
 import ReactMarkdown from "react-markdown";
@@ -1914,14 +1914,22 @@ type ExecTraceProps = {
 function ExecutionTrace({ processingEvents, toolEvents, agentStatus, currentStage, isStreaming, thought, taskStatus }: ExecTraceProps) {
   const [collapsed, setCollapsed] = useState(!isStreaming);
   const [expandedStages, setExpandedStages] = useState<Set<string>>(new Set());
-  const [tick, setTick] = useState(0);
+  const [elapsedSecs, setElapsedSecs] = useState(0);
+  // Track LOCAL streaming start so we don't inherit a server-side historical
+  // stage.ts (which can be hours old and produce "40000s" displays).
+  const streamStartRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!isStreaming) {
       setCollapsed(true);
+      streamStartRef.current = null;
+      setElapsedSecs(0);
       return;
     }
-    const id = setInterval(() => setTick(t => t + 1), 1000);
+    if (streamStartRef.current === null) streamStartRef.current = Date.now();
+    const id = setInterval(() => {
+      setElapsedSecs(Math.floor((Date.now() - (streamStartRef.current ?? Date.now())) / 1000));
+    }, 1000);
     return () => clearInterval(id);
   }, [isStreaming]);
 
@@ -2021,9 +2029,9 @@ function ExecutionTrace({ processingEvents, toolEvents, agentStatus, currentStag
             <span className="exec-badge-spinner" />
           )}
           <span className="exec-header-label">{headerLabel}</span>
-          {!displayDone && isStreaming && activeStage && activeStage.ts && (
+          {!displayDone && isStreaming && elapsedSecs > 0 && (
             <span className="exec-header-elapsed">
-              {Math.max(0, Math.floor((Date.now() - activeStage.ts) / 1000))}s
+              {elapsedSecs}s
             </span>
           )}
         </div>
