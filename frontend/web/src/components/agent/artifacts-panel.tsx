@@ -347,6 +347,7 @@ type TermCandidate = {
     ko?: string;
     previousTarget?: string;
     previousEn?: string;
+    domain?: string;
     confidence?: number;
     note?: string;
     status: "suggested" | "saved" | "skipped";
@@ -435,6 +436,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
     const [termSuggestions, setTermSuggestions] = useState<Record<number, ParagraphTermSuggestion>>({});
     const termExtractionSeqRef = useRef(0);
     const latestTermExtractionRef = useRef<Record<number, number>>({});
+    const skippedTermKeysRef = useRef<Record<number, Set<string>>>({});
     const [openSuggestionIndex, setOpenSuggestionIndex] = useState<number | null>(null);
     const [savedTermParaIndices, setSavedTermParaIndices] = useState<Set<number>>(new Set());
     const [bulkSavingTerms, setBulkSavingTerms] = useState(false);
@@ -475,6 +477,11 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
     // translation canvas never starts with a misleading zero count.
     const { terms: terminologyTerms, status: terminologyStatus, refresh: refreshTerminology } = useTerminologyStore();
     const terminologyCount = terminologyTerms.length;
+
+    function candidateIdentity(candidate: Pick<TermCandidate, "sourceLanguage" | "targetLanguage" | "sourceTerm" | "targetTerm">): string {
+        return candidate.sourceLanguage + ":" + normalizeTermText(candidate.sourceTerm) + "\u0000" +
+            candidate.targetLanguage + ":" + normalizeTermText(candidate.targetTerm);
+    }
 
 
 
@@ -1326,6 +1333,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                         ...(terms.ko ? { ko: terms.ko } : {}),
                         previousTarget: typeof term.previousTarget === "string" ? term.previousTarget : term.previousEn,
                         previousEn: typeof term.previousEn === "string" ? term.previousEn : undefined,
+                        domain: typeof term.domain === "string" && term.domain.trim() ? term.domain.trim().slice(0, 40) : undefined,
                         confidence: typeof term.confidence === "number" ? term.confidence : undefined,
                         note: typeof term.note === "string" ? term.note : undefined,
                     };
@@ -1338,10 +1346,28 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
             const seen = new Set(merged.map(term => `${term.sourceLanguage}:${normalizeTermText(term.sourceTerm)}\u0000${term.targetLanguage}:${normalizeTermText(term.targetTerm)}`));
             for (const term of remoteCandidates) {
                 const key = `${term.sourceLanguage}:${normalizeTermText(term.sourceTerm)}\u0000${term.targetLanguage}:${normalizeTermText(term.targetTerm)}`;
-                if (seen.has(key)) continue;
+                if (seen.has(key)) {
+                    const existingIndex = merged.findIndex(candidate =>
+                        candidate.sourceLanguage === term.sourceLanguage &&
+                        candidate.targetLanguage === term.targetLanguage &&
+                        normalizeTermText(candidate.sourceTerm) === normalizeTermText(term.sourceTerm) &&
+                        normalizeTermText(candidate.targetTerm) === normalizeTermText(term.targetTerm)
+                    );
+                    if (existingIndex >= 0) {
+                        merged[existingIndex] = {
+                            ...merged[existingIndex],
+                            domain: term.domain ?? merged[existingIndex]?.domain,
+                            confidence: term.confidence ?? merged[existingIndex]?.confidence,
+                            note: term.note ?? merged[existingIndex]?.note,
+                        } as Omit<TermCandidate, "id" | "status">;
+                    }
+                    continue;
+                }
                 seen.add(key);
                 merged.push(term);
             }
+            const skippedKeys = skippedTermKeysRef.current[idx] ?? new Set<string>();
+            const visibleMerged = merged.filter(term => !skippedKeys.has(candidateIdentity(term)));
             if (latestTermExtractionRef.current[idx] !== requestId) return;
 
             let nextOverrides = { ...currentOverrides };
@@ -1362,7 +1388,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                 ...currentSuggestions,
                 [idx]: {
                     ...pending,
-                    candidates: merged.slice(0, 5).map((term, candIndex) => ({
+                    candidates: visibleMerged.slice(0, 5).map((term, candIndex) => ({
                         id: `${idx}-${Date.now()}-${candIndex}`,
                         ...term,
                         status: "suggested" as const,
@@ -1462,6 +1488,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
         const nextEditedParaIndices = new Set(editedParaIndices).add(idx);
         const nextSavedTermParaIndices = new Set(savedTermParaIndices);
         nextSavedTermParaIndices.delete(idx);
+        delete skippedTermKeysRef.current[idx];
 
         let nextSuggestions = { ...termSuggestions };
         if (diffs.length > 0) {
@@ -1530,18 +1557,21 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
     function markCandidateSkipped(idx: number, candidateId: string) {
         const suggestion = termSuggestions[idx];
         if (!suggestion) return;
+        const skippedCandidate = suggestion.candidates.find(candidate => candidate.id === candidateId);
+        if (skippedCandidate) {
+            const skippedKeys = skippedTermKeysRef.current[idx] ?? new Set<string>();
+            skippedKeys.add(candidateIdentity(skippedCandidate));
+            skippedTermKeysRef.current[idx] = skippedKeys;
+        }
+        const remainingCandidates = suggestion.candidates.filter(candidate => candidate.id !== candidateId);
         const nextSuggestion: ParagraphTermSuggestion = {
             ...suggestion,
-            candidates: suggestion.candidates.map(candidate =>
-                candidate.id === candidateId
-                    ? { ...candidate, status: "skipped" as const }
-                    : candidate
-            ),
+            candidates: remainingCandidates,
         };
-        const nextSuggestions: Record<number, ParagraphTermSuggestion> = {
-            ...termSuggestions,
-            [idx]: nextSuggestion
-        };
+        const nextSuggestions: Record<number, ParagraphTermSuggestion> = { ...termSuggestions };
+        if (remainingCandidates.length > 0 || nextSuggestion.loading) nextSuggestions[idx] = nextSuggestion;
+        else delete nextSuggestions[idx];
+        if (remainingCandidates.length === 0) setOpenSuggestionIndex(null);
         setTermSuggestions(nextSuggestions);
         saveCurrentStateToVfs(undefined, nextSuggestions, undefined, undefined, undefined);
     }
@@ -1569,7 +1599,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                     en: termValue(candidate, "en") || undefined,
                     ja: termValue(candidate, "ja") || undefined,
                     ko: termValue(candidate, "ko") || undefined,
-                    domain: "translation",
+                    domain: candidate.domain?.trim() || "通用",
                     source: "translation",
                     sourceLanguage: candidate.sourceLanguage,
                     targetLanguage: candidate.targetLanguage,

@@ -565,6 +565,7 @@ test("terminology preflight scans the tail of a source larger than the former li
                 sourceTerm: "TAILTERM",
                 targetTerm: "尾部术语",
                 terms: { en: "TAILTERM", zh: "尾部术语" },
+                domain: "计算机通信",
                 confidence: 0.99,
                 frequency: 1,
                 context: "TAILTERM",
@@ -582,7 +583,11 @@ test("terminology preflight scans the tail of a source larger than the former li
         const result = await extractTerminologyFromSource({ sourceText, sourceLanguage: "en", targetLanguage: "zh", maxTerms: 50 });
         assert.equal(result.scannedCharacters, sourceText.length);
         assert.ok(result.chunkCount > 1);
-        assert.ok(result.terms.some(term => term.sourceTerm === "TAILTERM" && term.targetTerm === "尾部术语"));
+        assert.ok(result.terms.some(term =>
+            term.sourceTerm === "TAILTERM" &&
+            term.targetTerm === "尾部术语" &&
+            term.domain === "计算机通信"
+        ));
     } finally {
         globalThis.fetch = originalFetch;
         if (originalModel === undefined) delete process.env.LEGAL_MODEL_EXTRACTION;

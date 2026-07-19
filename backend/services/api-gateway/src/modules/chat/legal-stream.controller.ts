@@ -412,7 +412,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
             if (Object.values(terms).filter(Boolean).length < 2) continue;
             await this.termsService.addTerm(user.orgId, user.id, {
                 terms,
-                domain: String(candidate?.domain || "patent").trim().slice(0, 100) || "patent",
+                domain: String(candidate?.domain || "通用").trim().slice(0, 100) || "通用",
                 source: "source_preflight",
                 sourceLanguage: candidate.sourceLanguage,
                 targetLanguage: candidate.targetLanguage,

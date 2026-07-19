@@ -23,6 +23,7 @@ export interface TerminologyEditTermCandidate {
     ja?: string;
     ko?: string;
     previousEn?: string;
+    domain?: string;
     confidence?: number;
     note?: string;
 }
@@ -218,6 +219,7 @@ function normalizeCandidate(
     if (!looksReusableSourceTerm(sourceTerm, sourceLanguage) || !looksReusableTargetWording(targetTerm, targetLanguage)) return null;
 
     const confidence = Number(value?.confidence);
+    const domain = String(value?.domain || "").trim().slice(0, 40);
     return {
         terms: cleanedTerms,
         sourceLanguage,
@@ -236,6 +238,7 @@ function normalizeCandidate(
             : targetLanguage === "en" && typeof value?.previousTarget === "string" && value.previousTarget.trim()
                 ? { previousEn: value.previousTarget.trim() }
                 : {}),
+        ...(domain ? { domain } : {}),
         ...(Number.isFinite(confidence) ? { confidence: Math.max(0, Math.min(1, confidence)) } : {}),
         ...(typeof value?.note === "string" && value.note.trim() ? { note: value.note.trim() } : {}),
     };

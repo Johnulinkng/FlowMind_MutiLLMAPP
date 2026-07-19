@@ -34,6 +34,27 @@ function termSummary(term: Term): string {
     .join(" / ");
 }
 
+function sourceLabel(source: string | undefined): string {
+  const labels: Record<string, string> = {
+    source_preflight: "翻译前确认",
+    translation: "译文修改确认",
+    translation_edit: "译文修改确认",
+    manual: "手动添加",
+    import: "批量导入",
+    system: "系统内置",
+  };
+  return labels[source ?? "system"] ?? "系统记录";
+}
+
+function domainLabel(domain: string | undefined): string {
+  const labels: Record<string, string> = {
+    patent: "专利通用",
+    translation: "翻译通用",
+    general: "通用",
+  };
+  return domain ? labels[domain] ?? domain : "通用";
+}
+
 export default function TerminologyPanel() {
   const { terms, status, refresh } = useTerminologyStore();
   const loading = status === "idle" || status === "loading";
@@ -310,9 +331,9 @@ export default function TerminologyPanel() {
                     ))}
                     <td>{editing
                       ? <input className={styles.addInput} value={editForm.domain} onChange={event => setEditForm(current => ({ ...current, domain: event.target.value }))} />
-                      : t.domain && <span className={styles.domainBadge}>{t.domain}</span>}</td>
+                      : <span className={styles.domainBadge} title={t.domain || "通用"}>{domainLabel(t.domain)}</span>}</td>
                     <td className={styles.sourceCol}>
-                      {t.source ?? "system"}{t.version ? ` · v${t.version}` : ""}
+                      <span title={"来源：" + sourceLabel(t.source)}>{sourceLabel(t.source)}</span>{t.version ? ` · v${t.version}` : ""}
                       {t.conflictGroupId && <span title="存在冲突译法"> · {t.isPreferred === false ? "非首选" : "首选"}</span>}
                     </td>
                     <td>

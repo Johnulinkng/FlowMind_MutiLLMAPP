@@ -9,8 +9,10 @@ import { extractOaOptionsFromText, extractOaSelectedOptionFromText } from "@/lib
 import { preprocessMarkdownMath } from "@/lib/format";
 import { buildCanvasParagraphRevisionQuery, type CanvasParagraphContext } from "@/lib/canvas-revision";
 import { boundDocumentPreview, DOCUMENT_PREVIEW_CHAR_LIMIT } from "@/lib/document-preview";
+import { shouldShowDetailedTrace } from "@/lib/execution-trace";
 import type { ChatMsg } from "./chat-types";
 import { MarkdownCodeBlock } from "./markdown-code";
+import traceStyles from "./chat-trace.module.css";
 import { BookOpen, Check, Sparkles, X } from "lucide-react";
 
 interface Suggestion { label: string; body: string; }
@@ -37,6 +39,7 @@ type SourceTermCandidate = {
   en?: string;
   ja?: string;
   ko?: string;
+  domain?: string;
   confidence?: number;
   frequency?: number;
   context?: string;
@@ -240,6 +243,7 @@ function normalizeSourceTermCandidate(raw: any, index: number): SourceTermCandid
     ...(terms.en ? { en: terms.en } : {}),
     ...(terms.ja ? { ja: terms.ja } : {}),
     ...(terms.ko ? { ko: terms.ko } : {}),
+    domain: typeof raw?.domain === "string" && raw.domain.trim() ? raw.domain.trim().slice(0, 40) : undefined,
     confidence: typeof raw?.confidence === "number" ? raw.confidence : undefined,
     frequency: typeof raw?.frequency === "number" ? raw.frequency : undefined,
     context: typeof raw?.context === "string" ? raw.context : undefined,
@@ -262,7 +266,7 @@ function preflightTermsPayload(candidates: SourceTermCandidate[]) {
         en: terms.en || undefined,
         ja: terms.ja || undefined,
         ko: terms.ko || undefined,
-        domain: "patent",
+        domain: candidate.domain?.trim() || "通用",
         source: "source_preflight",
         sourceLanguage: candidate.sourceLanguage,
         targetLanguage: candidate.targetLanguage,
@@ -974,7 +978,10 @@ export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, pr
                       ))}
                     </div>
                   )}
-                  {msg.role === "assistant" && msg.metadata && ((msg.metadata.processingEvents?.length ?? 0) > 0 || (msg.metadata.toolEvents?.length ?? 0) > 0) && (
+                  {msg.role === "assistant" && msg.metadata && shouldShowDetailedTrace({
+                    stages: (msg.metadata.processingEvents ?? []).map((event) => String(event.stage ?? "")),
+                    toolCount: msg.metadata.toolEvents?.length ?? 0,
+                  }) && (
                     <ExecutionTrace
                       processingEvents={(Object.values((msg.metadata.processingEvents || []).reduce((acc, e) => {
                         acc[e.stage] = e;
@@ -1211,16 +1218,27 @@ export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, pr
             ))}
 
             {isStreaming && !isSubmittingOaSelection && (
-              <ExecutionTrace
-                processingEvents={processingEvents}
-                toolEvents={toolEvents}
-                agentStatus={agentStatus}
-                currentStage={currentStage}
-                isStreaming={isStreaming}
-                thought={thought ? { ...thought, tools: toolEvents } : undefined}
-                taskStatus={taskStatus}
-                text={text}
-              />
+              shouldShowDetailedTrace({
+                stages: processingEvents.map((event) => event.stage),
+                toolCount: toolEvents.length,
+                taskStatus,
+              }) ? (
+                <ExecutionTrace
+                  processingEvents={processingEvents}
+                  toolEvents={toolEvents}
+                  agentStatus={agentStatus}
+                  currentStage={currentStage}
+                  isStreaming={isStreaming}
+                  thought={thought ? { ...thought, tools: toolEvents } : undefined}
+                  taskStatus={taskStatus}
+                  text={text}
+                />
+              ) : (
+                <div className={traceStyles.compactStatus} role="status" aria-live="polite">
+                  <span className={traceStyles.statusDot} aria-hidden="true" />
+                  <span>正在回复</span>
+                </div>
+              )
             )}
 
             {error && (

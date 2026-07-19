@@ -705,17 +705,12 @@ export class CasesService {
     }
 
     async getMessages(sessionId: string) {
-        const messages = await this.store.messages.find({ sessionId }).sort({ createdAt: 1 }).toArray();
-        const session = await this.store.sessions.findOne({ id: sessionId });
-        const activeThreadId = session?.threadId;
-
-        // Filter out phantom messages written by cancelled background agent loops.
-        // We only return messages that have no threadId (legacy), match the active thread, or are marked as cancelled traces.
-        return messages.filter(msg => 
-            !msg.threadId || 
-            msg.threadId === activeThreadId || 
-            msg.metadata?.isCancelled === true
-        );
+        // A session contains the whole conversation, while threadId identifies one durable
+        // workflow execution inside that conversation. New turns intentionally receive new
+        // threadIds, so filtering by the session's latest thread would hide earlier replies
+        // and their Canvas payloads. Cancelled/late outputs are already rejected or purged by
+        // the workflow write lease and cancellation path; history must therefore stay complete.
+        return this.store.messages.find({ sessionId }).sort({ createdAt: 1 }).toArray();
     }
 
     async updateCanvasMessage(

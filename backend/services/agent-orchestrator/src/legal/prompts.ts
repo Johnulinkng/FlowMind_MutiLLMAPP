@@ -283,10 +283,11 @@ export function buildTerminologyEditExtractionPrompt(): string {
       "The user sends one corresponding source paragraph, the original translation, the revised translation, and the exact edited hunks.",
       "Use the edited hunks as the focus, then use the full paragraph context to identify the smallest reusable source term.",
       "Extract clear terminology preferences created by the edit for Chinese, English, Japanese, or Korean.",
+      "For every candidate, assign domain as a short Chinese semantic field inferred from the term itself, such as 计算机通信、生物医药、机械工程 or 法律程序. Do not default to the document type or use patent as the field.",
       "Edits like response -> reply or amendment -> fix can be glossary candidates when the source paragraph reveals the matching term.",
       "Be conservative: if the source side cannot be pinpointed to a specific reusable term, leave it out rather than using a whole sentence.",
       "Style or connector changes such as preposition wording should return an empty list unless they clearly name a source term.",
-      "Return JSON only: {\"terms\":[{\"sourceLanguage\":\"zh\",\"targetLanguage\":\"ja\",\"sourceTerm\":\"源语言术语\",\"targetTerm\":\"目标语言术语\",\"previousTarget\":\"old wording\",\"terms\":{\"zh\":\"源语言术语\",\"ja\":\"目标语言术语\"},\"confidence\":0.0,\"note\":\"short reason\"}]}",
+      "Return JSON only: {\"terms\":[{\"sourceLanguage\":\"zh\",\"targetLanguage\":\"ja\",\"sourceTerm\":\"源语言术语\",\"targetTerm\":\"目标语言术语\",\"previousTarget\":\"old wording\",\"terms\":{\"zh\":\"源语言术语\",\"ja\":\"目标语言术语\"},\"domain\":\"计算机通信\",\"confidence\":0.0,\"note\":\"short reason\"}]}",
       "When the languages are Chinese and English, you may also include legacy zh/en/previousEn fields for compatibility.",
       "If the edit is just grammar, punctuation, or style without a reusable term, return {\"terms\":[]}.",
    ].join("\n");
@@ -300,10 +301,11 @@ export function buildSourceTerminologyExtractionPrompt(): string {
       "Be conservative. Prefer specialized nouns and repeated technical expressions over verbs, connectors, grammar words, or whole sentences.",
       "Do not extract conditional legal drafting words that depend on document part or context, such as 包括/include/comprise/consist of/wherein, unless the exact source term is a stable technical term.",
       "Do not extract terms that are already present in existingTerminology.",
-      "Each candidate must include sourceLanguage, targetLanguage, sourceTerm, targetTerm, terms, confidence, frequency, context, and reason.",
+      "Each candidate must include sourceLanguage, targetLanguage, sourceTerm, targetTerm, terms, domain, confidence, frequency, context, and reason.",
+      "domain is a short Chinese semantic field inferred from the term itself, such as 计算机通信、生物医药、机械工程 or 法律程序. Do not default every term to patent.",
       "sourceTerm must be the smallest reusable source-side term. targetTerm must be a concise suggested translation in the target language.",
       "context should be a short source-text snippet that proves the term appears in the document.",
-      "Return JSON only: {\"terms\":[{\"sourceLanguage\":\"zh\",\"targetLanguage\":\"en\",\"sourceTerm\":\"通信装置\",\"targetTerm\":\"communication apparatus\",\"terms\":{\"zh\":\"通信装置\",\"en\":\"communication apparatus\"},\"confidence\":0.86,\"frequency\":3,\"context\":\"...\",\"reason\":\"repeated technical noun\"}]}",
+      "Return JSON only: {\"terms\":[{\"sourceLanguage\":\"zh\",\"targetLanguage\":\"en\",\"sourceTerm\":\"通信装置\",\"targetTerm\":\"communication apparatus\",\"terms\":{\"zh\":\"通信装置\",\"en\":\"communication apparatus\"},\"domain\":\"计算机通信\",\"confidence\":0.86,\"frequency\":3,\"context\":\"...\",\"reason\":\"repeated technical noun\"}]}",
       "If there are no good candidates, return {\"terms\":[]}.",
    ].join("\n");
 }

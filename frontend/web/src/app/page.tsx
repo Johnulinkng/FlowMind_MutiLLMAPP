@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { ReleaseNotesModal, CURRENT_VERSION, RELEASE_NOTES } from "@/components/ui/ReleaseNotesModal";
 import { TerminologySkeleton } from "@/components/knowledge/terminology-skeleton";
+import { TimelineDatePicker } from "@/components/cases/timeline-date-picker";
 
 const TerminologyPanel = dynamic(() => import("@/components/knowledge/TerminologyPanel"), { loading: TerminologySkeleton });
 const ArtifactsPanel = dynamic(
@@ -1495,7 +1496,6 @@ function GlobalAiEntry({
   onPrepareCase,
   onCreateCase,
   onPromotedCase,
-  onEnterWorkspace,
 }: {
   mode: FlowLauncherMode | null;
   cases: Case[];
@@ -1507,7 +1507,6 @@ function GlobalAiEntry({
   onPrepareCase: (caseId: string) => void;
   onCreateCase: () => Promise<Case | null>;
   onPromotedCase: (caseId: string, sessionId: string) => void;
-  onEnterWorkspace: () => void;
 }) {
   const [creating, setCreating] = useState(false);
   const [messages, setMessages] = useState<ChatMsg[]>([]);
@@ -1560,8 +1559,14 @@ function GlobalAiEntry({
           <div className="fm-global-chat-shell">
             <div className="fm-ai-workbench-entry">
               <span><Sparkles size={14} /> 日常问题可以直接问我</span>
-              <button onClick={onEnterWorkspace}>
-                进入交付工作台
+              <button
+                disabled={creating}
+                onClick={() => {
+                  setCreating(true);
+                  void onCreateCase().finally(() => setCreating(false));
+                }}
+              >
+                {creating ? "正在创建..." : "新建案件/事务"}
                 <ArrowRight size={14} />
               </button>
             </div>
@@ -1882,7 +1887,7 @@ function TimelineDateRow({ label, value, onSave }: { label: string; value?: stri
       <div>
         <strong>{label}</strong>
         <div className="fm-timeline-date-control">
-          <input type="date" value={date} onChange={(event) => { setDate(event.target.value); setStatus("idle"); }} aria-label={`${label}日期`} />
+          <TimelineDatePicker label={label} value={date} onChange={(nextDate) => { setDate(nextDate); setStatus("idle"); }} />
           <button type="button" onClick={() => void save()} disabled={date === normalizedValue || status === "saving"} title="保存日期" aria-label="保存日期">
             {status === "saving" ? <Loader2 size={13} className="spin" /> : <Check size={13} />}
           </button>
@@ -3878,10 +3883,6 @@ export default function WorkbenchPage() {
           onPrepareCase={(caseId) => { void handleSelectCase(caseId); }}
           onCreateCase={handleNewCase}
           onPromotedCase={handlePromotedGlobalSession}
-          onEnterWorkspace={() => {
-            setFlowLauncherMode(null);
-            navigateToShell("cases");
-          }}
         />
       )}
 

@@ -634,6 +634,8 @@ Get message history for a session.
 
 Assistant message `metadata.processingEvents` and `metadata.toolEvents` are persisted per message. History rendering must read those arrays from each message, so starting a later turn never erases the earlier reply's execution trace. User message `metadata.canvasContext` carries the selected paragraph card shown with that sent message.
 
+The endpoint returns every persisted message in chronological order for the session, including assistant replies and `__DRAFT_READY__` Canvas payloads written by earlier durable workflow executions. `threadId` identifies one execution for cancellation, leases, and reconnect; it is not a conversation-history scope and must never be used to hide earlier turns. Cancelled or lease-lost late output is rejected or purged on the write path.
+
 ### GET /api/v1/cases/:caseId/artifacts
 Returns the generated-artifact directory for the whole case, aggregated across all sessions. Legacy assistant messages containing `__DRAFT_READY__` are indexed lazily into `case_artifacts`; each row includes `sessionId`, `messageId`, stable `artifactId`, title, kind, creation time, and `sessionTitle`. The frontend disambiguates repeated formal titles with session title plus time, then opens the exact source session/message/artifact.
 
@@ -1071,7 +1073,7 @@ Save multiple terms for the current user. Used by the translation canvas "save a
 // Request
 {
   "terms": [
-    { "zh": "related feature", "en": "pertains to", "domain": "translation", "source": "translation" }
+    { "zh": "通信装置", "en": "communication apparatus", "domain": "计算机通信", "source": "translation" }
   ]
 }
 
@@ -1079,7 +1081,7 @@ Save multiple terms for the current user. Used by the translation canvas "save a
 {
   "saved": 1,
   "terms": [
-    { "id": "term_x", "orgId": "default", "userId": "user_123", "zh": "related feature", "en": "pertains to", "domain": "translation", "source": "translation" }
+    { "id": "term_x", "orgId": "default", "userId": "user_123", "zh": "通信装置", "en": "communication apparatus", "domain": "计算机通信", "source": "translation" }
   ]
 }
 ```
@@ -1105,6 +1107,7 @@ This endpoint is designed as a non-blocking translation UX helper: if the source
       "zh": "source term",
       "en": "pertains to",
       "previousEn": "relates to",
+      "domain": "计算机通信",
       "confidence": 0.86,
       "note": "User changed the recurring legal/technical expression."
     }
@@ -1748,13 +1751,13 @@ WorkbenchPage
 
 The left `文件` list is also navigation for the center workspace. Selecting a source document opens an authenticated preview in the center column: PDF and images use the owned raw-file endpoint, while text/office formats use the cached-text endpoint. Selecting a generated artifact opens the corresponding stable artifact id rather than whichever canvas tab happened to be active. Repeated VFS snapshots with the same artifact id are collapsed to the newest version, so progressive OA updates do not create duplicate `OA reply` entries.
 
-The dashboard cards open a case picker for OA drafting or translation, while the floating assistant handles ordinary Q&A and attachments in its compact drawer. Selecting an existing case is navigation only: it enters the case workspace without creating a session or submitting a generated prompt. The user reviews the case files and explicitly sends the real delivery instruction from the workbench composer. Switching cases still aborts and clears the previous case session first so a later request cannot be appended to another matter's thread.
+The dashboard cards open a case picker for OA drafting or translation, while the floating assistant handles ordinary Q&A and attachments in its compact drawer. Its primary escalation action is labelled `新建案件/事务` and creates a blank case before opening that case's workbench; it does not route through the case-library list. Selecting an existing case is navigation only: it enters the case workspace without creating a session or submitting a generated prompt. The user reviews the case files and explicitly sends the real delivery instruction from the workbench composer. Switching cases still aborts and clears the previous case session first so a later request cannot be appended to another matter's thread.
 
 The file center loads the authenticated user's deduplicated document catalog through `GET /api/v1/documents`. Byte-identical logical records are one row with `linkedCaseIds`; legacy `temp_*` documents remain in a stable "待归档" section and can be linked with `PATCH /api/v1/documents/:docId/case`. The link writes `workspaceCaseId` and preserves the original `caseId`, so VFS history and historical `storage://` references continue to work. Only the first load can show a directory placeholder. Subsequent catalog/deep-processing polls reconcile row objects in place and expose row-level progress without flashing the whole list.
 
 The Knowledge base navigation opens the patent translation dictionary directly. Only `TerminologyPanel` remains in the user-facing knowledge surface; old class-case, patent-reference, quick-ask, and RAG-health management panels were removed from the frontend. This does not remove backend retrieval tools used autonomously by the legal Agent.
 
-The first structured case fields are already persisted from the existing patent/OA LLM extraction responses. The timeline tab exposes date inputs for `filingDate` and `oaIssueDate` and saves them through the case timeline PATCH endpoint. Further task hints or workflow-state extraction must continue to be added through prompts in `backend/services/agent-orchestrator/src/legal/prompts.ts`; do not implement natural-language routing or extraction with frontend regex or hard-coded prompt matching.
+The first structured case fields are already persisted from the existing patent/OA LLM extraction responses. The timeline tab exposes an application-styled calendar for `filingDate` and `oaIssueDate` and saves them through the case timeline PATCH endpoint; it must not fall back to the browser's platform-specific native date popup. Further task hints or workflow-state extraction must continue to be added through prompts in `backend/services/agent-orchestrator/src/legal/prompts.ts`; do not implement natural-language routing or extraction with frontend regex or hard-coded prompt matching.
 
 Intent classification is conversation-aware without replaying every document body. Each Mongo session keeps a compact `workflowContext` (`activeIntent`, `lastIntent`, canvas intent, and artifact titles). The classifier receives at most the six newest cleaned dialogue turns, the current workflow state, canvas artifact identity/size metadata, and current-versus-previous document names. High-confidence `other` results are still reviewed when stateful context exists, which lets short follow-ups such as “按这个继续” inherit the relevant OA/translation workflow while unrelated questions remain ordinary chat.
 
@@ -1776,7 +1779,7 @@ Handles all user interaction. Consumes `useAgentStream` state to display inline 
 | Empty state | Workbench `<EmptyState>` may show suggestion cards and one translation drop zone; compact global assistant shows neither delivery shortcuts nor the translation card |
 | Translation drop zone (workbench only) | Drop files onto the workbench translation card → upload + submit the translation request via `onTranslationDrop`. The compact assistant uses the normal attachment composer and requires an explicit send action. |
 
-The live execution trace is shown only before visible reply text starts. When a reply completes, its processing/tool snapshot is attached to that assistant message and rendered as that message's collapsible historical trace; a later turn never replaces it and no stale “处理中” block remains below completed answer text.
+The live execution trace is shown only before visible reply text starts. Routine chat that contains only `intent_classifying`, `business_processing`, and `reply_generation` uses one lightweight `正在回复` status and stores no user-facing technical trace. File parsing, translation, OA planning, tool calls, and attention/error outcomes keep the detailed trace. This is a presentation rule only and does not change intent classification or backend execution. When a reply completes, its substantive processing/tool snapshot is attached to that assistant message and rendered as that message's collapsible historical trace; a later turn never replaces it and no stale “处理中” block remains below completed answer text.
 
 **ThinkingTrace** defaults to collapsed. Tool calls are deduplicated by name — shows `search_laws ×3 ✓` instead of 3 separate rows. Expands on click to show step tracker + tool summary.
 
@@ -1895,7 +1898,7 @@ Public landing-page CTAs link directly to `/workbench/login?next=/workbench`. Th
 
 ### Component Structure:
 - `KnowledgeFullView`: Workbench-level heading and terminology surface.
-- `TerminologyPanel`: Searchable, progressively rendered table showing `zh`, `en`, `ja`, `ko`, `domain`, and `source`; it also owns add/delete, import, and export actions.
+- `TerminologyPanel`: Searchable, progressively rendered table showing `zh`, `en`, `ja`, `ko`, `domain`, and `source`; it also owns add/delete, import, and export actions. Machine provenance is translated into short user-facing copy (`source_preflight` → `翻译前确认`, `translation`/`translation_edit` → `译文修改确认`, `manual` → `手动添加`, `import` → `批量导入`, `system` → `系统内置`). Legacy `patent` and `translation` domains display as `专利通用` and `翻译通用`.
 
 After authentication, the workbench preloads `GET /api/v1/terminology` into the shared terminology store. `TerminologyPanel` and every translation `ArtifactsPanel` consume that same snapshot, so opening the knowledge surface does not trigger a second loading phase and a newly opened translation canvas can immediately display the real glossary count.
 
@@ -1907,10 +1910,10 @@ When `canvasIntent === "translation"`, the dual-pane translation view supports p
 - The same edit is persisted via `PATCH /api/v1/sessions/:sessionId/canvas`, so returning to the session history restores the edited canvas instead of the original generated draft.
 - Before a detected terminology change is saved to the personal glossary, the frontend may apply that pending term choice across the current translation canvas wherever the matching source term appears and the old target wording is still present. This is local to the current canvas until the user confirms saving terms.
 - Once a translation canvas has finished loading translated text, the "原文译文对照" expand button is highlighted with the theme color to make the side-by-side view more discoverable.
-- If a meaningful diff is found, the frontend calls `POST /api/v1/terminology/extract-edit` with the source paragraph, baseline target, revised target, and all current diff hunks.
+- If a meaningful diff is found, the frontend calls `POST /api/v1/terminology/extract-edit` with the source paragraph, baseline target, revised target, and all current diff hunks. The same model response classifies each candidate by the term's semantic field (for example `计算机通信`, `生物医药`, `机械工程`, or `法律程序`); it must not stamp every term with the document type `patent`.
 - A lightweight badge appears below the paragraph. Expanding it shows extracted `zh` / `en` term candidates. The extractor is conservative: when the source term cannot be pinpointed, it returns no candidate instead of mapping the edit to a whole source sentence.
 - The suggestion popover closes when the user clicks outside it. Empty candidate copy distinguishes "no source term could be matched" from style-only edits.
-- Confirming a candidate writes to the authenticated user's glossary via `POST /api/v1/terminology/bulk`. The paragraph receives a thin side marker after a term is saved.
+- Confirming a candidate writes its model-classified domain to the authenticated user's glossary via `POST /api/v1/terminology/bulk`. Rejecting a candidate removes it from the pending Canvas state; it is never written to the glossary. The paragraph receives a thin side marker after a term is saved.
 - The translation toolbar keeps export controls on the left and places "保存术语" on the right side of the canvas. The bottom status bar marks the glossary as enabled when translation terms are loaded.
 - Future translations for the same user receive these terms through `promptContext.translationTerminology`. The current user request has priority over glossary guidance; glossary injection and target-side underlines are scoped by source matches, and English terms are matched by word boundaries, so a term such as `way` does not apply inside `always` or in unrelated paragraphs.
 - Returning from the knowledge engine to chat history must not duplicate the latest assistant reply or draft-ready card; the chat column treats completed replies as idempotent across remounts.
@@ -1921,7 +1924,7 @@ When `canvasIntent === "translation"`, the dual-pane translation view supports p
   terms: Array<{
     zh: string;
     en: string;
-    domain?: "translation";
+    domain?: string; // semantic field, e.g. "计算机通信"
     source: "translation";
   }>;
 }
