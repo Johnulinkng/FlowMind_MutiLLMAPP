@@ -31,10 +31,11 @@ test("workspace file center collapses byte-identical logical records and retains
   ];
   const store: any = {
     documents: {
-      find: () => ({
+      find: (query: Record<string, unknown>) => ({
         project: () => ({
+          limit: () => ({ toArray: async () => [] }),
           sort: () => ({
-            limit: () => ({ toArray: async () => records }),
+            limit: () => ({ toArray: async () => query.lawyerId ? records : [] }),
           }),
         }),
       }),

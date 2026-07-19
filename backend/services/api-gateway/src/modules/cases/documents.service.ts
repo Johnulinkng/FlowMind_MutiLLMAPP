@@ -187,7 +187,7 @@ export class DocumentsService {
     private readonly previewWarmups = new Set<string>();
     private readonly catalogQueueing = new Set<string>();
     private readonly catalogExtractions = new Map<string, Promise<void>>();
-    private contentIdentityBackfill: Promise<void> = Promise.resolve();
+    private contentIdentityBackfill?: Promise<void>;
 
     constructor(
         private readonly store: StoreService,
@@ -197,9 +197,18 @@ export class DocumentsService {
 
     async onModuleInit() {
         await fs.mkdir(this.uploadDir, { recursive: true });
-        this.contentIdentityBackfill = this.backfillLegacyContentIdentities().catch((error: any) => {
-            console.error("[DocumentService] Content identity backfill failed:", error?.message || error);
-        });
+    }
+
+    private async ensureContentIdentityBackfill(): Promise<void> {
+        if (!this.contentIdentityBackfill) {
+            this.contentIdentityBackfill = this.backfillLegacyContentIdentities();
+        }
+        try {
+            await this.contentIdentityBackfill;
+        } catch (error) {
+            this.contentIdentityBackfill = undefined;
+            throw error;
+        }
     }
 
     private createId(prefix: string) {
@@ -2010,7 +2019,7 @@ export class DocumentsService {
     }
 
     async listWorkspaceDocuments(lawyerId: string) {
-        await this.contentIdentityBackfill;
+        await this.ensureContentIdentityBackfill();
         const documents = await this.store.documents
             .find({ lawyerId })
             .project({
