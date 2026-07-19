@@ -282,6 +282,20 @@ export class AgentClientService implements OnModuleDestroy {
     }
   }
 
+  async selectDocumentArchiveCase(payload: {
+    document: Record<string, unknown>;
+    cases: Array<Record<string, unknown>>;
+  }): Promise<{ action?: "link" | "unfiled"; caseId?: string | null; reason?: string } | null> {
+    try {
+      return await firstValueFrom(
+        this.client.send("agent.document.auto_archive", payload).pipe(timeout(120000))
+      );
+    } catch (err: any) {
+      console.error("[AgentClientService] Automatic document filing failed:", err?.message || err);
+      throw err;
+    }
+  }
+
   async onModuleDestroy() {
     await this.client.close();
   }

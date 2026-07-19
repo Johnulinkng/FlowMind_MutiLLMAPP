@@ -187,6 +187,7 @@ export class DocumentsService {
     private readonly previewWarmups = new Set<string>();
     private readonly catalogQueueing = new Set<string>();
     private readonly catalogExtractions = new Map<string, Promise<void>>();
+    private contentIdentityBackfill: Promise<void> = Promise.resolve();
 
     constructor(
         private readonly store: StoreService,
@@ -196,10 +197,60 @@ export class DocumentsService {
 
     async onModuleInit() {
         await fs.mkdir(this.uploadDir, { recursive: true });
+        this.contentIdentityBackfill = this.backfillLegacyContentIdentities().catch((error: any) => {
+            console.error("[DocumentService] Content identity backfill failed:", error?.message || error);
+        });
     }
 
     private createId(prefix: string) {
         return `${prefix}_${crypto.randomUUID().replace(/-/g, "")}`;
+    }
+
+    private contentIdentity(buffer: Buffer, lawyerId: string) {
+        const contentHash = crypto.createHash("sha256").update(buffer).digest("hex");
+        const registryId = crypto.createHash("sha256").update(lawyerId).update("\0").update(contentHash).digest("hex");
+        return { contentHash, registryId };
+    }
+
+    private async backfillLegacyContentIdentities(): Promise<void> {
+        const legacyDocuments = await this.store.documents.find({
+            $or: [{ contentHash: { $exists: false } }, { registryId: { $exists: false } }],
+        }).project({ id: 1, lawyerId: 1, storagePath: 1, filename: 1, caseId: 1, ragStatus: 1 }).limit(1_000).toArray();
+        if (legacyDocuments.length === 0) return;
+
+        let repaired = 0;
+        const concurrency = 4;
+        for (let offset = 0; offset < legacyDocuments.length; offset += concurrency) {
+            await Promise.allSettled(legacyDocuments.slice(offset, offset + concurrency).map(async (document) => {
+                const buffer = await fs.readFile(document.storagePath);
+                const { contentHash, registryId } = this.contentIdentity(buffer, document.lawyerId);
+                try {
+                    await this.store.fileRegistry.updateOne(
+                        { raw_hash: registryId },
+                        {
+                            $setOnInsert: {
+                                raw_hash: registryId,
+                                doc_id: document.id,
+                                rag_status: document.ragStatus || "not_indexed",
+                                rag_namespace: document.caseId,
+                                storage_path: document.storagePath,
+                                original_filename: document.filename,
+                            },
+                            $set: { content_hash: contentHash, lawyer_id: document.lawyerId },
+                        },
+                        { upsert: true },
+                    );
+                } catch (error: any) {
+                    if (error?.code !== 11000) throw error;
+                }
+                await this.store.documents.updateOne(
+                    { id: document.id },
+                    { $set: { contentHash, registryId } },
+                );
+                repaired += 1;
+            }));
+        }
+        console.log(`[DocumentService] Backfilled content identity for ${repaired}/${legacyDocuments.length} documents`);
     }
 
     async uploadDocumentBase64(
@@ -207,7 +258,8 @@ export class DocumentsService {
         lawyerId: string,
         filename: string,
         base64Content: string,
-        intent: UploadIntent = "agent_read"
+        intent: UploadIntent = "agent_read",
+        options?: { autoArchive?: boolean },
     ): Promise<StoredDocument & { deduplicated?: boolean }> {
 
         // Ensure case exists for persistent cases
@@ -216,33 +268,31 @@ export class DocumentsService {
             if (!c) throw new NotFoundException("Case not found");
         }
 
-        const buffer = Buffer.from(base64Content, 'base64');
-        // Scope deduplication to the specific case to avoid Database UNIQUE INDEX collisions 
-        // across different namespaces in fileRegistry and documents collections.
-        const rawHash = crypto.createHash("sha256").update(buffer).update(caseId).digest("hex");
-
-        let id: string;
-        let isDuplicate = false;
-
-        const existingRegistry = await this.store.fileRegistry.findOne({ raw_hash: rawHash });
-        if (existingRegistry) {
-            id = existingRegistry.doc_id;
-            isDuplicate = true;
-            console.log(`[DocumentService] Deduplication match for ${filename}, reusing doc ${id}`);
-        } else {
-            id = this.createId("doc");
+        const buffer = Buffer.from(base64Content, "base64");
+        const { contentHash, registryId } = this.contentIdentity(buffer, lawyerId);
+        const existingLogical = await this.store.documents.findOne({
+            lawyerId,
+            contentHash,
+            $or: [{ caseId }, { workspaceCaseId: caseId }],
+        });
+        const existingRegistry = await this.store.fileRegistry.findOne({ raw_hash: registryId });
+        const canonicalDocument = existingRegistry
+            ? await this.store.documents.findOne({ id: existingRegistry.doc_id, lawyerId })
+            : await this.store.documents.findOne({ lawyerId, contentHash });
+        const id = existingLogical?.id || this.createId("doc");
+        const isDuplicate = Boolean(existingLogical || existingRegistry || canonicalDocument);
+        if (isDuplicate) {
+            console.log(`[DocumentService] Content deduplication match for ${filename} (${contentHash.slice(0, 12)})`);
         }
 
-        const effectiveFilename = isDuplicate && existingRegistry?.original_filename
-            ? existingRegistry.original_filename
-            : filename;
+        const effectiveFilename = existingLogical?.filename || filename;
         const ext = path.extname(effectiveFilename);
         const diskFilename = `${id}${ext}`;
-        const storagePath = isDuplicate && existingRegistry?.storage_path
-            ? existingRegistry.storage_path
-            : path.join(this.uploadDir, diskFilename);
+        const storagePath = existingLogical?.storagePath || existingRegistry?.storage_path || canonicalDocument?.storagePath || path.join(this.uploadDir, diskFilename);
 
-        if (!isDuplicate) {
+        try {
+            await fs.access(storagePath);
+        } catch {
             await fs.writeFile(storagePath, buffer);
         }
 
@@ -257,6 +307,9 @@ export class DocumentsService {
         const initialStatus: StoredDocument["parseStatus"] = initialStatusByMode.default;
         const initialParseError = initialErrorByMode.default;
 
+        const inheritedCatalog = canonicalDocument?.contentHash === contentHash && canonicalDocument.catalogStatus === "completed"
+            ? canonicalDocument.extractedMeta
+            : undefined;
         const doc: StoredDocument = {
             id,
             caseId,
@@ -267,52 +320,76 @@ export class DocumentsService {
             parseErrorByMode: initialErrorByMode,
             parseStatus: initialStatus,
             parseError: initialParseError,
-            ragStatus: existingRegistry?.rag_status ?? "not_indexed",
-            catalogStatus: "pending",
+            ragStatus: "not_indexed",
+            contentHash,
+            registryId,
+            catalogStatus: inheritedCatalog ? "completed" : "pending",
+            ...(inheritedCatalog ? { extractedMeta: inheritedCatalog } : {}),
+            processingStage: inheritedCatalog ? "completed" : "catalog_queued",
+            processingProgress: inheritedCatalog
+                ? { label: "轻量目录已完成", percent: 100 }
+                : { label: "等待轻量目录提取", percent: 5 },
+            ...(options?.autoArchive
+                ? { autoArchiveStatus: "pending" as const, autoArchiveRequestedAt: new Date().toISOString() }
+                : {}),
             mimeType: "application/octet-stream", // simplify MIME
             storagePath: storagePath,
             sizeBytes: buffer.length,
             uploadedAt: new Date().toISOString()
         };
 
-        const existingDoc = await this.store.documents.findOne({ id, caseId });
-        if (!existingDoc) {
+        if (!existingLogical) {
              await this.store.documents.insertOne(doc);
-        } else {
+        } else if (options?.autoArchive) {
             await this.store.documents.updateOne(
-                { id, caseId },
+                { id: existingLogical.id },
                 {
                     $set: {
-                        filename: effectiveFilename,
-                        type: docType,
-                        sizeBytes: buffer.length,
-                        storagePath,
-                        parseStatusByMode: initialStatusByMode,
-                        parseErrorByMode: initialErrorByMode,
-                        parseStatus: initialStatus,
-                        ragStatus: existingRegistry?.rag_status ?? "not_indexed",
-                        ...(initialParseError ? { parseError: initialParseError } : {})
+                        autoArchiveStatus: "pending",
+                        autoArchiveRequestedAt: new Date().toISOString(),
+                        processingStage: existingLogical.catalogStatus === "completed" ? "catalog_extracting" : "catalog_queued",
+                        processingProgress: {
+                            label: existingLogical.catalogStatus === "completed" ? "等待 AI 自动归档" : "等待轻量目录提取",
+                            percent: existingLogical.catalogStatus === "completed" ? 90 : 5,
+                        },
                     },
-                    ...(initialParseError ? {} : { $unset: { parseError: "" } })
-                }
+                    $unset: { autoArchiveReason: "" },
+                },
             );
         }
 
-        if (!isDuplicate) {
-             await this.store.fileRegistry.insertOne({
-                raw_hash: rawHash,
-                doc_id: id,
-                rag_status: "not_indexed",
-                rag_namespace: caseId,
-                storage_path: storagePath,
-                original_filename: effectiveFilename
-              });
-
+        try {
+            await this.store.fileRegistry.updateOne(
+                { raw_hash: registryId },
+                {
+                    $setOnInsert: {
+                        raw_hash: registryId,
+                        doc_id: canonicalDocument?.id || id,
+                        rag_status: canonicalDocument?.ragStatus || "not_indexed",
+                        rag_namespace: canonicalDocument?.caseId || caseId,
+                        storage_path: storagePath,
+                        original_filename: effectiveFilename,
+                    },
+                    $set: { content_hash: contentHash, lawyer_id: lawyerId },
+                },
+                { upsert: true },
+            );
+        } catch (error: any) {
+            if (error?.code !== 11000) throw error;
         }
 
-        const latestDoc = await this.store.documents.findOne({ id, caseId });
+        if (!existingLogical && inheritedCatalog) {
+            await this.applyExtractedMetaToCase(caseId, inheritedCatalog);
+            if (options?.autoArchive) {
+                void this.autoArchiveDocument(id, lawyerId, inheritedCatalog).catch(() => {});
+            }
+        } else if (existingLogical?.catalogStatus === "completed" && existingLogical.extractedMeta && options?.autoArchive) {
+            void this.autoArchiveDocument(existingLogical.id, lawyerId, existingLogical.extractedMeta).catch(() => {});
+        }
+
+        const latestDoc = await this.store.documents.findOne({ id, lawyerId });
         const latestStatus = latestDoc ? this.getModeStatus(latestDoc, "default") : "pending";
-        const ragStatus = existingRegistry?.rag_status ?? "not_indexed";
+        const ragStatus = latestDoc?.ragStatus ?? "not_indexed";
         const shouldQueue = shouldQueueEmbeddingForUpload({
             intent,
             hasCachedDefaultText,
@@ -343,7 +420,7 @@ export class DocumentsService {
         await this.queueDocumentCatalog(id).catch((err: any) => {
             console.error(`[DocumentService] Failed to queue catalog extraction for ${id}:`, err?.message || err);
         });
-        const finalDoc = await this.store.documents.findOne({ id, caseId });
+        const finalDoc = await this.store.documents.findOne({ id, lawyerId });
         if (finalDoc) return { ...finalDoc, deduplicated: isDuplicate };
         return { ...doc, deduplicated: isDuplicate };
     }
@@ -562,6 +639,7 @@ export class DocumentsService {
     private async setModeFailed(docId: string, parseMode: ParseMode, reason: string): Promise<void> {
         await this.setModeStatus(docId, parseMode, "failed");
         await this.setModeError(docId, parseMode, reason);
+        await this.setProcessingProgress(docId, "failed", parseMode === "exact" ? "精确解析失败" : "全文解析失败", 100);
     }
 
     private async setCatalogStatus(
@@ -577,6 +655,30 @@ export class DocumentsService {
         );
     }
 
+    private async setProcessingProgress(
+        docId: string,
+        stage: NonNullable<StoredDocument["processingStage"]>,
+        label: string,
+        percent: number,
+        current?: number,
+        total?: number,
+    ): Promise<void> {
+        await this.store.documents.updateOne(
+            { id: docId },
+            {
+                $set: {
+                    processingStage: stage,
+                    processingProgress: {
+                        label,
+                        percent: Math.max(0, Math.min(100, Math.round(percent))),
+                        ...(current === undefined ? {} : { current }),
+                        ...(total === undefined ? {} : { total }),
+                    },
+                },
+            },
+        );
+    }
+
     private async setCatalogFailed(docId: string, reason: string): Promise<void> {
         await this.store.documents.updateOne(
             { id: docId },
@@ -588,6 +690,7 @@ export class DocumentsService {
                 },
             }
         );
+        await this.setProcessingProgress(docId, "failed", "轻量目录提取失败", 100);
     }
 
     async queueDocumentCatalog(docId: string, force = false): Promise<void> {
@@ -614,6 +717,7 @@ export class DocumentsService {
             }
 
             await this.setCatalogStatus(docId, "pending");
+            await this.setProcessingProgress(docId, "catalog_queued", "等待轻量目录提取", 5);
             await this.documentProcessor.addCatalogJob(
                 {
                     docId: doc.id,
@@ -729,6 +833,7 @@ export class DocumentsService {
                 { $set: { deepRequestedAt: new Date().toISOString() } }
             );
             await this.setRagStatus(docId, "pending");
+            await this.setProcessingProgress(docId, "text_extracting", "等待全文解析", 8);
         }
 
         const cached = await this.readCachedText(this.getTextCachePath(doc.storagePath, parseMode));
@@ -1243,6 +1348,7 @@ export class DocumentsService {
         if (!force && existing.catalogStatus === "completed" && existing.extractedMeta) return;
 
         await this.setCatalogStatus(docId, "processing");
+        await this.setProcessingProgress(docId, "catalog_extracting", "正在提取轻量目录", 25);
         try {
             const text = await this.extractCatalogSource(docId, filePath, filename);
             if (!hasMeaningfulExtractedText(text)) throw new Error("Catalog text extraction is empty");
@@ -1279,6 +1385,7 @@ export class DocumentsService {
     ) {
         await this.setModeStatus(docId, parseMode, "processing");
         await this.clearModeError(docId, parseMode);
+        await this.setProcessingProgress(docId, "text_extracting", "正在解析全文", 18);
 
         const cachePath = this.getTextCachePath(filePath, parseMode);
         let text = "";
@@ -1315,6 +1422,7 @@ export class DocumentsService {
             }
             text = persisted;
             await this.persistArchivedText(docId, parseMode, text);
+            await this.setProcessingProgress(docId, "text_extracting", "全文已提取，正在整理", 55);
         } catch (err: any) {
             const reason = err?.message || "Document text extraction failed";
             await this.setModeFailed(docId, parseMode, reason);
@@ -1337,6 +1445,7 @@ export class DocumentsService {
             await this.setModeStatus(docId, "exact", "completed");
             await this.clearModeError(docId, "exact");
             await catalogPromise;
+            await this.setProcessingProgress(docId, "completed", "精确解析已完成", 100);
             return;
         }
 
@@ -1347,6 +1456,7 @@ export class DocumentsService {
             await this.setModeStatus(docId, "default", "completed");
             await this.clearModeError(docId, "default");
             await catalogPromise;
+            await this.setProcessingProgress(docId, "completed", "全文解析已完成", 100);
             return;
         }
 
@@ -1364,6 +1474,7 @@ export class DocumentsService {
         const LITELLM_PROXY_EMBED = process.env.LITELLM_PROXY_BASE_URL || "http://litellm:4000";
         const LITELLM_KEY_EMBED = process.env.LITELLM_MASTER_KEY || "change-this-litellm-master-key";
 
+        let indexingSucceeded = false;
         try {
             await this.throwIfCancelled(docId, "default");
             const QDRANT_URL = process.env.QDRANT_URL || "http://qdrant:6333";
@@ -1373,6 +1484,7 @@ export class DocumentsService {
             const embeddingStart = Date.now();
             let totalVecCount = 0;
             const BATCH_SIZE = 10;
+            await this.setProcessingProgress(docId, "indexing", "正在建立全文索引", 60, 0, chunks.length);
             
             for (let i = 0; i < chunks.length; i += BATCH_SIZE) {
                 const chunkBatch = chunks.slice(i, i + BATCH_SIZE);
@@ -1429,12 +1541,21 @@ export class DocumentsService {
                         throw new Error(`Failed to index vectors batch: ${await qdrantRes.text()}`);
                     }
                     totalVecCount += vecCount;
+                    await this.setProcessingProgress(
+                        docId,
+                        "indexing",
+                        "正在建立全文索引",
+                        60 + (totalVecCount / Math.max(chunks.length, 1)) * 38,
+                        totalVecCount,
+                        chunks.length,
+                    );
                 }
             }
             if (totalVecCount !== chunks.length) {
                 throw new Error(`Indexed vector count mismatch: expected ${chunks.length}, got ${totalVecCount}`);
             }
             await this.setRagStatus(docId, "indexed");
+            indexingSucceeded = true;
             console.log(`[DocumentService] Successfully indexed ${totalVecCount} points to RAG ${CASES_COLLECTION} in ${Date.now() - embeddingStart}ms!`);
         } catch (e) {
             console.error(`[DocumentService] Embedding failed for ${filename}`, e);
@@ -1445,6 +1566,12 @@ export class DocumentsService {
         await this.setModeStatus(docId, "default", "completed");
         await this.clearModeError(docId, "default");
         await catalogPromise;
+        await this.setProcessingProgress(
+            docId,
+            indexingSucceeded ? "completed" : "failed",
+            indexingSucceeded ? "全文与索引已完成" : "全文已完成，索引失败",
+            100,
+        );
     }
 
     private normalizeCatalogText(value: unknown, maxChars = 2_000): string {
@@ -1649,6 +1776,104 @@ export class DocumentsService {
         console.log(`[DocumentService] Applied verified catalog fields to case ${caseId}:`, Object.keys(update));
     }
 
+    private async autoArchiveDocument(
+        docId: string,
+        lawyerId: string,
+        meta: StoredDocumentExtractedMeta,
+    ): Promise<void> {
+        const document = await this.store.documents.findOne({ id: docId, lawyerId });
+        if (!document || !["pending", "processing"].includes(document.autoArchiveStatus || "")) return;
+
+        await this.store.documents.updateOne(
+            { id: docId, lawyerId },
+            {
+                $set: {
+                    autoArchiveStatus: "processing",
+                    processingStage: "catalog_extracting",
+                    processingProgress: { label: "AI 正在判断归档案件", percent: 92 },
+                },
+                $unset: { autoArchiveReason: "" },
+            },
+        );
+
+        const candidates = await this.store.cases.find({
+            lawyerId,
+            status: { $nin: ["archived"] },
+        }).project({
+            _id: 0,
+            id: 1,
+            title: 1,
+            patentNo: 1,
+            applicant: 1,
+            filingDate: 1,
+            summary: 1,
+            status: 1,
+        }).sort({ updatedAt: -1 }).limit(100).toArray();
+
+        if (candidates.length === 0) {
+            await this.store.documents.updateOne(
+                { id: docId, lawyerId },
+                {
+                    $set: {
+                        autoArchiveStatus: "unfiled",
+                        autoArchiveReason: "当前没有可归档的案件",
+                        processingStage: "completed",
+                        processingProgress: { label: "轻量目录已完成，等待手动归档", percent: 100 },
+                    },
+                },
+            );
+            return;
+        }
+
+        try {
+            const decision = await this.agentClientService.selectDocumentArchiveCase({
+                document: {
+                    filename: document.filename,
+                    category: meta.category,
+                    summary: meta.summary,
+                    keyContent: meta.keyContent,
+                    caseFields: meta.caseFields,
+                    additionalFields: meta.additionalFields,
+                },
+                cases: candidates,
+            });
+            const candidateIds = new Set(candidates.map((item) => item.id));
+            const selectedCaseId = typeof decision?.caseId === "string" && candidateIds.has(decision.caseId)
+                ? decision.caseId
+                : null;
+            const shouldLink = decision?.action === "link" && selectedCaseId;
+            const reason = String(decision?.reason || (shouldLink ? "AI 根据轻量目录完成归档" : "没有足够证据匹配现有案件")).slice(0, 500);
+            await this.store.documents.updateOne(
+                { id: docId, lawyerId },
+                {
+                    $set: {
+                        ...(shouldLink ? { workspaceCaseId: selectedCaseId } : {}),
+                        autoArchiveStatus: shouldLink ? "linked" : "unfiled",
+                        autoArchiveReason: reason,
+                        processingStage: "completed",
+                        processingProgress: {
+                            label: shouldLink ? "AI 自动归档已完成" : "轻量目录已完成，等待手动归档",
+                            percent: 100,
+                        },
+                    },
+                },
+            );
+            if (shouldLink) await this.applyExtractedMetaToCase(selectedCaseId, meta);
+        } catch (error: any) {
+            await this.store.documents.updateOne(
+                { id: docId, lawyerId },
+                {
+                    $set: {
+                        autoArchiveStatus: "failed",
+                        autoArchiveReason: error?.message || "AI 自动归档失败",
+                        processingStage: "completed",
+                        processingProgress: { label: "轻量目录已完成，自动归档待重试", percent: 100 },
+                    },
+                },
+            );
+        }
+    }
+
     private async extractAndPersistDocumentIntelligence(
         docId: string,
         caseId: string,
@@ -1665,6 +1890,9 @@ export class DocumentsService {
                 const existing = current.extractedMeta;
                 if (existing.sourceScope === "full" || sourceScope === "catalog") {
                     if (current.catalogStatus !== "completed") await this.setCatalogStatus(docId, "completed");
+                    if (current.autoArchiveStatus === "pending") {
+                        await this.autoArchiveDocument(docId, current.lawyerId, existing);
+                    }
                     return;
                 }
             }
@@ -1695,6 +1923,16 @@ export class DocumentsService {
                 }
             );
             await this.applyExtractedMetaToCase(caseId, meta);
+            const latest = await this.store.documents.findOne(
+                { id: docId },
+                { projection: { deepRequestedAt: 1, lawyerId: 1, autoArchiveStatus: 1 } },
+            );
+            if (latest?.autoArchiveStatus === "pending") {
+                await this.autoArchiveDocument(docId, latest.lawyerId, meta);
+            }
+            if (!latest?.deepRequestedAt && latest?.autoArchiveStatus !== "pending") {
+                await this.setProcessingProgress(docId, "completed", "轻量目录已完成", 100);
+            }
         })();
 
         this.catalogExtractions.set(docId, extraction);
@@ -1772,6 +2010,7 @@ export class DocumentsService {
     }
 
     async listWorkspaceDocuments(lawyerId: string) {
+        await this.contentIdentityBackfill;
         const documents = await this.store.documents
             .find({ lawyerId })
             .project({
@@ -1785,6 +2024,8 @@ export class DocumentsService {
                 parseError: 1,
                 deepRequestedAt: 1,
                 ragStatus: 1,
+                contentHash: 1,
+                registryId: 1,
                 catalogStatus: 1,
                 catalogError: 1,
                 catalogUpdatedAt: 1,
@@ -1793,12 +2034,34 @@ export class DocumentsService {
                 extractedMeta: 1,
                 reviewStatus: 1,
                 sizeBytes: 1,
-                uploadedAt: 1
+                uploadedAt: 1,
+                processingStage: 1,
+                processingProgress: 1,
+                autoArchiveStatus: 1,
+                autoArchiveReason: 1,
             })
             .sort({ uploadedAt: -1 })
             .limit(WORKSPACE_DOCUMENT_LIST_LIMIT)
             .toArray();
-        return documents;
+        const grouped = new Map<string, StoredDocument & { linkedCaseIds: string[]; duplicateCount: number }>();
+        for (const document of documents) {
+            const identity = document.contentHash || document.registryId || document.id;
+            const linkedCaseId = document.workspaceCaseId || document.caseId;
+            const existing = grouped.get(identity);
+            if (!existing) {
+                grouped.set(identity, {
+                    ...(document as StoredDocument),
+                    linkedCaseIds: linkedCaseId ? [linkedCaseId] : [],
+                    duplicateCount: 1,
+                });
+                continue;
+            }
+            existing.duplicateCount += 1;
+            if (linkedCaseId && !existing.linkedCaseIds.includes(linkedCaseId)) {
+                existing.linkedCaseIds.push(linkedCaseId);
+            }
+        }
+        return Array.from(grouped.values());
     }
 
     async listDocumentCatalog(caseId: string, lawyerId: string) {

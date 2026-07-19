@@ -179,6 +179,12 @@ type CaseDocument = {
   sizeBytes?: number;
   uploadedAt?: string;
   deduplicated?: boolean;
+  linkedCaseIds?: string[];
+  duplicateCount?: number;
+  processingStage?: "catalog_queued" | "catalog_extracting" | "text_extracting" | "indexing" | "completed" | "failed";
+  processingProgress?: { label: string; percent: number; current?: number; total?: number };
+  autoArchiveStatus?: "pending" | "processing" | "linked" | "unfiled" | "failed";
+  autoArchiveReason?: string;
 };
 
 type WorkspaceDocument = {
@@ -208,6 +214,18 @@ type CaseArtifact = {
 
 function documentWorkspaceCaseId(document: CaseDocument): string {
   return document.workspaceCaseId || document.caseId;
+}
+
+function reconcileCaseDocuments(current: CaseDocument[], incoming: CaseDocument[]): CaseDocument[] {
+  const currentById = new Map(current.map(document => [document.id, document]));
+  let changed = current.length !== incoming.length;
+  const next = incoming.map(document => {
+    const existing = currentById.get(document.id);
+    if (existing && JSON.stringify(existing) === JSON.stringify(document)) return existing;
+    changed = true;
+    return document;
+  });
+  return changed ? next : current;
 }
 
 type StoredMessageAttachment = {
@@ -526,6 +544,12 @@ function formatDateTime(value?: string | null): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "暂无记录";
   return date.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 function daysUntil(value?: string | null): number | null {
@@ -865,8 +889,13 @@ type BatchImportProgress = {
   filename: string;
   status: "queued" | "uploading" | "password_required" | "cataloging" | "completed" | "failed";
   documentId?: string;
+  documentIds?: string[];
   message?: string;
 };
+
+type BatchImportDestination =
+  | { mode: "auto" }
+  | { mode: "case"; caseId: string };
 
 type ArchiveImportResponse = {
   status: "password_required" | "completed";
@@ -908,8 +937,8 @@ function FileCenterSurface({
   loading: boolean;
   onOpenCase: (caseId: string) => void;
   onLinkDocument: (documentId: string, caseId: string) => Promise<boolean>;
-  onBatchImport: (caseId: string, files: File[], onProgress: (progress: BatchImportProgress) => void) => Promise<{ succeeded: number; failed: number }>;
-  onArchiveImport: (caseId: string, file: File) => Promise<ArchiveImportResponse>;
+  onBatchImport: (caseId: string, files: File[], onProgress: (progress: BatchImportProgress) => void, autoArchive?: boolean) => Promise<{ succeeded: number; failed: number }>;
+  onArchiveImport: (caseId: string, file: File, autoArchive?: boolean) => Promise<ArchiveImportResponse>;
   onArchiveUnlock: (importId: string, password: string) => Promise<ArchiveImportResponse>;
   onArchiveCancel: (importId: string) => Promise<void>;
   onPreviewDocument: (document: CaseDocument) => void;
@@ -926,7 +955,9 @@ function FileCenterSurface({
   const [actionError, setActionError] = useState<string | null>(null);
   const [reviewingDocument, setReviewingDocument] = useState<CaseDocument | null>(null);
   const [reviewSaving, setReviewSaving] = useState(false);
-  const [importCaseId, setImportCaseId] = useState("");
+  const [pendingImportFiles, setPendingImportFiles] = useState<File[]>([]);
+  const [importDestinationMode, setImportDestinationMode] = useState<"auto" | "case">("auto");
+  const [selectedImportCaseId, setSelectedImportCaseId] = useState("");
   const [importing, setImporting] = useState(false);
   const [importMessage, setImportMessage] = useState("");
   const [importRows, setImportRows] = useState<BatchImportProgress[]>([]);
@@ -937,10 +968,13 @@ function FileCenterSurface({
   const archivePasswordResolverRef = useRef<((result: ArchiveImportResponse | null) => void) | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   const caseById = new Map(cases.map((item) => [item.id, item]));
-  const linkedDocumentCount = documents.filter(document => caseById.has(documentWorkspaceCaseId(document))).length;
+  const findLinkedCase = (document: CaseDocument) =>
+    caseById.get(documentWorkspaceCaseId(document)) ||
+    (document.linkedCaseIds || []).map(caseId => caseById.get(caseId)).find((item): item is Case => Boolean(item));
+  const linkedDocumentCount = documents.filter(document => Boolean(findLinkedCase(document))).length;
   const normalizedQuery = query.trim().toLowerCase();
   const visibleDocuments = documents.filter(document => {
-    const linkedCase = caseById.get(documentWorkspaceCaseId(document));
+    const linkedCase = findLinkedCase(document);
     if (scope === "linked" && !linkedCase) return false;
     if (scope === "unfiled" && linkedCase) return false;
     if (!normalizedQuery) return true;
@@ -956,8 +990,8 @@ function FileCenterSurface({
   });
 
   useEffect(() => {
-    if (importCaseId && !cases.some(item => item.id === importCaseId)) setImportCaseId("");
-  }, [cases, importCaseId]);
+    if (selectedImportCaseId && !cases.some(item => item.id === selectedImportCaseId)) setSelectedImportCaseId("");
+  }, [cases, selectedImportCaseId]);
 
   useEffect(() => setVisibleDocumentCount(50), [query, scope]);
 
@@ -966,19 +1000,38 @@ function FileCenterSurface({
     setImportRows(current => {
       let changed = false;
       const next = current.map(row => {
-        if (!row.documentId || row.status === "failed") return row;
-        const document = byId.get(row.documentId);
-        if (!document) return row;
-        const status: BatchImportProgress["status"] = document.catalogStatus === "completed"
-          ? "completed"
-          : document.catalogStatus === "failed" ? "failed" : "cataloging";
-        if (status === row.status) return row;
+        const documentIds = row.documentIds || (row.documentId ? [row.documentId] : []);
+        if (documentIds.length === 0 || row.status === "failed") return row;
+        const tracked = documentIds.map(id => byId.get(id)).filter((item): item is CaseDocument => Boolean(item));
+        if (tracked.length === 0) return row;
+        const failedCount = tracked.filter(document => document.catalogStatus === "failed").length;
+        const completedCount = tracked.filter(document =>
+          document.catalogStatus === "completed" &&
+          !["pending", "processing"].includes(document.autoArchiveStatus || "")
+        ).length;
+        const allFinished = tracked.length === documentIds.length && completedCount + failedCount === documentIds.length;
+        const status: BatchImportProgress["status"] = allFinished
+          ? (completedCount > 0 ? "completed" : "failed")
+          : "cataloging";
+        const message = allFinished
+          ? `已完成 ${completedCount}/${documentIds.length} 份文件${failedCount ? `，${failedCount} 份失败` : ""}`
+          : `后台处理中 ${completedCount + failedCount}/${documentIds.length}`;
+        if (status === row.status && message === row.message) return row;
         changed = true;
-        return { ...row, status, message: document.catalogError };
+        return { ...row, status, message };
       });
       return changed ? next : current;
     });
   }, [documents]);
+
+  useEffect(() => {
+    if (importing || importRows.length === 0 || importRows.some(row => !["completed", "failed"].includes(row.status))) return;
+    const timer = window.setTimeout(() => {
+      setImportRows([]);
+      setImportMessage("");
+    }, 6_000);
+    return () => window.clearTimeout(timer);
+  }, [importRows, importing]);
 
   async function linkDocument(documentId: string, caseId: string) {
     if (!caseId) return;
@@ -997,8 +1050,12 @@ function FileCenterSurface({
     setActionDocumentId(null);
   }
 
-  async function importFiles(files: File[]) {
-    if (!importCaseId || files.length === 0) return;
+  async function importFiles(files: File[], destination: BatchImportDestination) {
+    if (files.length === 0) return;
+    const autoArchive = destination.mode === "auto";
+    const importCaseId = destination.mode === "case"
+      ? destination.caseId
+      : `temp_import_${crypto.randomUUID().replaceAll("-", "")}`;
     setImporting(true);
     setImportRows(files.map((file, index) => ({ index, filename: file.name, status: "queued" })));
     setImportMessage(`正在导入 ${files.length} 份文件并建立轻量目录...`);
@@ -1015,7 +1072,7 @@ function FileCenterSurface({
           const originalIndex = regularFiles[progress.index]?.index;
           if (originalIndex === undefined) return;
           setImportRows(current => current.map(row => row.index === originalIndex ? { ...progress, index: originalIndex } : row));
-        });
+        }, autoArchive);
         succeeded += result.succeeded;
         failed += result.failed;
       }
@@ -1032,7 +1089,7 @@ function FileCenterSurface({
         }
         setImportRows(current => current.map(row => row.index === index ? { ...row, status: "uploading" } : row));
         try {
-          const response = await onArchiveImport(importCaseId, file);
+          const response = await onArchiveImport(importCaseId, file, autoArchive);
           if (response.status === "password_required") {
             setImportRows(current => current.map(row => row.index === index ? { ...row, status: "password_required", message: "压缩包需要密码" } : row));
             setArchivePassword("");
@@ -1052,7 +1109,8 @@ function FileCenterSurface({
             failed += archiveFailed;
             setImportRows(current => current.map(row => row.index === index ? {
               ...row,
-              status: imported > 0 ? "completed" : "failed",
+              status: imported > 0 ? "cataloging" : "failed",
+              documentIds: (response.results || []).flatMap(item => item.status === "imported" && item.documentId ? [item.documentId] : []),
               message: imported > 0
                 ? `已解压并导入 ${imported} 份文件${archiveFailed ? `，${archiveFailed} 份失败` : ""}，轻量目录继续后台提取`
                 : "压缩包内没有成功导入的文件",
@@ -1067,6 +1125,16 @@ function FileCenterSurface({
     } finally {
       setImporting(false);
     }
+  }
+
+  function confirmImportDestination() {
+    if (pendingImportFiles.length === 0) return;
+    if (importDestinationMode === "case" && !selectedImportCaseId) return;
+    const files = pendingImportFiles;
+    setPendingImportFiles([]);
+    void importFiles(files, importDestinationMode === "auto"
+      ? { mode: "auto" }
+      : { mode: "case", caseId: selectedImportCaseId });
   }
 
   function closeArchivePasswordDialog(result: ArchiveImportResponse | null) {
@@ -1091,7 +1159,8 @@ function FileCenterSurface({
       const archiveFailed = response.failed || 0;
       setImportRows(current => current.map(row => row.index === pendingArchive.index ? {
         ...row,
-        status: imported > 0 ? "completed" : "failed",
+        status: imported > 0 ? "cataloging" : "failed",
+        documentIds: (response.results || []).flatMap(item => item.status === "imported" && item.documentId ? [item.documentId] : []),
         message: imported > 0
           ? `密码校验成功，已导入 ${imported} 份文件${archiveFailed ? `，${archiveFailed} 份失败` : ""}，轻量目录继续后台提取`
           : "压缩包内没有成功导入的文件",
@@ -1137,6 +1206,7 @@ function FileCenterSurface({
       ? "failed"
       : document.parseStatus === "completed" ? "completed" : document.parseStatus || "pending";
     const busy = actionDocumentId === document.id;
+    const linkedCaseCount = (document.linkedCaseIds || []).filter(caseId => caseById.has(caseId)).length;
     return (
       <div className="fm-file-row" key={document.id}>
         <span className="fm-file-name">
@@ -1146,12 +1216,23 @@ function FileCenterSurface({
             <em>{formatDateTime(document.uploadedAt)}</em>
             {document.extractedMeta?.summary && <small>{document.extractedMeta.summary}</small>}
             {(document.catalogError || document.parseError) && <small className="fm-file-error">{document.catalogError || document.parseError}</small>}
+            {document.processingProgress && document.processingProgress.percent < 100 && (
+              <span className="fm-file-row-progress" aria-label={`${document.processingProgress.label} ${document.processingProgress.percent}%`}>
+                <span><i style={{ width: `${document.processingProgress.percent}%` }} /></span>
+                <em>{document.processingProgress.label}{document.processingProgress.total ? ` · ${document.processingProgress.current || 0}/${document.processingProgress.total}` : ` · ${document.processingProgress.percent}%`}</em>
+              </span>
+            )}
           </span>
         </span>
         <span className="fm-file-tags">
           <span className={`fm-file-case-tag${linkedCase ? " linked" : " unfiled"}`}>
-            {linkedCase ? `所属案件 · ${linkedCase.title}` : "待归档"}
+            {linkedCaseCount > 1 ? `已关联 ${linkedCaseCount} 个案件` : linkedCase ? `所属案件 · ${linkedCase.title}` : "待归档"}
           </span>
+          {document.autoArchiveStatus && (
+            <span className={`fm-parse-tag ${["pending", "processing"].includes(document.autoArchiveStatus) ? "processing" : document.autoArchiveStatus === "linked" ? "completed" : "warning"}`} title={document.autoArchiveReason}>
+              {document.autoArchiveStatus === "pending" || document.autoArchiveStatus === "processing" ? "AI 归档中" : document.autoArchiveStatus === "linked" ? "AI 已归档" : "待人工归档"}
+            </span>
+          )}
           <span className="fm-doc-tag">{document.extractedMeta?.category || docTypeLabel(document.type)}</span>
           <span className={`fm-parse-tag ${catalogClass}`}>{catalogLabel}</span>
           <span className={`fm-parse-tag ${deepClass}`}>{deepLabel}</span>
@@ -1201,14 +1282,14 @@ function FileCenterSurface({
               onChange={event => {
                 const files = Array.from(event.currentTarget.files || []);
                 event.currentTarget.value = "";
-                void importFiles(files);
+                if (files.length > 0) {
+                  setPendingImportFiles(files);
+                  setImportDestinationMode("auto");
+                  setSelectedImportCaseId("");
+                }
               }}
             />
-            <select aria-label="选择批量导入的归档案件" value={importCaseId} onChange={event => setImportCaseId(event.target.value)} disabled={importing || cases.length === 0}>
-              <option value="">先选择归档案件</option>
-              {cases.map(item => <option key={item.id} value={item.id}>{item.patentNo ? `${item.patentNo} · ` : ""}{item.title}</option>)}
-            </select>
-            <button className="fm-primary-btn" disabled={importing || !importCaseId} onClick={() => importInputRef.current?.click()} title={!importCaseId ? "请先选择文件要归入的案件" : undefined}>
+            <button className="fm-primary-btn" disabled={importing} onClick={() => importInputRef.current?.click()}>
               {importing ? <Loader2 size={15} className="spin" /> : <Upload size={15} />} 批量导入
             </button>
             <span className="fm-page-count">{loading ? "同步中" : `${documents.length} 个文件`}</span>
@@ -1249,7 +1330,10 @@ function FileCenterSurface({
                 </span>
               </div>
               {linkError && <div className="fm-inline-error">{linkError}</div>}
-              {visibleDocuments.slice(0, visibleDocumentCount).map(document => renderDocumentRow(document, caseById.get(documentWorkspaceCaseId(document))))}
+              {visibleDocuments.slice(0, visibleDocumentCount).map(document => renderDocumentRow(
+                document,
+                findLinkedCase(document),
+              ))}
               {visibleDocumentCount < visibleDocuments.length && (
                 <button className="fm-load-more" onClick={() => setVisibleDocumentCount(count => count + 50)}>显示更多</button>
               )}
@@ -1259,6 +1343,52 @@ function FileCenterSurface({
           {!loading && documents.length === 0 && <div className="fm-empty-line">暂无文件。进入案件工作区后可上传 PDF、Word 或文本文件。</div>}
         </div>
       </main>
+      {pendingImportFiles.length > 0 && (
+        <div className="fm-review-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setPendingImportFiles([]); }}>
+          <section className="fm-import-destination-dialog" role="dialog" aria-modal="true" aria-labelledby="fm-import-destination-title">
+            <header>
+              <div>
+                <span className="fm-dialog-kicker">批量导入 · {pendingImportFiles.length} 份文件</span>
+                <h2 id="fm-import-destination-title">这些文件要归档到哪里？</h2>
+                <p>文件会先建立轻量目录，全文解析仍按需进行。</p>
+              </div>
+              <button type="button" className="fm-dialog-close" onClick={() => setPendingImportFiles([])} aria-label="关闭"><X size={17} /></button>
+            </header>
+            <div className="fm-import-file-summary">
+              <FileText size={18} />
+              <span>{pendingImportFiles.slice(0, 2).map(file => file.name).join("、")}{pendingImportFiles.length > 2 ? ` 等 ${pendingImportFiles.length} 份` : ""}</span>
+              <em>{formatFileSize(pendingImportFiles.reduce((total, file) => total + file.size, 0))}</em>
+            </div>
+            <div className="fm-import-destination-options">
+              <button type="button" className={`fm-import-destination-card${importDestinationMode === "auto" ? " selected" : ""}`} onClick={() => setImportDestinationMode("auto")}>
+                <span className="fm-import-destination-icon ai"><Sparkles size={19} /></span>
+                <span><strong>AI 自动归档</strong><small>根据轻量目录匹配已有案件；证据不足时保留为待归档。</small></span>
+                <span className="fm-import-choice-mark">{importDestinationMode === "auto" ? <Check size={14} /> : null}</span>
+              </button>
+              <button type="button" className={`fm-import-destination-card${importDestinationMode === "case" ? " selected" : ""}`} onClick={() => setImportDestinationMode("case")}>
+                <span className="fm-import-destination-icon"><FolderOpen size={19} /></span>
+                <span><strong>指定案件</strong><small>把本次选择的全部文件归入同一个案件。</small></span>
+                <span className="fm-import-choice-mark">{importDestinationMode === "case" ? <Check size={14} /> : null}</span>
+              </button>
+            </div>
+            {importDestinationMode === "case" && (
+              <label className="fm-import-case-field">
+                <span>归档案件</span>
+                <select autoFocus value={selectedImportCaseId} onChange={event => setSelectedImportCaseId(event.target.value)}>
+                  <option value="">选择一个案件</option>
+                  {cases.map(item => <option key={item.id} value={item.id}>{item.patentNo ? `${item.patentNo} · ` : ""}{item.title}</option>)}
+                </select>
+              </label>
+            )}
+            <footer>
+              <button type="button" onClick={() => setPendingImportFiles([])}>取消</button>
+              <button type="button" className="fm-primary-btn" disabled={importDestinationMode === "case" && !selectedImportCaseId} onClick={confirmImportDestination}>
+                <Upload size={15} /> 开始导入
+              </button>
+            </footer>
+          </section>
+        </div>
+      )}
       {reviewingDocument && (
         <DocumentCatalogReviewDialog
           document={reviewingDocument}
@@ -2281,18 +2411,19 @@ export default function WorkbenchPage() {
     return visibleSessions;
   }, []);
 
-  const refreshWorkspaceDocuments = useCallback(async () => {
-    setWorkspaceDocumentsLoading(true);
+  const refreshWorkspaceDocuments = useCallback(async (options?: { showLoading?: boolean }) => {
+    const showLoading = options?.showLoading === true;
+    if (showLoading) setWorkspaceDocumentsLoading(true);
     try {
       const response = await fetch("/api/v1/documents", { credentials: "include" });
       if (!response.ok) return [];
       const documents = await response.json() as CaseDocument[];
-      setWorkspaceDocuments(documents);
+      setWorkspaceDocuments(current => reconcileCaseDocuments(current, documents));
       return documents;
     } catch {
       return [];
     } finally {
-      setWorkspaceDocumentsLoading(false);
+      if (showLoading) setWorkspaceDocumentsLoading(false);
     }
   }, []);
 
@@ -2313,7 +2444,7 @@ export default function WorkbenchPage() {
     const dataPromise = Promise.all([
       refreshSessions(false),
       fetch("/api/v1/cases", { credentials: "include" }).then((res) => res.ok ? res.json() as Promise<Case[]> : null),
-      refreshWorkspaceDocuments(),
+      refreshWorkspaceDocuments({ showLoading: true }),
     ]);
 
     void (async () => {
@@ -2817,6 +2948,7 @@ export default function WorkbenchPage() {
     caseId: string,
     files: File[],
     onProgress: (progress: BatchImportProgress) => void,
+    autoArchive = false,
   ) => {
     let succeeded = 0;
     let failed = 0;
@@ -2833,12 +2965,12 @@ export default function WorkbenchPage() {
           method: "POST",
           credentials: "include",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ filename: file.name, base64Content, intent: "agent_read" }),
+          body: JSON.stringify({ filename: file.name, base64Content, intent: "agent_read", autoArchive }),
         });
         if (response.ok) {
           const document = await response.json() as CaseDocument;
           succeeded += 1;
-          onProgress({ index, filename: file.name, status: "cataloging", documentId: document.id, message: document.deduplicated ? "案件内重复文件，已复用原记录并校验轻量目录" : undefined });
+          onProgress({ index, filename: file.name, status: "cataloging", documentId: document.id, message: document.deduplicated ? "检测到相同文件，已复用底层文件并同步归档关系" : undefined });
         } else {
           failed += 1;
           const payload = await response.json().catch(() => null) as { message?: string } | null;
@@ -2859,12 +2991,12 @@ export default function WorkbenchPage() {
     if (caseId && caseId === activeCaseId) await refreshActiveCaseDocuments(caseId);
   }, [activeCaseId, refreshActiveCaseDocuments, refreshWorkspaceDocuments]);
 
-  const handleArchiveImport = useCallback(async (caseId: string, file: File): Promise<ArchiveImportResponse> => {
+  const handleArchiveImport = useCallback(async (caseId: string, file: File, autoArchive = false): Promise<ArchiveImportResponse> => {
     const response = await fetch(`/api/v1/cases/${encodeURIComponent(caseId)}/archive-imports`, {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ filename: file.name, base64Content: await readFileAsBase64(file) }),
+      body: JSON.stringify({ filename: file.name, base64Content: await readFileAsBase64(file), autoArchive }),
     });
     const payload = await response.json().catch(() => null) as (ArchiveImportResponse & { message?: string }) | null;
     if (!response.ok || !payload) throw new Error(payload?.message || "压缩包上传或校验失败");

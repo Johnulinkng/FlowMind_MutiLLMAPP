@@ -651,7 +651,9 @@ Content-Type: application/json
 
 {
   "filename": "审查意见通知书_CN202310123456.pdf",
-  "base64Content": "JVBERi0xLjQK..."  // Base64 encoded file content
+  "base64Content": "JVBERi0xLjQK...", // Base64 encoded file content
+  "intent": "agent_read",            // agent_read | vectorize
+  "autoArchive": false                // true: match a case after lightweight extraction
 }
 
 // Response 200
@@ -671,7 +673,7 @@ Content-Type: application/json
 }
 ```
 
-Deduplication is scoped to the same case and hashes the original bytes plus `caseId`. A repeated file reuses the original document/storage record and returns `deduplicated: true`; files are not shared across cases because case ownership and access boundaries take priority over cross-case storage reuse.
+Deduplication uses a byte-level SHA-256 identity scoped to the authenticated lawyer. A repeated upload in the same case reuses the logical record; a repeated upload in another case keeps a separate case relationship but reuses the canonical physical file through `registryId`. `GET /api/v1/documents` collapses these logical records into one file-center row and returns every linked case id, so the file center does not show the same bytes repeatedly while case-level provenance remains intact. Legacy documents are assigned content identities in a non-destructive background backfill; no historical logical document or source file is deleted.
 
 **Catalog extraction contract:**
 
@@ -776,12 +778,18 @@ Array<{
   id: string;
   caseId: string;            // Original storage owner; keeps storage:// history stable
   workspaceCaseId?: string;  // Optional formal case filing link
+  linkedCaseIds?: string[];   // All logical case relationships for the same content
+  duplicateCount?: number;    // Number of collapsed logical records
   filename: string;
   parseStatus?: "pending" | "processing" | "completed" | "failed";
   parseError?: string;
   deepRequestedAt?: string;    // present after explicit/agent-triggered deep processing
   ragStatus?: "indexed" | "pending" | "not_indexed"; // full-text retrieval index state
   catalogStatus?: "pending" | "processing" | "completed" | "failed";
+  processingStage?: "catalog_queued" | "catalog_extracting" | "text_extracting" | "indexing" | "completed" | "failed";
+  processingProgress?: { label: string; percent: number; current?: number; total?: number };
+  autoArchiveStatus?: "pending" | "processing" | "linked" | "unfiled" | "failed";
+  autoArchiveReason?: string;
   caseNumber?: string;
   replyDeadline?: string;
   extractedMeta?: DocumentCatalog["extractedMeta"];
@@ -847,14 +855,16 @@ Authenticated lazy deep-processing endpoint. It verifies document ownership, que
 Authenticated human-review endpoint for a low-confidence catalog. The payload may include `category`, `summary`, `notes`, and optional `caseFields` (`caseNumber`, `caseTitle`, `applicant`, `filingDate`, `oaIssueDate`, `replyDeadline`, `examiner`, `examinationRound`). Empty fields are not required for unrelated/non-patent documents. Confirmed fields are stored with `evidence: "用户人工核对"`, `verified: true`, and `reviewed: true`; `needsReview` is cleared and verified case fields are applied to the filed case.
 
 ### File-center batch import
-The file center lets the user choose a case and select multiple supported files. Ordinary files use `POST /api/v1/cases/:caseId/documents` with `intent: "agent_read"`; ZIP/RAR files use the two-stage archive endpoints below. Each imported child enters the same lightweight catalog path. Each selected item has a real state row (`queued`, `uploading`, `password_required`, `cataloging`, `completed`, `failed`). The UI polls while catalog or explicitly requested deep work is pending/processing and refreshes both the file catalog and case information when extraction completes. Every row exposes an independent preview overlay; failed catalogs can be retried, `needsReview` catalogs can be manually confirmed, and light-only files can explicitly enter deep processing. Full-text completion and Qdrant index completion are displayed separately so an index failure never appears as a fully completed deep task.
+The top-right file-center action is only `批量导入`; case selection is intentionally deferred until after the user chooses files. The destination dialog offers `AI 自动归档` (recommended) or one explicit existing case. AI mode uploads under an isolated `temp_import_*` scope with `autoArchive: true`; after lightweight extraction the orchestrator compares structured catalog facts with the user's existing cases. It links only a returned candidate id and otherwise leaves the file safely in `待归档`—it never guesses or creates a case.
+
+Ordinary files use `POST /api/v1/cases/:caseId/documents` with `intent: "agent_read"`; ZIP/RAR files use the two-stage archive endpoints below. Each imported child enters the same lightweight catalog path. Archive summary rows retain all imported child `documentId` values and remain `cataloging` until every child is terminal, then auto-dismiss after six seconds. Three-second background polling silently reconciles rows by id; it never toggles the entire directory back to a loading placeholder. `processingStage` and `processingProgress` drive an in-row progress bar for lightweight extraction, full-text extraction, and indexing. Failed catalogs can be retried, `needsReview` catalogs can be manually confirmed, and light-only files can explicitly enter deep processing.
 
 ### POST /api/v1/cases/:caseId/archive-imports
 Upload and validate one `.zip` or `.rar` archive. The gateway validates signature, paths, duplicate names, entry count, per-file size, total expanded size, and compression ratio before creating document records. Supported children are PDF, Word, text/XML/CSV, and common image formats. The archive limit is 30MB, at most 100 entries, at most 35MB per child, and at most 120MB expanded.
 
 ```typescript
 // Request
-{ "filename": "案件材料.zip", "base64Content": "..." }
+{ "filename": "案件材料.zip", "base64Content": "...", "autoArchive": false }
 
 // No password required: extraction and child uploads finish before this response.
 {
@@ -1740,7 +1750,7 @@ The left `文件` list is also navigation for the center workspace. Selecting a 
 
 The dashboard cards open a case picker for OA drafting or translation, while the floating assistant handles ordinary Q&A and attachments in its compact drawer. Selecting an existing case is navigation only: it enters the case workspace without creating a session or submitting a generated prompt. The user reviews the case files and explicitly sends the real delivery instruction from the workbench composer. Switching cases still aborts and clears the previous case session first so a later request cannot be appended to another matter's thread.
 
-The file center loads the authenticated user's document catalog once through `GET /api/v1/documents`. Documents filed to current cases are grouped by case; legacy `temp_*` documents are shown in a stable "待归档" section and can be linked with `PATCH /api/v1/documents/:docId/case`. The link writes `workspaceCaseId` and preserves the original `caseId`, so VFS history and historical `storage://` references continue to work. The file center uses a single loading state and never renders per-case placeholder rows that look like files and then disappear.
+The file center loads the authenticated user's deduplicated document catalog through `GET /api/v1/documents`. Byte-identical logical records are one row with `linkedCaseIds`; legacy `temp_*` documents remain in a stable "待归档" section and can be linked with `PATCH /api/v1/documents/:docId/case`. The link writes `workspaceCaseId` and preserves the original `caseId`, so VFS history and historical `storage://` references continue to work. Only the first load can show a directory placeholder. Subsequent catalog/deep-processing polls reconcile row objects in place and expose row-level progress without flashing the whole list.
 
 The Knowledge base navigation opens the patent translation dictionary directly. Only `TerminologyPanel` remains in the user-facing knowledge surface; old class-case, patent-reference, quick-ask, and RAG-health management panels were removed from the frontend. This does not remove backend retrieval tools used autonomously by the legal Agent.
 

@@ -22,6 +22,7 @@ const TERMINAL_STATUSES = new Set<WorkflowTaskStatus>([
   "review_required",
   "cancelled",
 ]);
+const TERMINAL_STAGE_STATUSES: WorkflowStageStatus[] = ["success", "degraded", "failed", "review_required"];
 
 export interface CreateWorkflowTaskInput {
   idempotencyKey: string;
@@ -54,6 +55,63 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
       },
     );
     await this.expireAwaitingInput(now);
+    await this.repairFalseMissingTerminalDegradations();
+  }
+
+  /**
+   * Repairs the narrow historical race where a stale `running` write landed after
+   * a stage had already completed. Only tasks whose successful outcome was
+   * downgraded solely by the synthetic missing-terminal marker are eligible.
+   */
+  private async repairFalseMissingTerminalDegradations() {
+    const candidates = await this.store.workflowTasks.find({
+      status: "degraded",
+      "outcome.status": "success",
+      "outcome.stageFinalization": "degraded_missing_terminal_event",
+    }).limit(200).toArray();
+
+    for (const task of candidates) {
+      const unresolvedStages = Array.isArray(task.outcome?.unresolvedStages)
+        ? task.outcome.unresolvedStages.filter((value): value is string => typeof value === "string")
+        : [];
+      if (unresolvedStages.length === 0) continue;
+
+      const isFalseDegradation = unresolvedStages.every((stageName) => {
+        const stage = task.stages?.[stageName];
+        const done = Number(stage?.detail?.done);
+        const total = Number(stage?.detail?.total);
+        return stage?.error?.code === "STAGE_TERMINATED_WITHOUT_FINAL_EVENT" &&
+          Number.isFinite(done) && Number.isFinite(total) && total > 0 && done >= total;
+      });
+      if (!isFalseDegradation) continue;
+
+      const now = new Date().toISOString();
+      const repairedOutcome = { ...(task.outcome || {}) };
+      delete repairedOutcome.unresolvedStages;
+      delete repairedOutcome.stageFinalization;
+      const set: Record<string, unknown> = {
+        status: "success",
+        outcome: repairedOutcome,
+        updatedAt: now,
+      };
+      const unset: Record<string, ""> = {};
+      for (const stageName of unresolvedStages) {
+        set[`stages.${stageName}.status`] = "success";
+        set[`stages.${stageName}.finishedAt`] = task.stages?.[stageName]?.finishedAt || task.finishedAt || now;
+        unset[`stages.${stageName}.error`] = "";
+      }
+      const result = await this.store.workflowTasks.updateOne(
+        { id: task.id, status: "degraded", "outcome.stageFinalization": "degraded_missing_terminal_event" },
+        { $set: set, $unset: unset },
+      );
+      if (result.modifiedCount > 0) {
+        await this.recordEvent(task.id, "task_status_repaired", {
+          status: "success",
+          reason: "stale_running_stage_write",
+          repairedStages: unresolvedStages,
+        });
+      }
+    }
   }
 
   isTerminal(status: WorkflowTaskStatus) {
@@ -289,6 +347,15 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
         id: taskId,
         status: { $nin: Array.from(TERMINAL_STATUSES) },
         ...(executionId ? { executionId } : {}),
+        ...(status === "running"
+          ? {
+              $or: [
+                { [`stages.${stage}.status`]: { $exists: false } },
+                { [`stages.${stage}.status`]: { $nin: TERMINAL_STAGE_STATUSES } },
+                { [`stages.${stage}.attempt`]: { $lt: task?.attempt || 1 } },
+              ],
+            }
+          : {}),
       },
       { $set: { currentStage: stage, [`stages.${stage}`]: value, updatedAt: now } },
     );

@@ -29,6 +29,7 @@ function makeMockStore() {
             }),
             insertOne: async (doc: any) => { mem.push(doc); return { insertedId: doc.id }; },
             insertMany: async (docs: any[]) => { mem.push(...docs); return { insertedCount: docs.length }; },
+            updateMany: async () => ({ modifiedCount: 0 }),
             deleteOne: async (query: any) => {
                 const idx = mem.findIndex(t => t.id === query.id && t.orgId === query.orgId && t.userId === query.userId);
                 if (idx !== -1) { mem.splice(idx, 1); return { deletedCount: 1 }; }
@@ -522,10 +523,13 @@ test("DocumentsService.uploadDocumentBase64: duplicate without txt cache is pend
         fileRegistry: {
             findOne: async () => ({ raw_hash: "hash", doc_id: "doc_dup" }),
             insertOne: async () => ({}),
+            updateOne: async () => ({}),
             updateMany: async () => ({})
         },
         documents: {
-            findOne: async ({ id, caseId }: any) => {
+            findOne: async ({ id, caseId, contentHash }: any) => {
+                if (contentHash && !id) return null;
+                if (!id) return null;
                 const key = `${id}:${caseId}`;
                 if (!docs.has(key)) {
                     docs.set(key, {
@@ -567,7 +571,8 @@ test("DocumentsService.uploadDocumentBase64: duplicate without txt cache is pend
         "vectorize"
     );
 
-    assert.strictEqual(result.id, "doc_dup");
+    assert.notStrictEqual(result.id, "doc_dup");
+    assert.strictEqual(result.deduplicated, true);
     assert.strictEqual(result.parseStatus, "pending");
     assert.strictEqual(enqueued, 1);
     assert.strictEqual(catalogEnqueued, 1);

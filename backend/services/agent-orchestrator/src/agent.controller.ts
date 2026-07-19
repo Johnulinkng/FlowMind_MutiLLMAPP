@@ -6,7 +6,7 @@ import { AgentRuntimeService } from "./agent.service";
 import { runLegalStream } from "./legal/stream/legal-stream";
 import { createBus, destroyBus } from "./legal/stream/agent-bus";
 import type { PromptContext } from "./legal/prompts";
-import { processDocumentExtraction, processDocumentVisionOcr, processMemoryAnalysis } from "./legal/tasks/information-extraction";
+import { processDocumentAutoArchive, processDocumentExtraction, processDocumentVisionOcr, processMemoryAnalysis } from "./legal/tasks/information-extraction";
 import { extractTerminologyFromEdit, extractTerminologyFromSource } from "./legal/tasks/terminology-extraction";
 import { classifyLegalIntent } from "./legal/planning/intent-classifier";
 import { generateSessionTitle } from "./legal/planning/session-title-generator";
@@ -70,6 +70,11 @@ export class AgentRuntimeController {
   @MessagePattern("agent.document.extract")
   async extractDocument(@Payload() payload: { filename?: string; text?: string; sourceScope?: "catalog" | "full" }) {
     return processDocumentExtraction(payload);
+  }
+
+  @MessagePattern("agent.document.auto_archive")
+  async autoArchiveDocument(@Payload() payload: { document?: Record<string, unknown>; cases?: Array<Record<string, unknown>> }) {
+    return processDocumentAutoArchive(payload);
   }
 
   @MessagePattern("agent.legal.cancel")

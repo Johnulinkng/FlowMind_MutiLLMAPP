@@ -1,4 +1,5 @@
 import {
+    buildDocumentAutoArchivePrompt,
     buildDocumentCatalogExtractionPrompt,
     buildDocumentVisionOcrPrompt,
     buildMemoryAnalyzerPrompt,
@@ -121,6 +122,26 @@ export async function processDocumentExtraction(payload: {
         return null;
     }
     return null;
+}
+
+export async function processDocumentAutoArchive(payload: {
+    document?: Record<string, unknown>;
+    cases?: Array<Record<string, unknown>>;
+}) {
+    const messages: LLMMessage[] = [
+        { role: "system", content: buildDocumentAutoArchivePrompt() },
+        {
+            role: "user",
+            content: JSON.stringify({
+                document: payload?.document || {},
+                candidateCases: Array.isArray(payload?.cases) ? payload.cases.slice(0, 100) : [],
+            }),
+        },
+    ];
+    const response = await chatCompletion(resolveModelByRole("extraction"), messages, undefined, 1024);
+    const content = response.choices[0]?.message?.content;
+    if (typeof content !== "string") return null;
+    return safeParseJSON(content.replaceAll("```json", "").replaceAll("```", "").trim());
 }
 
 export async function processDocumentVisionOcr(payload: {

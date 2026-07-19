@@ -4,7 +4,7 @@
  * All system prompts for the DeepAgent orchestration layer.
  * Adjust persona, formatting, or memory injection here.
  */
-export const LEGAL_PROMPT_VERSION = "legal-prompts-2026-07-17-v1";
+export const LEGAL_PROMPT_VERSION = "legal-prompts-2026-07-19-v1";
 
 // ---------------------------------------------------------------------------
 // 1. Memory / Context Injection Helpers
@@ -472,6 +472,9 @@ export const buildDocumentCatalogExtractionPrompt = () =>
 
 export const buildDocumentVisionOcrPrompt = (pageNumber: number, totalPages: number) =>
    `请仔细读这张文件图片（第 ${pageNumber}/${totalPages} 页），逐字提取可见正文、字段、表格和勾选状态，保留标题层级。只返回提取后的文字，不总结，也不要猜看不清的内容。`;
+
+export const buildDocumentAutoArchivePrompt = () =>
+   `你在帮用户整理法律文件。根据文件的轻量目录和候选案件信息，只有在归属关系明确时才选择一个案件；证据不足就保持待归档，不要猜测。只返回 JSON：{"action":"link"|"unfiled","caseId":string|null,"reason":string}。`;
 
 export const buildOANoticeExtractionPrompt = () =>
    `你是一位拥有15年以上经验的资深专利代理人级别的审查意见分析算法（OA Extraction AI）。精准阅读中文审查意见通知书（OA），逐层拆解审查员观点并提取结构化信息。

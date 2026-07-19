@@ -256,7 +256,8 @@ export class ArchiveImportService implements OnApplicationBootstrap {
                     record.lawyerId,
                     file.filename,
                     Buffer.from(file.content).toString("base64"),
-                    "agent_read"
+                    "agent_read",
+                    { autoArchive: record.autoArchive === true },
                 );
                 results.push({
                     filename: file.filename,
@@ -286,9 +287,11 @@ export class ArchiveImportService implements OnApplicationBootstrap {
         };
     }
 
-    async createImport(caseId: string, lawyerId: string, filename: string, base64Content: string) {
+    async createImport(caseId: string, lawyerId: string, filename: string, base64Content: string, autoArchive = false) {
         const targetCase = await this.store.cases.findOne({ id: caseId, lawyerId });
-        if (!targetCase) throw new NotFoundException("Case not found");
+        if (!targetCase && !(autoArchive && caseId.startsWith("temp_import_"))) {
+            throw new NotFoundException("Case not found");
+        }
         const archiveType = archiveTypeFromFilename(filename);
         const buffer = Buffer.from(base64Content, "base64");
         if (buffer.length === 0) throw new BadRequestException("Archive is empty");
@@ -323,6 +326,7 @@ export class ArchiveImportService implements OnApplicationBootstrap {
                 createdAt: now,
                 updatedAt: now,
                 expiresAt: new Date(Date.now() + IMPORT_TTL_MS),
+                autoArchive,
             };
             await this.store.archiveImports.insertOne(record);
             recordInserted = true;

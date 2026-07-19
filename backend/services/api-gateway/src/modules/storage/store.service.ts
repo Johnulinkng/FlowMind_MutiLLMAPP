@@ -248,6 +248,7 @@ export interface StoredDocument {
   parseError?: string;
   deepRequestedAt?: string;
   ragStatus?: "indexed" | "pending" | "not_indexed";
+  contentHash?: string; // Byte-level identity shared by logical case records.
   catalogStatus?: "pending" | "processing" | "completed" | "failed";
   catalogError?: string;
   catalogUpdatedAt?: string;
@@ -259,6 +260,16 @@ export interface StoredDocument {
   mimeType: string;
   storagePath: string; // Local path or OSS key
   registryId?: string; // Links back to the canonical physical file in fileRegistry
+  processingStage?: "catalog_queued" | "catalog_extracting" | "text_extracting" | "indexing" | "completed" | "failed";
+  processingProgress?: {
+    label: string;
+    percent: number;
+    current?: number;
+    total?: number;
+  };
+  autoArchiveStatus?: "pending" | "processing" | "linked" | "unfiled" | "failed";
+  autoArchiveReason?: string;
+  autoArchiveRequestedAt?: string;
   sizeBytes: number;
   uploadedAt: string;
   geminiFileUri?: string;
@@ -292,6 +303,7 @@ export interface StoredArchiveImport {
   updatedAt: string;
   expiresAt: Date;
   error?: string;
+  autoArchive?: boolean;
 }
 
 export interface ExtractedCaseField {
@@ -405,6 +417,7 @@ export interface StoredTerm {
 export interface StoredFileRegistry {
   raw_hash: string;
   content_hash?: string;
+  lawyer_id?: string;
   doc_id: string;
   gemini_uri?: string;
   gemini_uri_expires_at?: string;
@@ -517,6 +530,7 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
       this.documents.createIndex({ id: 1 }, { unique: true }),
       this.documents.createIndex({ caseId: 1, uploadedAt: -1 }),
       this.documents.createIndex({ lawyerId: 1, workspaceCaseId: 1, uploadedAt: -1 }),
+      this.documents.createIndex({ lawyerId: 1, contentHash: 1, uploadedAt: -1 }),
       this.documents.createIndex({ caseId: 1, caseNumber: 1 }),
       this.documents.createIndex({ caseId: 1, replyDeadline: 1 }),
 
@@ -537,6 +551,7 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
 
       this.fileRegistry.createIndex({ raw_hash: 1 }, { unique: true }),
       this.fileRegistry.createIndex({ doc_id: 1 }),
+      this.fileRegistry.createIndex({ lawyer_id: 1, content_hash: 1 }),
 
       this.activeStreams.createIndex({ userId: 1, slotIndex: 1 }, { unique: true }),
       this.activeStreams.createIndex({ threadId: 1 }, { unique: true }),

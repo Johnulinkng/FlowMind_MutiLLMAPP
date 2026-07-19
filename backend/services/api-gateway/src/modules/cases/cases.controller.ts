@@ -134,7 +134,7 @@ export class CasesController {
     async uploadDocument(
         @Req() request: FastifyRequest,
         @Param("caseId") caseId: string,
-        @Body() body: { filename: string; base64Content: string; intent?: "vectorize" | "agent_read" }
+        @Body() body: { filename: string; base64Content: string; intent?: "vectorize" | "agent_read"; autoArchive?: boolean }
     ) {
         const user = await this.authService.requireAuth(request);
         return this.documentsService.uploadDocumentBase64(
@@ -142,7 +142,8 @@ export class CasesController {
             user.id,
             body.filename,
             body.base64Content,
-            body.intent ?? "agent_read"
+            body.intent ?? "agent_read",
+            { autoArchive: body.autoArchive === true },
         );
     }
 
@@ -167,11 +168,11 @@ export class CasesController {
     async createArchiveImport(
         @Req() request: FastifyRequest,
         @Param("caseId") caseId: string,
-        @Body() body: { filename: string; base64Content: string }
+        @Body() body: { filename: string; base64Content: string; autoArchive?: boolean }
     ) {
         const user = await this.authService.requireAuth(request);
-        await this.casesService.getCase(caseId, user.orgId, user.id);
-        return this.archiveImportService.createImport(caseId, user.id, body.filename, body.base64Content);
+        if (body.autoArchive !== true) await this.casesService.getCase(caseId, user.orgId, user.id);
+        return this.archiveImportService.createImport(caseId, user.id, body.filename, body.base64Content, body.autoArchive === true);
     }
 
     @Post("archive-imports/:importId/unlock")
