@@ -276,6 +276,31 @@ function isTableRow(line: string): boolean {
     return /^\s*\|.*\|\s*$/.test(line);
 }
 
+function visualLength(value: string): number {
+    return Array.from(value.trim()).length;
+}
+
+/**
+ * Exact OCR uses one newline for both visual blocks and physical word wrapping.
+ * Preserve compact neighbouring lines (resume identity/contact rows, dates,
+ * organisations and short section labels), while still joining long wrapped
+ * prose into one translatable paragraph.
+ */
+function isCompactLayoutLine(lines: string[], index: number): boolean {
+    const line = lines[index]?.trim() || "";
+    if (!line) return false;
+
+    const length = visualLength(line);
+    const previousLength = index > 0 ? visualLength(lines[index - 1] || "") : Number.POSITIVE_INFINITY;
+    const nextLength = index + 1 < lines.length ? visualLength(lines[index + 1] || "") : Number.POSITIVE_INFINITY;
+    const hasCompactNeighbour = previousLength <= 56 || nextLength <= 56;
+    const endsProseSentence = /[.!?。！？；;]\s*$/.test(line);
+    const endsWrappedClause = /[,，、]\s*$/.test(line);
+    const shortLabel = length <= 36 && /[:：]\s*$/.test(line);
+
+    return shortLabel || (length <= 56 && hasCompactNeighbour && !endsProseSentence && !endsWrappedClause);
+}
+
 function splitSourceBlocksByPageMarker(text: string): SourceBlock[] {
     const lines = text.replace(/\r\n/g, "\n").split("\n");
     const blocks: SourceBlock[] = [];
@@ -486,6 +511,14 @@ export function buildSegments(sourceText: string): TranslationSegment[] {
                 flush();
                 segments.push(createSegment(line, order++, "list_item", {
                     listKind,
+                    pageNumber: block.pageNumber ?? undefined,
+                }));
+                continue;
+            }
+
+            if (isCompactLayoutLine(lines, i)) {
+                flush();
+                segments.push(createSegment(line, order++, "paragraph", {
                     pageNumber: block.pageNumber ?? undefined,
                 }));
                 continue;

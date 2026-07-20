@@ -154,6 +154,43 @@ test("Segmented translation: segmentation and batching", async (t) => {
         assert.ok(!segments[0]?.source.includes("Extract Body Text"));
     });
 
+    await t.test("preserves compact resume layout rows while joining wrapped prose", () => {
+        const input = [
+            "<§§FM_PAGE:1§§>",
+            "赵亮",
+            "求职意向: Agent 开发工程师",
+            "电话: 15327848221",
+            "邮箱: 1812682747@qq.com",
+            "",
+            "教育背景 Education",
+            "2021.09-2025.06",
+            "武昌理工学院",
+            "计算机科学与技术/本科",
+            "",
+            "项目描述:",
+            "面向企业研发团队的技术提案评审场景，设计并落地多 Agent 协同评审系统，解决新人缺少评审路径、",
+            "资深开发者评审负担重、标准不统一、历史问题难复用等问题。",
+        ].join("\n");
+        const segments = buildSegments(input);
+
+        assert.deepEqual(
+            segments.slice(0, 9).map((segment: any) => segment.source),
+            [
+                "赵亮",
+                "求职意向: Agent 开发工程师",
+                "电话: 15327848221",
+                "邮箱: 1812682747@qq.com",
+                "教育背景 Education",
+                "2021.09-2025.06",
+                "武昌理工学院",
+                "计算机科学与技术/本科",
+                "项目描述:",
+            ],
+        );
+        assert.equal(segments[9]?.source, "面向企业研发团队的技术提案评审场景，设计并落地多 Agent 协同评审系统，解决新人缺少评审路径、 资深开发者评审负担重、标准不统一、历史问题难复用等问题。");
+        assert.ok(segments.every((segment: any) => segment.pageNumber === 1));
+    });
+
     await t.test("keeps OCR-wrapped bullet continuations in one logical markdown segment", () => {
         const input = [
             "- Intelligent routing automatically decides Re-Research / Revise / Complete paths; when there exists",
