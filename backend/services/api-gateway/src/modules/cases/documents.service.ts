@@ -24,6 +24,7 @@ import { extractTextWithDocumentOcr, getDocumentOcrProvider } from "./ocr-provid
 import { ParserRouter, type ParseStrategy } from "./parser-router";
 import type { ParseErrorByMode, ParseMode, ParseStatus, ParseStatusByMode } from "./parse-mode";
 import { globalSubprocessLimiter } from "../../common/subprocess-limiter";
+import { preferWorkspaceDocument } from "./document-catalog-quality";
 const DOCUMENT_READY_TIMEOUT_MS = 1_800_000;
 const DOCUMENT_READY_POLL_MS = 1_000;
 const PAGE_SEPARATOR_PREFIX = "<§§FM_PAGE";
@@ -1726,6 +1727,50 @@ export class DocumentsService {
         };
     }
 
+    private async propagateFullMetaToDuplicateDocuments(
+        current: StoredDocument | null,
+        meta: StoredDocumentExtractedMeta,
+    ): Promise<void> {
+        if (!current?.contentHash || !current.lawyerId || meta.sourceScope !== "full") return;
+        const duplicates = await this.store.documents.find({
+            lawyerId: current.lawyerId,
+            contentHash: current.contentHash,
+            id: { $ne: current.id },
+        }).project({
+            _id: 0,
+            id: 1,
+            caseId: 1,
+            workspaceCaseId: 1,
+            extractedMeta: 1,
+        }).toArray();
+
+        for (const duplicate of duplicates) {
+            const mergedMeta = this.mergeExtractedMeta(duplicate.extractedMeta, meta);
+            const caseNumber = this.verifiedCaseValue(mergedMeta, "caseNumber");
+            const replyDeadline = this.verifiedCaseValue(mergedMeta, "replyDeadline");
+            await this.store.documents.updateOne(
+                { id: duplicate.id, lawyerId: current.lawyerId },
+                {
+                    $set: {
+                        type: mergedMeta.documentKind,
+                        extractedMeta: mergedMeta,
+                        catalogStatus: "completed",
+                        catalogUpdatedAt: mergedMeta.extractedAt,
+                        ...(caseNumber ? { caseNumber } : {}),
+                        ...(replyDeadline ? { replyDeadline } : {}),
+                    },
+                    $unset: { catalogError: "" },
+                },
+            );
+            const linkedCaseId = duplicate.workspaceCaseId || duplicate.caseId;
+            if (linkedCaseId) {
+                await this.applyExtractedMetaToCase(linkedCaseId, mergedMeta, {
+                    previousDocumentSummary: duplicate.extractedMeta?.summary,
+                });
+            }
+        }
+    }
+
     private verifiedCaseValue(
         meta: StoredDocumentExtractedMeta,
         name: keyof StoredDocumentExtractedMeta["caseFields"]
@@ -1944,6 +1989,7 @@ export class DocumentsService {
                     $unset: { catalogError: "" },
                 }
             );
+            await this.propagateFullMetaToDuplicateDocuments(current, meta);
             await this.applyExtractedMetaToCase(caseId, meta, {
                 previousDocumentSummary: current?.extractedMeta?.summary,
             });
@@ -2088,6 +2134,13 @@ export class DocumentsService {
             existing.duplicateCount += 1;
             if (linkedCaseId && !existing.linkedCaseIds.includes(linkedCaseId)) {
                 existing.linkedCaseIds.push(linkedCaseId);
+            }
+            if (preferWorkspaceDocument(document, existing)) {
+                grouped.set(identity, {
+                    ...(document as StoredDocument),
+                    linkedCaseIds: existing.linkedCaseIds,
+                    duplicateCount: existing.duplicateCount,
+                });
             }
         }
         return Array.from(grouped.values());

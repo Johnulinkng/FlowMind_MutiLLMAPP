@@ -775,6 +775,8 @@ List all documents filed to a case. The response includes documents whose origin
 ### GET /api/v1/documents
 List up to 500 document metadata records owned by the authenticated user, newest first. The file center uses this endpoint so legacy `temp_*` uploads remain visible after the formal case list loads.
 
+Records with the same `contentHash` are collapsed into one logical file. The representative record is selected by structured extraction quality (`full` scope, completed parse/catalog state, review state, and metadata completeness); upload time is only a tie-breaker. When a full extraction completes, its metadata is also merged into hash-equivalent records for the same user while preserving reviewed case fields, so an older low-confidence catalog summary cannot replace usable file intelligence in the file center.
+
 ```typescript
 // Response 200
 Array<{
