@@ -10,5 +10,6 @@ test("canvas persisted VFS paths include artifacts and OA dual docs", () => {
     assert.equal(CANVAS_PERSISTED_VFS_PATHS.has("opinion_response.txt"), true);
     assert.equal(CANVAS_PERSISTED_VFS_PATHS.has("claims_amendment.txt"), true);
     assert.equal(CANVAS_PERSISTED_VFS_PATHS.has("translation_manifest.json"), true);
+    assert.equal(CANVAS_PERSISTED_VFS_PATHS.has("translation_report.json"), true);
     assert.equal(isCanvasPersistedVfsPath("translations/doc_1/draft.txt"), true);
 });
