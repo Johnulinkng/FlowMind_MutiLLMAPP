@@ -911,10 +911,18 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                     .generateSessionTitle(canvasRequest.displayQuery || normalizedQuery)
                     .then((result) => sanitizeSessionTitle(result?.title || "", fallbackSessionTitle))
                     .then((title) => this.casesService.updateGeneratedSessionTitle(sessionIdForTitle, user.id, title))
-                    .catch((err: any) => {
+                    .catch(async (err: any) => {
                         console.warn(
                             `[LegalStream] Async session title generation failed for ${sessionIdForTitle}: ${err?.message || err}`
                         );
+                        const fallbackTitle = sanitizeSessionTitle("", fallbackSessionTitle);
+                        await this.casesService
+                            .updateGeneratedSessionTitle(sessionIdForTitle, user.id, fallbackTitle)
+                            .catch((fallbackError: any) => {
+                                console.warn(
+                                    `[LegalStream] Fallback session title update failed for ${sessionIdForTitle}: ${fallbackError?.message || fallbackError}`
+                                );
+                            });
                     });
             }
         } catch (err: any) {
