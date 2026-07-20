@@ -8,6 +8,7 @@ export const CASE_ARTIFACT_INDEX_VERSION = 2;
 export type CaseArtifactDescriptor = {
     artifactId: string;
     title: string;
+    summary?: string;
     kind: string;
     canvasIntent: string;
 };
@@ -85,6 +86,9 @@ export function extractCaseArtifactDescriptors(content: string): CaseArtifactDes
                 const descriptor = {
                     artifactId: String(artifact?.id || `artifact_${index + 1}`),
                     title: typeof artifact?.title === "string" ? artifact.title.trim() : "",
+                    ...(typeof artifact?.summary === "string" && artifact.summary.trim()
+                        ? { summary: artifact.summary.trim() }
+                        : {}),
                     kind: String(artifact?.kind || "document"),
                     canvasIntent: String(parsed?.intent || envelope.intent),
                 };
@@ -109,6 +113,13 @@ export function extractCaseArtifactDescriptors(content: string): CaseArtifactDes
     if (translationManifest) {
         try {
             const parsed = JSON.parse(translationManifest);
+            let translationSummary = "";
+            try {
+                const report = JSON.parse(envelope.files["translation_report.json"] || "{}");
+                translationSummary = typeof report?.summary === "string" ? report.summary.trim() : "";
+            } catch {
+                // The translated document still remains usable without an optional summary.
+            }
             const documents = Array.isArray(parsed?.documents) ? parsed.documents : [];
             for (let index = 0; index < documents.length; index += 1) {
                 const document = documents[index];
@@ -118,6 +129,7 @@ export function extractCaseArtifactDescriptors(content: string): CaseArtifactDes
                 descriptors.push({
                     artifactId,
                     title: String(document?.title || `译文 ${index + 1}`),
+                    ...(translationSummary ? { summary: translationSummary } : {}),
                     kind: "translation",
                     canvasIntent: "translation",
                 });
@@ -129,6 +141,25 @@ export function extractCaseArtifactDescriptors(content: string): CaseArtifactDes
 
     if (descriptors.length > 0) return descriptors;
     if (canvasPayload || translationManifest) return [];
+    if (envelope.intent === "translation" && envelope.files["draft.txt"]?.trim()) {
+        try {
+            const report = JSON.parse(envelope.files["translation_report.json"] || "{}");
+            const firstDocument = Array.isArray(report?.documents) ? report.documents[0] : null;
+            const title = typeof firstDocument?.title === "string" && firstDocument.title.trim()
+                ? firstDocument.title.trim()
+                : "译文";
+            const summary = typeof report?.summary === "string" ? report.summary.trim() : "";
+            return [{
+                artifactId: "primary",
+                title,
+                ...(summary ? { summary } : {}),
+                kind: "translation",
+                canvasIntent: "translation",
+            }];
+        } catch {
+            // Fall through to the legacy translated draft descriptor.
+        }
+    }
     const hasFallbackContent = [
         envelope.files["draft.txt"],
         envelope.files["opinion_response.txt"],
@@ -190,6 +221,7 @@ export class CasesService {
                 messageId: message.id,
                 artifactId: descriptor.artifactId,
                 title: descriptor.title,
+                ...(descriptor.summary ? { summary: descriptor.summary } : {}),
                 kind: descriptor.kind,
                 canvasIntent: descriptor.canvasIntent,
                 indexVersion: CASE_ARTIFACT_INDEX_VERSION,
@@ -456,12 +488,18 @@ export class CasesService {
 
     // --- Cases ---
 
-    async createCase(orgId: string, lawyerId: string, title: string): Promise<StoredCase> {
+    async createCase(
+        orgId: string,
+        lawyerId: string,
+        title: string,
+        titleSource: NonNullable<StoredCase["titleSource"]> = "user",
+    ): Promise<StoredCase> {
         const newCase: StoredCase = {
             id: this.createId("case"),
             orgId,
             lawyerId,
             title,
+            titleSource,
             status: "open",
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
@@ -478,7 +516,7 @@ export class CasesService {
     async updateCase(id: string, orgId: string, lawyerId: string, title: string): Promise<void> {
         await this.store.cases.updateOne(
             { id, orgId, lawyerId },
-            { $set: { title, updatedAt: new Date().toISOString() } }
+            { $set: { title, titleSource: "user", updatedAt: new Date().toISOString() } }
         );
     }
 
@@ -532,13 +570,20 @@ export class CasesService {
 
     // --- Sessions ---
 
-    async createSession(caseId: string | undefined, lawyerId: string, title: string, threadId?: string): Promise<StoredSession> {
+    async createSession(
+        caseId: string | undefined,
+        lawyerId: string,
+        title: string,
+        threadId?: string,
+        titleSource: NonNullable<StoredSession["titleSource"]> = "user",
+    ): Promise<StoredSession> {
         const session: StoredSession = {
             id: this.createId("session"),
             ...(caseId ? { caseId } : {}),
             lawyerId,
             threadId: threadId || this.createId("thread"), // Give it a unique AgentBus threadId
             title,
+            titleSource,
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
         };
@@ -555,7 +600,12 @@ export class CasesService {
         const session = await this.getSession(sessionId, lawyerId);
         if (session.caseId) return this.getCase(session.caseId, orgId, lawyerId);
 
-        const createdCase = await this.createCase(orgId, lawyerId, title || session.title || "新案件");
+        const createdCase = await this.createCase(
+            orgId,
+            lawyerId,
+            title || session.title || "未命名工作区",
+            session.titleSource === "generated" ? "generated" : "placeholder",
+        );
         const result = await this.store.sessions.updateOne(
             { id: sessionId, lawyerId, caseId: { $exists: false } },
             { $set: { caseId: createdCase.id, updatedAt: new Date().toISOString() } }
@@ -599,7 +649,28 @@ export class CasesService {
     async updateSessionTitle(id: string, lawyerId: string, title: string) {
         await this.store.sessions.updateOne(
             { id, lawyerId },
-            { $set: { title, updatedAt: new Date().toISOString() } }
+            { $set: { title, titleSource: "user", updatedAt: new Date().toISOString() } }
+        );
+    }
+
+    async updateGeneratedSessionTitle(id: string, lawyerId: string, title: string) {
+        const session = await this.getSession(id, lawyerId);
+        const updatedAt = new Date().toISOString();
+        await this.store.sessions.updateOne(
+            { id, lawyerId, titleSource: { $ne: "user" } },
+            { $set: { title, titleSource: "generated", updatedAt } },
+        );
+        if (!session.caseId) return;
+        await this.store.cases.updateOne(
+            {
+                id: session.caseId,
+                lawyerId,
+                $or: [
+                    { titleSource: "placeholder" },
+                    { titleSource: { $exists: false }, title: { $in: ["新建案件", "New Case", "未命名工作区"] } },
+                ],
+            },
+            { $set: { title, titleSource: "generated", updatedAt } },
         );
     }
 
@@ -711,6 +782,13 @@ export class CasesService {
         // and their Canvas payloads. Cancelled/late outputs are already rejected or purged by
         // the workflow write lease and cancellation path; history must therefore stay complete.
         return this.store.messages.find({ sessionId }).sort({ createdAt: 1 }).toArray();
+    }
+
+    async getWorkflowTaskAssistantMessage(taskId: string): Promise<StoredMessage | null> {
+        return this.store.messages.findOne({
+            "metadata.workflowTaskId": taskId,
+            role: "assistant",
+        });
     }
 
     async updateCanvasMessage(

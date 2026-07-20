@@ -60,6 +60,7 @@ export interface StoredCase {
   orgId: string;
   lawyerId: string;
   title: string;
+  titleSource?: "placeholder" | "generated" | "user";
   patentNo?: string;
   applicant?: string;
   filingDate?: string;
@@ -82,6 +83,7 @@ export interface StoredSession {
   lawyerId: string;
   threadId: string; // The AgentBus threadId
   title: string;
+  titleSource?: "placeholder" | "generated" | "user";
   createdAt: string;
   updatedAt: string;
   workflowContext?: {
@@ -267,6 +269,9 @@ export interface StoredDocument {
     current?: number;
     total?: number;
   };
+  parseVersionByMode?: {
+    exact?: string;
+  };
   autoArchiveStatus?: "pending" | "processing" | "linked" | "unfiled" | "failed";
   autoArchiveReason?: string;
   autoArchiveRequestedAt?: string;
@@ -283,6 +288,7 @@ export interface StoredCaseArtifact {
   messageId: string;
   artifactId: string;
   title: string;
+  summary?: string;
   kind: string;
   canvasIntent: string;
   indexVersion?: number;

@@ -182,6 +182,63 @@ function mergeWrappedListContinuations(segments: TranslationSegment[]): Translat
     }));
 }
 
+type TrailingOrderedHeading = {
+    body: string;
+    heading: string;
+};
+
+/**
+ * OCR occasionally keeps a numbered section title at the end of the preceding
+ * physical line. When the next logical block is a bullet, that numbered tail
+ * is a structural boundary rather than part of the bullet continuation.
+ */
+function splitTrailingOrderedHeading(value: string): TrailingOrderedHeading | null {
+    const matches = Array.from(value.matchAll(/(?:^|\s)(\d{1,3}[.)、]\s+)/g));
+    for (let index = matches.length - 1; index >= 0; index -= 1) {
+        const match = matches[index]!;
+        const marker = match[1]!;
+        const markerOffset = (match.index ?? 0) + match[0].length - marker.length;
+        const heading = value.slice(markerOffset).trim();
+        const label = heading.slice(marker.length).trim();
+        if (!label || Array.from(label).length > 96 || /\n/.test(label)) continue;
+        return {
+            body: value.slice(0, markerOffset).trim(),
+            heading,
+        };
+    }
+    return null;
+}
+
+function splitParagraphsBeforeNestedLists(segments: TranslationSegment[]): TranslationSegment[] {
+    const expanded: TranslationSegment[] = [];
+    for (let index = 0; index < segments.length; index += 1) {
+        const segment = segments[index]!;
+        const next = segments[index + 1];
+        const samePage = (segment.pageNumber ?? null) === (next?.pageNumber ?? null);
+        if (segment.type !== "paragraph" || next?.type !== "list_item" || !samePage) {
+            expanded.push({ ...segment });
+            continue;
+        }
+
+        const boundary = splitTrailingOrderedHeading(segment.source);
+        if (!boundary) {
+            expanded.push({ ...segment });
+            continue;
+        }
+
+        if (boundary.body) {
+            expanded.push({ ...segment, source: boundary.body });
+        }
+        expanded.push({
+            ...segment,
+            source: boundary.heading,
+            type: "heading",
+            headingLevel: 2,
+        });
+    }
+    return expanded;
+}
+
 function isHeading(line: string): { yes: boolean; level?: number } {
     const hash = line.match(/^\s*(#{1,6})\s+\S/);
     if (hash) return { yes: true, level: (hash[1] ?? "").length };
@@ -443,7 +500,7 @@ export function buildSegments(sourceText: string): TranslationSegment[] {
         flush();
     }
 
-    return mergeWrappedListContinuations(segments);
+    return mergeWrappedListContinuations(splitParagraphsBeforeNestedLists(segments));
 }
 
 function truncateForSummary(text: string, max = 72): string {

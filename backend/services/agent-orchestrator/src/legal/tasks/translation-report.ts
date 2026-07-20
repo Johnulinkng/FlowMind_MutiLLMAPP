@@ -25,6 +25,7 @@ export type TranslationCompletionReport = {
     status: "success" | "degraded" | "review_required";
     targetLanguage: string;
     documentCount: number;
+    summary?: string;
     documents: Array<{
         id: string;
         title: string;

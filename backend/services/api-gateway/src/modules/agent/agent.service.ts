@@ -188,6 +188,15 @@ export class AgentClientService implements OnModuleDestroy {
     }
   }
 
+  async getDocumentOcrPrompt(): Promise<string> {
+    const response = await firstValueFrom(
+      this.client.send<{ prompt: string }>("agent.document.ocr_prompt", {}).pipe(timeout(5000))
+    );
+    const prompt = String(response?.prompt || "").trim();
+    if (!prompt) throw new Error("Document OCR prompt is unavailable");
+    return prompt;
+  }
+
   async extractDocumentVisionText(payload: {
     filename: string;
     mimeType: string;

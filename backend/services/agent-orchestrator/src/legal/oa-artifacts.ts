@@ -1,6 +1,7 @@
 export interface CanvasArtifact {
     id: string;
     title: string;
+    summary?: string;
     kind: string;
     content: string;
     status?: "pending" | "streaming" | "complete" | "review_required";
@@ -72,6 +73,7 @@ export function normalizeCanvasArtifacts(rawArtifacts: any[]): CanvasArtifact[] 
         .map((artifact: any, index: number) => ({
             id: String(artifact?.id || `artifact_${index + 1}`),
             title: String(artifact?.title || `文档 ${index + 1}`).trim(),
+            summary: typeof artifact?.summary === "string" ? artifact.summary.trim() : undefined,
             kind: String(artifact?.kind || "document").trim(),
             content: String(artifact?.content || "").trim(),
             status: normalizeArtifactStatus(artifact?.status),

@@ -2029,3 +2029,13 @@ When `canvasIntent === "translation"`, the dual-pane translation view supports p
 | `GET` | `/api/models` | No | Model catalog |
 | `GET` | `/api/agent/capabilities` | No | Agent capabilities |
 | `POST` | `/api/agent/plan` | No | Generate agent plan |
+
+---
+
+## 21. Workspace titles, artifact summaries, and terminal replay
+
+- `POST /api/v1/cases` accepts `titleSource: "placeholder" | "user"`. A newly created empty workspace uses `"placeholder"`; after the first meaningful request, the model-generated session title may replace only placeholder case titles. A manually edited title remains authoritative.
+- Case artifact payloads may include `summary`. Render `title`, the one-sentence `summary`, session/date metadata, and the open action as separate visual fields; do not concatenate them into one truncated title.
+- Canvas artifact bodies are Markdown contracts. Preserve actual heading, list, table, and paragraph boundaries. Translation checkpoints additionally carry segment `type` and optional `headingLevel`, which remain the primary rendering structure.
+- Reconnecting `GET /api/v1/legal/tasks/:taskId/events` after a task has already reached a terminal state replays the persisted task snapshot, Canvas intent/checkpoints, assistant reply, and then `done`. The client must consume these events exactly like a live stream; a terminal snapshot alone is not a complete reply.
+- A pristine workspace with no sessions, files, or artifacts shows onboarding only. Workflow status and recent-update rows appear after real work exists.

@@ -110,7 +110,7 @@ export const write_canvas_artifacts: Tool = {
         return {
             status: "written",
             artifactCount: artifacts.length,
-            titles: artifacts.map((artifact) => artifact.title),
+            artifacts: artifacts.map((artifact) => ({ title: artifact.title, summary: artifact.summary })),
             mappedOaDocs: {
                 opinion: Boolean(mapped.opinionResponse),
                 claims: Boolean(mapped.claimsAmendment),

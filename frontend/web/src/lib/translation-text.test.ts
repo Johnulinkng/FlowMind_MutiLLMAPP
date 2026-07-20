@@ -137,3 +137,25 @@ test("normalizeLegacyTranslationCheckpoint cleans persisted OCR wrappers and mer
   assert.equal(normalized.draftSegments?.seg_0004, undefined);
   assert.equal(normalized.draftSegments?.seg_0005.order, 1);
 });
+
+test("normalizeLegacyTranslationCheckpoint restores a swallowed numbered section title", () => {
+  const sourceSegments = [
+    { id: "seg_0001", order: 0, type: "list_item" as const, source: "- Intelligent routing; when there exists", pageNumber: 1 },
+    { id: "seg_0002", order: 1, type: "paragraph" as const, source: "a key gap, revise the conclusion. 2. Tool integration and knowledge base construction", pageNumber: 1 },
+    { id: "seg_0003", order: 2, type: "list_item" as const, source: "- Local knowledge base", pageNumber: 1 },
+  ];
+  const draftSegments = {
+    seg_0001: { id: "seg_0001", order: 0, target: "- 智能路由；当存在", batchId: "b1" },
+    seg_0002: { id: "seg_0002", order: 1, target: "关键缺口时修订结论。 2. 工具集成与知识库构建", batchId: "b1" },
+    seg_0003: { id: "seg_0003", order: 2, target: "- 本地知识库", batchId: "b1" },
+  };
+
+  const normalized = normalizeLegacyTranslationCheckpoint(sourceSegments, draftSegments);
+  assert.equal(normalized.sourceSegments.length, 3);
+  assert.equal(normalized.sourceSegments[0]?.source, "- Intelligent routing; when there exists a key gap, revise the conclusion.");
+  assert.equal(normalized.sourceSegments[1]?.type, "heading");
+  assert.equal(normalized.sourceSegments[1]?.headingLevel, 2);
+  assert.equal(normalized.sourceSegments[1]?.source, "2. Tool integration and knowledge base construction");
+  assert.equal(normalized.draftSegments?.seg_0001.target, "- 智能路由；当存在 关键缺口时修订结论。");
+  assert.equal(normalized.draftSegments?.seg_0002.target, "2. 工具集成与知识库构建");
+});

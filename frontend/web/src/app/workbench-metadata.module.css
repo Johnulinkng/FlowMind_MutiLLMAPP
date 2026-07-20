@@ -120,3 +120,58 @@
   background: color-mix(in srgb, #d97706 9%, transparent);
   color: #9a5a08;
 }
+
+.artifactCopy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.artifactCopy strong {
+  color: var(--ink);
+  font-size: 0.78rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.artifactCopy small,
+.artifactSummary {
+  color: var(--ink-muted);
+  display: -webkit-box;
+  font-size: 0.68rem;
+  font-weight: 500;
+  line-height: 1.45;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.artifactMeta {
+  color: var(--ink-faint);
+  font-size: 0.64rem;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pristineNote {
+  background: color-mix(in srgb, var(--brand) 6%, var(--paper));
+  border: 1px dashed color-mix(in srgb, var(--brand) 28%, transparent);
+  border-radius: 10px;
+  display: grid;
+  gap: 5px;
+  padding: 12px;
+}
+
+.pristineNote strong {
+  color: var(--ink);
+  font-size: 0.78rem;
+}
+
+.pristineNote span {
+  color: var(--ink-muted);
+  font-size: 0.7rem;
+  line-height: 1.5;
+}

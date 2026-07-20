@@ -11,7 +11,13 @@ import { TermsService } from "../terminology/terms.service";
 import { createBus, destroyBus, getBus } from "../../stream/agent-bus";
 import { AgentClientService } from "../agent/agent.service";
 import { DocumentsService } from "../cases/documents.service";
-import { StoreService, type StoredUser, type StoredWorkflowTask } from "../storage/store.service";
+import {
+    StoreService,
+    type StoredMessage,
+    type StoredUser,
+    type StoredWorkflowTask,
+    type StoredWorkflowTaskCheckpoint,
+} from "../storage/store.service";
 import { WorkflowTaskService } from "../tasks/workflow-task.service";
 import { deleteGeminiFile, isGeminiFileUploadAvailable, uploadToGemini } from "../cases/gemini-file";
 import type { ParseMode } from "../cases/parse-mode";
@@ -154,6 +160,55 @@ function readCanvasParagraphContext(query: string): { displayQuery: string; cont
     }
 }
 
+export function buildTerminalTaskReplayEvents(
+    task: StoredWorkflowTask,
+    assistantMessage: StoredMessage | null,
+    checkpoints: StoredWorkflowTaskCheckpoint[],
+): Array<{ type: string; data: any }> {
+    const events: Array<{ type: string; data: any }> = [
+        { type: "task_snapshot", data: { task } },
+    ];
+    if (task.caseId && task.sessionId) {
+        events.push({
+            type: "case_created",
+            data: { caseId: task.caseId, sessionId: task.sessionId },
+        });
+    }
+
+    const content = String(assistantMessage?.content || "");
+    const markerIndex = content.indexOf("__DRAFT_READY__");
+    const replyText = (markerIndex >= 0 ? content.slice(0, markerIndex) : content).trim();
+    const internalBlock = markerIndex >= 0 ? content.slice(markerIndex) : "";
+    const intentLine = internalBlock
+        .replaceAll("\r\n", "\n")
+        .split("\n")
+        .find(line => line.startsWith("__INTENT__:"));
+    const canvasIntent = intentLine?.slice("__INTENT__:".length).trim();
+    if (canvasIntent) events.push({ type: "canvas_intent", data: { intent: canvasIntent } });
+
+    for (const checkpoint of checkpoints) {
+        if (!isCanvasPersistedVfsPath(checkpoint.path)) continue;
+        events.push({
+            type: "vfs_update",
+            data: { path: checkpoint.path, content: checkpoint.content },
+        });
+    }
+    if (replyText) events.push({ type: "reply_chunk", data: { text: replyText } });
+    if (!replyText && task.status === "failed") {
+        events.push({
+            type: "agent_status",
+            data: {
+                agent: "system",
+                status: "error",
+                code: task.error?.code || "LEGAL_STREAM_ERROR",
+                message: task.error?.message || "The task failed before a reply was produced.",
+            },
+        });
+    }
+    events.push({ type: "done", data: { taskId: task.id, taskStatus: task.status } });
+    return events;
+}
+
 @Controller("api/v1/legal")
 export class LegalStreamController implements OnApplicationBootstrap, OnModuleDestroy {
     private activeStreams = new Map<string, {
@@ -268,6 +323,19 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
         return this.activeStreams.has(threadId);
     }
 
+    private async endWithTerminalTaskReplay(reply: FastifyReply, task: StoredWorkflowTask) {
+        const [assistantMessage, checkpoints] = await Promise.all([
+            this.casesService.getWorkflowTaskAssistantMessage(task.id),
+            this.workflowTaskService.listCheckpoints(task.id),
+        ]);
+        const events = buildTerminalTaskReplayEvents(task, assistantMessage, checkpoints);
+        for (let index = 0; index < events.length; index += 1) {
+            const payload = `data: ${JSON.stringify(events[index])}\n\n`;
+            if (index === events.length - 1) reply.raw.end(payload);
+            else reply.raw.write(payload);
+        }
+    }
+
     @Post("tasks")
     async createTask(
         @Req() request: FastifyRequest,
@@ -362,8 +430,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 ...(task.sessionId ? { "X-Session-Id": task.sessionId } : {}),
                 "X-Task-Id": task.id,
             });
-            reply.raw.write(`data: ${JSON.stringify({ type: "task_snapshot", data: { task } })}\n\n`);
-            reply.raw.end(`data: ${JSON.stringify({ type: "done", data: { taskId, taskStatus: task.status } })}\n\n`);
+            await this.endWithTerminalTaskReplay(reply, task);
             return;
         }
         if (!this.activeStreams.has(task.threadId)) {
@@ -520,8 +587,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 ...(currentSessionId ? { "X-Session-Id": currentSessionId } : {}),
                 "X-Task-Id": workflowTask.id,
             });
-            reply.raw.write(`data: ${JSON.stringify({ type: "task_snapshot", data: { task: workflowTask } })}\n\n`);
-            reply.raw.end(`data: ${JSON.stringify({ type: "done", data: { taskId: workflowTask.id, taskStatus: workflowTask.status } })}\n\n`);
+            await this.endWithTerminalTaskReplay(reply, workflowTask);
             return;
         }
 
@@ -553,6 +619,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
         const canvasRequest = readCanvasParagraphContext(normalizedQuery);
         let isNewSession = false;
         let fallbackSessionTitle = "新对话";
+        let sessionTitleUpdatePromise: Promise<void> = Promise.resolve();
 
         try {
             // Free-form chat starts without a case. It is promoted only after
@@ -565,7 +632,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                     : undefined;
                 sessionCaseId = requestedPersistentCaseId;
                 fallbackSessionTitle = rawTitle || "新对话";
-                currentSessionId = (await this.casesService.createSession(requestedPersistentCaseId, user.id, fallbackSessionTitle, threadId)).id;
+                currentSessionId = (await this.casesService.createSession(requestedPersistentCaseId, user.id, fallbackSessionTitle, threadId, "placeholder")).id;
             }
             if (workflowTask && currentSessionId) {
                 await this.casesService.updateSessionThreadId(currentSessionId, threadId);
@@ -840,10 +907,10 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
 
             if (isNewSession && currentSessionId) {
                 const sessionIdForTitle = currentSessionId;
-                void this.agentClientService
+                sessionTitleUpdatePromise = this.agentClientService
                     .generateSessionTitle(canvasRequest.displayQuery || normalizedQuery)
                     .then((result) => sanitizeSessionTitle(result?.title || "", fallbackSessionTitle))
-                    .then((title) => this.casesService.updateSessionTitle(sessionIdForTitle, user.id, title))
+                    .then((title) => this.casesService.updateGeneratedSessionTitle(sessionIdForTitle, user.id, title))
                     .catch((err: any) => {
                         console.warn(
                             `[LegalStream] Async session title generation failed for ${sessionIdForTitle}: ${err?.message || err}`
@@ -1920,6 +1987,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
             write({ type: "agent_status", data: { agent: "system", status: "error", code, message, parseMode } });
             write({ type: "done", data: {} });
         } finally {
+            await sessionTitleUpdatePromise;
             if (workflowTask && !taskPausedForTerminology) {
                 await Promise.allSettled(workflowPersistencePromises);
                 const cancelled = Boolean(this.activeStreams.get(threadId)?.isCancelled);

@@ -18,6 +18,7 @@ export type TranslationCheckpointSegment = {
   type: "heading" | "paragraph" | "list_item" | "table_row";
   source?: string;
   pageNumber?: number | null;
+  headingLevel?: number;
 };
 
 const LEGACY_OCR_WRAPPER_LABELS = new Set([
@@ -247,6 +248,32 @@ function normalizedOcrWrapperLabel(value: string): string {
     .toLocaleLowerCase();
 }
 
+type TrailingOrderedHeading = {
+  body: string;
+  heading: string;
+  ordinal: string;
+};
+
+function splitTrailingOrderedHeading(value: string, expectedOrdinal?: string): TrailingOrderedHeading | null {
+  const matches = Array.from(value.matchAll(/(?:^|\s)(\d{1,3})[.)、]\s+/g));
+  for (let index = matches.length - 1; index >= 0; index -= 1) {
+    const match = matches[index]!;
+    const ordinal = match[1]!;
+    if (expectedOrdinal && ordinal !== expectedOrdinal) continue;
+    const leadingWhitespaceLength = match[0].length - match[0].trimStart().length;
+    const markerOffset = (match.index ?? 0) + leadingWhitespaceLength;
+    const heading = value.slice(markerOffset).trim();
+    const label = heading.slice(match[0].trimStart().length).trim();
+    if (!label || Array.from(label).length > 96 || /\n/.test(label)) continue;
+    return {
+      body: value.slice(0, markerOffset).trim(),
+      heading,
+      ordinal,
+    };
+  }
+  return null;
+}
+
 /**
  * Historical canvases replay persisted VFS checkpoints without re-running the
  * backend segmenter. Normalize only known transport artifacts and the exact
@@ -261,7 +288,8 @@ export function normalizeLegacyTranslationCheckpoint<T extends TranslationCheckp
   const nextDraftSegments = draftSegments ? { ...draftSegments } : undefined;
   const cleaned: T[] = [];
 
-  for (const segment of sorted) {
+  for (let index = 0; index < sorted.length; index += 1) {
+    const segment = sorted[index]!;
     const source = String(segment.source || "").trim();
     const lastKept = cleaned[cleaned.length - 1];
     const startsNewPage = !lastKept || (segment.pageNumber ?? null) !== (lastKept.pageNumber ?? null);
@@ -274,6 +302,50 @@ export function normalizeLegacyTranslationCheckpoint<T extends TranslationCheckp
     }
 
     const previous = cleaned[cleaned.length - 1];
+    const next = sorted[index + 1];
+    const sourceBoundary = segment.type === "paragraph"
+      && next?.type === "list_item"
+      && (segment.pageNumber ?? null) === (next.pageNumber ?? null)
+      ? splitTrailingOrderedHeading(source)
+      : null;
+    const currentDraft = nextDraftSegments?.[segment.id];
+    const targetBoundary = sourceBoundary && typeof currentDraft?.target === "string"
+      ? splitTrailingOrderedHeading(String(currentDraft.target), sourceBoundary.ordinal)
+      : null;
+    const canSplitBoundary = Boolean(
+      sourceBoundary
+      && (!sourceBoundary.body || previous?.type === "list_item")
+      && (!currentDraft || targetBoundary),
+    );
+
+    if (sourceBoundary && canSplitBoundary) {
+      if (sourceBoundary.body && previous?.type === "list_item") {
+        previous.source = `${String(previous.source || "").trimEnd()} ${sourceBoundary.body}`;
+        if (nextDraftSegments) {
+          const previousDraft = nextDraftSegments[previous.id];
+          if (previousDraft && targetBoundary?.body) {
+            nextDraftSegments[previous.id] = {
+              ...previousDraft,
+              target: `${String(previousDraft.target || "").trimEnd()} ${targetBoundary.body}`.trim(),
+            };
+          }
+        }
+      }
+      if (nextDraftSegments?.[segment.id] && targetBoundary) {
+        nextDraftSegments[segment.id] = {
+          ...nextDraftSegments[segment.id],
+          target: targetBoundary.heading,
+        };
+      }
+      cleaned.push({
+        ...segment,
+        source: sourceBoundary.heading,
+        type: "heading",
+        headingLevel: 2,
+      });
+      continue;
+    }
+
     const isWrappedListContinuation = previous?.type === "list_item"
       && segment.type === "paragraph"
       && (previous.pageNumber ?? null) === (segment.pageNumber ?? null)

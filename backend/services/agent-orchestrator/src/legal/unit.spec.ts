@@ -173,6 +173,25 @@ test("Segmented translation: segmentation and batching", async (t) => {
         assert.equal(segments[1]?.id, "seg_0002");
     });
 
+    await t.test("preserves a numbered section title before its nested bullet list", () => {
+        const input = [
+            "- 智能路由：自动决策 Re-Research / Revise / Complete 路径；当存在",
+            "",
+            "关键缺口时回退 DeepScout 补充调研；当结论部分可采纳时触发条件修订 2. 工具集成与知识库构建",
+            "",
+            "- 本地知识库：搭建 Milvus 向量知识库。",
+        ].join("\n");
+        const segments = buildSegments(input);
+
+        assert.equal(segments.length, 3);
+        assert.equal(segments[0]?.type, "list_item");
+        assert.ok(segments[0]?.source.endsWith("当结论部分可采纳时触发条件修订"));
+        assert.equal(segments[1]?.type, "heading");
+        assert.equal(segments[1]?.headingLevel, 2);
+        assert.equal(segments[1]?.source, "2. 工具集成与知识库构建");
+        assert.equal(segments[2]?.type, "list_item");
+    });
+
     await t.test("batches preserve order and stay non-empty", () => {
         const input = Array.from({ length: 16 }, (_, i) => `Paragraph ${i + 1}: this is sample content.`).join("\n\n");
         const segments = buildSegments(input);
@@ -902,6 +921,7 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         buildOATextClaimAmendmentPrompt,
         buildOATextFinalQualityInstructions,
         buildDocumentVisionOcrPrompt,
+        buildDocumentOcrPrompt,
         buildMissingTranslationSourceReplyPrompt,
         buildTranslationCompletionReplyPrompt,
         buildTranslationSystemPrompt,
@@ -996,9 +1016,17 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
 
     await t.test("vision OCR prompt forbids transport wrappers and preserves logical list items", () => {
         const prompt = buildDocumentVisionOcrPrompt(2, 4);
-        assert.ok(prompt.includes("同一列表项"));
+        assert.ok(prompt.includes("same logical paragraph or the same list item"));
         assert.ok(prompt.includes("Extract Body Text"));
-        assert.ok(prompt.includes("第一行必须是文件中真实出现的内容"));
+        assert.ok(prompt.includes("first line must be real document content"));
+        assert.ok(prompt.includes("page 2 of 4"));
+    });
+
+    await t.test("primary OCR prompt preserves resumes and numbered section boundaries", () => {
+        const prompt = buildDocumentOcrPrompt();
+        assert.ok(prompt.includes("person's name, role, phone, email"));
+        assert.ok(prompt.includes("Never append a new numbered heading"));
+        assert.ok(prompt.includes("real visual headings use #/##"));
     });
 
     await t.test("Stage 0 prompt keeps checklist user-facing", async () => {

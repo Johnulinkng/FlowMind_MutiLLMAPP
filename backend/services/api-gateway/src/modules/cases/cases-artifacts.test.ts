@@ -88,3 +88,22 @@ test("keeps a legacy message without a structured manifest when it contains a re
     canvasIntent: "oa_drafting",
   }]);
 });
+
+test("indexes the model-written translation summary separately from the title", () => {
+  const content = canvasMessage({
+    "draft.txt": "translated body",
+    "translation_report.json": JSON.stringify({
+      summary: "候选人具备多智能体研发与评审系统经验，建议重点核对项目指标。",
+      documents: [{ title: "赵亮简历" }],
+    }),
+  });
+  const translationContent = content.replace("__INTENT__:oa_drafting", "__INTENT__:translation");
+
+  assert.deepEqual(extractCaseArtifactDescriptors(translationContent), [{
+    artifactId: "primary",
+    title: "赵亮简历",
+    summary: "候选人具备多智能体研发与评审系统经验，建议重点核对项目指标。",
+    kind: "translation",
+    canvasIntent: "translation",
+  }]);
+});

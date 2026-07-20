@@ -223,10 +223,11 @@ export class DeepAgent {
                         properties: {
                             id: { type: "string" },
                             title: { type: "string" },
+                            summary: { type: "string", description: "One concise sentence describing the document's actual subject and outcome." },
                             kind: { type: "string" },
                             content: { type: "string" },
                         },
-                        required: ["title", "content"],
+                        required: ["title", "summary", "content"],
                     },
                 };
                 required.push("artifacts");

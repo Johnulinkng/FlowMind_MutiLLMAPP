@@ -17,9 +17,9 @@ export class CasesController {
     ) { }
 
     @Post("cases")
-    async createCase(@Req() request: FastifyRequest, @Body() body: { title: string }) {
+    async createCase(@Req() request: FastifyRequest, @Body() body: { title: string; titleSource?: "placeholder" | "user" }) {
         const user = await this.authService.requireAuth(request);
-        return this.casesService.createCase(user.orgId, user.id, body.title);
+        return this.casesService.createCase(user.orgId, user.id, body.title, body.titleSource === "placeholder" ? "placeholder" : "user");
     }
 
     @Patch("cases/:caseId/title")
@@ -64,7 +64,7 @@ export class CasesController {
         const user = await this.authService.requireAuth(request);
         // Ownership check
         await this.casesService.getCase(caseId, user.orgId, user.id);
-        return this.casesService.createSession(caseId, user.id, body.title);
+        return this.casesService.createSession(caseId, user.id, body.title, undefined, "user");
     }
 
     @Get("cases/:caseId/sessions")

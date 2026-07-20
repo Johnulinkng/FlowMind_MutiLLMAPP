@@ -196,6 +196,7 @@ type WorkspaceDocument = {
   persistedMessageId?: string;
   artifactId?: string;
   title: string;
+  summary?: string;
   kind: string;
   createdAt?: string;
   sessionTitle?: string;
@@ -208,6 +209,7 @@ type CaseArtifact = {
   messageId: string;
   artifactId: string;
   title: string;
+  summary?: string;
   kind: string;
   canvasIntent: string;
   createdAt: string;
@@ -376,6 +378,15 @@ function buildWorkspaceDocuments(messages: ChatMsg[]): WorkspaceDocument[] {
     const canvas = message?.canvasContent;
     if (!message || !canvas) continue;
     const intent = normalizeCanvasIntent(canvas.intent);
+    let translationSummary: string | undefined;
+    try {
+      const report = JSON.parse(canvas.vfsFiles?.["translation_report.json"] || "{}");
+      translationSummary = typeof report?.summary === "string" && report.summary.trim()
+        ? report.summary.trim()
+        : undefined;
+    } catch {
+      translationSummary = undefined;
+    }
     if (canvas.translationDocId) {
       const key = `translation:${canvas.translationDocId}`;
       if (!documents.has(key)) {
@@ -384,6 +395,7 @@ function buildWorkspaceDocuments(messages: ChatMsg[]): WorkspaceDocument[] {
           messageId: message.id,
           artifactId: canvas.translationDocId,
           title: canvas.title || "译文",
+          summary: translationSummary,
           kind: "translation",
         });
       }
@@ -401,6 +413,7 @@ function buildWorkspaceDocuments(messages: ChatMsg[]): WorkspaceDocument[] {
             messageId: message.id,
             artifactId: artifact.id,
             title: artifact.title,
+            summary: artifact.summary,
             kind: artifact.kind,
           });
         }
@@ -1730,6 +1743,7 @@ function CaseLeftPanel({
   }
 
   const metadataDocuments = docs.filter(document => Boolean(document.extractedMeta));
+  const isPristineWorkspace = docs.length === 0 && sessions.length === 0 && workspaceDocuments.length === 0;
   const hasPatentMetadata = metadataDocuments.some(document =>
     Object.values(document.extractedMeta?.caseFields ?? {}).some(field => Boolean(field?.value?.trim()))
   );
@@ -1749,9 +1763,18 @@ function CaseLeftPanel({
       <div className="fm-left-content">
         {activeTab === "info" && (
           <div className="fm-info-stack">
-            <InfoRow label="工作区标题" value={activeCase.title || "未命名工作区"} />
-            <InfoRow label="状态" value={caseWorkflowLabel(activeCase)} />
-            <InfoRow label="最近更新" value={formatDateTime(activeCase.updatedAt)} />
+            {isPristineWorkspace ? (
+              <div className={metadataStyles.pristineNote}>
+                <strong>这是一个空工作区</strong>
+                <span>发起第一项任务或上传文件后，系统会按实际内容生成标题并补充文件信息。</span>
+              </div>
+            ) : (
+              <>
+                <InfoRow label="工作区标题" value={activeCase.title || "未命名工作区"} />
+                <InfoRow label="状态" value={caseWorkflowLabel(activeCase)} />
+                <InfoRow label="最近更新" value={formatDateTime(activeCase.updatedAt)} />
+              </>
+            )}
 
             {showPatentFields && (
               <section className={metadataStyles.patentSection} aria-label="专利案件字段">
@@ -1849,7 +1872,11 @@ function CaseLeftPanel({
             {workspaceDocuments.map((document) => (
               <button key={document.key} className="fm-left-artifact" onClick={() => onViewDocument(document)}>
                 <PackageOpen size={14} />
-                <span>{document.title}</span>
+                <div className={metadataStyles.artifactCopy}>
+                  <strong>{document.title}</strong>
+                  {document.summary && <small>{document.summary}</small>}
+                  <div className={metadataStyles.artifactMeta}>{[document.sessionTitle, document.createdAt ? formatDateTime(document.createdAt) : ""].filter(Boolean).join(" · ")}</div>
+                </div>
                 <em>打开</em>
               </button>
             ))}
@@ -2137,6 +2164,16 @@ function CaseCanvasHome({
     );
   }
 
+  if (docs.length === 0 && sessions.length === 0 && workspaceDocuments.length === 0) {
+    return (
+      <div className="fm-canvas-home fm-canvas-home--empty">
+        <div className="fm-canvas-home-empty-icon"><Sparkles size={40} /></div>
+        <h2>空工作区已创建</h2>
+        <p>在右侧描述要处理的工作，或直接上传文件。第一项有效任务会自动生成工作区标题和内容概览。</p>
+      </div>
+    );
+  }
+
   return (
     <div className="fm-canvas-home">
       {/* ── Hero Banner ── */}
@@ -2185,6 +2222,12 @@ function CaseCanvasHome({
               <button key={document.key} className="fm-canvas-doc-card" onClick={() => onViewDocument(document)}>
                 <span className="fm-canvas-doc-kind">{document.kind === "translation" ? "译文" : document.kind === "oa_drafting" ? "陈述书" : "文书"}</span>
                 <span className="fm-canvas-doc-title">{document.title}</span>
+                {document.summary && <span className={metadataStyles.artifactSummary}>{document.summary}</span>}
+                {(document.sessionTitle || document.createdAt) && (
+                  <span className={metadataStyles.artifactMeta}>
+                    {[document.sessionTitle, document.createdAt ? formatDateTime(document.createdAt) : ""].filter(Boolean).join(" · ")}
+                  </span>
+                )}
                 <span className="fm-canvas-doc-open">打开 →</span>
               </button>
             ))}
@@ -2934,7 +2977,7 @@ export default function WorkbenchPage() {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: text.newCase }),
+        body: JSON.stringify({ title: "未命名工作区", titleSource: "placeholder" }),
       });
       if (res.ok) {
         const newCase: Case = await res.json();
@@ -2957,7 +3000,7 @@ export default function WorkbenchPage() {
       // non-blocking
     }
     return null;
-  }, [abort, reset, text.newCase]);
+  }, [abort, reset]);
 
   const refreshActiveCaseDocuments = useCallback(async (caseId: string) => {
     try {
@@ -3700,7 +3743,8 @@ export default function WorkbenchPage() {
       persistedMessageId: artifact.messageId,
       sessionId: artifact.sessionId,
       artifactId: artifact.artifactId,
-      title: `${artifact.title} · ${artifact.sessionTitle} · ${formatDateTime(artifact.createdAt)}`,
+      title: artifact.title,
+      summary: artifact.summary,
       kind: artifact.kind,
       createdAt: artifact.createdAt,
       sessionTitle: artifact.sessionTitle,

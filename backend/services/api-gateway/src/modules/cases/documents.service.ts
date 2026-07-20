@@ -72,6 +72,7 @@ function hasMeaningfulExtractedText(text: string): boolean {
 const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
 const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
 const CASES_COLLECTION = "cases_collection";
+const EXACT_TEXT_STRUCTURE_VERSION = "markdown-structure-v2";
 
 function readVectorSize(vectors: unknown): number | null {
     if (!vectors || typeof vectors !== "object") return null;
@@ -189,6 +190,8 @@ export class DocumentsService {
     private readonly catalogQueueing = new Set<string>();
     private readonly catalogExtractions = new Map<string, Promise<void>>();
     private contentIdentityBackfill?: Promise<void>;
+    private documentOcrPrompt?: Promise<string>;
+    private readonly exactCacheMigrations = new Map<string, Promise<void>>();
 
     constructor(
         private readonly store: StoreService,
@@ -652,6 +655,33 @@ export class DocumentsService {
         await this.setProcessingProgress(docId, "failed", parseMode === "exact" ? "精确解析失败" : "全文解析失败", 100);
     }
 
+    private async ensureExactCacheVersion(doc: StoredDocument): Promise<void> {
+        if (doc.parseVersionByMode?.exact === EXACT_TEXT_STRUCTURE_VERSION) return;
+        const existing = this.exactCacheMigrations.get(doc.id);
+        if (existing) return existing;
+
+        const migration = (async () => {
+            const latest = await this.store.documents.findOne({ id: doc.id });
+            if (!latest || latest.parseVersionByMode?.exact === EXACT_TEXT_STRUCTURE_VERSION) return;
+            const cachePath = this.getTextCachePath(latest.storagePath, "exact");
+            await fs.rm(cachePath, { force: true });
+            await this.store.documentTextChunks?.deleteMany({ docId: doc.id, parseMode: "exact" });
+            await this.store.documents.updateOne(
+                { id: doc.id },
+                {
+                    $set: {
+                        "parseVersionByMode.exact": EXACT_TEXT_STRUCTURE_VERSION,
+                        "parseStatusByMode.exact": "pending",
+                    },
+                    $unset: { "parseErrorByMode.exact": "" },
+                },
+            );
+            console.log(`[DocumentService] Invalidated legacy exact OCR cache for ${latest.filename}; structureVersion=${EXACT_TEXT_STRUCTURE_VERSION}`);
+        })().finally(() => this.exactCacheMigrations.delete(doc.id));
+        this.exactCacheMigrations.set(doc.id, migration);
+        return migration;
+    }
+
     private async setCatalogStatus(
         docId: string,
         status: NonNullable<StoredDocument["catalogStatus"]>
@@ -797,8 +827,14 @@ export class DocumentsService {
         }
     ): Promise<{ filename: string; text: string }> {
         const parseMode = options?.parseMode ?? "default";
-        const doc = await this.store.documents.findOne({ id: docId });
+        let doc = await this.store.documents.findOne({ id: docId });
         if (!doc) throw new NotFoundException("Document not found");
+
+        if (parseMode === "exact") {
+            await this.ensureExactCacheVersion(doc);
+            doc = await this.store.documents.findOne({ id: docId });
+            if (!doc) throw new NotFoundException("Document not found");
+        }
 
         const { text: bestAvailableText } = await this.readBestAvailableText(doc, parseMode);
         if (bestAvailableText) {
@@ -1040,8 +1076,9 @@ export class DocumentsService {
         prompt?: string,
         options?: { cancellationCheck?: () => Promise<boolean>; includePageMarkers?: boolean }
     ): Promise<string> {
+        const resolvedPrompt = prompt || await this.getDocumentOcrPrompt();
         try {
-            const text = await extractTextWithDocumentOcr(localPath, filename, prompt, options);
+            const text = await extractTextWithDocumentOcr(localPath, filename, resolvedPrompt, options);
             if (hasMeaningfulExtractedText(text)) return text;
             throw new Error(`${getDocumentOcrProvider()} OCR returned empty text`);
         } catch (primaryError: any) {
@@ -1768,6 +1805,23 @@ export class DocumentsService {
                     previousDocumentSummary: duplicate.extractedMeta?.summary,
                 });
             }
+        }
+    }
+
+    private async getDocumentOcrPrompt(): Promise<string | undefined> {
+        if (typeof this.agentClientService.getDocumentOcrPrompt !== "function") {
+            // Rolling deploys and isolated unit harnesses may briefly expose an older
+            // client. Provider defaults keep ingestion available until both services align.
+            return undefined;
+        }
+        if (!this.documentOcrPrompt) {
+            this.documentOcrPrompt = this.agentClientService.getDocumentOcrPrompt();
+        }
+        try {
+            return await this.documentOcrPrompt;
+        } catch (error) {
+            this.documentOcrPrompt = undefined;
+            throw error;
         }
     }
 

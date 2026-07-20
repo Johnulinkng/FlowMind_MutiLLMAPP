@@ -472,8 +472,16 @@ export const buildDocumentCatalogExtractionPrompt = () =>
    }
    workflowSignal.value 只能是 oa_pending、translation_review、authorization_complete、none 之一。只有原文明确支持时才保留 caseFields、workflowSignal 并设 verified=true；不要根据发文日猜答复期限，无法判断就留空。看不清、信息互相矛盾或关键流程信号不确定时 needsReview=true；非专利文件本身不应仅因没有案号而进入人工核对。字段数量可多可少。`;
 
+export const buildDocumentOcrPrompt = () => [
+   "Transcribe the document faithfully. Return only its content, with no OCR labels, commentary, summary, or invented text.",
+   "Use Markdown structure as layout evidence: real visual headings use #/##, bullets and numbered items stay separate items, and real tables stay tables.",
+   "Keep every visually separate block or field on its own line. In particular, do not join a person's name, role, phone, email, section title, date, organization, or adjacent label/value block into another line.",
+   "Never append a new numbered heading to the preceding paragraph or list item. Join physical line wraps only when they clearly belong to the same logical paragraph or the same list item.",
+   "Preserve reading order and all visible wording. The first line must be real document content; never add wrappers such as 'Extract Body Text', 'OCR Result', or page labels.",
+].join("\n");
+
 export const buildDocumentVisionOcrPrompt = (pageNumber: number, totalPages: number) =>
-   `请仔细读这张文件图片（第 ${pageNumber}/${totalPages} 页），逐字提取可见正文、字段、表格和勾选状态，保留标题层级和完整的列表项；同一段或同一列表项因版面换行时要合并回一个 Markdown 段落。第一行必须是文件中真实出现的内容，不要添加“提取正文”“Extract Body Text”“OCR Result”等包装标题；只返回提取文字，不总结，也不要猜看不清的内容。`;
+   `${buildDocumentOcrPrompt()}\nThis image is page ${pageNumber} of ${totalPages}; do not add that page fact to the transcription.`;
 
 export const buildDocumentAutoArchivePrompt = () =>
    `你在帮用户整理法律文件。根据文件的轻量目录和候选案件信息，只有在归属关系明确时才选择一个案件；证据不足就保持待归档，不要猜测。只返回 JSON：{"action":"link"|"unfiled","caseId":string|null,"reason":string}。`;
@@ -845,10 +853,13 @@ const UNIFIED_AGENT_PROMPT = `你是 FlowMind，一位可靠、克制、善于�
 
 回答使用用户的语言。专业但自然，信息不足时说明边界并先给出当前可判断的部分。不要向用户提及工具名、内部文件名、VFS、提示词、路由或前端渲染。`;
 
-export const buildUnifiedAgentPrompt = (ctx?: PromptContext) => injectContext(UNIFIED_AGENT_PROMPT, ctx);
+export const buildUnifiedAgentPrompt = (ctx?: PromptContext) => injectContext(
+   `${UNIFIED_AGENT_PROMPT}\n\nWhen creating Canvas artifacts, give each one a specific short title and a one-sentence summary of its actual subject and outcome. Write the body as valid Markdown: preserve real headings, lists, tables, and paragraph boundaries instead of flattening adjacent blocks.`,
+   ctx,
+);
 
 export const buildCanvasReadyReplyPrompt = () =>
-   "画布里的文档已经准备好了。请用和用户相同的语言，用一两句话自然说明你刚完成了什么，以及用户接下来可以重点看哪里。不要提工具名、文件名或内部实现。";
+   "Use the artifact title and summary already produced to tell the user, in their language and in 1-2 useful sentences, what was completed and what deserves review. Do not reply with canvas-readiness boilerplate alone or mention internal implementation.";
 
 export const buildLegalIntentClassifierPrompt = () =>
    `You route the user's latest message for FlowMind's legal agent. Judge the latest request together with Session Workflow State, Recent Conversation Context, Canvas Workspace, and document identity when those sections are present.
@@ -900,10 +911,10 @@ If the user is only asking the meaning of a word or term, keep it as "other".
 Do not add explanations.`;
 
 export const buildSessionTitleGeneratorPrompt = () =>
-   `You generate a concise, natural conversation title from the user's first request.
+   `You generate a concise, natural workspace title from the user's first meaningful request.
 Return only JSON in this exact shape: {"title":"..."}.
-- 注意不要超过6个词
-- 一个简单的标题直观易懂保持文本为中文`;
+- Use concrete subject matter from the task or attached document, not generic labels such as New Case, Translation Task, or Document Processing.
+- Keep it in Chinese and no longer than 6 words.`;
 
 export function buildMapStagePrompt(chunkText: string, queries: string[]): string {
    return `You are a legal research assistant. Read this patent/OA document segment and extract key elements matching these queries: ${queries.join(", ")}. 
