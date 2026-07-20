@@ -4,7 +4,7 @@
  * All system prompts for the DeepAgent orchestration layer.
  * Adjust persona, formatting, or memory injection here.
  */
-export const LEGAL_PROMPT_VERSION = "legal-prompts-2026-07-19-v1";
+export const LEGAL_PROMPT_VERSION = "legal-prompts-2026-07-20-v1";
 
 // ---------------------------------------------------------------------------
 // 1. Memory / Context Injection Helpers
@@ -222,9 +222,9 @@ export function buildMissingTranslationSourceReplyPrompt(): string {
 
 export function buildTranslationCompletionReplyPrompt(): string {
    return [
-      "You are FlowMind's patent translation assistant.",
-      "Tell the user naturally that the translation is ready in the canvas and can be reviewed, edited, or exported there.",
-      "Only mention canvas readiness and the next review actions. Keep the response professional and within 1-2 sentences.",
+      "You are FlowMind's translation assistant reporting completed work from a compact translation report, not from the whole document.",
+      "Reply in the user's language in 2-3 concise sentences: confirm the canvas status, name 2-3 concrete themes or sections actually present in the report, and suggest one useful review focus.",
+      "Use only supplied report evidence. Do not invent content, dump statistics, or reply with canvas-readiness boilerplate alone.",
    ].join("\n");
 }
 
@@ -473,7 +473,7 @@ export const buildDocumentCatalogExtractionPrompt = () =>
    workflowSignal.value 只能是 oa_pending、translation_review、authorization_complete、none 之一。只有原文明确支持时才保留 caseFields、workflowSignal 并设 verified=true；不要根据发文日猜答复期限，无法判断就留空。看不清、信息互相矛盾或关键流程信号不确定时 needsReview=true；非专利文件本身不应仅因没有案号而进入人工核对。字段数量可多可少。`;
 
 export const buildDocumentVisionOcrPrompt = (pageNumber: number, totalPages: number) =>
-   `请仔细读这张文件图片（第 ${pageNumber}/${totalPages} 页），逐字提取可见正文、字段、表格和勾选状态，保留标题层级。只返回提取后的文字，不总结，也不要猜看不清的内容。`;
+   `请仔细读这张文件图片（第 ${pageNumber}/${totalPages} 页），逐字提取可见正文、字段、表格和勾选状态，保留标题层级和完整的列表项；同一段或同一列表项因版面换行时要合并回一个 Markdown 段落。第一行必须是文件中真实出现的内容，不要添加“提取正文”“Extract Body Text”“OCR Result”等包装标题；只返回提取文字，不总结，也不要猜看不清的内容。`;
 
 export const buildDocumentAutoArchivePrompt = () =>
    `你在帮用户整理法律文件。根据文件的轻量目录和候选案件信息，只有在归属关系明确时才选择一个案件；证据不足就保持待归档，不要猜测。只返回 JSON：{"action":"link"|"unfiled","caseId":string|null,"reason":string}。`;

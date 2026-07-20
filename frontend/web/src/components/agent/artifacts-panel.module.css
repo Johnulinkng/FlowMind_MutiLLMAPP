@@ -1,0 +1,49 @@
+.pane {
+  padding: 18px 16px;
+}
+
+.paneHeading {
+  margin-bottom: 8px !important;
+}
+
+.compactDoc {
+  line-height: 1.7 !important;
+}
+
+.block {
+  box-sizing: border-box;
+  line-height: 1.7;
+  margin-bottom: 3px !important;
+  padding: 5px 10px !important;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.block :global(p),
+.block :global(ul),
+.block :global(ol) {
+  margin-bottom: 0 !important;
+  margin-top: 0 !important;
+}
+
+.block :global(p + p) {
+  margin-top: 0.45em !important;
+}
+
+.block :global(ul),
+.block :global(ol) {
+  padding-left: 1.35rem !important;
+}
+
+.block :global(li) {
+  line-height: 1.7;
+  margin: 0 !important;
+}
+
+.block:global(.segment-heading) {
+  margin-bottom: 4px !important;
+  margin-top: 12px !important;
+}
+
+.block:global(.translation-paragraph-block.active) {
+  padding-top: 32px !important;
+}

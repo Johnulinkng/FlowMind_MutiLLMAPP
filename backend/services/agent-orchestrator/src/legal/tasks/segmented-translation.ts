@@ -74,8 +74,64 @@ function healSplitWords(text: string): string {
     return t;
 }
 
+const OCR_WRAPPER_LABELS = new Set([
+    "提取正文",
+    "正文提取",
+    "识别正文",
+    "文字提取",
+    "extract body text",
+    "extracted body text",
+    "extracted text",
+    "ocr result",
+    "ocr text",
+]);
+
+function normalizeVisionOcrArtifacts(text: string): string {
+    const output: string[] = [];
+    let pageMarkerHasNoContent = false;
+
+    for (const rawLine of text.replace(/\r\n/g, "\n").split("\n")) {
+        const trimmed = rawLine.trim();
+        const canonicalMarker = trimmed.match(/^<§§FM_PAGE:(\d+)§§>$/);
+        if (canonicalMarker) {
+            const marker = `<§§FM_PAGE:${canonicalMarker[1]}§§>`;
+            const lastContent = [...output].reverse().find(line => line.trim());
+            if (lastContent !== marker) output.push(marker);
+            pageMarkerHasNoContent = true;
+            continue;
+        }
+
+        const legacyMarker = trimmed.match(/^\[VISION_PAGE:(\d+)\]$/i);
+        if (legacyMarker) {
+            // Exact paged OCR already owns the real page number. A vision fallback
+            // may still label its one-page input as page 1; keep the outer marker.
+            if (!pageMarkerHasNoContent) {
+                const marker = `<§§FM_PAGE:${legacyMarker[1]}§§>`;
+                const lastContent = [...output].reverse().find(line => line.trim());
+                if (lastContent !== marker) output.push(marker);
+            }
+            pageMarkerHasNoContent = true;
+            continue;
+        }
+
+        const wrapperCandidate = trimmed
+            .replace(/^#{1,6}\s*/, "")
+            .replace(/^[*_`]+|[*_`:：]+$/g, "")
+            .trim()
+            .toLocaleLowerCase();
+        if (pageMarkerHasNoContent && OCR_WRAPPER_LABELS.has(wrapperCandidate)) {
+            continue;
+        }
+
+        output.push(rawLine);
+        if (trimmed) pageMarkerHasNoContent = false;
+    }
+
+    return output.join("\n");
+}
+
 function normalizeText(text: string): string {
-    let t = text.replace(/\r\n/g, "\n").trim();
+    let t = normalizeVisionOcrArtifacts(text).trim();
     
     // Heal language fences broken by page markers or OCR newlines
     t = t.replace(/(```|~~~)([a-zA-Z]+)\s*(<§§FM_PAGE:\d+§§>)?\s*([a-zA-Z]+)(?=\s)/gi, (match, fence, p1, pm, p2) => {
@@ -98,6 +154,32 @@ function normalizeText(text: string): string {
     t = healSplitWords(t);
 
     return t;
+}
+
+function mergeWrappedListContinuations(segments: TranslationSegment[]): TranslationSegment[] {
+    const merged: TranslationSegment[] = [];
+    const endsLogicalSentence = (value: string) => /[.!?。！？；;]\s*$/.test(value);
+
+    for (const segment of segments) {
+        const previous = merged[merged.length - 1];
+        const samePage = (previous?.pageNumber ?? null) === (segment.pageNumber ?? null);
+        if (
+            previous?.type === "list_item" &&
+            segment.type === "paragraph" &&
+            samePage &&
+            !endsLogicalSentence(previous.source)
+        ) {
+            previous.source = `${previous.source.trimEnd()} ${segment.source.trimStart()}`;
+            continue;
+        }
+        merged.push({ ...segment });
+    }
+
+    return merged.map((segment, order) => ({
+        ...segment,
+        id: `seg_${String(order + 1).padStart(4, "0")}`,
+        order,
+    }));
 }
 
 function isHeading(line: string): { yes: boolean; level?: number } {
@@ -353,19 +435,15 @@ export function buildSegments(sourceText: string): TranslationSegment[] {
             }
 
             if (currentParagraphText.length > 0) {
-                const isDeliberateBreak = /[;:：；,，]\s*$/.test(currentParagraphText);
-                currentParagraphText += (isDeliberateBreak ? "\n" : " ") + line;
+                currentParagraphText += ` ${line}`;
             } else {
                 currentParagraphText = line;
-            }
-            if (/[.!?。！？]\s*$/.test(line)) {
-                flush();
             }
         }
         flush();
     }
 
-    return segments;
+    return mergeWrappedListContinuations(segments);
 }
 
 function truncateForSummary(text: string, max = 72): string {

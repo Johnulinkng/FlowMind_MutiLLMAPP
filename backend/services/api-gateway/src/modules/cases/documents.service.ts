@@ -966,7 +966,7 @@ export class DocumentsService {
     private async extractTextWithAgentVisionFallback(
         localPath: string,
         filename: string,
-        options?: { cancellationCheck?: () => Promise<boolean> }
+        options?: { cancellationCheck?: () => Promise<boolean>; includePageMarkers?: boolean }
     ): Promise<string> {
         const ext = path.extname(filename).toLowerCase();
         const directMimeTypes: Record<string, string> = {
@@ -1021,7 +1021,10 @@ export class DocumentsService {
                     if (!hasMeaningfulExtractedText(response?.text || "")) {
                         throw new Error(`Vision OCR returned empty text for page ${index + 1}`);
                     }
-                    pageTexts[index] = `[VISION_PAGE:${index + 1}]\n${response.text.trim()}`;
+                    const pageMarker = options?.includePageMarkers === false
+                        ? ""
+                        : `${PAGE_SEPARATOR_PREFIX}:${index + 1}§§>\n`;
+                    pageTexts[index] = `${pageMarker}${response.text.trim()}`;
                 }
             }));
             return pageTexts.join("\n\n");
@@ -1034,7 +1037,7 @@ export class DocumentsService {
         localPath: string,
         filename: string,
         prompt?: string,
-        options?: { cancellationCheck?: () => Promise<boolean> }
+        options?: { cancellationCheck?: () => Promise<boolean>; includePageMarkers?: boolean }
     ): Promise<string> {
         try {
             const text = await extractTextWithDocumentOcr(localPath, filename, prompt, options);
@@ -1143,7 +1146,8 @@ export class DocumentsService {
                     try {
                         const pageText = await retryWithBackoff(async () => {
                             return await this.extractTextWithOcrFallback(pagePdf, path.basename(pagePdf), undefined, {
-                                cancellationCheck: async () => this.isCancellationRequested(docId, parseMode)
+                                cancellationCheck: async () => this.isCancellationRequested(docId, parseMode),
+                                includePageMarkers: false,
                             });
                         }, 2, 1500);
                         const normalized = pageText.trim();
@@ -1730,7 +1734,11 @@ export class DocumentsService {
         return field?.verified ? field.value : "";
     }
 
-    private async applyExtractedMetaToCase(caseId: string, meta: StoredDocumentExtractedMeta): Promise<void> {
+    private async applyExtractedMetaToCase(
+        caseId: string,
+        meta: StoredDocumentExtractedMeta,
+        options?: { previousDocumentSummary?: string },
+    ): Promise<void> {
         const current = await this.store.cases.findOne({ id: caseId });
         if (!current) return;
 
@@ -1758,7 +1766,12 @@ export class DocumentsService {
         }
         if (examiner && (!current.examiner || reviewed("examiner"))) update.examiner = examiner;
         if (examinationRound && (!current.examType || reviewed("examinationRound"))) update.examType = examinationRound;
-        if (meta.summary && !current.summary) update.summary = meta.summary;
+        const caseSummaryStillMatchesPreviousCatalog = Boolean(
+            current.summary &&
+            options?.previousDocumentSummary &&
+            current.summary.trim() === options.previousDocumentSummary.trim()
+        );
+        if (meta.summary && (!current.summary || caseSummaryStillMatchesPreviousCatalog)) update.summary = meta.summary;
         const workflowSignal = meta.workflowSignal?.verified && !meta.needsReview
             ? meta.workflowSignal.value
             : "none";
@@ -1931,7 +1944,9 @@ export class DocumentsService {
                     $unset: { catalogError: "" },
                 }
             );
-            await this.applyExtractedMetaToCase(caseId, meta);
+            await this.applyExtractedMetaToCase(caseId, meta, {
+                previousDocumentSummary: current?.extractedMeta?.summary,
+            });
             const latest = await this.store.documents.findOne(
                 { id: docId },
                 { projection: { deepRequestedAt: 1, lawyerId: 1, autoArchiveStatus: 1 } },
@@ -2009,7 +2024,12 @@ export class DocumentsService {
                 pagePaths.push(...entries.map(name => path.join(tempDir, name)));
             }
             const ocrParts = await Promise.all(pagePaths.map(async (pagePath, index) => {
-                const pageText = await this.extractTextWithOcrFallback(pagePath, `${filename}-catalog-${index + 1}.pdf`);
+                const pageText = await this.extractTextWithOcrFallback(
+                    pagePath,
+                    `${filename}-catalog-${index + 1}.pdf`,
+                    undefined,
+                    { includePageMarkers: false },
+                );
                 return `[catalog page ${index + 1}]\n${pageText.trim()}`;
             }));
             return ocrParts.join("\n\n");

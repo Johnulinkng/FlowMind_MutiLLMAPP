@@ -138,6 +138,41 @@ test("Segmented translation: segmentation and batching", async (t) => {
         assert.ok(!segments.some((s: any) => s.source.includes("FM_PAGE")));
     });
 
+    await t.test("removes nested vision markers and OCR wrapper headings", () => {
+        const input = [
+            "<§§FM_PAGE:2§§>",
+            "[VISION_PAGE:1]",
+            "**Extract Body Text**",
+            "Actual document content.",
+        ].join("\n");
+        const segments = buildSegments(input);
+
+        assert.equal(segments.length, 1);
+        assert.equal(segments[0]?.source, "Actual document content.");
+        assert.equal(segments[0]?.pageNumber, 2);
+        assert.ok(!segments[0]?.source.includes("VISION_PAGE"));
+        assert.ok(!segments[0]?.source.includes("Extract Body Text"));
+    });
+
+    await t.test("keeps OCR-wrapped bullet continuations in one logical markdown segment", () => {
+        const input = [
+            "- Intelligent routing automatically decides Re-Research / Revise / Complete paths; when there exists",
+            "",
+            "a key gap, it falls back to DeepScout for supplementary research.",
+            "",
+            "- Tool integration and knowledge base construction.",
+        ].join("\n");
+        const segments = buildSegments(input);
+
+        assert.equal(segments.length, 2);
+        assert.equal(segments[0]?.type, "list_item");
+        assert.equal(
+            segments[0]?.source,
+            "- Intelligent routing automatically decides Re-Research / Revise / Complete paths; when there exists a key gap, it falls back to DeepScout for supplementary research.",
+        );
+        assert.equal(segments[1]?.id, "seg_0002");
+    });
+
     await t.test("batches preserve order and stay non-empty", () => {
         const input = Array.from({ length: 16 }, (_, i) => `Paragraph ${i + 1}: this is sample content.`).join("\n\n");
         const segments = buildSegments(input);
@@ -172,6 +207,35 @@ test("Segmented translation: segmentation and batching", async (t) => {
         assert.ok(built.systemPrompt.includes("Prefer concise semicolon-separated claim clauses."));
         assert.equal(built.messages[0]?.content, built.systemPrompt);
     });
+});
+
+test("Translation completion report: summarizes bounded canvas evidence", async () => {
+    const { buildTranslationCompletionReport } = await import("./tasks/translation-report");
+    const segments = [
+        { id: "seg_0001", order: 0, type: "heading", source: "Agent Architecture" },
+        { id: "seg_0002", order: 1, type: "list_item", source: "- Intelligent routing and evidence review" },
+        { id: "seg_0003", order: 2, type: "heading", source: "Knowledge Base Construction" },
+    ];
+    const draftSegments = {
+        seg_0001: { target: "智能体架构", status: "translated" },
+        seg_0002: { target: "- 智能路由与证据审查", status: "translated" },
+        seg_0003: { target: "知识库构建", status: "translated" },
+    };
+    const report = buildTranslationCompletionReport([{
+        id: "resume",
+        title: "Candidate Resume.pdf",
+        text: "source body",
+        draft: "translated body",
+        segmentsJson: JSON.stringify(segments),
+        draftSegmentsJson: JSON.stringify(draftSegments),
+    }], "zh", "success");
+
+    assert.equal(report.documentCount, 1);
+    assert.equal(report.documents[0]?.segmentCount, 3);
+    assert.equal(report.documents[0]?.translatedCount, 3);
+    assert.deepEqual(report.documents[0]?.headings, ["Agent Architecture", "Knowledge Base Construction"]);
+    assert.ok(report.documents[0]?.representativeSegments.some(segment => segment.targetPreview.includes("智能体架构")));
+    assert.ok(JSON.stringify(report).length < 5000);
 });
 
 // ─── 2. VFS Tools ────────────────────────────────────────────────────────────
@@ -837,7 +901,9 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         buildOATextOpinionDraftPrompt,
         buildOATextClaimAmendmentPrompt,
         buildOATextFinalQualityInstructions,
+        buildDocumentVisionOcrPrompt,
         buildMissingTranslationSourceReplyPrompt,
+        buildTranslationCompletionReplyPrompt,
         buildTranslationSystemPrompt,
     } = await import("./prompts");
 
@@ -919,6 +985,20 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         assert.ok(prompt.includes("upload or paste"));
         assert.ok(prompt.includes("1-2 sentences"));
         assert.equal(prompt.includes("throw"), false);
+    });
+
+    await t.test("translation completion prompt requires report-grounded substance", () => {
+        const prompt = buildTranslationCompletionReplyPrompt();
+        assert.ok(prompt.includes("concrete themes or sections"));
+        assert.ok(prompt.includes("report evidence"));
+        assert.ok(prompt.includes("boilerplate alone"));
+    });
+
+    await t.test("vision OCR prompt forbids transport wrappers and preserves logical list items", () => {
+        const prompt = buildDocumentVisionOcrPrompt(2, 4);
+        assert.ok(prompt.includes("同一列表项"));
+        assert.ok(prompt.includes("Extract Body Text"));
+        assert.ok(prompt.includes("第一行必须是文件中真实出现的内容"));
     });
 
     await t.test("Stage 0 prompt keeps checklist user-facing", async () => {

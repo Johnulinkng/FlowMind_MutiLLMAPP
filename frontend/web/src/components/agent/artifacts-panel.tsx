@@ -17,6 +17,7 @@ import { usePaneScrollSync } from "@/hooks/usePaneScrollSync";
 import { updateTerminologyTerms, useTerminologyStore } from "@/lib/terminology-store";
 import TiptapEditor from "../editor/TiptapEditor";
 import editorStyles from "../editor/editor.module.css";
+import layoutStyles from "./artifacts-panel.module.css";
 
 const riskSanitizeSchema = {
     ...defaultSchema,
@@ -2031,6 +2032,48 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
 
     const estimatedHeight = draft && isGenerating ? getHeight("draft") : undefined;
 
+    const [pairedSegmentHeights, setPairedSegmentHeights] = useState<Record<number, number>>({});
+    useEffect(() => {
+        if (translationViewMode !== "compare" || renderSourceAsFullMarkdown || renderTargetAsFullMarkdown) {
+            setPairedSegmentHeights({});
+            return;
+        }
+
+        const sourcePane = sourcePaneRef.current;
+        const targetPane = transPaneRef.current;
+        if (!sourcePane || !targetPane) return;
+
+        let frame = 0;
+        const measure = () => {
+            cancelAnimationFrame(frame);
+            frame = requestAnimationFrame(() => {
+                const next: Record<number, number> = {};
+                sourcePane.querySelectorAll<HTMLElement>("[data-para-idx]").forEach(sourceElement => {
+                    const index = Number(sourceElement.dataset.paraIdx);
+                    const targetElement = targetPane.querySelector<HTMLElement>(`[data-trans-idx="${index}"]`);
+                    if (!Number.isFinite(index) || !targetElement) return;
+                    next[index] = Math.ceil(Math.max(sourceElement.scrollHeight, targetElement.scrollHeight) + 2);
+                });
+                setPairedSegmentHeights(current => {
+                    const currentKeys = Object.keys(current);
+                    const nextKeys = Object.keys(next);
+                    if (currentKeys.length === nextKeys.length && nextKeys.every(key => current[Number(key)] === next[Number(key)])) {
+                        return current;
+                    }
+                    return next;
+                });
+            });
+        };
+        const observer = new ResizeObserver(measure);
+        sourcePane.querySelectorAll<HTMLElement>("[data-para-idx]").forEach(element => observer.observe(element));
+        targetPane.querySelectorAll<HTMLElement>("[data-trans-idx]").forEach(element => observer.observe(element));
+        measure();
+        return () => {
+            cancelAnimationFrame(frame);
+            observer.disconnect();
+        };
+    }, [displayParagraphs.length, isExpanded, renderSourceAsFullMarkdown, renderTargetAsFullMarkdown, sourceParagraphs.length, translationViewMode]);
+
     const uploadedSourceContent = sourceDocText || vfsFiles?.["source.txt"] || "";
     const referenceContent = (isTranslation || isOaDrafting)
         ? uploadedSourceContent || sources
@@ -2688,26 +2731,25 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
             <div className={`translation-canvas view-${translationViewMode}${isExpanded ? " expanded" : ""}`} style={{ display: "flex", flexDirection: "row", flex: 1, overflow: "hidden", minHeight: 0 }}>
                 {showSourcePane && (
                     <div
-                        className="source-pane translation-pane translation-source-pane"
+                        className={`source-pane translation-pane translation-source-pane ${layoutStyles.pane}`}
                         ref={sourcePaneRef}
                         onScroll={() => handleScroll("left")}
                         style={{
                             flex: 1,
                             minWidth: 0,
                             overflowY: "auto",
-                            padding: "24px 20px",
                             display: "flex",
                             flexDirection: "column"
                         }}
                     >
-                        <div className="translation-pane-heading source">
+                        <div className={`translation-pane-heading source ${layoutStyles.paneHeading}`}>
                             <span />
                             原文 Source
                         </div>
                         {(sourceParagraphs.length > 0 || sourceFullMarkdown.trim()) ? (
                             <div style={{ flex: 1, overflowX: "hidden" }}>
                                 {renderSourceAsFullMarkdown ? (
-                                    <div className="translation-source-block structural-markdown-block">
+                                    <div className={`translation-source-block structural-markdown-block ${layoutStyles.block}`}>
                                         {renderTerminologyMarkdown(stripPageBreakMarkers(sourceFullMarkdown), "source")}
                                     </div>
                                 ) : sourceRenderBlocks.map((block, blockIndex) => {
@@ -2724,10 +2766,12 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                                             onClick={() => focusSourceParagraph(idx)}
                                             className={[
                                                 "translation-source-block",
+                                                layoutStyles.block,
                                                 segment ? `segment-${segment.type}` : "",
                                                 segment?.headingLevel ? `heading-level-${segment.headingLevel}` : "",
                                                 activeSourceIndex === idx ? "active" : "",
                                             ].filter(Boolean).join(" ")}
+                                            style={pairedSegmentHeights[idx] ? { minHeight: pairedSegmentHeights[idx] } : undefined}
                                         >
                                             {renderTerminologyMarkdown(stripPageBreakMarkers(para), "source")}
                                         </div>
@@ -2742,12 +2786,12 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                 
                 {showTargetPane && <div
                     ref={transPaneRef}
-                    className="translation-pane translation-target-pane"
+                    className={`translation-pane translation-target-pane ${layoutStyles.pane}`}
                     onScroll={() => handleScroll("right")}
-                    style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0, overflowY: "auto", padding: "24px 20px", position: "relative" }}
+                    style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0, overflowY: "auto", position: "relative" }}
                 >
                     {isTranslation && (
-                        <div className="translation-pane-heading target" style={{ display: "flex", alignItems: "center", width: "100%", justifyContent: "flex-start", gap: "8px", marginBottom: "12px" }}>
+                        <div className={`translation-pane-heading target ${layoutStyles.paneHeading}`} style={{ display: "flex", alignItems: "center", width: "100%", justifyContent: "flex-start", gap: "8px" }}>
                             {isExpanded && <span />}
                             译文 Translation
                             {translationProgress && translationProgress.done > 0 && (
@@ -2851,9 +2895,9 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                     )}
                     {(draft || displayParagraphs.length > 0 || displayBreaks.length > 0) ? (
                         <div style={{ flex: 1, overflowX: "hidden" }}>
-                            <div className="doc-markdown translation-doc-markdown" style={{ fontSize: "0.88rem", lineHeight: 1.85, color: "var(--ink)" }}>
+                            <div className={`doc-markdown translation-doc-markdown ${layoutStyles.compactDoc}`} style={{ fontSize: "0.88rem", color: "var(--ink)" }}>
                                 {renderTargetAsFullMarkdown ? (
-                                    <div className="translation-paragraph-block structural-markdown-block">
+                                    <div className={`translation-paragraph-block structural-markdown-block ${layoutStyles.block}`}>
                                         {renderTerminologyMarkdown(stripPageBreakMarkers(translationFullMarkdown), "target", sourceFullMarkdown)}
                                     </div>
                                 ) : translatedRenderBlocks.map((block, blockIndex) => {
@@ -2884,6 +2928,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                                         key={`trans-para-${idx}`}
                                         className={[
                                             "translation-paragraph-block",
+                                            layoutStyles.block,
                                             isGenerating ? "stream-para-fade" : "",
                         isActiveTranslation ? "active" : "",
                                             editingParagraph === idx ? "editing" : "",
@@ -2894,6 +2939,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                                              segment ? `segment-${segment.type}` : "",
                                              segment?.headingLevel ? `heading-level-${segment.headingLevel}` : ""
                                         ].filter(Boolean).join(" ")}
+                                        style={pairedSegmentHeights[idx] ? { minHeight: pairedSegmentHeights[idx] } : undefined}
                                         data-trans-idx={idx}
                                         onClick={(event) => {
                                              if (isInteractiveParagraphTarget(event.target)) {

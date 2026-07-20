@@ -654,7 +654,13 @@ export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, pr
           const normalizedReply = normalizeAssistantVisibleText(replyToCommit);
           if (hasReplyAfterLatestUser(prev, normalizedReply)) return prev;
         }
-        return [...prev, { id: replyId, role: "assistant", text: replyToCommit, metadata }];
+        const nextMessage: ChatMsg = { id: replyId, role: "assistant", text: replyToCommit, metadata };
+        const draftId = currentReplyRef.current ? `${currentReplyRef.current}_draft` : "";
+        const draftIndex = draftId ? prev.findIndex((message) => message.id === draftId) : -1;
+        if (draftIndex < 0) return [...prev, nextMessage];
+        const next = [...prev];
+        next.splice(draftIndex, 0, nextMessage);
+        return next;
       });
     }
   }, [agentStatus, isStreaming, directReply, displayReply, processingEvents, setMessages, toolEvents]);

@@ -1,0 +1,122 @@
+.sectionTitle {
+  color: var(--ink-muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  margin: 4px 0 2px;
+  text-transform: uppercase;
+}
+
+.patentSection,
+.documentSection {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.patentSection {
+  border-top: 1px solid color-mix(in srgb, var(--ink-faint) 32%, transparent);
+  padding-top: 10px;
+}
+
+.documentCard {
+  background: color-mix(in srgb, var(--paper) 88%, white);
+  border: 1px solid color-mix(in srgb, var(--ink-faint) 28%, transparent);
+  border-radius: 10px;
+  display: grid;
+  gap: 7px;
+  padding: 10px;
+}
+
+.documentHeader {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.documentHeader strong {
+  color: var(--ink);
+  font-size: 0.76rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.documentHeader span {
+  background: color-mix(in srgb, var(--brand) 9%, transparent);
+  border-radius: 999px;
+  color: var(--brand);
+  flex: 0 0 auto;
+  font-size: 0.64rem;
+  padding: 2px 7px;
+}
+
+.summary,
+.caseSummary {
+  color: var(--ink-muted);
+  font-size: 0.72rem;
+  line-height: 1.55;
+  margin: 0;
+}
+
+.caseSummary {
+  background: color-mix(in srgb, var(--paper) 90%, white);
+  border-radius: 8px;
+  padding: 9px 10px;
+}
+
+.keyPoints {
+  color: var(--ink);
+  display: grid;
+  font-size: 0.7rem;
+  gap: 4px;
+  line-height: 1.45;
+  margin: 0;
+  padding-left: 16px;
+}
+
+.additionalFields {
+  border-top: 1px solid color-mix(in srgb, var(--ink-faint) 22%, transparent);
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding-top: 7px;
+}
+
+.additionalFields div {
+  display: grid;
+  gap: 2px;
+  grid-template-columns: minmax(56px, 0.42fr) minmax(0, 1fr);
+}
+
+.additionalFields dt,
+.additionalFields dd {
+  font-size: 0.68rem;
+  line-height: 1.4;
+  margin: 0;
+}
+
+.additionalFields dt {
+  color: var(--ink-faint);
+}
+
+.additionalFields dd {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.reviewNote {
+  background: color-mix(in srgb, var(--ink-faint) 8%, transparent);
+  border-radius: 6px;
+  color: var(--ink-muted);
+  font-size: 0.66rem;
+  line-height: 1.45;
+  padding: 6px 7px;
+}
+
+.reviewNote.needsReview {
+  background: color-mix(in srgb, #d97706 9%, transparent);
+  color: #9a5a08;
+}

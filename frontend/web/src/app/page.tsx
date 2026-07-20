@@ -28,6 +28,7 @@ import {
 import { ReleaseNotesModal, CURRENT_VERSION, RELEASE_NOTES } from "@/components/ui/ReleaseNotesModal";
 import { TerminologySkeleton } from "@/components/knowledge/terminology-skeleton";
 import { TimelineDatePicker } from "@/components/cases/timeline-date-picker";
+import metadataStyles from "./workbench-metadata.module.css";
 
 const TerminologyPanel = dynamic(() => import("@/components/knowledge/TerminologyPanel"), { loading: TerminologySkeleton });
 const ArtifactsPanel = dynamic(
@@ -1728,6 +1729,12 @@ function CaseLeftPanel({
     );
   }
 
+  const metadataDocuments = docs.filter(document => Boolean(document.extractedMeta));
+  const hasPatentMetadata = metadataDocuments.some(document =>
+    Object.values(document.extractedMeta?.caseFields ?? {}).some(field => Boolean(field?.value?.trim()))
+  );
+  const showPatentFields = inferCaseType(activeCase) === "patent_oa" || hasPatentMetadata;
+
   // ── 有案件时：正常的 6-Tab 布局 ──
   return (
     <aside className="fm-case-left">
@@ -1742,16 +1749,64 @@ function CaseLeftPanel({
       <div className="fm-left-content">
         {activeTab === "info" && (
           <div className="fm-info-stack">
-            <InfoRow label="案件标题" value={activeCase?.title || "未选择案件"} />
-            <InfoRow label="案号" value={activeCase?.patentNo || "待 AI 从案件文件提取"} mono />
-            <InfoRow label="申请人" value={activeCase?.applicant || "待 AI 从案件文件提取"} />
-            <InfoRow label="申请日" value={formatDate(activeCase?.filingDate)} mono />
-            <InfoRow label="OA 发文日" value={formatDate(activeCase?.oaIssueDate)} mono />
-            <InfoRow label="审查员" value={activeCase?.examiner || "-"} />
+            <InfoRow label="工作区标题" value={activeCase.title || "未命名工作区"} />
             <InfoRow label="状态" value={caseWorkflowLabel(activeCase)} />
-            <InfoRow label="审查轮次" value={activeCase?.examType || "-"} />
-            <InfoRow label="答复期限" value={formatDate(activeCase?.deadlineAt || activeCase?.replyDeadline)} mono />
-            <InfoRow label="最近更新" value={formatDateTime(activeCase?.updatedAt)} />
+            <InfoRow label="最近更新" value={formatDateTime(activeCase.updatedAt)} />
+
+            {showPatentFields && (
+              <section className={metadataStyles.patentSection} aria-label="专利案件字段">
+                <div className={metadataStyles.sectionTitle}>专利案件字段</div>
+                <InfoRow label="案号" value={activeCase.patentNo || "待从专利文件确认"} mono />
+                <InfoRow label="申请人" value={activeCase.applicant || "待从专利文件确认"} />
+                <InfoRow label="申请日" value={formatDate(activeCase.filingDate)} mono />
+                <InfoRow label="OA 发文日" value={formatDate(activeCase.oaIssueDate)} mono />
+                <InfoRow label="审查员" value={activeCase.examiner || "-"} />
+                <InfoRow label="审查轮次" value={activeCase.examType || "-"} />
+                <InfoRow label="答复期限" value={formatDate(activeCase.deadlineAt || activeCase.replyDeadline)} mono />
+              </section>
+            )}
+
+            {metadataDocuments.length > 0 && (
+              <section className={metadataStyles.documentSection} aria-label="文件提取信息">
+                <div className={metadataStyles.sectionTitle}>文件提取信息</div>
+                {metadataDocuments.map(document => {
+                  const meta = document.extractedMeta!;
+                  return (
+                    <article className={metadataStyles.documentCard} key={document.id}>
+                      <div className={metadataStyles.documentHeader}>
+                        <strong title={document.filename}>{document.filename}</strong>
+                        <span>{meta.category || meta.documentKind || "已识别文件"}</span>
+                      </div>
+                      {meta.summary && <p className={metadataStyles.summary}>{meta.summary}</p>}
+                      {(meta.keyContent?.length ?? 0) > 0 && (
+                        <ul className={metadataStyles.keyPoints}>
+                          {meta.keyContent!.slice(0, 4).map((item, index) => <li key={`${document.id}-key-${index}`}>{item}</li>)}
+                        </ul>
+                      )}
+                      {(meta.additionalFields?.length ?? 0) > 0 && (
+                        <dl className={metadataStyles.additionalFields}>
+                          {meta.additionalFields!.slice(0, 4).map((field, index) => (
+                            <div key={`${document.id}-field-${index}`}>
+                              <dt>{field.label}</dt>
+                              <dd>{field.value}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                      )}
+                      {(meta.needsReview || meta.notes) && (
+                        <div className={`${metadataStyles.reviewNote}${meta.needsReview ? ` ${metadataStyles.needsReview}` : ""}`}>
+                          {meta.needsReview ? "待核对" : "说明"} · {meta.notes || "部分字段需要人工确认"}
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </section>
+            )}
+
+            {metadataDocuments.length === 0 && activeCase.summary && (
+              <div className={metadataStyles.caseSummary}>{activeCase.summary}</div>
+            )}
           </div>
         )}
         {activeTab === "files" && (
@@ -2040,6 +2095,9 @@ function CaseCanvasHome({
   const tone = caseTone(activeCase);
   const deadlineDays = daysUntil(activeCase?.deadlineAt || activeCase?.replyDeadline);
   const workflowTasks = activeCase?.workflowTasks ?? [];
+  const preferredMetadataDocument = docs.find(document => document.extractedMeta?.sourceScope === "full" && document.extractedMeta.summary)
+    ?? docs.find(document => document.extractedMeta?.summary);
+  const documentSummary = preferredMetadataDocument?.extractedMeta?.summary;
 
   // ── Loading skeleton ──
   if (isLoading) {
@@ -2086,7 +2144,7 @@ function CaseCanvasHome({
         <div className="fm-canvas-hero-main">
           <h2 className="fm-canvas-hero-title">{activeCase.title}</h2>
           <p className="fm-canvas-hero-meta">
-            {[activeCase.applicant, activeCase.patentNo, activeCase.techField].filter(Boolean).join(" · ") || activeCase.summary || "案件资料尚待 AI 从文件中提取"}
+            {[activeCase.applicant, activeCase.patentNo, activeCase.techField].filter(Boolean).join(" · ") || documentSummary || activeCase.summary || "文件信息尚待 AI 提取"}
           </p>
         </div>
         <div className="fm-canvas-hero-aside">

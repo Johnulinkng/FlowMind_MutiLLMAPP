@@ -6,6 +6,7 @@ import type { PromptContext } from "../prompts";
 import { resolveModelByRole } from "../llm/model-routing";
 import { chatCompletion, chatCompletionStream } from "../llm/client";
 import { triggerTranslationQA } from "../tasks/translation-qa";
+import { buildTranslationCompletionReport, type TranslationCompletionReport } from "../tasks/translation-report";
 import { finishExecution, isExecutionCancelled, throwIfExecutionCancelled } from "./cancellation";
 
 // Tools
@@ -679,7 +680,7 @@ async function runOaDraftFastPath(threadId: string, userQuery: string, promptCon
     bus?.emit_status("assistant", "done", "OA draft complete");
 }
 
-async function emitTranslationSummary(threadId: string, userQuery: string, sourceText: string, draftText: string) {
+async function emitTranslationSummary(threadId: string, userQuery: string, report: TranslationCompletionReport) {
     const bus = getBus(threadId);
     if (!bus) return;
 
@@ -695,8 +696,7 @@ async function emitTranslationSummary(threadId: string, userQuery: string, sourc
                     role: "user",
                     content: JSON.stringify({
                         request: userQuery,
-                        sourceChars: sourceText.length,
-                        draftChars: draftText.length,
+                        translationReport: report,
                     }),
                 },
             ],
@@ -706,7 +706,11 @@ async function emitTranslationSummary(threadId: string, userQuery: string, sourc
             0.2
         );
     } catch {
-        bus.emit_reply_chunk("翻译已成功放置在画布中，您可以直接在画布里审阅、编辑或导出译文。");
+        const firstDocument = report.documents[0];
+        const themes = firstDocument?.headings.slice(0, 3).join("、");
+        bus.emit_reply_chunk(
+            `${firstDocument?.title ? `《${firstDocument.title}》` : "文件"}译文已完成并放入画布。${themes ? `内容涵盖${themes}；` : ""}建议先核对标题层级、术语和列表衔接，再按需编辑或导出。`
+        );
     }
 }
 
@@ -923,8 +927,12 @@ async function runTranslationFastPath(
             qaStatus: translationQaStatus,
             documentCount: translatedDocs.length,
         });
+        const report = buildTranslationCompletionReport(translatedDocs, overallTargetLanguage, translationQaStatus);
+        const reportJson = JSON.stringify(report, null, 2);
+        globalVFS.write("translation_report.json", reportJson);
+        bus.emit_vfs("translation_report.json", reportJson);
         bus.emit_status("translator", "done", "Translation complete");
-        await emitTranslationSummary(threadId, userQuery, combinedSource, globalVFS.read("draft.txt") || combinedDraft);
+        await emitTranslationSummary(threadId, userQuery, report);
         return;
     }
 
@@ -937,8 +945,12 @@ async function runTranslationFastPath(
         qaStatus: translationQaStatus,
         documentCount: 1,
     });
+    const report = buildTranslationCompletionReport(translatedDocs, overallTargetLanguage, translationQaStatus);
+    const reportJson = JSON.stringify(report, null, 2);
+    globalVFS.write("translation_report.json", reportJson);
+    bus.emit_vfs("translation_report.json", reportJson);
     bus.emit_status("translator", "done", "Translation complete");
-    await emitTranslationSummary(threadId, userQuery, translatedDocs[0]!.text, globalVFS.read("draft.txt") || translatedDocs[0]!.draft);
+    await emitTranslationSummary(threadId, userQuery, report);
 }
 
 export async function runLegalStream(

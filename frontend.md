@@ -370,6 +370,7 @@ type VfsUpdateEvent = {
 | `claims_amendment.txt` | OA canvas tab - 权利要求修改稿 |
 | `draft_segments.json` | Translation canvas - persisted segment alignment metadata |
 | `translation_manifest.json` | Multi-file translation manifest. Each document points to its own `translations/<docId>/...` source/draft paths. |
+| `translation_report.json` | Bounded completion report for chat handoff: status, document/segment counts, section headings, and representative source-target excerpts. It is used instead of replaying the full canvas body into the completion reply. |
 | `translations/<docId>/draft.txt` | Named multi-file translation canvas content for one uploaded file |
 | `todos.txt` | Task progress indicator |
 
@@ -1759,6 +1760,8 @@ The Knowledge base navigation opens the patent translation dictionary directly. 
 
 The first structured case fields are already persisted from the existing patent/OA LLM extraction responses. The timeline tab exposes an application-styled calendar for `filingDate` and `oaIssueDate` and saves them through the case timeline PATCH endpoint; it must not fall back to the browser's platform-specific native date popup. Further task hints or workflow-state extraction must continue to be added through prompts in `backend/services/agent-orchestrator/src/legal/prompts.ts`; do not implement natural-language routing or extraction with frontend regex or hard-coded prompt matching.
 
+The `案件信息` tab is document-aware rather than patent-only. Patent rows are shown only when the case or a verified document field indicates a patent matter. Every classified document may instead contribute its natural `category`, `summary`, up to four `keyContent` items, flexible `additionalFields`, and review note. Full-document extraction may replace the same document's earlier lightweight catalog summary on the case, while unrelated or human-edited case summaries remain untouched. The center home also prefers the best full-document summary before an older case placeholder summary.
+
 Intent classification is conversation-aware without replaying every document body. Each Mongo session keeps a compact `workflowContext` (`activeIntent`, `lastIntent`, canvas intent, and artifact titles). The classifier receives at most the six newest cleaned dialogue turns, the current workflow state, canvas artifact identity/size metadata, and current-versus-previous document names. High-confidence `other` results are still reviewed when stateful context exists, which lets short follow-ups such as “按这个继续” inherit the relevant OA/translation workflow while unrelated questions remain ordinary chat.
 
 Canvas bodies and persisted `__VFS_FILES__` payloads are excluded from classifier history. Inline document text has a combined 120,000-character gateway budget; ordinary follow-up turns receive document identities and canvas metadata and can call `read_document_section` to fetch focused excerpts from an authenticated session's available documents. Full historical document hydration is reserved for OA strategy/drafting, where cross-document legal reasoning needs it. Translation continues to scope source documents to the current upload by default.
@@ -1781,6 +1784,8 @@ Handles all user interaction. Consumes `useAgentStream` state to display inline 
 
 The live execution trace is shown only before visible reply text starts. Routine chat that contains only `intent_classifying`, `business_processing`, and `reply_generation` uses one lightweight `正在回复` status and stores no user-facing technical trace. File parsing, translation, OA planning, tool calls, and attention/error outcomes keep the detailed trace. This is a presentation rule only and does not change intent classification or backend execution. When a reply completes, its substantive processing/tool snapshot is attached to that assistant message and rendered as that message's collapsible historical trace; a later turn never replaces it and no stale “处理中” block remains below completed answer text.
 
+For canvas-producing turns, the completed assistant reply (and its trace snapshot) is inserted before the `__DRAFT_READY__` card. The visible order is therefore execution trace → substantive completion summary → `文档已就绪`, never a ready card floating above the run that created it. Translation completion summaries receive `translation_report.json`, which contains bounded section and representative segment evidence, so the LLM can describe actual content without injecting the entire long canvas into chat context.
+
 **ThinkingTrace** defaults to collapsed. Tool calls are deduplicated by name — shows `search_laws ×3 ✓` instead of 3 separate rows. Expands on click to show step tracker + tool summary.
 
 **Tool call row format** (deduplicated from `tool_execution` SSE events):
@@ -1800,6 +1805,8 @@ Standard drafting canvases use two tabs:
 | `Sources (N)` / `原文内容` | Original uploaded document text for translation/OA, otherwise reference citations | `sourceDocText`, `state.vfsFiles["source.txt"]`, then `state.vfsFiles["facts.txt"]` |
 
 Translation canvases replace those ambiguous labels with three explicit view tabs: `原译对照`, `原文`, and `译文`. All three render from the same aligned segment model; `原译对照` shows both synchronized panes, while the other two show a single full-width pane. The Canvas/AI boundary is a 6 px keyboard-accessible drag handle, and the chosen AI width remains stored in `flowmind_ai_panel_width`.
+
+In dual view, source and target blocks with the same segment index share the larger measured row height, preserving top alignment even when the translation wraps to more lines. Paragraph/list browser margins are reset inside each block, body line-height is compact, and the inter-segment gap remains small. OCR physical line wraps are joined within one Markdown paragraph; an unfinished bullet followed by its OCR continuation stays one `list_item`. Canonical `<§§FM_PAGE:n§§>` markers remain metadata only. Legacy nested `[VISION_PAGE:n]` labels and model-added wrappers such as `提取正文` / `Extract Body Text` are removed before segmentation and never enter the canvas or translation prompt.
 
 The AI panel's canvas-ready card uses a stacked responsive layout inside the narrow resizable column, keeping its title and helper copy horizontal and giving the `打开画布` action a full-width row.
 
