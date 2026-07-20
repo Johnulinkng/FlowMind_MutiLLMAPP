@@ -3138,10 +3138,20 @@ export default function WorkbenchPage() {
       void Promise.allSettled([
         refreshCaseArtifacts(activeCaseId),
         refreshCasesAfterCatalogChange(),
+        refreshWorkspaceDocuments(),
+        refreshActiveCaseDocuments(activeCaseId),
       ]);
     }, 800);
     return () => window.clearTimeout(timer);
-  }, [activeCaseId, refreshCaseArtifacts, refreshCasesAfterCatalogChange, state.agentStatus, state.isStreaming]);
+  }, [
+    activeCaseId,
+    refreshActiveCaseDocuments,
+    refreshCaseArtifacts,
+    refreshCasesAfterCatalogChange,
+    refreshWorkspaceDocuments,
+    state.agentStatus,
+    state.isStreaming,
+  ]);
 
   const handleRetryCatalog = useCallback(async (documentId: string) => {
     try {

@@ -777,6 +777,8 @@ List up to 500 document metadata records owned by the authenticated user, newest
 
 Records with the same `contentHash` are collapsed into one logical file. The representative record is selected by structured extraction quality (`full` scope, completed parse/catalog state, review state, and metadata completeness); upload time is only a tie-breaker. When a full extraction completes, its metadata is also merged into hash-equivalent records for the same user while preserving reviewed case fields, so an older low-confidence catalog summary cannot replace usable file intelligence in the file center.
 
+When an agent task reaches `done`, the workbench refreshes the workspace document list and the active case document list together with case metadata and generated artifacts. This replaces any lightweight upload-time catalog summary with the full extraction produced during translation or document analysis without requiring a manual page reload.
+
 ```typescript
 // Response 200
 Array<{
