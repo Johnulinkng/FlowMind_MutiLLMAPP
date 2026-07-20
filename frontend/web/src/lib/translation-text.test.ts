@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   cleanTranslationText,
+  normalizeLegacyTranslationCheckpoint,
   normalizeSpacing,
   normalizeTranslationSegmentText,
   splitByFences,
@@ -110,4 +111,29 @@ test("normalizeTranslationSegmentText removes legacy markdown markers from headi
   assert.equal(normalizeTranslationSegmentText("### Compact subsection", "heading"), "Compact subsection");
   assert.equal(normalizeTranslationSegmentText("#not-a-heading", "heading"), "#not-a-heading");
   assert.equal(normalizeTranslationSegmentText("# Body text stays literal", "paragraph"), "# Body text stays literal");
+});
+
+test("normalizeLegacyTranslationCheckpoint cleans persisted OCR wrappers and merges list continuations", () => {
+  const sourceSegments = [
+    { id: "seg_0001", order: 0, type: "list_item" as const, source: "- Intelligent routing; when there exists", pageNumber: 1 },
+    { id: "seg_0002", order: 1, type: "paragraph" as const, source: "a key gap, fall back to DeepScout.", pageNumber: 1 },
+    { id: "seg_0003", order: 2, type: "paragraph" as const, source: "[VISION_PAGE:1]", pageNumber: 2 },
+    { id: "seg_0004", order: 3, type: "heading" as const, source: "提取正文", pageNumber: 2 },
+    { id: "seg_0005", order: 4, type: "list_item" as const, source: "- Retrieval optimization.", pageNumber: 2 },
+  ];
+  const draftSegments = {
+    seg_0001: { id: "seg_0001", order: 0, target: "- 智能路由；当存在", batchId: "b1" },
+    seg_0002: { id: "seg_0002", order: 1, target: "关键缺口时回退 DeepScout。", batchId: "b1" },
+    seg_0003: { id: "seg_0003", order: 2, target: "[VISION_PAGE:1]", batchId: "b2" },
+    seg_0004: { id: "seg_0004", order: 3, target: "Extract Body Text", batchId: "b2" },
+    seg_0005: { id: "seg_0005", order: 4, target: "- 检索优化。", batchId: "b2" },
+  };
+
+  const normalized = normalizeLegacyTranslationCheckpoint(sourceSegments, draftSegments);
+  assert.deepEqual(normalized.sourceSegments.map(segment => segment.id), ["seg_0001", "seg_0005"]);
+  assert.equal(normalized.sourceSegments[0]?.source, "- Intelligent routing; when there exists a key gap, fall back to DeepScout.");
+  assert.equal(normalized.draftSegments?.seg_0001.target, "- 智能路由；当存在 关键缺口时回退 DeepScout。");
+  assert.equal(normalized.draftSegments?.seg_0003, undefined);
+  assert.equal(normalized.draftSegments?.seg_0004, undefined);
+  assert.equal(normalized.draftSegments?.seg_0005.order, 1);
 });

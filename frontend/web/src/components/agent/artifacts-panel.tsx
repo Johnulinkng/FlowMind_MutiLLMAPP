@@ -8,7 +8,7 @@ import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import { MarkdownCodeBlock } from "./markdown-code";
 import { getVisibleCanvasArtifacts, isOaDraftingIntent, parseCanvasArtifacts, resolveOaDualDocsFromVfs } from "@/lib/canvas-artifacts";
-import { cleanTranslationText, normalizeSpacing, normalizeTranslationSegmentText } from "@/lib/translation-text";
+import { cleanTranslationText, normalizeLegacyTranslationCheckpoint, normalizeSpacing, normalizeTranslationSegmentText } from "@/lib/translation-text";
 import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
 import { derivePageBreaksFromSegments, parsePageBreakAnnotatedText, stripPageBreakMarkers, type ParsedPageBreak } from "@/lib/page-breaks";
 import type { CanvasParagraphContext, PendingCanvasParagraphRevision } from "@/lib/canvas-revision";
@@ -581,19 +581,25 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
         if (segments && segments.length > 0) return segments;
         return vfsSourceSegments;
     }, [segments, vfsSourceSegments]);
-    const orderedSegments = useMemo(() => {
+    const rawOrderedSegments = useMemo(() => {
         if (!effectiveSegments || effectiveSegments.length === 0) return [];
         return [...effectiveSegments].sort((a, b) => a.order - b.order);
     }, [effectiveSegments]);
-    const vfsDraftSegments = useMemo(() => parseDraftSegmentsFromVfs(vfsFiles?.["draft_segments.json"], orderedSegments), [vfsFiles, orderedSegments]);
+    const vfsDraftSegments = useMemo(() => parseDraftSegmentsFromVfs(vfsFiles?.["draft_segments.json"], rawOrderedSegments), [vfsFiles, rawOrderedSegments]);
 
-    const effectiveDraftSegments = useMemo(() => {
+    const rawEffectiveDraftSegments = useMemo(() => {
         if (vfsDraftSegments && (vfsDraftSegments as any).__qaStatus) {
             return vfsDraftSegments;
         }
         if (hasDraftSegmentsValue(draftSegments)) return draftSegments;
         return vfsDraftSegments;
     }, [draftSegments, vfsDraftSegments]);
+    const normalizedTranslationCheckpoint = useMemo(
+        () => normalizeLegacyTranslationCheckpoint(rawOrderedSegments, rawEffectiveDraftSegments),
+        [rawEffectiveDraftSegments, rawOrderedSegments],
+    );
+    const orderedSegments = normalizedTranslationCheckpoint.sourceSegments;
+    const effectiveDraftSegments = normalizedTranslationCheckpoint.draftSegments as DraftSegments | undefined;
     const qaStats = useMemo(() => {
         let autoFixes = 0;
         let reviewIssues = 0;

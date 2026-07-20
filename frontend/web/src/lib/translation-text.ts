@@ -12,6 +12,26 @@
 
 export type FenceRegion = { text: string; fenced: boolean };
 
+export type TranslationCheckpointSegment = {
+  id: string;
+  order: number;
+  type: "heading" | "paragraph" | "list_item" | "table_row";
+  source?: string;
+  pageNumber?: number | null;
+};
+
+const LEGACY_OCR_WRAPPER_LABELS = new Set([
+  "提取正文",
+  "正文提取",
+  "识别正文",
+  "文字提取",
+  "extract body text",
+  "extracted body text",
+  "extracted text",
+  "ocr result",
+  "ocr text",
+]);
+
 /** Fence languages that indicate an LLM output wrapper rather than real content. */
 const WRAPPER_FENCE_LANGS = new Set(["", "markdown", "md", "text", "txt", "json"]);
 
@@ -216,4 +236,73 @@ export function normalizeTranslationSegmentText(
     contentStart += 1;
   }
   return trimmed.slice(contentStart);
+}
+
+function normalizedOcrWrapperLabel(value: string): string {
+  return value
+    .trim()
+    .replace(/^#{1,6}\s*/, "")
+    .replace(/^[*_`]+|[*_`:：]+$/g, "")
+    .trim()
+    .toLocaleLowerCase();
+}
+
+/**
+ * Historical canvases replay persisted VFS checkpoints without re-running the
+ * backend segmenter. Normalize only known transport artifacts and the exact
+ * unfinished-list continuation shape so old documents benefit from current
+ * rendering without mutating their stored source.
+ */
+export function normalizeLegacyTranslationCheckpoint<T extends TranslationCheckpointSegment>(
+  sourceSegments: T[],
+  draftSegments?: Record<string, any>,
+): { sourceSegments: T[]; draftSegments?: Record<string, any> } {
+  const sorted = [...sourceSegments].sort((left, right) => left.order - right.order);
+  const nextDraftSegments = draftSegments ? { ...draftSegments } : undefined;
+  const cleaned: T[] = [];
+
+  for (const segment of sorted) {
+    const source = String(segment.source || "").trim();
+    const lastKept = cleaned[cleaned.length - 1];
+    const startsNewPage = !lastKept || (segment.pageNumber ?? null) !== (lastKept.pageNumber ?? null);
+    const isLegacyPageMarker = /^\[VISION_PAGE:\d+\]$/i.test(source);
+    const isWrapperHeading = startsNewPage && LEGACY_OCR_WRAPPER_LABELS.has(normalizedOcrWrapperLabel(source));
+
+    if (isLegacyPageMarker || isWrapperHeading) {
+      if (nextDraftSegments) delete nextDraftSegments[segment.id];
+      continue;
+    }
+
+    const previous = cleaned[cleaned.length - 1];
+    const isWrappedListContinuation = previous?.type === "list_item"
+      && segment.type === "paragraph"
+      && (previous.pageNumber ?? null) === (segment.pageNumber ?? null)
+      && !/[.!?。！？；;]\s*$/.test(String(previous.source || ""));
+
+    if (isWrappedListContinuation) {
+      previous.source = `${String(previous.source || "").trimEnd()} ${source}`;
+      if (nextDraftSegments) {
+        const previousDraft = nextDraftSegments[previous.id];
+        const continuationDraft = nextDraftSegments[segment.id];
+        if (previousDraft && continuationDraft) {
+          nextDraftSegments[previous.id] = {
+            ...previousDraft,
+            target: `${String(previousDraft.target || "").trimEnd()} ${String(continuationDraft.target || "").trimStart()}`.trim(),
+          };
+        }
+        delete nextDraftSegments[segment.id];
+      }
+      continue;
+    }
+
+    cleaned.push({ ...segment });
+  }
+
+  const reordered = cleaned.map((segment, order) => {
+    if (nextDraftSegments?.[segment.id]) {
+      nextDraftSegments[segment.id] = { ...nextDraftSegments[segment.id], order };
+    }
+    return { ...segment, order };
+  });
+  return { sourceSegments: reordered, draftSegments: nextDraftSegments };
 }
