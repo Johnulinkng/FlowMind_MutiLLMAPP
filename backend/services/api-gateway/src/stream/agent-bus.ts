@@ -15,8 +15,39 @@ export class AgentBus extends EventEmitter {
             if (!event.id) {
                 event.id = `${this.threadId}_${this.eventCounter++}`;
             }
-            this.eventCache.push(event);
+            this.cacheForReplay(event);
         });
+    }
+
+    private cacheForReplay(event: any) {
+        // Per-segment events and prompt audits remain live on the EventEmitter,
+        // but replaying all of them makes a large translation start visually at
+        // zero and can resend hundreds of megabytes of obsolete VFS snapshots.
+        // The latest draft_segments.json plus translation_progress is the
+        // authoritative compact recovery state.
+        if (event.type === "segment_translated" || event.type === "translation_prompt_audit") return;
+
+        const replacementKey = (() => {
+            if (event.type === "vfs_update") return `vfs:${String(event.data?.path || "")}`;
+            if (event.type === "task_checkpoint") return `checkpoint:${String(event.data?.path || "")}`;
+            if (event.type === "processing_stage") return `processing:${String(event.data?.stage || "")}`;
+            if (event.type === "workflow_stage") return `workflow:${String(event.data?.stage || "")}`;
+            if (["task_snapshot", "segment_parsed", "translation_progress", "draft_snapshot", "runtime_audit"].includes(event.type)) {
+                return event.type;
+            }
+            return "";
+        })();
+
+        if (replacementKey) {
+            const previousIndex = this.eventCache.findIndex((cached) => cached.__replayKey === replacementKey);
+            if (previousIndex >= 0) this.eventCache.splice(previousIndex, 1);
+            Object.defineProperty(event, "__replayKey", {
+                value: replacementKey,
+                enumerable: false,
+                configurable: true,
+            });
+        }
+        this.eventCache.push(event);
     }
 
     emit_status(agent: string, status: string, message: string) {

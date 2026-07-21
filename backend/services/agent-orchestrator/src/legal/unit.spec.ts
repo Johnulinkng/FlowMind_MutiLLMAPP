@@ -191,6 +191,33 @@ test("Segmented translation: segmentation and batching", async (t) => {
         assert.ok(segments.every((segment: any) => segment.pageNumber === 1));
     });
 
+    await t.test("joins patent OCR physical wraps instead of treating every short line as a paragraph", () => {
+        const input = [
+            "<§§FM_PAGE:1§§>",
+            "23-1621P/WO14485",
+            "230369PCT",
+            "-1-",
+            "认证方法和设备",
+            "5",
+            "技术领域",
+            "本申请涉及通信领域，更具体地，涉及一种认证方法、设备、计算机可读存储介质及计算机程序",
+            "产品及计算机程序。",
+            "背景技术",
+            "在相关技术中，认证过程使用的计算函数复杂度较高，且密钥架构较复杂。然而，一些设",
+            "备，例如零功耗设备的计算处理能力有限，其执行认证协议的运行时间长，功耗大，若采用",
+            "与现有技术中相同的认证过程，会使得零功耗设备的可用性较差，例如可能出现在零功耗设备的",
+            "能量耗尽前仍未完成通信任务等情况。因此，如何能够使得零功耗设备实现认证的同时，满足低能",
+            "10 耗和低延迟需求，是需要解决的技术问题。",
+            "发明内容",
+        ].join("\n");
+        const segments = buildSegments(input);
+
+        assert.ok(segments.length < 12, `expected semantic blocks, received ${segments.length}`);
+        assert.ok(segments.some((segment: any) => segment.source.includes("计算机程序 产品及计算机程序。")));
+        assert.ok(segments.some((segment: any) => segment.source.includes("一些设 备，例如零功耗设备")));
+        assert.ok(!segments.some((segment: any) => segment.source === "备，例如零功耗设备的计算处理能力有限，其执行认证协议的运行时间长，功耗大，若采用"));
+    });
+
     await t.test("keeps OCR-wrapped bullet continuations in one logical markdown segment", () => {
         const input = [
             "- Intelligent routing automatically decides Re-Research / Revise / Complete paths; when there exists",
@@ -1131,6 +1158,7 @@ test("Intent classifier: model success + fail-closed unavailable path", async ()
         assert.strictEqual(result.isTranslation, true);
         assert.ok(result.confidence >= 0.5);
         assert.strictEqual(result.sourceScope, "attached_files");
+        assert.strictEqual(result.targetLanguage, "en");
 
         globalThis.fetch = (async () => {
             throw new Error("timeout");

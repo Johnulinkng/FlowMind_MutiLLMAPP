@@ -498,6 +498,17 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any; id
                 });
                 return events;
             }, []);
+            const translationDetail = task.stages?.translation?.detail;
+            const recoveredTranslationProgress =
+                typeof translationDetail?.done === "number" && typeof translationDetail?.total === "number"
+                    ? {
+                        done: translationDetail.done,
+                        total: translationDetail.total,
+                        percent: typeof translationDetail.percent === "number"
+                            ? translationDetail.percent
+                            : Math.round((translationDetail.done / Math.max(1, translationDetail.total)) * 100),
+                    }
+                    : null;
             return {
                 ...prev,
                 taskId: String(task.id || prev.taskId || "") || null,
@@ -513,6 +524,7 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any; id
                 isStreaming: !["success", "degraded", "failed", "review_required", "cancelled"].includes(task.status),
                 processingEvents: processingEvents.length > 0 ? processingEvents : prev.processingEvents,
                 currentStage: processingEvents.at(-1) || prev.currentStage,
+                translationProgress: recoveredTranslationProgress || prev.translationProgress,
             };
         }
         case "task_outcome": {
@@ -607,9 +619,49 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any; id
             return { ...prev, toolEvents: upsertById(prev.toolEvents, ev, event.id) };
         }
         case "vfs_update": {
+            const path = String(event.data?.path || "");
+            const content = typeof event.data?.content === "string" ? event.data.content : "";
+            let segments = prev.segments;
+            let draftSegments = prev.draftSegments;
+            let translationProgress = prev.translationProgress;
+
+            try {
+                if (path === "segments.json") {
+                    const parsed = JSON.parse(content);
+                    if (Array.isArray(parsed)) segments = parsed;
+                } else if (path === "draft_segments.json") {
+                    const parsed = JSON.parse(content);
+                    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                        const segmentMeta = new Map(segments.map(segment => [segment.id, segment]));
+                        draftSegments = Object.fromEntries(Object.entries(parsed).flatMap(([id, raw]) => {
+                            const value = raw as any;
+                            const target = typeof value?.target === "string" ? value.target : "";
+                            if (!target) return [];
+                            return [[id, {
+                                id,
+                                order: segmentMeta.get(id)?.order ?? Number.MAX_SAFE_INTEGER,
+                                target,
+                                batchId: String(value?.batchId || "checkpoint"),
+                            } satisfies TranslationSegmentEvent]];
+                        }));
+                        const done = Object.keys(draftSegments).length;
+                        const total = segments.length || translationProgress?.total || done;
+                        translationProgress = {
+                            done,
+                            total,
+                            percent: total > 0 ? Math.round((done / total) * 100) : 100,
+                        };
+                    }
+                }
+            } catch {
+                // Keep the previous parsed state; the raw VFS file remains available.
+            }
             return {
                 ...prev,
-                vfsFiles: { ...prev.vfsFiles, [event.data.path]: event.data.content },
+                vfsFiles: { ...prev.vfsFiles, [path]: content },
+                segments,
+                draftSegments,
+                translationProgress,
             };
         }
         case "canvas_intent": {

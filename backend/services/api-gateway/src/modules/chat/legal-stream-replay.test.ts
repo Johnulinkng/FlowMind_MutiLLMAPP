@@ -6,7 +6,7 @@ import type {
   StoredWorkflowTask,
   StoredWorkflowTaskCheckpoint,
 } from "../storage/store.service";
-import { buildTerminalTaskReplayEvents } from "./legal-stream.controller";
+import { buildTerminalTaskReplayEvents, shouldRunTerminologyPreflight } from "./legal-stream.controller";
 
 test("terminal task replay restores reply, trace snapshot, and canvas checkpoints", () => {
   const task = {
@@ -37,4 +37,10 @@ test("terminal task replay restores reply, trace snapshot, and canvas checkpoint
   assert.equal(events.find(event => event.type === "reply_chunk")?.data.text, "这是已经落库的有效回复。");
   assert.equal(events.find(event => event.type === "vfs_update")?.data.content, "translated body");
   assert.equal(events.at(-1)?.data.taskStatus, "success");
+});
+
+test("large or multi-document translations do not block on terminology preflight", () => {
+  assert.equal(shouldRunTerminologyPreflight(1, 24_000), true);
+  assert.equal(shouldRunTerminologyPreflight(1, 130_000), false);
+  assert.equal(shouldRunTerminologyPreflight(2, 8_000), false);
 });

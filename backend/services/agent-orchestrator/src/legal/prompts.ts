@@ -207,6 +207,7 @@ export function buildInlineTranslationSourceExtractionPrompt(): string {
       "Return the exact source text that should be translated, without the surrounding request wording.",
       "If there is no pasted source text in the message, return an empty sourceText.",
       "If the user clearly asks for Chinese, English, Japanese, or Korean output, set targetLanguage to zh, en, ja, or ko; otherwise use null.",
+      "A request for bilingual alignment or a Chinese-English side-by-side version describes the layout, not the translation direction. Keep targetLanguage null unless the user explicitly says which language the translation should be in.",
       "Return JSON only: {\"sourceText\":\"...\",\"targetLanguage\":\"zh\"|\"en\"|\"ja\"|\"ko\"|null}.",
    ].join("\n");
 }
@@ -868,8 +869,7 @@ export const buildLegalIntentClassifierPrompt = () =>
 Return JSON only:
 {"intent":"translation"|"patent_oa_strategy"|"patent_oa_draft"|"canvas_paragraph_revision"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null,"sourceScope":"attached_files"|"inline_text"|"none"}
 
-targetLanguage: the target language the user specified (e.g. "Korean", "Chinese"). 
-Null if unspecified.
+targetLanguage: use zh, en, ja, or ko only when the user explicitly specifies the language the translation should be in. Use null when the direction is unspecified so the translation stage can infer the opposite language from the actual source text. A request for bilingual alignment, a Chinese-English comparison, or a side-by-side version describes output layout and does not by itself select Chinese or English as the target.
 sourceScope: use "attached_files" only when the user is asking to translate current or previously available files/documents; use "inline_text" only when the user pasted or named text to translate; use "none" for non-translation.
 
 Conversation continuity:
@@ -908,6 +908,7 @@ Return JSON only:
 Apply the same criteria as the primary classifier. Read Session Workflow State and Recent Conversation Context before judging an elliptical latest request. Inherit an active task only when the latest request naturally advances it; keep a new question or topic change as other.
 Focus on whether the user issued a translation command, an OA strategy request, an OA formal-drafting request, or a selected canvas paragraph revision.
 If the user is only asking the meaning of a word or term, keep it as "other".
+For translation, return zh, en, ja, or ko only when the user explicitly names the output language. Bilingual or side-by-side layout wording alone leaves targetLanguage null.
 
 Do not add explanations.`;
 

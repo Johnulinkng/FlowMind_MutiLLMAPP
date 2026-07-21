@@ -37,6 +37,16 @@ function normalizeConfidence(value: unknown, fallback: number): number {
     return Math.min(1, Math.max(0, confidence));
 }
 
+function normalizeTargetLanguage(value: unknown): "zh" | "en" | "ja" | "ko" | null {
+    if (typeof value !== "string") return null;
+    const normalized = value.trim().toLowerCase();
+    if (["zh", "chinese", "cn", "\u4e2d\u6587", "\u6c49\u8bed", "\u6f22\u8a9e"].includes(normalized)) return "zh";
+    if (["en", "english", "us", "uk", "\u82f1\u6587", "\u82f1\u8bed", "\u82f1\u8a9e"].includes(normalized)) return "en";
+    if (["ja", "jp", "japanese", "\u65e5\u6587", "\u65e5\u8bed", "\u65e5\u8a9e"].includes(normalized)) return "ja";
+    if (["ko", "kr", "korean", "\u97e9\u6587", "\u97e9\u8bed", "\u97d3\u8a9e"].includes(normalized)) return "ko";
+    return null;
+}
+
 async function requestIntentClassification(
     model: string,
     systemPrompt: string,
@@ -52,7 +62,9 @@ async function requestIntentClassification(
             { role: "user", content: `Query to classify:\n\"\"\"\n帮我看看这份合同有没有风险。\n\"\"\"` },
             { role: "assistant", content: '{"intent":"other","isTranslation":false,"confidence":0.94,"targetLanguage":null,"sourceScope":"none"}' },
             { role: "user", content: `Query to classify:\n\"\"\"\n请把下面这段英文翻译成中文：This Agreement is governed by Singapore law.\n\"\"\"` },
-            { role: "assistant", content: '{"intent":"translation","isTranslation":true,"confidence":0.98,"targetLanguage":"Chinese","sourceScope":"inline_text"}' },
+            { role: "assistant", content: '{"intent":"translation","isTranslation":true,"confidence":0.98,"targetLanguage":"zh","sourceScope":"inline_text"}' },
+            { role: "user", content: `Query to classify:\n\"\"\"\nPlease translate the attached Chinese patent and produce a Chinese-English side-by-side version.\n\"\"\"` },
+            { role: "assistant", content: '{"intent":"translation","isTranslation":true,"confidence":0.98,"targetLanguage":null,"sourceScope":"attached_files"}' },
             { role: "user", content: `Query to classify:\n\"\"\"\nLatest user request:\n请分析这份专利 OA 审查意见通知书，先给我可选的答复策略卡片，不要直接生成正式答复文件。\n\nstorage://case_abc/doc_123\n\nCurrent attached documents (1):\n1. 审查意见通知书.pdf\n\"\"\"` },
             { role: "assistant", content: '{"intent":"patent_oa_strategy","isTranslation":false,"confidence":0.97,"targetLanguage":null,"sourceScope":"none"}' },
             { role: "user", content: `Query to classify:\n\"\"\"\nLatest user request:\n给我生成答复文件\n\nPreviously available documents (1):\n1. 审查意见通知书.pdf\n\"\"\"` },
@@ -79,7 +91,7 @@ async function requestIntentClassification(
                             intent: { type: "string", enum: ["translation", "patent_oa_strategy", "patent_oa_draft", "canvas_paragraph_revision", "other"] },
                             isTranslation: { type: "boolean" },
                             confidence: { type: "number", minimum: 0, maximum: 1 },
-                            targetLanguage: { anyOf: [{ type: "string" }, { type: "null" }] },
+                            targetLanguage: { anyOf: [{ type: "string", enum: ["zh", "en", "ja", "ko"] }, { type: "null" }] },
                             sourceScope: { type: "string", enum: ["attached_files", "inline_text", "none"] }
                         },
                         required: ["intent", "isTranslation", "confidence", "targetLanguage", "sourceScope"]
@@ -138,7 +150,7 @@ async function requestIntentClassification(
         intent: normalizedIntent,
         isTranslation,
         confidence: normalizeConfidence(parsed!.confidence, isTranslation ? 0.72 : 0.68),
-        targetLanguage: parsed!.targetLanguage || null,
+        targetLanguage: normalizeTargetLanguage(parsed!.targetLanguage),
         sourceScope: isTranslation ? sourceScopeValue as LegalIntentClassificationResult["sourceScope"] : "none",
     };
 }

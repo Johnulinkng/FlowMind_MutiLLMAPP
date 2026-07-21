@@ -2007,7 +2007,10 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
             const transEl = transPaneRef.current?.querySelector<HTMLElement>(`[data-trans-idx="${safeTransIdx}"]`);
             transEl?.scrollIntoView({ behavior: "smooth", block: "center" });
         }
-    }, [activeTransIndex, displayParagraphs.length]);
+        // Streaming new segments must not repeatedly recenter a paragraph that
+        // the user selected earlier. Only an explicit selection change scrolls.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeTransIndex]);
 
     // Handle text selection in translation area → show floating menu
     // Streaming layout measurement via pretext — no DOM reflow
@@ -2058,7 +2061,11 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                     const index = Number(sourceElement.dataset.paraIdx);
                     const targetElement = targetPane.querySelector<HTMLElement>(`[data-trans-idx="${index}"]`);
                     if (!Number.isFinite(index) || !targetElement) return;
-                    next[index] = Math.ceil(Math.max(sourceElement.scrollHeight, targetElement.scrollHeight) + 2);
+                    // Never add a growth offset here. These elements already use
+                    // the previous measurement as min-height; adding even 2px
+                    // creates a ResizeObserver feedback loop that stretches every
+                    // pair forever and makes the canvas appear to auto-scroll.
+                    next[index] = Math.ceil(Math.max(sourceElement.scrollHeight, targetElement.scrollHeight));
                 });
                 setPairedSegmentHeights(current => {
                     const currentKeys = Object.keys(current);

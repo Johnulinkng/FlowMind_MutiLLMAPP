@@ -291,14 +291,16 @@ function isCompactLayoutLine(lines: string[], index: number): boolean {
     if (!line) return false;
 
     const length = visualLength(line);
-    const previousLength = index > 0 ? visualLength(lines[index - 1] || "") : Number.POSITIVE_INFINITY;
-    const nextLength = index + 1 < lines.length ? visualLength(lines[index + 1] || "") : Number.POSITIVE_INFINITY;
-    const hasCompactNeighbour = previousLength <= 56 || nextLength <= 56;
     const endsProseSentence = /[.!?。！？；;]\s*$/.test(line);
     const endsWrappedClause = /[,，、]\s*$/.test(line);
     const shortLabel = length <= 36 && /[:：]\s*$/.test(line);
+    const labelledValue = length <= 80 && /[:：]\s*\S/.test(line);
+    const dateOrIdentifierRow = length <= 40 && /\d/.test(line) && /[-/_.@]/.test(line) && !endsProseSentence;
+    const standaloneCompactRow = length <= 24 && !endsProseSentence && !endsWrappedClause;
 
-    return shortLabel || (length <= 56 && hasCompactNeighbour && !endsProseSentence && !endsWrappedClause);
+    // Neighbouring line length is not a layout signal: patent OCR wraps almost
+    // every physical line below that threshold and creates artificial blocks.
+    return shortLabel || labelledValue || dateOrIdentifierRow || standaloneCompactRow;
 }
 
 function splitSourceBlocksByPageMarker(text: string): SourceBlock[] {

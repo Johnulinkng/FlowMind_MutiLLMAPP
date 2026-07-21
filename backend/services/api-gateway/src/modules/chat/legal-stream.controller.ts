@@ -42,6 +42,7 @@ const MAX_INLINE_DOCUMENT_CHARS = 400_000;
 const MAX_FILES_PER_REQUEST = 32;
 const MAX_TOTAL_DOCUMENT_CHARS = 120_000;
 const MAX_SESSION_TITLE_CHARS = 60;
+const TERMINOLOGY_PREFLIGHT_MAX_SOURCE_CHARS = 48_000;
 const PARSE_MODE_STRATEGY_VERSION = "ziwen-intent-hard-fail-v2";
 let didLogParseModeStrategy = false;
 
@@ -57,6 +58,10 @@ function normalizeLegalStreamIntent(value: unknown, isTranslation: boolean): Leg
 
 function shouldInlineExtractedDocument(isTranslationIntent: boolean, text: string): boolean {
     return !isTranslationIntent && text.trim().length > 0;
+}
+
+export function shouldRunTerminologyPreflight(sourceDocumentCount: number, sourceCharacters: number): boolean {
+    return sourceDocumentCount <= 1 && sourceCharacters <= TERMINOLOGY_PREFLIGHT_MAX_SOURCE_CHARS;
 }
 
 function throwExactTranslationExtractionError(filename: string, err: any): never {
@@ -1008,8 +1013,26 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
             }
         };
 
+        let lastPersistedTranslationPercent = -1;
         const onEvent = (event: any) => {
             if (this.activeStreams.get(threadId)?.isCancelled && event.data?.cancelled !== true) return;
+
+            if (workflowTask && event.type === "translation_progress") {
+                const done = Number(event.data?.done);
+                const total = Number(event.data?.total);
+                const percent = Number(event.data?.percent);
+                if (Number.isFinite(done) && Number.isFinite(total) && Number.isFinite(percent) && percent !== lastPersistedTranslationPercent) {
+                    lastPersistedTranslationPercent = percent;
+                    persistWorkflowMutation(this.workflowTaskService.updateStage(
+                        workflowTask.id,
+                        "translation",
+                        "running",
+                        { done, total, percent },
+                        undefined,
+                        workflowTask.executionId,
+                    ));
+                }
+            }
 
             if (workflowTask && event.type === "processing_stage") {
                 const stage = String(event.data?.stage || "workflow");
@@ -1618,80 +1641,100 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 (!term.projectId || term.projectId === workspaceCaseId) &&
                 (!term.patentFamilyId || term.patentFamilyId === terminologyCase?.patentNo)
             );
-            if (isTranslationIntent && workflowTask && !workflowTask.terminologyPreflight?.confirmedAt) {
+            if (isTranslationIntent && workflowTask && !workflowTask.terminologyPreflight) {
                 const sourceText = (
                     translationSourceTexts.length > 0
                         ? translationSourceTexts.map(source => `[${source.filename}]\n${source.text}`).join("\n\n")
                         : expandedQuery
                 );
                 if (sourceText.trim()) {
-                    await this.workflowTaskService.updateStage(workflowTask.id, "terminology_preflight", "running", {
-                        sourceDocumentCount: translationSourceTexts.length,
-                        sourceCharacters: sourceText.length,
-                    }, undefined, workflowTask.executionId);
-                    try {
-                        const supportedTargetLanguage = ["zh", "en", "ja", "ko"].includes(String(translationTargetLanguage || ""))
-                            ? translationTargetLanguage as "zh" | "en" | "ja" | "ko"
-                            : undefined;
-                        const extraction = await this.agentClientService.extractTerminologyFromSource({
-                            sourceText,
-                            targetLanguage: supportedTargetLanguage,
-                            maxTerms: 50,
-                            existingTerminology: terms.map(term => ({
-                                terms: term.terms,
-                                zh: term.zh,
-                                en: term.en,
-                                ja: term.ja,
-                                ko: term.ko,
-                            })),
-                        });
-                        const candidates = (Array.isArray(extraction?.terms) ? extraction.terms : [])
-                            .filter((candidate: unknown) => candidate && typeof candidate === "object")
-                            .slice(0, 50) as Array<Record<string, unknown>>;
-                        if (candidates.length > 0) {
-                            await this.workflowTaskService.awaitTerminologyInput(
-                                workflowTask.id,
-                                candidates,
-                                workflowTask.executionId,
-                                {
-                                    scannedCharacters: Number(extraction?.scannedCharacters || sourceText.length),
-                                    chunkCount: Number(extraction?.chunkCount || 1),
-                                },
-                            );
-                            workflowTask.status = "awaiting_input";
-                            workflowTask.terminologyPreflight = { status: "success", candidates };
-                            taskPausedForTerminology = true;
-                            write({
-                                type: "terminology_preflight",
-                                data: { status: "success", candidates, awaitingConfirmation: true },
-                            });
-                            write({ type: "done", data: { taskId: workflowTask.id, taskStatus: "awaiting_input" } });
-                            return;
-                        }
+                    const skipTerminologyPreflight = !shouldRunTerminologyPreflight(
+                        translationSourceTexts.length,
+                        sourceText.length,
+                    );
+                    if (skipTerminologyPreflight) {
+                        const skipReason = translationSourceTexts.length > 1 ? "multiple_documents" : "large_source";
                         await this.workflowTaskService.saveTerminologyPreflight(workflowTask.id, "success", [], workflowTask.executionId);
                         await this.workflowTaskService.updateStage(workflowTask.id, "terminology_preflight", "success", {
-                            candidateCount: 0,
-                            scannedCharacters: Number(extraction?.scannedCharacters || sourceText.length),
-                            chunkCount: Number(extraction?.chunkCount || 1),
+                            skipped: true,
+                            reason: skipReason,
+                            sourceDocumentCount: translationSourceTexts.length,
+                            sourceCharacters: sourceText.length,
                         }, undefined, workflowTask.executionId);
-                    } catch (error: any) {
-                        const preflightError = {
-                            code: String(error?.code || "TERMINOLOGY_PREFLIGHT_FAILED"),
-                            message: String(error?.message || "Terminology preflight failed"),
-                        };
-                        await this.workflowTaskService.saveTerminologyPreflight(workflowTask.id, "degraded", [], workflowTask.executionId);
-                        await this.workflowTaskService.updateStage(
-                            workflowTask.id,
-                            "terminology_preflight",
-                            "degraded",
-                            { continuedWithoutNewCandidates: true },
-                            preflightError,
-                            workflowTask.executionId,
-                        );
+                        workflowTask.terminologyPreflight = { status: "success", candidates: [] };
                         write({
                             type: "terminology_preflight",
-                            data: { status: "degraded", candidates: [], error: preflightError },
+                            data: { status: "success", candidates: [], skipped: true, reason: skipReason },
                         });
+                    } else {
+                        await this.workflowTaskService.updateStage(workflowTask.id, "terminology_preflight", "running", {
+                            sourceDocumentCount: translationSourceTexts.length,
+                            sourceCharacters: sourceText.length,
+                        }, undefined, workflowTask.executionId);
+                        try {
+                            const supportedTargetLanguage = ["zh", "en", "ja", "ko"].includes(String(translationTargetLanguage || ""))
+                                ? translationTargetLanguage as "zh" | "en" | "ja" | "ko"
+                                : undefined;
+                            const extraction = await this.agentClientService.extractTerminologyFromSource({
+                                sourceText,
+                                targetLanguage: supportedTargetLanguage,
+                                maxTerms: 50,
+                                existingTerminology: terms.map(term => ({
+                                    terms: term.terms,
+                                    zh: term.zh,
+                                    en: term.en,
+                                    ja: term.ja,
+                                    ko: term.ko,
+                                })),
+                            });
+                            const candidates = (Array.isArray(extraction?.terms) ? extraction.terms : [])
+                                .filter((candidate: unknown) => candidate && typeof candidate === "object")
+                                .slice(0, 50) as Array<Record<string, unknown>>;
+                            if (candidates.length > 0) {
+                                await this.workflowTaskService.awaitTerminologyInput(
+                                    workflowTask.id,
+                                    candidates,
+                                    workflowTask.executionId,
+                                    {
+                                        scannedCharacters: Number(extraction?.scannedCharacters || sourceText.length),
+                                        chunkCount: Number(extraction?.chunkCount || 1),
+                                    },
+                                );
+                                workflowTask.status = "awaiting_input";
+                                workflowTask.terminologyPreflight = { status: "success", candidates };
+                                taskPausedForTerminology = true;
+                                write({
+                                    type: "terminology_preflight",
+                                    data: { status: "success", candidates, awaitingConfirmation: true },
+                                });
+                                write({ type: "done", data: { taskId: workflowTask.id, taskStatus: "awaiting_input" } });
+                                return;
+                            }
+                            await this.workflowTaskService.saveTerminologyPreflight(workflowTask.id, "success", [], workflowTask.executionId);
+                            await this.workflowTaskService.updateStage(workflowTask.id, "terminology_preflight", "success", {
+                                candidateCount: 0,
+                                scannedCharacters: Number(extraction?.scannedCharacters || sourceText.length),
+                                chunkCount: Number(extraction?.chunkCount || 1),
+                            }, undefined, workflowTask.executionId);
+                        } catch (error: any) {
+                            const preflightError = {
+                                code: String(error?.code || "TERMINOLOGY_PREFLIGHT_FAILED"),
+                                message: String(error?.message || "Terminology preflight failed"),
+                            };
+                            await this.workflowTaskService.saveTerminologyPreflight(workflowTask.id, "degraded", [], workflowTask.executionId);
+                            await this.workflowTaskService.updateStage(
+                                workflowTask.id,
+                                "terminology_preflight",
+                                "degraded",
+                                { continuedWithoutNewCandidates: true },
+                                preflightError,
+                                workflowTask.executionId,
+                            );
+                            write({
+                                type: "terminology_preflight",
+                                data: { status: "degraded", candidates: [], error: preflightError },
+                            });
+                        }
                     }
                 }
             }
