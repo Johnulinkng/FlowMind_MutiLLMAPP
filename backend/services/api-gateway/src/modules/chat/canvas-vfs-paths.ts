@@ -21,6 +21,7 @@ export const CANVAS_PERSISTED_VFS_PATHS = new Set([
     "draft_segments.json",
     "translation_manifest.json",
     "translation_report.json",
+    "translation_reconciliation.json",
     "translation_edits.json",
     "translation_qa_versions.json",
     "translation_review_items.json"
