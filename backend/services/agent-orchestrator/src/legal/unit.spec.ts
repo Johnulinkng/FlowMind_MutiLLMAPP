@@ -1050,7 +1050,8 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         assert.ok(prompt.includes("concrete themes or sections"));
         assert.ok(prompt.includes("OCR Markdown"));
         assert.ok(prompt.includes("filename is only a weak hint"));
-        assert.ok(prompt.includes("generic labels"));
+        assert.ok(prompt.includes("workflow or status words"));
+        assert.ok(prompt.includes("Translation, Report"));
         assert.ok(prompt.includes("boilerplate alone"));
     });
 

@@ -715,9 +715,10 @@ async function emitTranslationCompletionMetadata(
             const match = documentMetadata.find((candidate: any) => cleanShortText(candidate?.id) === document.id);
             document.displayTitle = cleanShortText(match?.title) || deriveTranslationDocumentTitle(document);
         }
-        report.title = cleanShortText(parsed?.title)
-            || (report.documents.length === 1 ? report.documents[0]?.displayTitle : "")
-            || report.documents.map(document => document.displayTitle).filter(Boolean).join("、");
+        report.title = report.documents.length === 1
+            ? report.documents[0]?.displayTitle
+            : cleanShortText(parsed?.title)
+                || report.documents.map(document => document.displayTitle).filter(Boolean).join("、");
         report.summary = cleanShortText(parsed?.summary);
         const reply = cleanShortText(parsed?.reply) || report.summary;
         if (!reply) throw new Error("Translation completion model returned no useful reply");
