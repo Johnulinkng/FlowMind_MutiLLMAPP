@@ -2138,6 +2138,56 @@ test("DocumentsService.processDocumentInternal: exact pdf tolerates partial page
     }
 });
 
+test("DocumentsService exact paged OCR blocks a partial document after a terminal page failure", async (t) => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-exact-terminal-page-failure-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+
+    const documentRecord: any = {
+        id: "doc_terminal_page_failure",
+        filename: "sample.pdf",
+        storagePath: path.join(tmpDir, "sample.pdf"),
+    };
+    let persistedAudit: any = null;
+    const store: any = {
+        documents: {
+            findOne: async () => documentRecord,
+            updateOne: async (_query: any, update: any) => {
+                persistedAudit = update?.$set?.["extractionAuditByMode.exact"] || persistedAudit;
+            },
+        },
+    };
+    const service = new DocumentsService(store, {} as any, { isCancellationRequested: async () => false } as any) as any;
+    service.splitPdfToPagePdfs = async () => ["page-1.pdf", "page-2.pdf", "page-3.pdf"];
+    service.extractTextWithOcrFallback = async (_path: string, filename: string) => {
+        if (filename === "page-2.pdf") {
+            throw Object.assign(new Error("quota exhausted"), {
+                retryable: false,
+                primaryStatus: 403,
+            });
+        }
+        return `text from ${filename}`;
+    };
+
+    await assert.rejects(
+        () => service.extractPdfByPagedOcr(
+            documentRecord.id,
+            documentRecord.storagePath,
+            "exact",
+            documentRecord.filename,
+        ),
+        (error: any) => {
+            assert.equal(error?.code, "PAGED_OCR_INCOMPLETE");
+            assert.equal(error?.retryable, false);
+            assert.ok(error?.extractionAudit?.failedInputIds.includes("page-2"));
+            return true;
+        },
+    );
+    assert.equal(persistedAudit?.status, "failed");
+    assert.equal(persistedAudit?.primaryStatus, 403);
+    assert.equal(persistedAudit?.circuitBreakerOpened, true);
+});
+
 test("DocumentsService.processDocumentInternal: exact pdf ignores invalid existing cache and re-extracts", async (t) => {
     const { DocumentsService } = await import("./src/modules/cases/documents.service");
 
