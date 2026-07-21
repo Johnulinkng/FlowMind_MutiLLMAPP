@@ -74,7 +74,7 @@ test("requires actual translated draft content before archiving a manifest docum
 
   assert.deepEqual(extractCaseArtifactDescriptors(content), [{
     artifactId: "ready",
-    title: "完整译文",
+    title: "translated body",
     kind: "translation",
     canvasIntent: "translation",
   }]);
@@ -93,6 +93,7 @@ test("indexes the model-written translation summary separately from the title", 
   const content = canvasMessage({
     "draft.txt": "translated body",
     "translation_report.json": JSON.stringify({
+      title: "赵亮简历",
       summary: "候选人具备多智能体研发与评审系统经验，建议重点核对项目指标。",
       documents: [{ title: "赵亮简历" }],
     }),
@@ -106,4 +107,33 @@ test("indexes the model-written translation summary separately from the title", 
     kind: "translation",
     canvasIntent: "translation",
   }]);
+});
+
+test("prefers the OCR-grounded display title over the upload filename", () => {
+  const content = canvasMessage({
+    "draft.txt": "translated body",
+    "segments.json": JSON.stringify([{ id: "seg_1", type: "heading", source: "季度渠道复盘" }]),
+    "translation_report.json": JSON.stringify({
+      title: "华东渠道季度复盘",
+      summary: "复盘覆盖渠道表现、预算差异与下一步安排。",
+      documents: [{ id: "scan", title: "scan_001.pdf", displayTitle: "华东渠道季度复盘" }],
+    }),
+  }).replace("__INTENT__:oa_drafting", "__INTENT__:translation");
+
+  assert.deepEqual(extractCaseArtifactDescriptors(content), [{
+    artifactId: "primary",
+    title: "华东渠道季度复盘",
+    summary: "复盘覆盖渠道表现、预算差异与下一步安排。",
+    kind: "translation",
+    canvasIntent: "translation",
+  }]);
+});
+
+test("derives a legacy translation title from structured content instead of a fixed label", () => {
+  const content = canvasMessage({
+    "draft.txt": "Quarterly channel review\n\nTranslated body",
+    "segments.json": JSON.stringify([{ id: "seg_1", type: "heading", source: "季度渠道复盘" }]),
+  }).replace("__INTENT__:oa_drafting", "__INTENT__:translation");
+
+  assert.equal(extractCaseArtifactDescriptors(content)[0]?.title, "季度渠道复盘");
 });

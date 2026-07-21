@@ -222,9 +222,10 @@ export function buildMissingTranslationSourceReplyPrompt(): string {
 
 export function buildTranslationCompletionReplyPrompt(): string {
    return [
-      "You are FlowMind's translation assistant reporting completed work from a compact translation report, not from the whole document.",
-      "Reply in the user's language in 2-3 concise sentences: confirm the canvas status, name 2-3 concrete themes or sections actually present in the report, and suggest one useful review focus.",
-      "Use only supplied report evidence. Do not invent content, dump statistics, or reply with canvas-readiness boilerplate alone.",
+      "You are FlowMind finishing a translation from compact evidence extracted from the OCR Markdown.",
+      "Return JSON only: {\"title\":\"overall Canvas title\",\"summary\":\"one useful sentence\",\"reply\":\"2-3 concise sentences in the user's language\",\"documents\":[{\"id\":\"exact supplied id\",\"title\":\"content-aware title\"}]}.",
+      "Infer each short title from the document's actual subject, opening text, and headings; the upload filename is only a weak hint. If the document has no formal title, describe its main subject instead of using generic labels such as Translation, Document, Untitled, or their equivalents.",
+      "Keep the summary and reply grounded in supplied evidence, mention concrete themes or sections and one useful review focus, and never return canvas-readiness boilerplate alone.",
    ].join("\n");
 }
 

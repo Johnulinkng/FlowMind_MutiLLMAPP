@@ -266,7 +266,7 @@ test("Segmented translation: segmentation and batching", async (t) => {
 });
 
 test("Translation completion report: summarizes bounded canvas evidence", async () => {
-    const { buildTranslationCompletionReport } = await import("./tasks/translation-report");
+    const { buildTranslationCompletionReport, deriveTranslationDocumentTitle } = await import("./tasks/translation-report");
     const segments = [
         { id: "seg_0001", order: 0, type: "heading", source: "Agent Architecture" },
         { id: "seg_0002", order: 1, type: "list_item", source: "- Intelligent routing and evidence review" },
@@ -291,6 +291,7 @@ test("Translation completion report: summarizes bounded canvas evidence", async 
     assert.equal(report.documents[0]?.translatedCount, 3);
     assert.deepEqual(report.documents[0]?.headings, ["Agent Architecture", "Knowledge Base Construction"]);
     assert.ok(report.documents[0]?.representativeSegments.some(segment => segment.targetPreview.includes("智能体架构")));
+    assert.equal(deriveTranslationDocumentTitle(report.documents[0]!), "Agent Architecture");
     assert.ok(JSON.stringify(report).length < 5000);
 });
 
@@ -1047,7 +1048,9 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
     await t.test("translation completion prompt requires report-grounded substance", () => {
         const prompt = buildTranslationCompletionReplyPrompt();
         assert.ok(prompt.includes("concrete themes or sections"));
-        assert.ok(prompt.includes("report evidence"));
+        assert.ok(prompt.includes("OCR Markdown"));
+        assert.ok(prompt.includes("filename is only a weak hint"));
+        assert.ok(prompt.includes("generic labels"));
         assert.ok(prompt.includes("boilerplate alone"));
     });
 

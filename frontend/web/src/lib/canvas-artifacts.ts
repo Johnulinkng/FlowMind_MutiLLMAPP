@@ -30,6 +30,11 @@ export interface TranslationManifestPayload {
   documents: TranslationCanvasDocument[];
 }
 
+export interface TranslationArtifactMetadata {
+  title?: string;
+  summary?: string;
+}
+
 export function parseTranslationManifest(raw: string | null | undefined): TranslationManifestPayload | null {
   if (!raw) return null;
   try {
@@ -38,7 +43,7 @@ export function parseTranslationManifest(raw: string | null | undefined): Transl
       ? parsed.documents
           .map((doc: any, index: number) => ({
             id: String(doc?.id || doc?.docId || `translation_${index + 1}`).trim(),
-            title: String(doc?.title || doc?.filename || `Translation ${index + 1}`).trim(),
+            title: String(doc?.title || doc?.filename || "").trim(),
             docId: typeof doc?.docId === "string" ? doc.docId.trim() : undefined,
             sourcePath: String(doc?.sourcePath || "").trim(),
             draftPath: String(doc?.draftPath || "").trim(),
@@ -46,7 +51,7 @@ export function parseTranslationManifest(raw: string | null | undefined): Transl
             draftSegmentsPath: typeof doc?.draftSegmentsPath === "string" ? doc.draftSegmentsPath.trim() : undefined,
             translationEditsPath: typeof doc?.translationEditsPath === "string" ? doc.translationEditsPath.trim() : undefined,
           }))
-          .filter((doc: TranslationCanvasDocument) => doc.id && doc.title && doc.sourcePath && doc.draftPath)
+          .filter((doc: TranslationCanvasDocument) => doc.id && doc.sourcePath && doc.draftPath)
       : [];
     if (documents.length === 0) return null;
     return {
@@ -56,6 +61,58 @@ export function parseTranslationManifest(raw: string | null | undefined): Transl
     };
   } catch {
     return null;
+  }
+}
+
+function compactArtifactTitle(value: unknown, maxChars = 72): string | undefined {
+  const text = typeof value === "string" ? value.replaceAll("\r", " ").replaceAll("\n", " ").trim() : "";
+  if (!text) return undefined;
+  return text.length <= maxChars ? text : `${text.slice(0, maxChars - 1).trim()}…`;
+}
+
+function contentTitleFromTranslationVfs(vfsFiles: Record<string, string>): string | undefined {
+  try {
+    const segments = JSON.parse(vfsFiles["segments.json"] || "[]");
+    if (Array.isArray(segments)) {
+      const candidates = [
+        ...segments.filter(segment => segment?.type === "heading"),
+        ...segments,
+      ];
+      for (const segment of candidates) {
+        const title = compactArtifactTitle(segment?.source || segment?.target);
+        if (title) return title;
+      }
+    }
+  } catch {
+    // Legacy Canvas messages may only contain a Markdown draft.
+  }
+  const firstContentLine = String(vfsFiles["draft.txt"] || vfsFiles["source.txt"] || "")
+    .split("\n")
+    .map(line => line.trim())
+    .find(Boolean);
+  return compactArtifactTitle(firstContentLine);
+}
+
+export function getTranslationArtifactMetadata(
+  vfsFiles: Record<string, string> | null | undefined,
+  documentId?: string,
+): TranslationArtifactMetadata {
+  const files = vfsFiles ?? {};
+  try {
+    const report = JSON.parse(files["translation_report.json"] || "{}");
+    const documents = Array.isArray(report?.documents) ? report.documents : [];
+    const document = documentId
+      ? documents.find((item: any) => String(item?.id || "") === documentId)
+      : documents[0];
+    const contentAwareTitle = compactArtifactTitle(document?.displayTitle)
+      || (!documentId || documents.length === 1 ? compactArtifactTitle(report?.title) : undefined);
+    const title = contentAwareTitle
+      || contentTitleFromTranslationVfs(files)
+      || compactArtifactTitle(document?.title);
+    const summary = compactArtifactTitle(report?.summary, 240);
+    return { title, summary };
+  } catch {
+    return { title: contentTitleFromTranslationVfs(files) };
   }
 }
 

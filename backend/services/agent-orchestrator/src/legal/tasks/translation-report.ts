@@ -20,15 +20,19 @@ export type TranslationReportInput = {
 };
 
 export type TranslationCompletionReport = {
-    version: 1;
+    version: 2;
     workflow: "translation";
     status: "success" | "degraded" | "review_required";
     targetLanguage: string;
     documentCount: number;
+    title?: string;
     summary?: string;
     documents: Array<{
         id: string;
+        /** Original upload name, retained only as provenance and a weak model hint. */
         title: string;
+        /** Content-aware Canvas title inferred from the OCR Markdown evidence. */
+        displayTitle?: string;
         sourceChars: number;
         draftChars: number;
         segmentCount: number;
@@ -72,8 +76,32 @@ function representativeIndexes(segments: ReportSegment[]): number[] {
         .map((segment, index) => segment.type === "heading" ? index : -1)
         .filter(index => index >= 0)
         .slice(0, 3);
-    const candidates = [0, ...headingIndexes, Math.floor(segments.length / 2), segments.length - 1];
-    return [...new Set(candidates)].slice(0, 6);
+    // Opening rows matter for loosely structured documents such as resumes and
+    // correspondence, where the subject often appears before the first heading.
+    const openingIndexes = segments.slice(0, 5).map((_, index) => index);
+    const candidates = [...openingIndexes, ...headingIndexes, Math.floor(segments.length / 2), segments.length - 1];
+    return [...new Set(candidates)].slice(0, 10);
+}
+
+export function deriveTranslationDocumentTitle(
+    document: TranslationCompletionReport["documents"][number],
+): string {
+    const contentCandidates = [
+        ...document.headings,
+        ...document.representativeSegments.map(segment => segment.sourcePreview),
+        ...document.representativeSegments.map(segment => segment.targetPreview),
+    ];
+    const contentTitle = contentCandidates
+        .map(candidate => compactPreview(candidate, 72))
+        .find(Boolean);
+    if (contentTitle) return contentTitle;
+
+    const sourceName = compactPreview(document.title, 72);
+    if (sourceName) {
+        const extensionIndex = sourceName.lastIndexOf(".");
+        return extensionIndex > 0 ? sourceName.slice(0, extensionIndex).trim() : sourceName;
+    }
+    return document.id;
 }
 
 export function buildTranslationCompletionReport(
@@ -82,7 +110,7 @@ export function buildTranslationCompletionReport(
     status: TranslationCompletionReport["status"],
 ): TranslationCompletionReport {
     return {
-        version: 1,
+        version: 2,
         workflow: "translation",
         status,
         targetLanguage,

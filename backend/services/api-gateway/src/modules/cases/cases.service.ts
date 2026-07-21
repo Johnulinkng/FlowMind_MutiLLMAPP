@@ -72,6 +72,34 @@ function isInternalCanvasArtifact(artifact: { id: string; kind: string }): boole
     return internalTypes.has(artifact.id.toLowerCase()) || internalTypes.has(artifact.kind.toLowerCase());
 }
 
+function compactArtifactTitle(value: unknown, maxChars = 72): string {
+    const text = typeof value === "string" ? value.replaceAll("\r", " ").replaceAll("\n", " ").trim() : "";
+    return text.length <= maxChars ? text : `${text.slice(0, maxChars - 1).trim()}…`;
+}
+
+function contentTitleFromCanvasFiles(files: Record<string, string>, prefix = ""): string {
+    const segmentsPath = prefix ? `${prefix}/segments.json` : "segments.json";
+    try {
+        const segments = JSON.parse(files[segmentsPath] || "[]");
+        if (Array.isArray(segments)) {
+            const headings = segments.filter(segment => segment?.type === "heading");
+            const candidates = [...headings, ...segments];
+            for (const segment of candidates) {
+                const title = compactArtifactTitle(segment?.source || segment?.target);
+                if (title) return title;
+            }
+        }
+    } catch {
+        // Older messages may have only the Markdown draft.
+    }
+    const draftPath = prefix ? `${prefix}/draft.txt` : "draft.txt";
+    const firstContentLine = String(files[draftPath] || "")
+        .split("\n")
+        .map(line => line.trim())
+        .find(Boolean);
+    return compactArtifactTitle(firstContentLine);
+}
+
 export function extractCaseArtifactDescriptors(content: string): CaseArtifactDescriptor[] {
     const envelope = readArtifactEnvelope(content);
     if (!envelope) return [];
@@ -114,9 +142,11 @@ export function extractCaseArtifactDescriptors(content: string): CaseArtifactDes
         try {
             const parsed = JSON.parse(translationManifest);
             let translationSummary = "";
+            let reportDocuments: any[] = [];
             try {
                 const report = JSON.parse(envelope.files["translation_report.json"] || "{}");
                 translationSummary = typeof report?.summary === "string" ? report.summary.trim() : "";
+                reportDocuments = Array.isArray(report?.documents) ? report.documents : [];
             } catch {
                 // The translated document still remains usable without an optional summary.
             }
@@ -126,9 +156,15 @@ export function extractCaseArtifactDescriptors(content: string): CaseArtifactDes
                 const artifactId = String(document?.id || `translation_${index + 1}`);
                 const draftPath = typeof document?.draftPath === "string" ? document.draftPath.trim() : "";
                 if (descriptors.some(item => item.artifactId === artifactId) || !draftPath || !envelope.files[draftPath]?.trim()) continue;
+                const reportDocument = reportDocuments.find(item => String(item?.id || "") === artifactId);
+                const basePath = draftPath.endsWith("/draft.txt") ? draftPath.slice(0, -"/draft.txt".length) : "";
+                const title = compactArtifactTitle(reportDocument?.displayTitle)
+                    || contentTitleFromCanvasFiles(envelope.files, basePath)
+                    || compactArtifactTitle(document?.title);
+                if (!title) continue;
                 descriptors.push({
                     artifactId,
-                    title: String(document?.title || `译文 ${index + 1}`),
+                    title,
                     ...(translationSummary ? { summary: translationSummary } : {}),
                     kind: "translation",
                     canvasIntent: "translation",
@@ -145,10 +181,12 @@ export function extractCaseArtifactDescriptors(content: string): CaseArtifactDes
         try {
             const report = JSON.parse(envelope.files["translation_report.json"] || "{}");
             const firstDocument = Array.isArray(report?.documents) ? report.documents[0] : null;
-            const title = typeof firstDocument?.title === "string" && firstDocument.title.trim()
-                ? firstDocument.title.trim()
-                : "译文";
+            const title = compactArtifactTitle(report?.title)
+                || compactArtifactTitle(firstDocument?.displayTitle)
+                || contentTitleFromCanvasFiles(envelope.files)
+                || compactArtifactTitle(firstDocument?.title);
             const summary = typeof report?.summary === "string" ? report.summary.trim() : "";
+            if (!title) return [];
             return [{
                 artifactId: "primary",
                 title,
@@ -168,8 +206,13 @@ export function extractCaseArtifactDescriptors(content: string): CaseArtifactDes
     ].some(value => typeof value === "string" && value.trim().length > 0);
     if (!hasFallbackContent) return [];
 
+    if (envelope.intent === "translation") {
+        const title = contentTitleFromCanvasFiles(envelope.files)
+            || compactArtifactTitle(envelope.fallbackDraft.split("\n").find(line => line.trim()));
+        return title ? [{ artifactId: "primary", title, kind: envelope.intent, canvasIntent: envelope.intent }] : [];
+    }
     const fallbackTitle = envelope.intent === "translation"
-        ? "译文"
+        ? ""
         : envelope.intent === "oa_drafting" ? "OA 答复文书" : "文书草稿";
     return [{ artifactId: "primary", title: fallbackTitle, kind: envelope.intent, canvasIntent: envelope.intent }];
 }

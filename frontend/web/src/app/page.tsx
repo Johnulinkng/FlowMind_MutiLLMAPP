@@ -9,6 +9,7 @@ import type { CanvasContent, ChatMsg } from "@/components/agent/chat-types";
 import {
   buildTranslationDocumentVfs,
   findLastUnboundDraftReadyMessageId,
+  getTranslationArtifactMetadata,
   getVisibleCanvasArtifacts,
   parseCanvasArtifacts,
   parseTranslationManifest,
@@ -378,15 +379,7 @@ function buildWorkspaceDocuments(messages: ChatMsg[]): WorkspaceDocument[] {
     const canvas = message?.canvasContent;
     if (!message || !canvas) continue;
     const intent = normalizeCanvasIntent(canvas.intent);
-    let translationSummary: string | undefined;
-    try {
-      const report = JSON.parse(canvas.vfsFiles?.["translation_report.json"] || "{}");
-      translationSummary = typeof report?.summary === "string" && report.summary.trim()
-        ? report.summary.trim()
-        : undefined;
-    } catch {
-      translationSummary = undefined;
-    }
+    const translationMetadata = getTranslationArtifactMetadata(canvas.vfsFiles, canvas.translationDocId);
     if (canvas.translationDocId) {
       const key = `translation:${canvas.translationDocId}`;
       if (!documents.has(key)) {
@@ -394,8 +387,8 @@ function buildWorkspaceDocuments(messages: ChatMsg[]): WorkspaceDocument[] {
           key,
           messageId: message.id,
           artifactId: canvas.translationDocId,
-          title: canvas.title || "译文",
-          summary: translationSummary,
+          title: translationMetadata.title || canvas.title || canvas.translationDocId,
+          summary: translationMetadata.summary,
           kind: "translation",
         });
       }
@@ -421,7 +414,9 @@ function buildWorkspaceDocuments(messages: ChatMsg[]): WorkspaceDocument[] {
       continue;
     }
 
-    const title = canvas.title || canvasTitleForIntent(intent);
+    const title = intent === "translation"
+      ? translationMetadata.title || canvas.title || message.id
+      : canvas.title || canvasTitleForIntent(intent);
     const key = `canvas:${intent}:${title}`;
     if (!documents.has(key)) {
       documents.set(key, { key, messageId: message.id, title, kind: intent });
@@ -436,9 +431,12 @@ function createLazyCanvasContent(params: {
   fallbackDraft: string;
   docId: string | null;
 }): CanvasContent {
+  const title = params.intent === "translation"
+    ? getTranslationArtifactMetadata(decodeCanvasFiles(params.encodedVfs)).title
+    : undefined;
   return {
     intent: params.intent,
-    title: canvasTitleForIntent(params.intent),
+    title: title || canvasTitleForIntent(params.intent),
     draft: "",
     sourceDocText: params.docId ? `__LAZY_DOC__:${params.docId}` : "",
     lazyVfsEncoded: params.encodedVfs,
@@ -462,6 +460,9 @@ function hydrateLazyCanvasContents(content: CanvasContent): CanvasContent[] {
 
   return [{
     ...content,
+    title: intent === "translation"
+      ? getTranslationArtifactMetadata(vfsFiles).title || content.title
+      : content.title,
     draft,
     sourceDocText,
     vfsFiles,
@@ -534,9 +535,10 @@ function buildTranslationCanvasContents(
   if (!manifest || manifest.documents.length <= 1) return [];
   return manifest.documents.map((doc) => {
     const docVfs = buildTranslationDocumentVfs(vfsFiles, doc);
+    const metadata = getTranslationArtifactMetadata(docVfs, doc.id);
     return {
       intent: normalizeCanvasIntent(manifest.intent ?? fallbackIntent ?? "translation"),
-      title: doc.title,
+      title: metadata.title || doc.title || doc.id,
       translationDocId: doc.id,
       draft: docVfs["draft.txt"] ?? "",
       sourceDocText: docVfs["source.txt"] ?? "",
@@ -3702,6 +3704,9 @@ export default function WorkbenchPage() {
       const translationCanvases = intent === "translation"
         ? buildTranslationCanvasContents(vfsFiles, intent)
         : [];
+      const translationMetadata = intent === "translation"
+        ? getTranslationArtifactMetadata(vfsFiles)
+        : {};
 
       setChatMessages(prev => {
         const hasTarget = prev.some((m) => m.id === pendingDraftMarkerId);
@@ -3718,7 +3723,18 @@ export default function WorkbenchPage() {
         }
         return prev.map((m) =>
           m.id === pendingDraftMarkerId
-            ? { ...m, canvasContent: { intent, draft: fullDraft, sourceDocText: srcDocText, vfsFiles, segments, draftSegments } }
+            ? {
+                ...m,
+                canvasContent: {
+                  intent,
+                  title: translationMetadata.title,
+                  draft: fullDraft,
+                  sourceDocText: srcDocText,
+                  vfsFiles,
+                  segments,
+                  draftSegments,
+                },
+              }
             : m,
         );
       });

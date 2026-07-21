@@ -4,6 +4,7 @@ import {
   extractOaComplianceArtifactFromVfs,
   findLastUnboundDraftReadyMessageId,
   buildTranslationDocumentVfs,
+  getTranslationArtifactMetadata,
   getVisibleCanvasArtifacts,
   mapOaArtifactsToDualDocs,
   parseCanvasArtifacts,
@@ -51,6 +52,31 @@ test("parseTranslationManifest maps named translation documents", () => {
   assert.equal(vfs["source.txt"], "source");
   assert.equal(vfs["draft.txt"], "draft");
   assert.equal(vfs["translation_active_doc.json"]?.includes("alpha.pdf"), true);
+});
+
+test("translation artifact metadata uses the OCR-grounded display title", () => {
+  const metadata = getTranslationArtifactMetadata({
+    "translation_report.json": JSON.stringify({
+      title: "华东渠道季度复盘",
+      summary: "覆盖渠道表现、预算差异与后续安排。",
+      documents: [{ id: "scan", title: "scan_001.pdf", displayTitle: "华东渠道季度复盘" }],
+    }),
+    "segments.json": JSON.stringify([{ type: "heading", source: "季度渠道复盘" }]),
+  }, "scan");
+
+  assert.deepEqual(metadata, {
+    title: "华东渠道季度复盘",
+    summary: "覆盖渠道表现、预算差异与后续安排。",
+  });
+});
+
+test("legacy translation metadata derives its title from structured content", () => {
+  const metadata = getTranslationArtifactMetadata({
+    "segments.json": JSON.stringify([{ type: "heading", source: "季度渠道复盘" }]),
+    "draft.txt": "Quarterly channel review",
+  });
+
+  assert.equal(metadata.title, "季度渠道复盘");
 });
 
 test("parseCanvasArtifacts keeps progressive OA tabs without content", () => {
