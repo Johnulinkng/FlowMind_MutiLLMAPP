@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
+import React from "react";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -40,7 +41,7 @@ interface UserListData { users: UserItem[]; total: number; page: number; }
 // Helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
-function fmt(n: number, dec = 0) { return n.toLocaleString("zh-CN", { minimumFractionDigits: dec, maximumFractionDigits: dec }); }
+function fmt(n: number, dec = 0) { return n.toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec }); }
 function fmtSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -49,18 +50,12 @@ function fmtSize(bytes: number) {
 function fmtTime(iso: string | null) {
   if (!iso) return "—";
   const d = new Date(iso);
-  return d.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleString("en-US", { month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
 }
 function fmtDate(iso: string | null) {
   if (!iso) return "—";
   const d = new Date(iso);
-  return d.toLocaleString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
-}
-function parseStatusColor(s: string) {
-  if (s === "completed") return "#22c55e";
-  if (s === "processing") return "#f59e0b";
-  if (s === "failed") return "#ef4444";
-  return "#64748b";
+  return d.toLocaleString("en-US", { year: "numeric", month: "short", day: "2-digit" });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -68,70 +63,123 @@ function parseStatusColor(s: string) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 function LineChart({ data }: { data: DailyPoint[] }) {
-  if (!data || data.length === 0) return <div style={{ color: "#64748b", padding: "32px", textAlign: "center" }}>暂无数据</div>;
-  const W = 700, H = 200, PL = 50, PR = 60, PT = 16, PB = 36;
+  if (!data || data.length === 0) return <div className="chart-empty">NO DATA</div>;
+  const W = 700, H = 220, PL = 50, PR = 60, PT = 24, PB = 36;
   const gw = W - PL - PR, gh = H - PT - PB;
+  
   const maxReq = Math.max(...data.map(d => d.requestCount), 1);
   const maxTok = Math.max(...data.map(d => d.totalTokens), 1);
-  const xs = data.map((_, i) => PL + (i / (data.length - 1)) * gw);
+  
+  // Safe mapping for X-axis (prevent division by zero when only 1 data point)
+  const span = Math.max(data.length - 1, 1);
+  const xs = data.map((_, i) => PL + (data.length === 1 ? gw / 2 : (i / span) * gw));
+  
   const reqY = data.map(d => PT + gh - (d.requestCount / maxReq) * gh);
   const tokY = data.map(d => PT + gh - (d.totalTokens / maxTok) * gh);
-  const path = (ys: number[]) => ys.map((y, i) => `${i === 0 ? "M" : "L"}${xs[i].toFixed(1)},${y.toFixed(1)}`).join(" ");
-  const area = (ys: number[]) => `${path(ys)} L${xs[xs.length - 1].toFixed(1)},${(PT + gh).toFixed(1)} L${xs[0].toFixed(1)},${(PT + gh).toFixed(1)} Z`;
-  const ticks = 5;
+  
+  const path = (ys: number[]) => {
+    if (ys.length === 1) return `M${xs[0]-4},${ys[0]} L${xs[0]+4},${ys[0]}`;
+    return ys.map((y, i) => `${i === 0 ? "M" : "L"}${xs[i].toFixed(1)},${y.toFixed(1)}`).join(" ");
+  };
+  const area = (ys: number[]) => {
+    if (ys.length === 1) {
+      return `M${xs[0]-4},${ys[0]} L${xs[0]+4},${ys[0]} L${xs[0]+4},${PT+gh} L${xs[0]-4},${PT+gh} Z`;
+    }
+    return `${path(ys)} L${xs[xs.length - 1].toFixed(1)},${(PT + gh).toFixed(1)} L${xs[0].toFixed(1)},${(PT + gh).toFixed(1)} Z`;
+  };
+  
+  const ticks = 4;
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: "auto", display: "block" }}>
+    <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: "auto", display: "block", overflow: "visible" }}>
       <defs>
-        <linearGradient id="reqGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#6366f1" stopOpacity="0.25" /><stop offset="100%" stopColor="#6366f1" stopOpacity="0" /></linearGradient>
-        <linearGradient id="tokGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#22d3ee" stopOpacity="0.2" /><stop offset="100%" stopColor="#22d3ee" stopOpacity="0" /></linearGradient>
+        <linearGradient id="reqGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--accent-primary)" stopOpacity="0.15" /><stop offset="100%" stopColor="var(--accent-primary)" stopOpacity="0" /></linearGradient>
+        <linearGradient id="tokGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--text-muted)" stopOpacity="0.1" /><stop offset="100%" stopColor="var(--text-muted)" stopOpacity="0" /></linearGradient>
       </defs>
+      
+      {/* Grid Lines */}
       {Array.from({ length: ticks }, (_, i) => {
         const y = PT + (gh / (ticks - 1)) * i;
-        return <line key={i} x1={PL} x2={W - PR} y1={y} y2={y} stroke="#1e293b" strokeWidth="1" />;
+        return <line key={`grid-${i}`} x1={PL} x2={W - PR} y1={y} y2={y} stroke="var(--border)" strokeWidth="1" strokeDasharray="4,4" />;
       })}
+      
+      {/* Areas */}
       <path d={area(reqY)} fill="url(#reqGrad)" />
       <path d={area(tokY)} fill="url(#tokGrad)" />
-      <path d={path(reqY)} fill="none" stroke="#6366f1" strokeWidth="2.5" strokeLinejoin="round" />
-      <path d={path(tokY)} fill="none" stroke="#22d3ee" strokeWidth="2" strokeLinejoin="round" strokeDasharray="6,3" />
+      
+      {/* Lines */}
+      <path d={path(reqY)} fill="none" stroke="var(--accent-primary)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      <path d={path(tokY)} fill="none" stroke="var(--text-muted)" strokeWidth="1.5" strokeDasharray="4,4" strokeLinecap="round" strokeLinejoin="round" />
+      
+      {/* Data Points (when data length is small) */}
+      {data.length <= 14 && data.map((d, i) => (
+        <g key={`points-${i}`}>
+          <circle cx={xs[i]} cy={reqY[i]} r={3.5} fill="var(--bg-card)" stroke="var(--accent-primary)" strokeWidth="2" />
+          <circle cx={xs[i]} cy={tokY[i]} r={3} fill="var(--bg-card)" stroke="var(--text-muted)" strokeWidth="1.5" />
+        </g>
+      ))}
+
+      {/* X Axis Labels */}
       {data.filter((_, i) => i % Math.max(1, Math.floor(data.length / 7)) === 0 || i === data.length - 1).map((d, j, arr) => {
         const origIdx = data.indexOf(d);
-        return <text key={j} x={xs[origIdx]} y={H - 8} textAnchor="middle" fill="#64748b" fontSize="11">{d.label}</text>;
+        return <text key={`xlabel-${j}`} x={xs[origIdx]} y={H - 8} textAnchor="middle" fill="var(--text-muted)" fontSize="10" className="tabular">{d.label}</text>;
       })}
+      
+      {/* Y Axis L Labels (Reqs) */}
       {Array.from({ length: ticks }, (_, i) => {
         const v = Math.round((maxReq / (ticks - 1)) * (ticks - 1 - i));
         const y = PT + (gh / (ticks - 1)) * i;
-        return <text key={i} x={PL - 6} y={y + 4} textAnchor="end" fill="#64748b" fontSize="10">{v}</text>;
+        return <text key={`yreq-${i}`} x={PL - 12} y={y + 3} textAnchor="end" fill="var(--text-secondary)" fontSize="10" className="tabular">{v}</text>;
       })}
+      
+      {/* Y Axis R Labels (Tokens) */}
       {Array.from({ length: ticks }, (_, i) => {
         const v = Math.round((maxTok / (ticks - 1)) * (ticks - 1 - i));
         const y = PT + (gh / (ticks - 1)) * i;
-        return <text key={i} x={W - PR + 6} y={y + 4} textAnchor="start" fill="#22d3ee" fontSize="10">{v > 9999 ? `${(v / 1000).toFixed(0)}k` : v}</text>;
+        return <text key={`ytok-${i}`} x={W - PR + 12} y={y + 3} textAnchor="start" fill="var(--text-muted)" fontSize="10" className="tabular">{v > 9999 ? `${(v / 1000).toFixed(0)}k` : v}</text>;
       })}
-      <circle cx={14} cy={PT} r={5} fill="#6366f1" /><text x={24} y={PT + 5} fill="#a5b4fc" fontSize="11">请求数</text>
-      <circle cx={90} cy={PT} r={5} fill="#22d3ee" /><text x={100} y={PT + 5} fill="#67e8f9" fontSize="11">Token</text>
+      
+      {/* Legend */}
+      <g transform={`translate(${PL}, 6)`}>
+        <circle cx={0} cy={0} r={4} fill="var(--accent-primary)" />
+        <text x={10} y={4} fill="var(--text-secondary)" fontSize="10" className="tabular" letterSpacing="0.05em">REQUESTS</text>
+        <circle cx={80} cy={0} r={4} fill="var(--text-muted)" />
+        <text x={90} y={4} fill="var(--text-secondary)" fontSize="10" className="tabular" letterSpacing="0.05em">TOKENS</text>
+      </g>
     </svg>
   );
 }
 
 function BarChart({ data }: { data: HourlyPoint[] }) {
   if (!data || data.length === 0) return null;
-  const W = 700, H = 160, PL = 36, PR = 16, PT = 12, PB = 32;
+  const W = 700, H = 160, PL = 36, PR = 16, PT = 12, PB = 24;
   const gw = W - PL - PR, gh = H - PT - PB;
-  const barW = gw / data.length;
+  const barW = gw / Math.max(data.length, 1);
   const maxReq = Math.max(...data.map(d => d.requestCount), 1);
+  
   return (
     <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: "auto", display: "block" }}>
+      {/* Y Axis guidelines */}
+      <line x1={PL} x2={W - PR} y1={PT} y2={PT} stroke="var(--border)" strokeWidth="1" strokeDasharray="2,6" />
+      <line x1={PL} x2={W - PR} y1={PT + gh/2} y2={PT + gh/2} stroke="var(--border)" strokeWidth="1" strokeDasharray="2,6" />
+      <line x1={PL} x2={W - PR} y1={PT + gh} y2={PT + gh} stroke="var(--border)" strokeWidth="1" />
+
+      {/* Y Axis Labels */}
+      <text x={PL - 8} y={PT + 3} textAnchor="end" fill="var(--text-muted)" fontSize="9" className="tabular">{maxReq}</text>
+      <text x={PL - 8} y={PT + gh/2 + 3} textAnchor="end" fill="var(--text-muted)" fontSize="9" className="tabular">{Math.round(maxReq/2)}</text>
+      <text x={PL - 8} y={PT + gh + 3} textAnchor="end" fill="var(--text-muted)" fontSize="9" className="tabular">0</text>
+
+      {/* Bars */}
       {data.map((d, i) => {
         const bh = (d.requestCount / maxReq) * gh;
-        const x = PL + i * barW + barW * 0.1;
+        const x = PL + i * barW + barW * 0.15;
         const y = PT + gh - bh;
-        const bw = barW * 0.8;
+        const bw = barW * 0.7;
         const heat = d.requestCount / maxReq;
-        const color = `hsl(${240 - heat * 90}, 70%, ${50 + heat * 15}%)`;
+        const opacity = 0.3 + heat * 0.7;
         return (
-          <g key={i}>
-            <rect x={x} y={y} width={bw} height={bh} rx="3" fill={color} opacity="0.85" />
-            {(i % 4 === 0 || i === 23) && <text x={x + bw / 2} y={H - 8} textAnchor="middle" fill="#64748b" fontSize="9">{d.label}</text>}
+          <g key={`bar-${i}`}>
+            <rect x={x} y={y} width={bw} height={bh} rx="2" fill="var(--accent-primary)" opacity={opacity} />
+            {(i % 4 === 0 || i === 23) && <text x={x + bw / 2} y={H - 4} textAnchor="middle" fill="var(--text-muted)" fontSize="9" className="tabular">{d.label}</text>}
           </g>
         );
       })}
@@ -139,18 +187,19 @@ function BarChart({ data }: { data: HourlyPoint[] }) {
   );
 }
 
-const PIE_COLORS = ["#6366f1", "#22d3ee", "#f59e0b", "#10b981", "#f43f5e", "#a78bfa", "#34d399", "#fb923c"];
+const PIE_COLORS = ["#e2e8f0", "#94a3b8", "#64748b", "#475569", "#334155", "#1e293b"];
 
 function DonutChart({ items }: { items: { label: string; value: number }[] }) {
   const total = items.reduce((s, i) => s + i.value, 0);
-  if (total === 0) return <div style={{ color: "#64748b", padding: "16px", textAlign: "center" }}>暂无数据</div>;
-  const R = 60, CX = 80, CY = 80, r = 36;
+  if (total === 0) return <div className="chart-empty">NO DATA</div>;
+  const R = 64, CX = 80, CY = 80, r = 42;
   let angle = -Math.PI / 2;
   const slices = items.map((item, idx) => {
     const pct = item.value / total;
     const startAngle = angle;
     angle += pct * 2 * Math.PI;
-    const endAngle = angle;
+    // Tiny gap between slices if not 100%
+    const endAngle = angle - (pct < 1 ? 0.05 : 0);
     const x1 = CX + R * Math.cos(startAngle), y1 = CY + R * Math.sin(startAngle);
     const x2 = CX + R * Math.cos(endAngle), y2 = CY + R * Math.sin(endAngle);
     const xi1 = CX + r * Math.cos(startAngle), yi1 = CY + r * Math.sin(startAngle);
@@ -160,18 +209,18 @@ function DonutChart({ items }: { items: { label: string; value: number }[] }) {
     return { d, color: PIE_COLORS[idx % PIE_COLORS.length], pct, label: item.label, value: item.value };
   });
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: "24px" }}>
-      <svg viewBox="0 0 160 160" style={{ width: "160px", flexShrink: 0 }}>
-        {slices.map((s, i) => <path key={i} d={s.d} fill={s.color} opacity="0.9" />)}
-        <text x={CX} y={CY - 6} textAnchor="middle" fill="#e2e8f0" fontSize="13" fontWeight="600">{total}</text>
-        <text x={CX} y={CY + 12} textAnchor="middle" fill="#94a3b8" fontSize="10">请求</text>
+    <div className="donut-container">
+      <svg viewBox="0 0 160 160" className="donut-svg">
+        {slices.map((s, i) => <path key={i} d={s.d} fill={s.color} className="donut-slice" />)}
+        <text x={CX} y={CY - 2} textAnchor="middle" fill="var(--text-primary)" fontSize="16" fontWeight="500" className="tabular">{fmt(total)}</text>
+        <text x={CX} y={CY + 14} textAnchor="middle" fill="var(--text-muted)" fontSize="9" className="tabular" letterSpacing="0.05em">REQS</text>
       </svg>
-      <div style={{ display: "flex", flexDirection: "column", gap: "8px", minWidth: 0 }}>
-        {slices.slice(0, 6).map((s, i) => (
-          <div key={i} style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "12px" }}>
-            <span style={{ width: 10, height: 10, borderRadius: "2px", background: s.color, flexShrink: 0 }} />
-            <span style={{ color: "#cbd5e1", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>{s.label}</span>
-            <span style={{ color: "#94a3b8", flexShrink: 0 }}>{(s.pct * 100).toFixed(0)}%</span>
+      <div className="donut-legend">
+        {slices.slice(0, 5).map((s, i) => (
+          <div key={i} className="donut-legend-item">
+            <span className="donut-legend-swatch" style={{ background: s.color }} />
+            <span className="donut-legend-label truncate" title={s.label}>{s.label}</span>
+            <span className="donut-legend-value tabular">{(s.pct * 100).toFixed(1)}%</span>
           </div>
         ))}
       </div>
@@ -183,25 +232,12 @@ function DonutChart({ items }: { items: { label: string; value: number }[] }) {
 // KPI Card
 // ─────────────────────────────────────────────────────────────────────────────
 
-function KpiCard({ label, value, sub, accent = "#6366f1", icon }: { label: string; value: string; sub?: string; accent?: string; icon: string }) {
+function KpiCard({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div style={{
-      background: "linear-gradient(135deg, #0f172a 0%, #1e293b 100%)",
-      border: "1px solid #1e293b",
-      borderRadius: "16px",
-      padding: "20px 24px",
-      position: "relative",
-      overflow: "hidden",
-      transition: "border-color 0.2s",
-    }}
-      onMouseEnter={e => (e.currentTarget.style.borderColor = accent)}
-      onMouseLeave={e => (e.currentTarget.style.borderColor = "#1e293b")}
-    >
-      <div style={{ position: "absolute", top: 0, right: 0, width: "80px", height: "80px", background: `radial-gradient(circle at 80% 20%, ${accent}22 0%, transparent 70%)` }} />
-      <div style={{ fontSize: "22px", marginBottom: "8px" }}>{icon}</div>
-      <div style={{ fontSize: "26px", fontWeight: 700, color: "#f1f5f9", letterSpacing: "-0.5px", fontVariantNumeric: "tabular-nums" }}>{value}</div>
-      <div style={{ fontSize: "12px", color: "#94a3b8", marginTop: "4px" }}>{label}</div>
-      {sub && <div style={{ fontSize: "11px", color: accent, marginTop: "6px", fontWeight: 500 }}>{sub}</div>}
+    <div className="kpi-card">
+      <div className="kpi-value tabular">{value}</div>
+      <div className="kpi-label">{label}</div>
+      {sub && <div className="kpi-sub tabular">{sub}</div>}
     </div>
   );
 }
@@ -210,14 +246,14 @@ function KpiCard({ label, value, sub, accent = "#6366f1", icon }: { label: strin
 // Section wrapper
 // ─────────────────────────────────────────────────────────────────────────────
 
-function Section({ title, children, action }: { title: string; children: React.ReactNode; action?: React.ReactNode }) {
+function Section({ title, children, action, className = "" }: { title: string; children: React.ReactNode; action?: React.ReactNode; className?: string }) {
   return (
-    <div style={{ background: "#0f172a", border: "1px solid #1e293b", borderRadius: "16px", overflow: "hidden" }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "16px 24px", borderBottom: "1px solid #1e293b" }}>
-        <span style={{ fontSize: "14px", fontWeight: 600, color: "#e2e8f0" }}>{title}</span>
-        {action}
+    <div className={`section-card ${className}`}>
+      <div className="section-header">
+        <span className="section-title">{title}</span>
+        {action && <div className="section-action">{action}</div>}
       </div>
-      <div style={{ padding: "20px 24px" }}>{children}</div>
+      <div className="section-body">{children}</div>
     </div>
   );
 }
@@ -226,14 +262,22 @@ function Section({ title, children, action }: { title: string; children: React.R
 // Table helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
-function Th({ children, align = "left" }: { children: React.ReactNode; align?: string }) {
-  return <th style={{ padding: "10px 12px", fontSize: "11px", fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em", textAlign: align as any, whiteSpace: "nowrap", background: "#0a1628", position: "sticky", top: 0, zIndex: 1 }}>{children}</th>;
+function Th({ children, align = "left", mono = false }: { children: React.ReactNode; align?: string; mono?: boolean }) {
+  return <th className={`data-th ${mono ? "tabular" : ""}`} style={{ textAlign: align as any }}>{children}</th>;
 }
-function Td({ children, align = "left", mono = false }: { children: React.ReactNode; align?: string; mono?: boolean }) {
-  return <td style={{ padding: "10px 12px", fontSize: "13px", color: "#cbd5e1", textAlign: align as any, fontFamily: mono ? "monospace" : undefined }}>{children}</td>;
+function Td({ children, align = "left", mono = false, truncate = false }: { children: React.ReactNode; align?: string; mono?: boolean; truncate?: boolean }) {
+  return <td className={`data-td ${mono ? "tabular" : ""} ${truncate ? "truncate-td" : ""}`} style={{ textAlign: align as any }}>{children}</td>;
 }
-function StatusBadge({ ok }: { ok: boolean }) {
-  return <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", padding: "2px 8px", borderRadius: "999px", fontSize: "11px", fontWeight: 600, background: ok ? "#052e16" : "#2d0a0a", color: ok ? "#22c55e" : "#ef4444" }}>{ok ? "✓ 成功" : "✗ 失败"}</span>;
+function StatusDot({ ok }: { ok: boolean }) {
+  return (
+    <div className="status-badge" data-ok={ok}>
+      <span className="status-dot" />
+      {ok ? "SUCCESS" : "ERROR"}
+    </div>
+  );
+}
+function Badge({ text, active = false }: { text: string; active?: boolean }) {
+  return <span className="badge" data-active={active}>{text}</span>;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -244,32 +288,33 @@ function Pagination({ page, total, limit, onPage }: { page: number; total: numbe
   const pages = Math.ceil(total / limit);
   if (pages <= 1) return null;
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: "8px", justifyContent: "flex-end", paddingTop: "16px" }}>
-      <span style={{ fontSize: "12px", color: "#64748b" }}>共 {total} 条</span>
-      {page > 1 && <button onClick={() => onPage(page - 1)} style={pageBtnStyle}>‹</button>}
-      {Array.from({ length: Math.min(pages, 7) }, (_, i) => {
-        const p = pages <= 7 ? i + 1 : page <= 4 ? i + 1 : page + i - 3;
-        if (p < 1 || p > pages) return null;
-        return <button key={p} onClick={() => onPage(p)} style={{ ...pageBtnStyle, background: p === page ? "#6366f1" : "#1e293b", color: p === page ? "#fff" : "#94a3b8" }}>{p}</button>;
-      })}
-      {page < pages && <button onClick={() => onPage(page + 1)} style={pageBtnStyle}>›</button>}
+    <div className="pagination">
+      <span className="pagination-info tabular">TOTAL {fmt(total)}</span>
+      <div className="pagination-controls">
+        {page > 1 && <button onClick={() => onPage(page - 1)}>PREV</button>}
+        {Array.from({ length: Math.min(pages, 5) }, (_, i) => {
+          const p = pages <= 5 ? i + 1 : page <= 3 ? i + 1 : page + i - 2;
+          if (p < 1 || p > pages) return null;
+          return <button key={p} onClick={() => onPage(p)} data-active={p === page} className="tabular">{p}</button>;
+        })}
+        {page < pages && <button onClick={() => onPage(page + 1)}>NEXT</button>}
+      </div>
     </div>
   );
 }
-const pageBtnStyle: React.CSSProperties = { padding: "4px 10px", borderRadius: "6px", border: "1px solid #334155", background: "#1e293b", color: "#94a3b8", cursor: "pointer", fontSize: "13px" };
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Main page
 // ─────────────────────────────────────────────────────────────────────────────
 
 const DAYS_OPTIONS = [7, 30, 90];
-const TABS = ["概览", "用户排行", "最近请求", "文件列表", "用户管理"] as const;
+const TABS = ["OVERVIEW", "LEADERBOARD", "RECENT LOGS", "DOCUMENTS", "USERS"] as const;
 type Tab = typeof TABS[number];
 
 export default function AdminPage() {
   const router = useRouter();
   const [days, setDays] = useState(30);
-  const [tab, setTab] = useState<Tab>("概览");
+  const [tab, setTab] = useState<Tab>("OVERVIEW");
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [files, setFiles] = useState<FileListData | null>(null);
   const [users, setUsers] = useState<UserListData | null>(null);
@@ -292,7 +337,7 @@ export default function AdminPage() {
       setOverview(data);
       setError("");
     } catch (e: any) {
-      setError(e.message || "加载失败");
+      setError(e.message || "Failed to load");
     } finally {
       setLoading(false);
     }
@@ -319,166 +364,157 @@ export default function AdminPage() {
     setCountdown(30);
     countRef.current = setInterval(() => setCountdown(c => Math.max(0, c - 1)), 1000);
     return () => { clearInterval(intervalRef.current!); clearInterval(countRef.current!); };
-  }, [fetchOverview]);
+  }, [fetchOverview, days]);
 
-  useEffect(() => { if (tab === "文件列表") fetchFiles(filePage); }, [tab, filePage, fetchFiles]);
-  useEffect(() => { if (tab === "用户管理") fetchUsers(userPage, userSearch); }, [tab, userPage, userSearch, fetchUsers]);
+  useEffect(() => { if (tab === "DOCUMENTS") fetchFiles(filePage); }, [tab, filePage, fetchFiles]);
+  useEffect(() => { if (tab === "USERS") fetchUsers(userPage, userSearch); }, [tab, userPage, userSearch, fetchUsers]);
 
   const s = overview?.summary;
 
   return (
-    <div style={{ minHeight: "100vh", background: "#060d1a", fontFamily: "'Inter', 'Noto Sans SC', system-ui, sans-serif", color: "#e2e8f0" }}>
-      {/* Navbar */}
-      <header style={{ background: "#0a1628", borderBottom: "1px solid #1e293b", padding: "0 32px", height: "60px", display: "flex", alignItems: "center", justifyContent: "space-between", position: "sticky", top: 0, zIndex: 100 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-          <div style={{ width: "32px", height: "32px", borderRadius: "8px", background: "linear-gradient(135deg, #6366f1, #22d3ee)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "16px" }}>⚡</div>
-          <span style={{ fontWeight: 700, fontSize: "15px", letterSpacing: "-0.3px" }}>FlowMind <span style={{ color: "#6366f1" }}>管理后台</span></span>
-          <span style={{ padding: "2px 8px", background: "#1e293b", borderRadius: "6px", fontSize: "11px", color: "#f59e0b", fontWeight: 600 }}>ADMIN</span>
+    <div className="admin-layout">
+      {/* Top Navbar */}
+      <header className="admin-header">
+        <div className="header-brand">
+          <div className="brand-logo" />
+          <span className="brand-name">FLOWMIND ADMIN</span>
+          <span className="brand-version tabular">SYS_v2.4</span>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
-          {/* Days selector */}
-          <div style={{ display: "flex", gap: "4px" }}>
+        <div className="header-actions">
+          <div className="days-toggle">
             {DAYS_OPTIONS.map(d => (
-              <button key={d} onClick={() => setDays(d)}
-                style={{ padding: "5px 12px", borderRadius: "8px", border: "1px solid", borderColor: days === d ? "#6366f1" : "#334155", background: days === d ? "#312e81" : "transparent", color: days === d ? "#a5b4fc" : "#64748b", fontSize: "12px", fontWeight: 600, cursor: "pointer" }}>
-                {d}天
+              <button key={d} onClick={() => setDays(d)} data-active={days === d} className="tabular">
+                {d}D
               </button>
             ))}
           </div>
-          {/* Refresh countdown */}
-          <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px", color: "#64748b" }}>
-            <span style={{ width: "6px", height: "6px", borderRadius: "50%", background: "#22c55e", display: "inline-block", animation: "pulse 2s infinite" }} />
-            {countdown}s 刷新
+          <div className="refresh-status tabular">
+            <span className="pulse-dot" />
+            REFRESH IN {countdown}s
           </div>
           <button
+            className="action-btn"
             onClick={async () => { await fetch("/api/auth/logout", { method: "POST", credentials: "include" }); router.replace("/login"); }}
-            style={{ padding: "6px 14px", borderRadius: "8px", border: "1px solid #334155", background: "transparent", color: "#64748b", cursor: "pointer", fontSize: "12px" }}>
-            退出
+          >
+            SIGNOUT
           </button>
         </div>
       </header>
 
-      <main style={{ maxWidth: "1400px", margin: "0 auto", padding: "32px 24px" }}>
+      <main className="admin-main">
         {loading && (
-          <div style={{ textAlign: "center", padding: "80px", color: "#64748b" }}>
-            <div style={{ fontSize: "32px", marginBottom: "12px" }}>⚡</div>
-            <div>加载数据中...</div>
+          <div className="loading-state">
+            <span className="spinner" />
+            <span>SYNCING TELEMETRY...</span>
           </div>
         )}
         {error && (
-          <div style={{ padding: "20px", background: "#2d0a0a", border: "1px solid #7f1d1d", borderRadius: "12px", color: "#f87171", marginBottom: "24px" }}>
-            ⚠️ 数据加载失败: {error}
+          <div className="error-state">
+            WARN: {error}
           </div>
         )}
 
         {!loading && overview && (
-          <>
-            {/* KPI Cards */}
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: "16px", marginBottom: "24px" }}>
-              <KpiCard label="注册用户" value={fmt(s!.userCount)} sub={`${s!.activeUsers} 人活跃`} icon="👥" accent="#6366f1" />
-              <KpiCard label="请求总量" value={fmt(s!.requestCount)} sub={`成功率 ${s!.successRate}%`} icon="⚡" accent="#22d3ee" />
-              <KpiCard label="成功 / 失败" value={`${fmt(s!.successCount)} / ${fmt(s!.failureCount)}`} icon="✅" accent="#22c55e" />
-              <KpiCard label="Token 消耗" value={s!.totalTokens > 1e6 ? `${(s!.totalTokens / 1e6).toFixed(2)}M` : fmt(s!.totalTokens)} icon="🧮" accent="#f59e0b" />
-              <KpiCard label="平均 TPM" value={fmt(s!.avgTpm)} sub="每分钟 Token" icon="⏱️" accent="#a78bfa" />
-              <KpiCard label="平均响应" value={`${(s!.averageDurationMs / 1000).toFixed(1)}s`} icon="🚀" accent="#34d399" />
-              <KpiCard label="累计费用" value={`$${s!.responseCost.toFixed(4)}`} icon="💰" accent="#fb923c" />
-              <KpiCard label="文件 / 案件" value={`${fmt(s!.docCount)} / ${fmt(s!.caseCount)}`} sub={`会话 ${fmt(s!.sessionCount)}`} icon="📁" accent="#f472b6" />
+          <div className="dashboard-content animate-in">
+            {/* KPI Grid */}
+            <div className="kpi-grid">
+              <KpiCard label="ACTIVE USERS" value={fmt(s!.activeUsers)} sub={`/ ${fmt(s!.userCount)} TOTAL`} />
+              <KpiCard label="REQUESTS" value={fmt(s!.requestCount)} sub={`${s!.successRate}% SUCCESS`} />
+              <KpiCard label="TOKENS INGESTED" value={s!.totalTokens > 1e6 ? `${(s!.totalTokens / 1e6).toFixed(2)}M` : fmt(s!.totalTokens)} sub={`${fmt(s!.avgTpm)} TPM`} />
+              <KpiCard label="COMPUTE COST" value={`$${s!.responseCost.toFixed(4)}`} sub={`AVG ${(s!.averageDurationMs / 1000).toFixed(2)}s`} />
+              <KpiCard label="FILES INDEXED" value={fmt(s!.docCount)} sub={`IN ${fmt(s!.caseCount)} CASES`} />
             </div>
 
-            {/* Tabs */}
-            <div style={{ display: "flex", gap: "2px", marginBottom: "24px", background: "#0a1628", padding: "4px", borderRadius: "12px", width: "fit-content" }}>
+            {/* Tab Navigation */}
+            <div className="tab-nav">
               {TABS.map(t => (
-                <button key={t} onClick={() => setTab(t)}
-                  style={{ padding: "8px 18px", borderRadius: "8px", border: "none", background: tab === t ? "#1e293b" : "transparent", color: tab === t ? "#e2e8f0" : "#64748b", cursor: "pointer", fontSize: "13px", fontWeight: tab === t ? 600 : 400, transition: "all 0.15s" }}>
+                <button key={t} onClick={() => setTab(t)} data-active={tab === t}>
                   {t}
                 </button>
               ))}
             </div>
 
-            {/* ── 概览 ─────────────────────────────────────────────────── */}
-            {tab === "概览" && (
-              <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
-                <Section title={`请求趋势 · 近 ${days} 天`}>
+            {/* ── OVERVIEW ───────────────────────────────────────────── */}
+            {tab === "OVERVIEW" && (
+              <div className="content-grid">
+                <Section title={`TELEMETRY · LAST ${days} DAYS`} className="col-span-full">
                   <LineChart data={overview.daily} />
-                  <div style={{ display: "flex", gap: "24px", marginTop: "12px", fontSize: "12px", color: "#64748b" }}>
-                    <span>▪ <span style={{ color: "#a5b4fc" }}>实线</span> = 请求数（左轴）</span>
-                    <span>▪ <span style={{ color: "#67e8f9" }}>虚线</span> = Token（右轴）</span>
+                </Section>
+                <Section title="24H DISTRIBUTION" className="col-span-2">
+                  <BarChart data={overview.hourly} />
+                </Section>
+                <Section title="MODEL ALLOCATION" className="col-span-1">
+                  <DonutChart items={overview.modelMix.slice(0, 5).map(m => ({ label: m.label.replace("Gemini", "GM").replace("Claude", "CL"), value: m.count }))} />
+                </Section>
+                
+                {/* Recent users + docs */}
+                <Section title="NEW REGISTRATIONS" className="col-span-1">
+                  <div className="table-wrap">
+                    <table>
+                      <thead><tr><Th>IDENTITY</Th><Th align="right">REQS</Th><Th align="right">JOINED</Th></tr></thead>
+                      <tbody>
+                        {overview.recentUsers.map(u => (
+                          <tr key={u.id}>
+                            <Td>
+                              <div className="td-primary">{u.displayName}</div>
+                              <div className="td-secondary">{u.phone || u.email || u.id.slice(0,8)}</div>
+                            </Td>
+                            <Td mono align="right">{fmt(u.requestCount)}</Td>
+                            <Td mono align="right">{fmtDate(u.createdAt)}</Td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 </Section>
-                <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: "20px" }}>
-                  <Section title="24 小时调用分布">
-                    <BarChart data={overview.hourly} />
-                  </Section>
-                  <Section title="模型调用分布">
-                    <DonutChart items={overview.modelMix.slice(0, 8).map(m => ({ label: m.label, value: m.count }))} />
-                  </Section>
-                </div>
-                {/* Recent users + docs quick view */}
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "20px" }}>
-                  <Section title="最近注册用户">
-                    <div style={{ overflowX: "auto" }}>
-                      <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                        <thead><tr><Th>用户</Th><Th>手机/邮箱</Th><Th align="right">请求数</Th><Th>注册时间</Th></tr></thead>
-                        <tbody>
-                          {overview.recentUsers.map(u => (
-                            <tr key={u.id} style={{ borderTop: "1px solid #1e293b" }}>
-                              <Td><div style={{ fontWeight: 500, color: "#e2e8f0" }}>{u.displayName}</div><div style={{ fontSize: "11px", color: "#475569" }}>{u.role}</div></Td>
-                              <Td mono>{u.phone || u.email || "—"}</Td>
-                              <Td align="right">{u.requestCount}</Td>
-                              <Td>{fmtDate(u.createdAt)}</Td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </Section>
-                  <Section title="最近上传文件">
-                    <div style={{ overflowX: "auto" }}>
-                      <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                        <thead><tr><Th>文件名</Th><Th>大小</Th><Th>状态</Th><Th>时间</Th></tr></thead>
-                        <tbody>
-                          {overview.recentDocs.slice(0, 10).map(d => (
-                            <tr key={d.id} style={{ borderTop: "1px solid #1e293b" }}>
-                              <Td><div style={{ maxWidth: "180px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={d.filename}>{d.filename}</div></Td>
-                              <Td>{fmtSize(d.sizeBytes)}</Td>
-                              <Td><span style={{ color: parseStatusColor(d.parseStatus), fontSize: "12px", fontWeight: 600 }}>{d.parseStatus}</span></Td>
-                              <Td>{fmtTime(d.uploadedAt)}</Td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </Section>
-                </div>
+                <Section title="INDEXED DOCUMENTS" className="col-span-2">
+                  <div className="table-wrap">
+                    <table>
+                      <thead><tr><Th>FILENAME</Th><Th align="right">SIZE</Th><Th>STATUS</Th><Th align="right">UPLOADED</Th></tr></thead>
+                      <tbody>
+                        {overview.recentDocs.slice(0, 10).map(d => (
+                          <tr key={d.id}>
+                            <Td truncate><span title={d.filename}>{d.filename}</span></Td>
+                            <Td mono align="right">{fmtSize(d.sizeBytes)}</Td>
+                            <Td><Badge text={d.parseStatus.toUpperCase()} active={d.parseStatus === "completed"} /></Td>
+                            <Td mono align="right">{fmtTime(d.uploadedAt)}</Td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </Section>
               </div>
             )}
 
-            {/* ── 用户排行 ──────────────────────────────────────────────── */}
-            {tab === "用户排行" && (
-              <Section title="用户使用排行榜">
-                <div style={{ overflowX: "auto" }}>
-                  <table style={{ width: "100%", borderCollapse: "collapse" }}>
+            {/* ── LEADERBOARD ────────────────────────────────────────── */}
+            {tab === "LEADERBOARD" && (
+              <Section title="UTILIZATION RANKING">
+                <div className="table-wrap">
+                  <table>
                     <thead>
                       <tr>
-                        <Th>#</Th><Th>用户</Th><Th>标识</Th><Th align="right">请求数</Th><Th align="right">Token</Th>
-                        <Th align="right">费用($)</Th><Th align="right">成功率</Th><Th align="right">平均耗时</Th><Th>最后活跃</Th>
+                        <Th mono>#</Th><Th>USER</Th><Th>IDENTITY</Th>
+                        <Th align="right">REQS</Th><Th align="right">TOKENS</Th>
+                        <Th align="right">COST ($)</Th><Th align="right">SR %</Th>
+                        <Th align="right">LATENCY</Th><Th align="right">LAST SEEN</Th>
                       </tr>
                     </thead>
                     <tbody>
                       {overview.userLeaderboard.map((u, i) => (
-                        <tr key={u.userId} style={{ borderTop: "1px solid #1e293b", background: i === 0 ? "#1a1730" : undefined }}>
-                          <Td><span style={{ color: i < 3 ? ["#fbbf24", "#94a3b8", "#cd7c3a"][i] : "#475569", fontWeight: 700 }}>{i + 1}</span></Td>
+                        <tr key={u.userId} data-top={i === 0}>
+                          <Td mono>{String(i + 1).padStart(2, '0')}</Td>
                           <Td>
-                            <div style={{ fontWeight: 500, color: "#e2e8f0" }}>{u.displayName}</div>
-                            <div style={{ fontSize: "11px", color: "#475569" }}>{u.role}</div>
+                            <div className="td-primary">{u.displayName}</div>
+                            <div className="td-secondary">{u.role.toUpperCase()}</div>
                           </Td>
-                          <Td mono style={{ fontSize: "12px", color: "#64748b", maxWidth: "140px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{u.identifier}</Td>
-                          <Td align="right"><span style={{ color: "#a5b4fc", fontWeight: 600 }}>{fmt(u.requestCount)}</span></Td>
-                          <Td align="right">{fmt(u.totalTokens)}</Td>
-                          <Td align="right">${u.responseCost.toFixed(4)}</Td>
-                          <Td align="right"><span style={{ color: u.successRate >= 90 ? "#22c55e" : u.successRate >= 70 ? "#f59e0b" : "#ef4444" }}>{u.successRate}%</span></Td>
-                          <Td align="right">{(u.averageDurationMs / 1000).toFixed(1)}s</Td>
-                          <Td>{fmtTime(u.lastSeen)}</Td>
+                          <Td mono truncate>{u.identifier}</Td>
+                          <Td mono align="right">{fmt(u.requestCount)}</Td>
+                          <Td mono align="right">{fmt(u.totalTokens)}</Td>
+                          <Td mono align="right">{u.responseCost.toFixed(4)}</Td>
+                          <Td mono align="right">{u.successRate.toFixed(1)}</Td>
+                          <Td mono align="right">{(u.averageDurationMs / 1000).toFixed(2)}s</Td>
+                          <Td mono align="right">{fmtTime(u.lastSeen)}</Td>
                         </tr>
                       ))}
                     </tbody>
@@ -487,34 +523,34 @@ export default function AdminPage() {
               </Section>
             )}
 
-            {/* ── 最近请求 ──────────────────────────────────────────────── */}
-            {tab === "最近请求" && (
-              <Section title="最近 20 条请求">
-                <div style={{ overflowX: "auto" }}>
-                  <table style={{ width: "100%", borderCollapse: "collapse" }}>
+            {/* ── RECENT LOGS ────────────────────────────────────────── */}
+            {tab === "RECENT LOGS" && (
+              <Section title="INVOCATION STREAM (LAST 20)">
+                <div className="table-wrap">
+                  <table>
                     <thead>
-                      <tr><Th>时间</Th><Th>用户</Th><Th>模型</Th><Th align="right">Token</Th><Th align="right">耗时</Th><Th>状态</Th><Th>Prompt 预览</Th></tr>
+                      <tr><Th align="right">TIMESTAMP</Th><Th>USER</Th><Th>MODEL</Th><Th align="right">TOKENS</Th><Th align="right">LATENCY</Th><Th>STATUS</Th><Th>PROMPT PREVIEW</Th></tr>
                     </thead>
                     <tbody>
                       {overview.recent.map(r => (
-                        <>
-                          <tr key={r.id} style={{ borderTop: "1px solid #1e293b", cursor: r.error ? "pointer" : undefined }} onClick={() => setExpandedReq(expandedReq === r.id ? null : r.id)}>
-                            <Td mono style={{ fontSize: "11px", whiteSpace: "nowrap" }}>{fmtTime(r.createdAt)}</Td>
-                            <Td><div style={{ fontSize: "12px", maxWidth: "100px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.userName}</div></Td>
-                            <Td><div style={{ fontSize: "12px", maxWidth: "120px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.modelLabel}</div></Td>
-                            <Td align="right">{fmt(r.totalTokens)}</Td>
-                            <Td align="right">{(r.durationMs / 1000).toFixed(1)}s</Td>
-                            <Td><StatusBadge ok={r.success} /></Td>
-                            <Td><div style={{ maxWidth: "260px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "#94a3b8", fontSize: "12px" }}>{r.promptPreview}</div></Td>
+                        <React.Fragment key={r.id}>
+                          <tr onClick={() => setExpandedReq(expandedReq === r.id ? null : r.id)} className={r.error ? "clickable-row" : ""}>
+                            <Td mono align="right">{fmtTime(r.createdAt)}</Td>
+                            <Td truncate>{r.userName}</Td>
+                            <Td truncate>{r.modelLabel}</Td>
+                            <Td mono align="right">{fmt(r.totalTokens)}</Td>
+                            <Td mono align="right">{(r.durationMs / 1000).toFixed(2)}s</Td>
+                            <Td><StatusDot ok={r.success} /></Td>
+                            <Td truncate><span className="text-muted">{r.promptPreview}</span></Td>
                           </tr>
                           {expandedReq === r.id && r.error && (
-                            <tr key={`${r.id}-err`} style={{ background: "#1a0a0a" }}>
-                              <td colSpan={7} style={{ padding: "10px 12px" }}>
-                                <pre style={{ fontSize: "11px", color: "#f87171", margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-all" }}>{r.error}</pre>
+                            <tr key={`${r.id}-err`} className="error-trace-row">
+                              <td colSpan={7}>
+                                <div className="error-trace-content mono tabular">{r.error}</div>
                               </td>
                             </tr>
                           )}
-                        </>
+                        </React.Fragment>
                       ))}
                     </tbody>
                   </table>
@@ -522,26 +558,26 @@ export default function AdminPage() {
               </Section>
             )}
 
-            {/* ── 文件列表 ──────────────────────────────────────────────── */}
-            {tab === "文件列表" && (
-              <Section title={`文件管理 · 共 ${files?.total ?? "..."} 条`}>
-                <div style={{ overflowX: "auto" }}>
-                  <table style={{ width: "100%", borderCollapse: "collapse" }}>
+            {/* ── DOCUMENTS ──────────────────────────────────────────── */}
+            {tab === "DOCUMENTS" && (
+              <Section title="DOCUMENT INDEX">
+                <div className="table-wrap">
+                  <table>
                     <thead>
-                      <tr><Th>文件名</Th><Th>类型</Th><Th align="right">大小</Th><Th>解析状态</Th><Th>上传时间</Th><Th>上传者</Th></tr>
+                      <tr><Th>FILENAME</Th><Th>TYPE</Th><Th align="right">SIZE</Th><Th>PIPELINE STATUS</Th><Th align="right">UPLOADED</Th><Th>OWNER ID</Th></tr>
                     </thead>
                     <tbody>
                       {files?.files.map(f => (
-                        <tr key={f.id} style={{ borderTop: "1px solid #1e293b" }}>
-                          <Td><div style={{ maxWidth: "260px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={f.filename}>{f.filename}</div></Td>
-                          <Td><span style={{ fontSize: "11px", padding: "2px 6px", borderRadius: "4px", background: "#1e293b", color: "#94a3b8" }}>{f.type || f.mimeType.split("/")[1]}</span></Td>
-                          <Td align="right">{fmtSize(f.sizeBytes)}</Td>
-                          <Td><span style={{ color: parseStatusColor(f.parseStatus), fontSize: "12px", fontWeight: 600 }}>{f.parseStatus}</span></Td>
-                          <Td>{fmtTime(f.uploadedAt)}</Td>
-                          <Td mono style={{ fontSize: "11px", color: "#64748b" }}>{f.lawyerId.slice(-8)}</Td>
+                        <tr key={f.id}>
+                          <Td truncate><span title={f.filename}>{f.filename}</span></Td>
+                          <Td mono><Badge text={(f.type || f.mimeType.split("/")[1]).toUpperCase()} /></Td>
+                          <Td mono align="right">{fmtSize(f.sizeBytes)}</Td>
+                          <Td><Badge text={f.parseStatus.toUpperCase()} active={f.parseStatus === "completed"} /></Td>
+                          <Td mono align="right">{fmtTime(f.uploadedAt)}</Td>
+                          <Td mono>{f.lawyerId.slice(-8)}</Td>
                         </tr>
                       ))}
-                      {!files?.files?.length && <tr><td colSpan={6} style={{ textAlign: "center", padding: "40px", color: "#475569" }}>加载中...</td></tr>}
+                      {!files?.files?.length && <tr><td colSpan={6} className="empty-row">NO DOCUMENTS</td></tr>}
                     </tbody>
                   </table>
                 </div>
@@ -549,58 +585,592 @@ export default function AdminPage() {
               </Section>
             )}
 
-            {/* ── 用户管理 ──────────────────────────────────────────────── */}
-            {tab === "用户管理" && (
+            {/* ── USERS ──────────────────────────────────────────────── */}
+            {tab === "USERS" && (
               <Section
-                title={`用户管理 · 共 ${users?.total ?? "..."} 条`}
+                title="USER DIRECTORY"
                 action={
                   <input
                     value={userSearch}
                     onChange={e => { setUserSearch(e.target.value); setUserPage(1); }}
-                    placeholder="搜索手机 / 邮箱 / 昵称..."
-                    style={{ padding: "6px 12px", borderRadius: "8px", border: "1px solid #334155", background: "#1e293b", color: "#e2e8f0", fontSize: "12px", width: "220px", outline: "none" }}
+                    placeholder="SEARCH ALIAS / ID..."
+                    className="search-input mono"
                   />
                 }
               >
-                <div style={{ overflowX: "auto" }}>
-                  <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <div className="table-wrap">
+                  <table>
                     <thead>
-                      <tr><Th>昵称</Th><Th>手机/邮箱</Th><Th>角色</Th><Th align="right">请求数</Th><Th align="right">Token</Th><Th align="right">费用($)</Th><Th>注册时间</Th><Th>最后登录</Th></tr>
+                      <tr><Th>ALIAS</Th><Th>IDENTITY</Th><Th>ROLE</Th><Th align="right">REQS</Th><Th align="right">TOKENS</Th><Th align="right">COST ($)</Th><Th align="right">JOINED</Th><Th align="right">LAST LOGIN</Th></tr>
                     </thead>
                     <tbody>
                       {users?.users.map(u => (
-                        <tr key={u.id} style={{ borderTop: "1px solid #1e293b" }}>
-                          <Td><span style={{ fontWeight: 500, color: "#e2e8f0" }}>{u.displayName}</span></Td>
-                          <Td mono style={{ fontSize: "12px" }}>{u.phone || u.email || "—"}</Td>
-                          <Td><span style={{ padding: "2px 8px", borderRadius: "999px", fontSize: "11px", fontWeight: 600, background: u.role === "admin" ? "#1e1b4b" : "#1e293b", color: u.role === "admin" ? "#a5b4fc" : "#64748b" }}>{u.role}</span></Td>
-                          <Td align="right">{fmt(u.requestCount)}</Td>
-                          <Td align="right">{fmt(u.totalTokens)}</Td>
-                          <Td align="right">${u.responseCost.toFixed(4)}</Td>
-                          <Td>{fmtDate(u.createdAt)}</Td>
-                          <Td>{fmtTime(u.lastLoginAt)}</Td>
+                        <tr key={u.id}>
+                          <Td>{u.displayName}</Td>
+                          <Td mono>{u.phone || u.email || "—"}</Td>
+                          <Td><Badge text={u.role.toUpperCase()} active={u.role === "admin"} /></Td>
+                          <Td mono align="right">{fmt(u.requestCount)}</Td>
+                          <Td mono align="right">{fmt(u.totalTokens)}</Td>
+                          <Td mono align="right">{u.responseCost.toFixed(4)}</Td>
+                          <Td mono align="right">{fmtDate(u.createdAt)}</Td>
+                          <Td mono align="right">{fmtTime(u.lastLoginAt)}</Td>
                         </tr>
                       ))}
-                      {!users?.users?.length && <tr><td colSpan={8} style={{ textAlign: "center", padding: "40px", color: "#475569" }}>加载中...</td></tr>}
+                      {!users?.users?.length && <tr><td colSpan={8} className="empty-row">NO USERS MATCH</td></tr>}
                     </tbody>
                   </table>
                 </div>
                 {users && <Pagination page={users.page} total={users.total} limit={20} onPage={p => setUserPage(p)} />}
               </Section>
             )}
-          </>
+          </div>
         )}
       </main>
 
       <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-        * { box-sizing: border-box; }
-        body { margin: 0; }
-        button { font-family: inherit; }
-        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
-        ::-webkit-scrollbar { width: 6px; height: 6px; }
-        ::-webkit-scrollbar-track { background: #0a1628; }
-        ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 3px; }
-        tr:hover > td { background: rgba(99,102,241,0.04); }
+        /* 
+         * FlowMind Admin Theme - "Cold Luxury / Dark Tech"
+         * Conforming to Taste-Skill aesthetics: off-black, silver-grey, sharp contrast,
+         * single saturated pop (electric-primary), tabular-nums everywhere for data.
+         */
+        
+        :root {
+          --bg-root: #040507;
+          --bg-panel: rgba(10, 12, 16, 0.4);
+          --bg-card: rgba(10, 12, 16, 0.7);
+          --bg-hover: #12141a;
+          
+          --border: #1a1d24;
+          --border-light: #242830;
+          
+          --text-primary: #f1f5f9;
+          --text-secondary: #94a3b8;
+          --text-muted: #64748b;
+          
+          --accent-primary: #e2e8f0; /* Silver / Chrome default accent */
+          --accent-emerald: #10b981;
+          --accent-amber: #f59e0b;
+          --accent-rose: #f43f5e;
+        }
+
+        * {
+          box-sizing: border-box;
+          margin: 0;
+          padding: 0;
+        }
+
+        body {
+          background-color: var(--bg-root);
+          color: var(--text-primary);
+          -webkit-font-smoothing: antialiased;
+        }
+
+        .admin-layout {
+          font-family: 'Inter', system-ui, sans-serif;
+          min-height: 100vh;
+          display: flex;
+          flex-direction: column;
+          background: radial-gradient(circle at 50% 0%, #12151e 0%, var(--bg-root) 100%);
+        }
+
+        .mono {
+          font-family: ui-monospace, 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', monospace;
+          letter-spacing: -0.02em;
+        }
+
+        .tabular {
+          font-family: ui-monospace, 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', monospace;
+          font-variant-numeric: tabular-nums;
+          letter-spacing: -0.02em;
+        }
+        
+        .truncate {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+
+        .text-muted { color: var(--text-muted); }
+
+        /* HEADER */
+        .admin-header {
+          height: 64px;
+          border-bottom: 1px solid var(--border);
+          background: rgba(4, 5, 7, 0.8);
+          backdrop-filter: blur(16px);
+          -webkit-backdrop-filter: blur(16px);
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          padding: 0 32px;
+          position: sticky;
+          top: 0;
+          z-index: 100;
+        }
+
+        .header-brand {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+        }
+
+        .brand-logo {
+          width: 14px;
+          height: 14px;
+          background: var(--text-primary);
+          border-radius: 2px;
+        }
+
+        .brand-name {
+          font-weight: 600;
+          font-size: 13px;
+          letter-spacing: 0.05em;
+        }
+
+        .brand-version {
+          font-size: 10px;
+          color: var(--text-muted);
+          padding: 2px 6px;
+          background: var(--bg-panel);
+          border-radius: 4px;
+          border: 1px solid var(--border);
+        }
+
+        .header-actions {
+          display: flex;
+          align-items: center;
+          gap: 32px;
+        }
+
+        .days-toggle {
+          display: flex;
+          background: rgba(255, 255, 255, 0.03);
+          border: 1px solid var(--border);
+          border-radius: 6px;
+          padding: 2px;
+        }
+
+        .days-toggle button {
+          background: transparent;
+          border: none;
+          color: var(--text-muted);
+          font-size: 11px;
+          padding: 4px 10px;
+          border-radius: 4px;
+          cursor: pointer;
+          transition: all 0.2s;
+        }
+
+        .days-toggle button[data-active="true"] {
+          background: var(--border-light);
+          color: var(--text-primary);
+        }
+
+        .refresh-status {
+          font-size: 11px;
+          color: var(--text-muted);
+          display: flex;
+          align-items: center;
+          gap: 6px;
+        }
+
+        .pulse-dot {
+          width: 6px;
+          height: 6px;
+          background: var(--text-muted);
+          border-radius: 50%;
+          animation: pulse 2s infinite;
+        }
+
+        .action-btn {
+          background: transparent;
+          border: none;
+          color: var(--text-muted);
+          font-size: 11px;
+          font-family: ui-monospace, 'SFMono-Regular', monospace;
+          cursor: pointer;
+          transition: color 0.2s;
+          letter-spacing: 0.05em;
+        }
+        .action-btn:hover { color: var(--text-primary); }
+
+        /* MAIN AREA */
+        .admin-main {
+          flex: 1;
+          padding: 48px 32px;
+          max-width: 1400px;
+          margin: 0 auto;
+          width: 100%;
+        }
+
+        /* LOADING & ERROR */
+        .loading-state, .error-state {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 160px 0;
+          font-family: ui-monospace, 'SFMono-Regular', monospace;
+          font-size: 12px;
+          color: var(--text-muted);
+          gap: 12px;
+          letter-spacing: 0.05em;
+        }
+        .error-state { color: var(--accent-rose); }
+        .spinner {
+          width: 14px; height: 14px;
+          border: 2px solid var(--border-light);
+          border-top-color: var(--text-primary);
+          border-radius: 50%;
+          animation: spin 1s linear infinite;
+        }
+
+        /* ANIMATION UTILS */
+        .animate-in {
+          animation: fadeUp 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+
+        @keyframes fadeUp {
+          from { opacity: 0; transform: translateY(12px); filter: blur(4px); }
+          to { opacity: 1; transform: translateY(0); filter: blur(0); }
+        }
+        @keyframes pulse {
+          0%, 100% { opacity: 1; }
+          50% { opacity: 0.4; }
+        }
+        @keyframes spin {
+          to { transform: rotate(360deg); }
+        }
+
+        /* DASHBOARD GRID */
+        .kpi-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+          gap: 1px;
+          margin-bottom: 48px;
+          background: var(--border); /* for 1px hairline grid */
+          border: 1px solid var(--border);
+        }
+
+        .kpi-card {
+          background: var(--bg-card);
+          backdrop-filter: blur(8px);
+          -webkit-backdrop-filter: blur(8px);
+          padding: 24px;
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+          transition: background-color 0.3s;
+        }
+        .kpi-card:hover {
+          background: var(--bg-hover);
+        }
+
+        .kpi-value {
+          font-size: 32px;
+          font-weight: 400;
+          color: var(--text-primary);
+          line-height: 1;
+          letter-spacing: -0.03em;
+        }
+
+        .kpi-label {
+          font-size: 11px;
+          color: var(--text-secondary);
+          text-transform: uppercase;
+          letter-spacing: 0.05em;
+          font-weight: 500;
+          font-family: ui-monospace, 'SFMono-Regular', monospace;
+        }
+
+        .kpi-sub {
+          font-size: 11px;
+          color: var(--text-muted);
+        }
+
+        /* TAB NAVIGATION */
+        .tab-nav {
+          display: flex;
+          gap: 32px;
+          border-bottom: 1px solid var(--border);
+          margin-bottom: 32px;
+        }
+
+        .tab-nav button {
+          background: transparent;
+          border: none;
+          padding: 0 0 16px 0;
+          font-size: 12px;
+          font-family: ui-monospace, 'SFMono-Regular', monospace;
+          color: var(--text-muted);
+          cursor: pointer;
+          position: relative;
+          transition: color 0.2s;
+          letter-spacing: 0.05em;
+        }
+
+        .tab-nav button:hover {
+          color: var(--text-primary);
+        }
+
+        .tab-nav button[data-active="true"] {
+          color: var(--text-primary);
+        }
+
+        .tab-nav button[data-active="true"]::after {
+          content: '';
+          position: absolute;
+          bottom: -1px;
+          left: 0;
+          right: 0;
+          height: 1px;
+          background: var(--text-primary);
+        }
+
+        /* SECTIONS & GRID */
+        .content-grid {
+          display: grid;
+          grid-template-columns: repeat(3, 1fr);
+          gap: 32px;
+        }
+        .col-span-1 { grid-column: span 1; }
+        .col-span-2 { grid-column: span 2; }
+        .col-span-full { grid-column: span 3; }
+
+        @media (max-width: 1024px) {
+          .content-grid { grid-template-columns: 1fr; }
+          .col-span-1, .col-span-2, .col-span-full { grid-column: span 1; }
+        }
+
+        .section-card {
+          display: flex;
+          flex-direction: column;
+          gap: 16px;
+        }
+
+        .section-header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+        }
+
+        .section-title {
+          font-size: 11px;
+          font-weight: 500;
+          color: var(--text-secondary);
+          letter-spacing: 0.05em;
+          font-family: ui-monospace, 'SFMono-Regular', monospace;
+        }
+
+        .search-input {
+          background: transparent;
+          border: none;
+          border-bottom: 1px solid var(--border);
+          color: var(--text-primary);
+          font-size: 11px;
+          padding: 4px 0;
+          width: 200px;
+          outline: none;
+          transition: border-color 0.2s;
+        }
+        .search-input:focus { border-bottom-color: var(--accent-primary); }
+        .search-input::placeholder { color: var(--text-muted); }
+
+        /* TABLES */
+        .table-wrap {
+          width: 100%;
+          overflow-x: auto;
+          background: rgba(10, 12, 16, 0.4);
+          border: 1px solid var(--border);
+          border-radius: 8px;
+        }
+
+        table {
+          width: 100%;
+          border-collapse: collapse;
+          text-align: left;
+        }
+
+        .data-th {
+          font-size: 10px;
+          font-weight: 500;
+          color: var(--text-muted);
+          padding: 12px 16px;
+          border-bottom: 1px solid var(--border);
+          white-space: nowrap;
+          background: var(--bg-card);
+        }
+
+        .data-td {
+          font-size: 13px;
+          color: var(--text-secondary);
+          padding: 12px 16px;
+          border-bottom: 1px solid var(--border);
+        }
+
+        .truncate-td {
+          max-width: 200px;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+
+        tr:hover .data-td { background: rgba(255, 255, 255, 0.02); }
+        tr[data-top="true"] .data-td { color: var(--text-primary); }
+
+        .td-primary { font-weight: 500; color: var(--text-primary); font-size: 13px; }
+        .td-secondary { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+
+        .empty-row {
+          text-align: center;
+          padding: 48px !important;
+          color: var(--text-muted);
+          font-size: 11px;
+          font-family: ui-monospace, 'SFMono-Regular', monospace;
+        }
+
+        .clickable-row {
+          cursor: pointer;
+        }
+        
+        .error-trace-row td {
+          padding: 0 0 16px 0 !important;
+          border-bottom: 1px solid var(--border);
+        }
+        .error-trace-content {
+          background: #110808;
+          color: var(--accent-rose);
+          font-size: 11px;
+          padding: 12px;
+          border-left: 2px solid var(--accent-rose);
+          white-space: pre-wrap;
+          word-break: break-all;
+        }
+
+        /* BADGES & DOTS */
+        .badge {
+          display: inline-block;
+          padding: 2px 6px;
+          border-radius: 4px;
+          font-size: 10px;
+          background: var(--border);
+          color: var(--text-muted);
+          font-family: ui-monospace, 'SFMono-Regular', monospace;
+          letter-spacing: 0.05em;
+        }
+        .badge[data-active="true"] {
+          background: var(--text-primary);
+          color: var(--bg-root);
+        }
+
+        .status-badge {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          font-size: 10px;
+          font-family: ui-monospace, 'SFMono-Regular', monospace;
+          color: var(--text-muted);
+          letter-spacing: 0.05em;
+        }
+        .status-badge[data-ok="true"] { color: var(--text-secondary); }
+        .status-dot {
+          width: 6px;
+          height: 6px;
+          border-radius: 50%;
+          background: var(--accent-rose);
+        }
+        .status-badge[data-ok="true"] .status-dot { background: var(--accent-emerald); }
+
+        /* CHARTS */
+        .chart-empty {
+          height: 220px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 11px;
+          font-family: ui-monospace, 'SFMono-Regular', monospace;
+          color: var(--text-muted);
+          letter-spacing: 0.05em;
+          border: 1px dashed var(--border);
+          border-radius: 8px;
+        }
+
+        .donut-container {
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 24px;
+          padding: 24px 0;
+        }
+        
+        .donut-svg {
+          width: 140px;
+          height: 140px;
+        }
+        
+        .donut-slice {
+          transition: opacity 0.2s;
+        }
+        .donut-slice:hover { opacity: 0.8; }
+
+        .donut-legend {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+          width: 100%;
+        }
+
+        .donut-legend-item {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          font-size: 12px;
+        }
+
+        .donut-legend-swatch {
+          width: 8px;
+          height: 8px;
+          border-radius: 2px;
+          flex-shrink: 0;
+        }
+
+        .donut-legend-label {
+          color: var(--text-secondary);
+          flex: 1;
+        }
+
+        .donut-legend-value {
+          color: var(--text-muted);
+          font-size: 11px;
+        }
+
+        /* PAGINATION */
+        .pagination {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          padding-top: 16px;
+          font-size: 11px;
+        }
+        
+        .pagination-info {
+          color: var(--text-muted);
+        }
+
+        .pagination-controls {
+          display: flex;
+          gap: 4px;
+        }
+
+        .pagination-controls button {
+          background: transparent;
+          border: none;
+          color: var(--text-muted);
+          padding: 4px 8px;
+          cursor: pointer;
+          transition: color 0.2s;
+        }
+        .pagination-controls button:hover { color: var(--text-primary); }
+        .pagination-controls button[data-active="true"] { color: var(--text-primary); font-weight: 600; }
       `}</style>
     </div>
   );
