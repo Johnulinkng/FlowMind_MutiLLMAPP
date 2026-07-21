@@ -1,6 +1,0 @@
-Claims
-1. An authentication method, characterized in that it comprises:
-receiving, by a first device, a first message, wherein the first message contains an encrypted sequence number, a first random number, and first authentication information;
-calculating, by the first device, second authentication information based on a shared key, the encrypted sequence number, and the first random number;
-in a case where the first authentication information is the same as the second authentication information, calculating, by the first device, third authentication information based on a first key, wherein the first key is related to the shared key;
-sending, by the first device, a second message, the second message carrying the third authentication information.

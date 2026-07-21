@@ -1012,6 +1012,23 @@ function Footer() {
 
 /* ─── Page ────────────────────────────────────────────────────────────────── */
 export default function LandingPage() {
+  const [isNavigating, setIsNavigating] = useState(false);
+
+  useEffect(() => {
+    const handleClick = (e: MouseEvent) => {
+      const target = (e.target as HTMLElement).closest('a');
+      if (target && target.getAttribute('href') === appLoginUrl) {
+        e.preventDefault();
+        setIsNavigating(true);
+        setTimeout(() => {
+          window.location.href = appLoginUrl;
+        }, 50);
+      }
+    };
+    document.addEventListener('click', handleClick);
+    return () => document.removeEventListener('click', handleClick);
+  }, []);
+
   return (
     <>
       <Nav />
@@ -1024,6 +1041,14 @@ export default function LandingPage() {
         <Contact />
       </main>
       <Footer />
+      {isNavigating && (
+        <div style={{ position: "fixed", inset: 0, zIndex: 9999, background: "rgba(255,255,255,0.7)", backdropFilter: "blur(6px)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
+          <div style={{ width: 36, height: 36, border: "3px solid rgba(0,0,0,0.1)", borderTopColor: "var(--accent, #0066FF)", borderRadius: "50%", animation: "fm-spin 1s linear infinite" }} />
+          <style>{`@keyframes fm-spin { 100% { transform: rotate(360deg); } }`}</style>
+          <div style={{ marginTop: 20, color: "#111", fontWeight: 600, fontSize: 16 }}>正在进入工作台...</div>
+          <div style={{ marginTop: 8, color: "#666", fontSize: 14 }}>首次加载资源可能需要几秒钟，请耐心等待</div>
+        </div>
+      )}
     </>
   );
 }

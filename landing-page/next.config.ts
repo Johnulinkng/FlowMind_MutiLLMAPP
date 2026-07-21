@@ -4,7 +4,7 @@ const isProduction = process.env.NODE_ENV === "production";
 
 const nextConfig: NextConfig = {
   output: "standalone",
-  assetPrefix: isProduction ? "/landing_assets" : undefined,
+  // assetPrefix removed because Caddy handles root /_next/static without rewrite
   devIndicators: false,
   async redirects() {
     const appOrigin = (process.env.NEXT_PUBLIC_FLOWMIND_APP_URL || "https://www.flowmind.love").replace(/\/+$/, "");
