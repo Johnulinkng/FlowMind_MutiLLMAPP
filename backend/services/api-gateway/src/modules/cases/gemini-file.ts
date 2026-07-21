@@ -157,7 +157,9 @@ async function extractTextWithGeminiInline(
 
             const raw = await response.text();
             if (!response.ok) {
-                throw new Error(`[GeminiFile] Inline generateContent failed ${response.status}: ${raw.slice(0, 1000)}`);
+                const error = new Error(`[GeminiFile] Inline generateContent failed ${response.status}: ${raw.slice(0, 1000)}`);
+                Object.assign(error, { status: response.status, responseBody: raw.slice(0, 1000) });
+                throw error;
             }
 
             const text = extractTextFromGenerateContent(JSON.parse(raw));

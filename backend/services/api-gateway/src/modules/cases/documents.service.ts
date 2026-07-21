@@ -53,6 +53,7 @@ async function retryWithBackoff<T>(
             if (err instanceof DocumentProcessingCancelledError || err?.message?.includes("cancelled")) {
                 throw err;
             }
+            if (err?.retryable === false) throw err;
             if (i < retries - 1) {
                 const backoff = delayMs * Math.pow(factor, i) + Math.random() * 1000;
                 console.warn(`[DocumentService] OCR Retryable error: ${err?.message || err}. Retrying in ${Math.round(backoff)}ms (Attempt ${i + 1}/${retries})`);
@@ -75,7 +76,31 @@ function hasMeaningfulExtractedText(text: string): boolean {
 const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
 const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
 const CASES_COLLECTION = "cases_collection";
-const EXACT_TEXT_STRUCTURE_VERSION = "office-native-body-v4";
+const EXACT_TEXT_STRUCTURE_VERSION = "office-native-body-v5";
+
+function errorHttpStatus(error: any): number | undefined {
+    const status = Number(error?.status ?? error?.statusCode);
+    return Number.isInteger(status) && status >= 100 && status <= 599 ? status : undefined;
+}
+
+function isRetryableHttpStatus(status: number | undefined): boolean {
+    if (status == null) return true;
+    return status === 408 || status === 409 || status === 425 || status === 429 || status >= 500;
+}
+
+export class DocumentOcrProviderChainError extends Error {
+    readonly code = "DOCUMENT_OCR_PROVIDER_CHAIN_FAILED";
+
+    constructor(
+        readonly primaryStatus: number | undefined,
+        readonly fallbackStatus: number | undefined,
+        readonly retryable: boolean,
+        message: string,
+    ) {
+        super(message);
+        this.name = "DocumentOcrProviderChainError";
+    }
+}
 
 export interface OfficeGraphicOcrFailure {
     objectId: string;
@@ -1242,13 +1267,21 @@ export class DocumentsService {
             if (primaryError instanceof DocumentProcessingCancelledError || primaryError?.message?.includes("cancelled")) {
                 throw primaryError;
             }
+            const primaryStatus = errorHttpStatus(primaryError);
+            const primaryRetryable = isRetryableHttpStatus(primaryStatus);
             console.warn(
-                `[DocumentService] ${getDocumentOcrProvider()} OCR failed for ${filename}; trying legal-vision through agent TCP: ${primaryError?.message || primaryError}`
+                `[DocumentOCR] primary_failed provider=${getDocumentOcrProvider()} status=${primaryStatus ?? "unknown"} `
+                + `retryable=${primaryRetryable} file=${filename} error=${primaryError?.message || primaryError}; `
+                + "trying legal-vision through agent TCP"
             );
             try {
                 return await this.extractTextWithAgentVisionFallback(localPath, filename, options);
             } catch (fallbackError: any) {
-                throw new Error(
+                const fallbackStatus = errorHttpStatus(fallbackError);
+                throw new DocumentOcrProviderChainError(
+                    primaryStatus,
+                    fallbackStatus,
+                    primaryRetryable,
                     `${getDocumentOcrProvider()} OCR failed: ${primaryError?.message || primaryError}; legal-vision fallback failed: ${fallbackError?.message || fallbackError}`
                 );
             }
@@ -1385,10 +1418,12 @@ export class DocumentsService {
             const hashes = new Map<string, Promise<string>>();
             const failures: OfficeGraphicOcrFailure[] = [];
             const policySkippedObjectIds: string[] = [];
+            const settledObjectIds = new Set<string>();
             let nextIndex = 0;
             let ocrCompletedCount = 0;
             let graphicTextDetectedCount = 0;
             let eligibleGraphicCount = 0;
+            let circuitBreakerReason = "";
             const objectCount = Math.min(images.length, OFFICE_GRAPHICS_OCR_MAX_OBJECTS);
             if (objectCount < images.length) {
                 for (let index = objectCount; index < images.length; index += 1) {
@@ -1396,10 +1431,12 @@ export class DocumentsService {
                         objectId: `graphic-object-${index + 1}`,
                         reason: `not attempted because OFFICE_GRAPHICS_OCR_MAX_OBJECTS=${OFFICE_GRAPHICS_OCR_MAX_OBJECTS}`,
                     });
+                    settledObjectIds.add(`graphic-object-${index + 1}`);
                 }
             }
             const worker = async () => {
                 while (nextIndex < objectCount) {
+                    if (circuitBreakerReason) return;
                     const index = nextIndex;
                     nextIndex += 1;
                     const image = images[index]!;
@@ -1409,6 +1446,7 @@ export class DocumentsService {
                         const buffer = Buffer.from(base64, "base64");
                         if (buffer.length < OFFICE_GRAPHICS_OCR_MIN_BYTES) {
                             policySkippedObjectIds.push(objectId);
+                            settledObjectIds.add(objectId);
                             continue;
                         }
                         if (!this.officeGraphicExtension(String(image.contentType || ""))) {
@@ -1416,6 +1454,7 @@ export class DocumentsService {
                                 objectId,
                                 reason: `unsupported content type ${String(image.contentType || "unknown")}`,
                             });
+                            settledObjectIds.add(objectId);
                             continue;
                         }
                         eligibleGraphicCount += 1;
@@ -1427,6 +1466,7 @@ export class DocumentsService {
                         }
                         const text = await pending;
                         ocrCompletedCount += 1;
+                        settledObjectIds.add(objectId);
                         if (text) {
                             embeddedText.set(`flowmind-embedded://${index}`, text);
                             graphicTextDetectedCount += 1;
@@ -1437,6 +1477,14 @@ export class DocumentsService {
                             objectId,
                             reason: String(error?.message || error).slice(0, 1_000),
                         });
+                        settledObjectIds.add(objectId);
+                        if (error?.retryable === false && !circuitBreakerReason) {
+                            circuitBreakerReason = `non-retryable provider chain failure from ${objectId}`;
+                            console.error(
+                                `[DocumentOCR] circuit_breaker_open docId=${docId} trigger=${objectId} `
+                                + `primaryStatus=${error?.primaryStatus ?? "unknown"} fallbackStatus=${error?.fallbackStatus ?? "unknown"}`
+                            );
+                        }
                     }
                 }
             };
@@ -1445,11 +1493,21 @@ export class DocumentsService {
                 () => worker(),
             ));
 
+            if (circuitBreakerReason) {
+                for (let index = 0; index < objectCount; index += 1) {
+                    const objectId = `graphic-object-${index + 1}`;
+                    if (settledObjectIds.has(objectId)) continue;
+                    failures.push({ objectId, reason: `not attempted: ${circuitBreakerReason}` });
+                    settledObjectIds.add(objectId);
+                }
+            }
+
             console.log(
                 `[DocumentService] Office graphic extraction audit docId=${docId} objects=${images.length} `
                 + `eligible=${eligibleGraphicCount} ocrCompleted=${ocrCompletedCount} graphicTextDetected=${graphicTextDetectedCount} `
                 + `policySkipped=${policySkippedObjectIds.length} `
-                + `failed=${failures.length} policySkippedObjectIds=${policySkippedObjectIds.join(",") || "none"} `
+                + `failed=${failures.length} circuitBreaker=${circuitBreakerReason ? "open" : "closed"} `
+                + `policySkippedObjectIds=${policySkippedObjectIds.join(",") || "none"} `
                 + `failedObjectIds=${failures.map(failure => failure.objectId).join(",") || "none"}`
             );
             if (failures.length > 0) {

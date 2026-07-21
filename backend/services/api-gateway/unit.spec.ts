@@ -595,7 +595,7 @@ test("DocumentsService.uploadDocumentBase64 inherits the shared exact cache vers
         filename: "canonical.docx",
         storagePath,
         contentHash,
-        parseVersionByMode: { exact: "office-native-body-v4" },
+        parseVersionByMode: { exact: "office-native-body-v5" },
         parseStatusByMode: { default: "pending", exact: "completed" },
         catalogStatus: "pending",
         ragStatus: "not_indexed",
@@ -632,7 +632,7 @@ test("DocumentsService.uploadDocumentBase64 inherits the shared exact cache vers
     assert.equal(result.deduplicated, true);
     assert.equal(result.storagePath, storagePath);
     assert.equal(result.parseStatusByMode?.exact, "completed");
-    assert.equal(result.parseVersionByMode?.exact, "office-native-body-v4");
+    assert.equal(result.parseVersionByMode?.exact, "office-native-body-v5");
 });
 
 // ─── 6. Ark OCR provider lifecycle ────────────────────────────────────────────
@@ -1056,6 +1056,54 @@ test("DocumentsService OCR falls back to agent legal-vision when the configured 
         assert.strictEqual(visionPayload.pageNumber, 1);
         assert.strictEqual(visionPayload.totalPages, 1);
         assert.ok(visionPayload.imageBase64.length > 0);
+    } finally {
+        globalThis.fetch = originalFetch;
+        process.env.DOCUMENT_OCR_PROVIDER = originalEnv.DOCUMENT_OCR_PROVIDER;
+        process.env.GEMINI_API_KEY = originalEnv.GEMINI_API_KEY;
+        process.env.GEMINI_BASE_URL = originalEnv.GEMINI_BASE_URL;
+        process.env.GEMINI_FILE_TRANSPORT = originalEnv.GEMINI_FILE_TRANSPORT;
+    }
+});
+
+test("DocumentsService OCR preserves terminal primary status for circuit breaking", async (t) => {
+    const {
+        DocumentsService,
+        DocumentOcrProviderChainError,
+    } = await import("./src/modules/cases/documents.service");
+    const originalFetch = globalThis.fetch;
+    const originalEnv = {
+        DOCUMENT_OCR_PROVIDER: process.env.DOCUMENT_OCR_PROVIDER,
+        GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+        GEMINI_BASE_URL: process.env.GEMINI_BASE_URL,
+        GEMINI_FILE_TRANSPORT: process.env.GEMINI_FILE_TRANSPORT,
+    };
+    process.env.DOCUMENT_OCR_PROVIDER = "gemini";
+    process.env.GEMINI_API_KEY = "gemini_test_key";
+    process.env.GEMINI_BASE_URL = "https://gemini.test";
+    process.env.GEMINI_FILE_TRANSPORT = "inline";
+    globalThis.fetch = (async () => new Response("quota exhausted", { status: 403 })) as any;
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-vision-circuit-breaker-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+    const imagePath = path.join(tmpDir, "page.jpg");
+    await fs.writeFile(imagePath, Buffer.from("image-bytes"));
+    const service = new DocumentsService(
+        {} as any,
+        { extractDocumentVisionText: async () => { throw new Error("fallback unavailable"); } } as any,
+        {} as any,
+    );
+
+    try {
+        await assert.rejects(
+            () => (service as any).extractTextWithOcrFallback(imagePath, "page.jpg"),
+            (error: any) => {
+                assert.ok(error instanceof DocumentOcrProviderChainError);
+                assert.equal(error.code, "DOCUMENT_OCR_PROVIDER_CHAIN_FAILED");
+                assert.equal(error.primaryStatus, 403);
+                assert.equal(error.retryable, false);
+                return true;
+            },
+        );
     } finally {
         globalThis.fetch = originalFetch;
         process.env.DOCUMENT_OCR_PROVIDER = originalEnv.DOCUMENT_OCR_PROVIDER;
