@@ -25,6 +25,7 @@ import { ParserRouter, type ParseStrategy } from "./parser-router";
 import type { ParseErrorByMode, ParseMode, ParseStatus, ParseStatusByMode } from "./parse-mode";
 import { globalSubprocessLimiter } from "../../common/subprocess-limiter";
 import { preferWorkspaceDocument } from "./document-catalog-quality";
+import type { TranslationSourceExtractionAudit } from "@flowmind/contracts";
 const DOCUMENT_READY_TIMEOUT_MS = 1_800_000;
 const DOCUMENT_READY_POLL_MS = 1_000;
 const PAGE_SEPARATOR_PREFIX = "<§§FM_PAGE";
@@ -76,7 +77,7 @@ function hasMeaningfulExtractedText(text: string): boolean {
 const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
 const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
 const CASES_COLLECTION = "cases_collection";
-const EXACT_TEXT_STRUCTURE_VERSION = "office-native-body-v5";
+const EXACT_TEXT_STRUCTURE_VERSION = "office-native-body-v6";
 
 function errorHttpStatus(error: any): number | undefined {
     const status = Number(error?.status ?? error?.statusCode);
@@ -109,11 +110,15 @@ export interface OfficeGraphicOcrFailure {
 
 export class OfficeGraphicOcrIncompleteError extends Error {
     readonly code = "OFFICE_GRAPHIC_OCR_INCOMPLETE";
+    readonly retryable: boolean;
+    readonly primaryStatus: number | undefined;
+    readonly fallbackStatus: number | undefined;
 
     constructor(
         readonly failures: OfficeGraphicOcrFailure[],
         readonly graphicObjectCount: number,
         readonly eligibleGraphicCount: number,
+        readonly extractionAudit: TranslationSourceExtractionAudit,
     ) {
         const objectIds = failures.map(failure => failure.objectId).join(",");
         const reasons = failures
@@ -125,6 +130,27 @@ export class OfficeGraphicOcrIncompleteError extends Error {
             + `objects=${graphicObjectCount} failedObjectIds=${objectIds}${reasons ? ` reasons=${reasons}` : ""}`
         );
         this.name = "OfficeGraphicOcrIncompleteError";
+        this.retryable = extractionAudit.retryable !== false;
+        this.primaryStatus = extractionAudit.primaryStatus;
+        this.fallbackStatus = extractionAudit.fallbackStatus;
+    }
+}
+
+export class PagedOcrIncompleteError extends Error {
+    readonly code = "PAGED_OCR_INCOMPLETE";
+    readonly retryable: boolean;
+    readonly primaryStatus: number | undefined;
+    readonly fallbackStatus: number | undefined;
+
+    constructor(readonly extractionAudit: TranslationSourceExtractionAudit) {
+        super(
+            `Paged OCR incomplete: failed=${extractionAudit.failedInputIds.length} `
+            + `pages=${extractionAudit.inputObjectCount} failedInputIds=${extractionAudit.failedInputIds.join(",")}`
+        );
+        this.name = "PagedOcrIncompleteError";
+        this.retryable = extractionAudit.retryable !== false;
+        this.primaryStatus = extractionAudit.primaryStatus;
+        this.fallbackStatus = extractionAudit.fallbackStatus;
     }
 }
 
@@ -483,6 +509,14 @@ export class DocumentsService {
             && canonicalDocument?.contentHash === contentHash
             ? canonicalDocument.parseVersionByMode?.exact
             : undefined;
+        const inheritedExactExtractionAudit = inheritedExactParseVersion === EXACT_TEXT_STRUCTURE_VERSION
+            && canonicalDocument?.extractionAuditByMode?.exact
+            ? {
+                ...canonicalDocument.extractionAuditByMode.exact,
+                docId: id,
+                filename: effectiveFilename,
+            }
+            : undefined;
 
         const inheritedCatalog = canonicalDocument?.contentHash === contentHash && canonicalDocument.catalogStatus === "completed"
             ? canonicalDocument.extractedMeta
@@ -498,6 +532,7 @@ export class DocumentsService {
             parseStatus: initialStatus,
             parseError: initialParseError,
             ...(inheritedExactParseVersion ? { parseVersionByMode: { exact: inheritedExactParseVersion } } : {}),
+            ...(inheritedExactExtractionAudit ? { extractionAuditByMode: { exact: inheritedExactExtractionAudit } } : {}),
             ragStatus: "not_indexed",
             contentHash,
             registryId,
@@ -781,6 +816,26 @@ export class DocumentsService {
         await this.store.documents.updateOne({ id: docId }, { $set: setPayload });
     }
 
+    private async setExactExtractionAudit(docId: string, audit: TranslationSourceExtractionAudit): Promise<void> {
+        const doc = await this.store.documents.findOne({ id: docId });
+        if (!doc) return;
+        const linkedDocuments = typeof (this.store.documents as any).find === "function"
+            ? await this.store.documents.find({ storagePath: doc.storagePath }).project({ id: 1, filename: 1 }).toArray()
+            : [doc];
+        await Promise.all(linkedDocuments.map(linkedDocument => this.store.documents.updateOne(
+            { id: linkedDocument.id },
+            {
+                $set: {
+                    "extractionAuditByMode.exact": {
+                        ...audit,
+                        docId: linkedDocument.id,
+                        filename: linkedDocument.filename || audit.filename,
+                    },
+                },
+            },
+        )));
+    }
+
     private async setRagStatus(docId: string, status: StoredFileRegistry["rag_status"]): Promise<void> {
         await Promise.all([
             this.store.fileRegistry.updateMany(
@@ -845,7 +900,10 @@ export class DocumentsService {
                     "parseVersionByMode.exact": EXACT_TEXT_STRUCTURE_VERSION,
                     "parseStatusByMode.exact": "pending" as const,
                 },
-                $unset: { "parseErrorByMode.exact": "" as const },
+                $unset: {
+                    "parseErrorByMode.exact": "" as const,
+                    "extractionAuditByMode.exact": "" as const,
+                },
             };
             if (typeof (this.store.documents as any).updateMany === "function") {
                 await this.store.documents.updateMany(sharedFilter, update);
@@ -1418,12 +1476,16 @@ export class DocumentsService {
             const hashes = new Map<string, Promise<string>>();
             const failures: OfficeGraphicOcrFailure[] = [];
             const policySkippedObjectIds: string[] = [];
+            const ocrCompletedObjectIds: string[] = [];
+            const textDetectedObjectIds: string[] = [];
             const settledObjectIds = new Set<string>();
             let nextIndex = 0;
             let ocrCompletedCount = 0;
             let graphicTextDetectedCount = 0;
             let eligibleGraphicCount = 0;
             let circuitBreakerReason = "";
+            let circuitBreakerPrimaryStatus: number | undefined;
+            let circuitBreakerFallbackStatus: number | undefined;
             const objectCount = Math.min(images.length, OFFICE_GRAPHICS_OCR_MAX_OBJECTS);
             if (objectCount < images.length) {
                 for (let index = objectCount; index < images.length; index += 1) {
@@ -1466,10 +1528,12 @@ export class DocumentsService {
                         }
                         const text = await pending;
                         ocrCompletedCount += 1;
+                        ocrCompletedObjectIds.push(objectId);
                         settledObjectIds.add(objectId);
                         if (text) {
                             embeddedText.set(`flowmind-embedded://${index}`, text);
                             graphicTextDetectedCount += 1;
+                            textDetectedObjectIds.push(objectId);
                         }
                     } catch (error: any) {
                         if (error instanceof DocumentProcessingCancelledError || error?.message?.includes("cancelled")) throw error;
@@ -1480,6 +1544,8 @@ export class DocumentsService {
                         settledObjectIds.add(objectId);
                         if (error?.retryable === false && !circuitBreakerReason) {
                             circuitBreakerReason = `non-retryable provider chain failure from ${objectId}`;
+                            circuitBreakerPrimaryStatus = Number.isFinite(error?.primaryStatus) ? Number(error.primaryStatus) : undefined;
+                            circuitBreakerFallbackStatus = Number.isFinite(error?.fallbackStatus) ? Number(error.fallbackStatus) : undefined;
                             console.error(
                                 `[DocumentOCR] circuit_breaker_open docId=${docId} trigger=${objectId} `
                                 + `primaryStatus=${error?.primaryStatus ?? "unknown"} fallbackStatus=${error?.fallbackStatus ?? "unknown"}`
@@ -1502,6 +1568,29 @@ export class DocumentsService {
                 }
             }
 
+            let text = mammothHtmlToTranslationText(result.value, embeddedText);
+            const buildExtractionAudit = (status: "passed" | "failed"): TranslationSourceExtractionAudit => ({
+                version: 1,
+                docId,
+                filename,
+                parseMode: "exact",
+                strategy: "office_native_with_graphics_ocr",
+                status,
+                inputObjectCount: images.length,
+                eligibleInputCount: eligibleGraphicCount,
+                completedInputIds: [...ocrCompletedObjectIds].sort(),
+                textDetectedInputIds: [...textDetectedObjectIds].sort(),
+                skippedByPolicyInputIds: [...policySkippedObjectIds].sort(),
+                failedInputIds: failures.map(failure => failure.objectId).sort(),
+                failures: failures.map(failure => ({ inputId: failure.objectId, reason: failure.reason })),
+                circuitBreakerOpened: Boolean(circuitBreakerReason),
+                ...(circuitBreakerPrimaryStatus != null ? { primaryStatus: circuitBreakerPrimaryStatus } : {}),
+                ...(circuitBreakerFallbackStatus != null ? { fallbackStatus: circuitBreakerFallbackStatus } : {}),
+                retryable: !circuitBreakerReason,
+                sourceCharacterCount: text.length,
+                checkedAt: new Date().toISOString(),
+            });
+
             console.log(
                 `[DocumentService] Office graphic extraction audit docId=${docId} objects=${images.length} `
                 + `eligible=${eligibleGraphicCount} ocrCompleted=${ocrCompletedCount} graphicTextDetected=${graphicTextDetectedCount} `
@@ -1511,15 +1600,21 @@ export class DocumentsService {
                 + `failedObjectIds=${failures.map(failure => failure.objectId).join(",") || "none"}`
             );
             if (failures.length > 0) {
-                throw new OfficeGraphicOcrIncompleteError(failures, images.length, eligibleGraphicCount);
+                const extractionAudit = buildExtractionAudit("failed");
+                await this.setExactExtractionAudit(docId, extractionAudit).catch((auditError: any) => {
+                    console.warn(`[DocumentService] Failed to persist exact extraction audit for ${docId}: ${auditError?.message || auditError}`);
+                });
+                throw new OfficeGraphicOcrIncompleteError(failures, images.length, eligibleGraphicCount, extractionAudit);
             }
 
-            const text = mammothHtmlToTranslationText(result.value, embeddedText);
             if (!hasMeaningfulExtractedText(text)) {
                 const raw = await mammoth.extractRawText({ buffer });
                 if (!hasMeaningfulExtractedText(raw.value)) throw new Error("Office native extraction returned empty text");
-                return raw.value;
+                text = raw.value;
             }
+            await this.setExactExtractionAudit(docId, buildExtractionAudit("passed")).catch((auditError: any) => {
+                console.warn(`[DocumentService] Failed to persist exact extraction audit for ${docId}: ${auditError?.message || auditError}`);
+            });
             console.log(
                 `[DocumentService] Office native exact extraction finished docId=${docId} bodyChars=${text.length} `
                 + `graphicObjects=${images.length} graphicOcr=${ocrCompletedCount} graphicTextDetected=${graphicTextDetectedCount} `
@@ -1561,7 +1656,8 @@ export class DocumentsService {
     private async extractPdfByPagedOcr(
         docId: string,
         pdfPath: string,
-        parseMode: ParseMode
+        parseMode: ParseMode,
+        filename = path.basename(pdfPath),
     ): Promise<string> {
         const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), `flowmind-pdf-pages-${docId}-`));
         try {
@@ -1569,13 +1665,20 @@ export class DocumentsService {
             const pagePdfs = await this.splitPdfToPagePdfs(pdfPath, pagePrefix);
 
             const pageTexts: string[] = new Array(pagePdfs.length);
+            const failures: OfficeGraphicOcrFailure[] = [];
+            const completedInputIds: string[] = [];
+            const textDetectedInputIds: string[] = [];
+            const settledInputIds = new Set<string>();
             let nextIndex = 0;
-            let failedPageCount = 0;
+            let circuitBreakerReason = "";
+            let circuitBreakerPrimaryStatus: number | undefined;
+            let circuitBreakerFallbackStatus: number | undefined;
             const startedAt = Date.now();
             const workerCount = Math.max(1, Math.min(EXACT_PAGED_OCR_CONCURRENCY, pagePdfs.length));
             const workers = Array.from({ length: workerCount }, async () => {
                 while (true) {
                     await this.throwIfCancelled(docId, parseMode);
+                    if (circuitBreakerReason) return;
                     const currentIndex = nextIndex;
                     nextIndex += 1;
                     if (currentIndex >= pagePdfs.length) {
@@ -1583,6 +1686,7 @@ export class DocumentsService {
                     }
 
                     const pageNo = currentIndex + 1;
+                    const inputId = `page-${pageNo}`;
                     const pagePdf = pagePdfs[currentIndex]!;
                     try {
                         const pageText = await retryWithBackoff(async () => {
@@ -1593,20 +1697,48 @@ export class DocumentsService {
                         }, 2, 1500);
                         const normalized = pageText.trim();
                         pageTexts[currentIndex] = `${PAGE_SEPARATOR_PREFIX}:${pageNo}§§>\n${normalized}`;
+                        completedInputIds.push(inputId);
+                        settledInputIds.add(inputId);
+                        if (normalized) textDetectedInputIds.push(inputId);
                     } catch (err: any) {
-                        failedPageCount += 1;
+                        failures.push({ objectId: inputId, reason: String(err?.message || err).slice(0, 1_000) });
+                        settledInputIds.add(inputId);
                         pageTexts[currentIndex] = `${PAGE_SEPARATOR_PREFIX}:${pageNo}§§>\n${EXACT_PAGE_FAILED_PLACEHOLDER}`;
                         console.warn(
                             `[DocumentService] Exact paged OCR failed at page ${pageNo} for doc ${docId}: ${err?.message || err}`
                         );
+                        if (err?.retryable === false && !circuitBreakerReason) {
+                            circuitBreakerReason = `non-retryable provider chain failure from ${inputId}`;
+                            circuitBreakerPrimaryStatus = Number.isFinite(err?.primaryStatus) ? Number(err.primaryStatus) : undefined;
+                            circuitBreakerFallbackStatus = Number.isFinite(err?.fallbackStatus) ? Number(err.fallbackStatus) : undefined;
+                            console.error(
+                                `[DocumentOCR] paged_circuit_breaker_open docId=${docId} trigger=${inputId} `
+                                + `primaryStatus=${circuitBreakerPrimaryStatus ?? "unknown"} `
+                                + `fallbackStatus=${circuitBreakerFallbackStatus ?? "unknown"}`
+                            );
+                        }
                     }
                 }
             });
 
             await Promise.all(workers);
 
+            if (circuitBreakerReason) {
+                for (let index = 0; index < pagePdfs.length; index += 1) {
+                    const pageNo = index + 1;
+                    const inputId = `page-${pageNo}`;
+                    if (settledInputIds.has(inputId)) continue;
+                    failures.push({ objectId: inputId, reason: `not attempted: ${circuitBreakerReason}` });
+                    pageTexts[index] = `${PAGE_SEPARATOR_PREFIX}:${pageNo}§§>\n${EXACT_PAGE_FAILED_PLACEHOLDER}`;
+                    settledInputIds.add(inputId);
+                }
+            }
+
             console.log(
-                `[DocumentService] Exact paged OCR finished docId=${docId} provider=${getDocumentOcrProvider()} totalPages=${pagePdfs.length} failedPages=${failedPageCount} elapsedMs=${Date.now() - startedAt}`
+                `[DocumentService] Exact paged OCR finished docId=${docId} provider=${getDocumentOcrProvider()} `
+                + `totalPages=${pagePdfs.length} completedPages=${completedInputIds.length} failedPages=${failures.length} `
+                + `failedInputIds=${failures.map(failure => failure.objectId).join(",") || "none"} `
+                + `circuitBreaker=${circuitBreakerReason ? "open" : "closed"} elapsedMs=${Date.now() - startedAt}`
             );
 
             let joinedText = pageTexts.join("\n\n");
@@ -1629,8 +1761,36 @@ export class DocumentsService {
                 "$1$2$4\n\n<§§FM_PAGE:$3§§>\n"
             );
 
-            if (failedPageCount >= pagePdfs.length || !hasMeaningfulExtractedText(joinedText)) {
-                throw new Error(`Exact paged OCR failed for all ${pagePdfs.length} pages`);
+            const extractionAudit: TranslationSourceExtractionAudit = {
+                version: 1,
+                docId,
+                filename,
+                parseMode: "exact",
+                strategy: "pdf_paged_ocr",
+                status: failures.length > 0 ? "failed" : "passed",
+                inputObjectCount: pagePdfs.length,
+                eligibleInputCount: pagePdfs.length,
+                completedInputIds: [...completedInputIds].sort(),
+                textDetectedInputIds: [...textDetectedInputIds].sort(),
+                skippedByPolicyInputIds: [],
+                failedInputIds: failures.map(failure => failure.objectId).sort(),
+                failures: failures.map(failure => ({ inputId: failure.objectId, reason: failure.reason })),
+                circuitBreakerOpened: Boolean(circuitBreakerReason),
+                ...(circuitBreakerPrimaryStatus != null ? { primaryStatus: circuitBreakerPrimaryStatus } : {}),
+                ...(circuitBreakerFallbackStatus != null ? { fallbackStatus: circuitBreakerFallbackStatus } : {}),
+                retryable: !circuitBreakerReason,
+                sourceCharacterCount: joinedText.length,
+                checkedAt: new Date().toISOString(),
+            };
+            await this.setExactExtractionAudit(docId, extractionAudit).catch((auditError: any) => {
+                console.warn(`[DocumentService] Failed to persist exact extraction audit for ${docId}: ${auditError?.message || auditError}`);
+            });
+
+            if (failures.length > 0) {
+                throw new PagedOcrIncompleteError(extractionAudit);
+            }
+            if (!hasMeaningfulExtractedText(joinedText)) {
+                throw new Error(`Exact paged OCR returned no meaningful text for ${pagePdfs.length} pages`);
             }
 
             return joinedText;
@@ -1709,7 +1869,7 @@ export class DocumentsService {
 
         if (strategy === "pdf_paged_ocr") {
             console.log(`[DocumentService] Running exact paged OCR for PDF ${filename} (split to page PDFs)...`);
-            return this.extractPdfByPagedOcr(docId, filePath, parseMode);
+            return this.extractPdfByPagedOcr(docId, filePath, parseMode, filename);
         }
 
         if (strategy === "office_native_with_graphics_ocr") {
@@ -1734,7 +1894,7 @@ export class DocumentsService {
             const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), `flowmind-office-${docId}-`));
             try {
                 const pdfPath = await this.convertOfficeToPdf(filePath, tempDir);
-                const ocrText = await this.extractPdfByPagedOcr(docId, pdfPath, parseMode);
+                const ocrText = await this.extractPdfByPagedOcr(docId, pdfPath, parseMode, filename);
                 if (path.extname(filename).toLowerCase() === ".docx" && this.isLikelyTofuCorruption(ocrText)) {
                     console.warn(`[DocumentService] OCR output for ${filename} appears corrupted (tofu blocks). Falling back to mammoth text.`);
                     const fallbackText = await this.extractDocxRawText(filePath, filename);

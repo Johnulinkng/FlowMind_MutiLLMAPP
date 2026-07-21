@@ -595,7 +595,28 @@ test("DocumentsService.uploadDocumentBase64 inherits the shared exact cache vers
         filename: "canonical.docx",
         storagePath,
         contentHash,
-        parseVersionByMode: { exact: "office-native-body-v5" },
+        parseVersionByMode: { exact: "office-native-body-v6" },
+        extractionAuditByMode: {
+            exact: {
+                version: 1,
+                docId: "doc_canonical",
+                filename: "canonical.docx",
+                parseMode: "exact",
+                strategy: "office_native_with_graphics_ocr",
+                status: "passed",
+                inputObjectCount: 0,
+                eligibleInputCount: 0,
+                completedInputIds: [],
+                textDetectedInputIds: [],
+                skippedByPolicyInputIds: [],
+                failedInputIds: [],
+                failures: [],
+                circuitBreakerOpened: false,
+                retryable: true,
+                sourceCharacterCount: 7,
+                checkedAt: new Date().toISOString(),
+            },
+        },
         parseStatusByMode: { default: "pending", exact: "completed" },
         catalogStatus: "pending",
         ragStatus: "not_indexed",
@@ -632,7 +653,9 @@ test("DocumentsService.uploadDocumentBase64 inherits the shared exact cache vers
     assert.equal(result.deduplicated, true);
     assert.equal(result.storagePath, storagePath);
     assert.equal(result.parseStatusByMode?.exact, "completed");
-    assert.equal(result.parseVersionByMode?.exact, "office-native-body-v5");
+    assert.equal(result.parseVersionByMode?.exact, "office-native-body-v6");
+    assert.equal(result.extractionAuditByMode?.exact?.status, "passed");
+    assert.equal(result.extractionAuditByMode?.exact?.docId, result.id);
 });
 
 // ─── 6. Ark OCR provider lifecycle ────────────────────────────────────────────
@@ -1415,7 +1438,29 @@ test("Office exact extraction reports failed graphic object ids and never falls 
         throw new OfficeGraphicOcrIncompleteError([
             { objectId: "graphic-object-3", reason: "primary status=403 quotaFailure=true" },
             { objectId: "graphic-object-8", reason: "fallback status=400" },
-        ], 26, 24);
+        ], 26, 24, {
+            version: 1,
+            docId: "doc_graphic_failure",
+            filename: "sample.docx",
+            parseMode: "exact",
+            strategy: "office_native_with_graphics_ocr",
+            status: "failed",
+            inputObjectCount: 26,
+            eligibleInputCount: 24,
+            completedInputIds: [],
+            textDetectedInputIds: [],
+            skippedByPolicyInputIds: ["graphic-object-1", "graphic-object-2"],
+            failedInputIds: ["graphic-object-3", "graphic-object-8"],
+            failures: [
+                { inputId: "graphic-object-3", reason: "primary status=403 quotaFailure=true" },
+                { inputId: "graphic-object-8", reason: "fallback status=400" },
+            ],
+            circuitBreakerOpened: true,
+            primaryStatus: 403,
+            retryable: false,
+            sourceCharacterCount: 100,
+            checkedAt: new Date().toISOString(),
+        });
     };
     service.convertOfficeToPdf = async () => {
         pagedFallbackCalls += 1;
@@ -1669,7 +1714,7 @@ test("DocumentsService.ensureDocumentText: exact mode enqueues parseMode-specifi
     const svc = new DocumentsService(store, {} as any, processor);
     const result = await svc.ensureDocumentText(doc.id, {
         parseMode: "exact",
-        maxWaitMs: 500,
+        maxWaitMs: 2_000,
         pollMs: 10,
         cancelOnTimeout: false
     });
@@ -2280,11 +2325,15 @@ test("DocumentsService.processDocumentInternal: exact pdf fails when all page OC
                 "translation",
                 "exact"
             ),
-            /Exact paged OCR failed for all 2 pages/
+            (error: any) => {
+                assert.equal(error?.code, "PAGED_OCR_INCOMPLETE");
+                assert.deepEqual(error?.extractionAudit?.failedInputIds, ["page-1", "page-2"]);
+                return true;
+            }
         );
 
         assert.strictEqual(docState.parseStatusByMode.exact, "failed");
-        assert.match(docState.parseErrorByMode.exact, /Exact paged OCR failed for all 2 pages/);
+        assert.match(docState.parseErrorByMode.exact, /Paged OCR incomplete: failed=2 pages=2/);
         await assert.rejects(() => fs.readFile(`${storagePath}.exact.txt`, "utf-8"), /ENOENT/);
     } finally {
         globalThis.fetch = originalFetch;

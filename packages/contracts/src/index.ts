@@ -247,3 +247,58 @@ export interface TranslationProgressEvent {
   total: number;
   percent: number;
 }
+
+export interface TranslationSourceExtractionFailure {
+  inputId: string;
+  reason: string;
+}
+
+export interface TranslationSourceExtractionAudit {
+  version: 1;
+  docId: string;
+  filename: string;
+  parseMode: "exact";
+  strategy: string;
+  status: "passed" | "failed";
+  inputObjectCount: number;
+  eligibleInputCount: number;
+  completedInputIds: string[];
+  textDetectedInputIds: string[];
+  skippedByPolicyInputIds: string[];
+  failedInputIds: string[];
+  failures: TranslationSourceExtractionFailure[];
+  circuitBreakerOpened: boolean;
+  primaryStatus?: number;
+  fallbackStatus?: number;
+  retryable?: boolean;
+  sourceCharacterCount: number;
+  checkedAt: string;
+}
+
+export interface TranslationReconciliationReport {
+  version: 1;
+  status: "passed" | "failed" | "cancelled";
+  phase?: "source_extraction" | "translation";
+  sourceSegmentCountKnown?: boolean;
+  sourceSegmentCount: number;
+  expectedOutputSegmentCount: number;
+  plannedSegmentCount: number;
+  outputSegmentCount: number;
+  sourceSegmentIds: string[];
+  expectedOutputSegmentIds: string[];
+  outputSegmentIds: string[];
+  duplicateSourceSegmentIds: string[];
+  duplicateExpectedOutputSegmentIds: string[];
+  skippedByScopeSegmentIds: string[];
+  missingPlannedSegmentIds: string[];
+  unexpectedPlannedSegmentIds: string[];
+  duplicatePlannedSegmentIds: string[];
+  missingOutputSegmentIds: string[];
+  unexpectedOutputSegmentIds: string[];
+  duplicateOutputSegmentIds: string[];
+  sourceExtractionAudits?: TranslationSourceExtractionAudit[];
+  unresolvedExtractionInputIds?: string[];
+  skippedByExtractionPolicyInputIds?: string[];
+  error?: string;
+  checkedAt: string;
+}

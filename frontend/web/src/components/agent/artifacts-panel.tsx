@@ -535,6 +535,8 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
             if (!parsed || typeof parsed !== "object") return null;
             return parsed as {
                 status: "passed" | "failed" | "cancelled";
+                phase?: "source_extraction" | "translation";
+                sourceSegmentCountKnown?: boolean;
                 sourceSegmentCount: number;
                 expectedOutputSegmentCount: number;
                 outputSegmentCount: number;
@@ -542,6 +544,8 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                 missingOutputSegmentIds?: string[];
                 unexpectedOutputSegmentIds?: string[];
                 duplicateOutputSegmentIds?: string[];
+                unresolvedExtractionInputIds?: string[];
+                skippedByExtractionPolicyInputIds?: string[];
             };
         } catch {
             return null;
@@ -2853,7 +2857,9 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                         <div
                             className={`segment-reconciliation-banner ${translationReconciliation.status}`}
                             title={[
-                                `输入 ${translationReconciliation.sourceSegmentCount}`,
+                                translationReconciliation.sourceSegmentCountKnown === false
+                                    ? "输入段落数未建立（源文提取失败）"
+                                    : `输入 ${translationReconciliation.sourceSegmentCount}`,
                                 `应输出 ${translationReconciliation.expectedOutputSegmentCount}`,
                                 `实际输出 ${translationReconciliation.outputSegmentCount}`,
                                 `缺失 ${(translationReconciliation.missingOutputSegmentIds || []).join(", ") || "无"}`,
@@ -2862,7 +2868,17 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                             ].join("；")}
                         >
                             <strong>段落对账：{translationReconciliation.status === "passed" ? "通过" : translationReconciliation.status === "cancelled" ? "已取消" : "未通过"}</strong>
-                            <span>{translationReconciliation.outputSegmentCount}/{translationReconciliation.expectedOutputSegmentCount}</span>
+                            <span>
+                                {translationReconciliation.phase === "source_extraction"
+                                    ? "源文提取未完成"
+                                    : `${translationReconciliation.outputSegmentCount}/${translationReconciliation.expectedOutputSegmentCount}`}
+                            </span>
+                            {(translationReconciliation.unresolvedExtractionInputIds?.length || 0) > 0 && (
+                                <em>未解析输入 {translationReconciliation.unresolvedExtractionInputIds!.length} 项</em>
+                            )}
+                            {(translationReconciliation.skippedByExtractionPolicyInputIds?.length || 0) > 0 && (
+                                <em>抽取策略跳过 {translationReconciliation.skippedByExtractionPolicyInputIds!.length} 项</em>
+                            )}
                             {(translationReconciliation.missingOutputSegmentIds?.length || 0) > 0 && (
                                 <em>缺失 {translationReconciliation.missingOutputSegmentIds!.length} 段</em>
                             )}

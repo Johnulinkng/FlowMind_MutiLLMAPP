@@ -1,3 +1,5 @@
+import type { TranslationSourceExtractionAudit } from "@flowmind/contracts";
+
 /**
  * Centralized Legal AI Prompts
  *
@@ -22,6 +24,7 @@ export interface PromptContext {
    attachmentDocIds?: string[];
    documentParseMode?: "default" | "exact";
    translationSourceParseModeByDocId?: Record<string, "default" | "exact">;
+   translationSourceExtractionAuditsByDocId?: Record<string, TranslationSourceExtractionAudit>;
    classifiedIntent?: LegalClassifiedIntent;
    translationTargetLanguage?: string | null;
    oaDocumentContextText?: string;

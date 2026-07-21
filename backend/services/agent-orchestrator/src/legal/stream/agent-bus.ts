@@ -1,6 +1,5 @@
 import { EventEmitter } from "node:events";
-import type { TranslationProgressEvent, TranslationSegmentEvent, TranslationSegmentMeta } from "@flowmind/contracts";
-import type { TranslationReconciliationReport } from "../tasks/segmented-translation";
+import type { TranslationProgressEvent, TranslationReconciliationReport, TranslationSegmentEvent, TranslationSegmentMeta } from "@flowmind/contracts";
 
 /**
  * AgentBus - per-session event bus for streaming agent events to SSE clients.

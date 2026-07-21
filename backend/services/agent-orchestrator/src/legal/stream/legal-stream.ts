@@ -884,6 +884,9 @@ async function runTranslationFastPath(
             __translationTerminology: promptContext?.translationTerminology ?? [],
             __translationTargetLanguage: overallTargetLanguage,
             __translationStylePreferences: promptContext?.userPreferences || "",
+            __translationSourceExtractionAudits: source.docId
+                ? [promptContext?.translationSourceExtractionAuditsByDocId?.[source.docId]].filter(Boolean)
+                : [],
             __translationCheckpointPrefix: checkpointPrefix,
             __currentUserQuery: userQuery,
             __isFastPath: true,

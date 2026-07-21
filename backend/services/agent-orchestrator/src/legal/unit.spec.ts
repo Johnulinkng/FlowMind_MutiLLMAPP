@@ -252,11 +252,31 @@ test("Segmented translation: segmentation and batching", async (t) => {
             plannedSegmentIds: sourceSegments.map(segment => segment.id),
             draftSegments: completeDraft,
             outputOccurrences: sourceSegments.map(segment => segment.id),
+            sourceExtractionAudits: [{
+                version: 1,
+                docId: "doc_1",
+                filename: "source.docx",
+                parseMode: "exact",
+                strategy: "office_native_with_graphics_ocr",
+                status: "passed",
+                inputObjectCount: 2,
+                eligibleInputCount: 1,
+                completedInputIds: ["graphic-object-2"],
+                textDetectedInputIds: ["graphic-object-2"],
+                skippedByPolicyInputIds: ["graphic-object-1"],
+                failedInputIds: [],
+                failures: [],
+                circuitBreakerOpened: false,
+                retryable: true,
+                sourceCharacterCount: 32,
+                checkedAt: new Date().toISOString(),
+            }],
         });
         assert.equal(passed.status, "passed");
         assert.equal(passed.sourceSegmentCount, 2);
         assert.equal(passed.outputSegmentCount, 2);
         assert.deepEqual(passed.missingOutputSegmentIds, []);
+        assert.deepEqual(passed.skippedByExtractionPolicyInputIds, ["doc_1:graphic-object-1"]);
 
         const failed = reconcileTranslationSegments({
             sourceSegments,

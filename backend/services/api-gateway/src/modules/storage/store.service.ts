@@ -1,6 +1,7 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { MongoClient, type Collection } from "mongodb";
 import * as crypto from "node:crypto";
+import type { TranslationSourceExtractionAudit } from "@flowmind/contracts";
 
 import { env } from "../../common/env";
 
@@ -272,6 +273,9 @@ export interface StoredDocument {
   };
   parseVersionByMode?: {
     exact?: string;
+  };
+  extractionAuditByMode?: {
+    exact?: TranslationSourceExtractionAudit;
   };
   autoArchiveStatus?: "pending" | "processing" | "linked" | "unfiled" | "failed";
   autoArchiveReason?: string;

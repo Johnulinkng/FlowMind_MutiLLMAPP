@@ -1,4 +1,9 @@
-import type { TranslationSegment, TranslationSegmentMeta } from "@flowmind/contracts";
+import type {
+    TranslationReconciliationReport,
+    TranslationSegment,
+    TranslationSegmentMeta,
+    TranslationSourceExtractionAudit,
+} from "@flowmind/contracts";
 import * as crypto from "node:crypto";
 import { chatCompletion, isNonRetryableLLMError, type LLMMessage } from "../llm/client";
 import { resolveModelByRole } from "../llm/model-routing";
@@ -21,28 +26,7 @@ export interface SegmentedTranslationResult {
     reconciliation: TranslationReconciliationReport;
 }
 
-export interface TranslationReconciliationReport {
-    version: 1;
-    status: "passed" | "failed" | "cancelled";
-    sourceSegmentCount: number;
-    expectedOutputSegmentCount: number;
-    plannedSegmentCount: number;
-    outputSegmentCount: number;
-    sourceSegmentIds: string[];
-    expectedOutputSegmentIds: string[];
-    outputSegmentIds: string[];
-    duplicateSourceSegmentIds: string[];
-    duplicateExpectedOutputSegmentIds: string[];
-    skippedByScopeSegmentIds: string[];
-    missingPlannedSegmentIds: string[];
-    unexpectedPlannedSegmentIds: string[];
-    duplicatePlannedSegmentIds: string[];
-    missingOutputSegmentIds: string[];
-    unexpectedOutputSegmentIds: string[];
-    duplicateOutputSegmentIds: string[];
-    error?: string;
-    checkedAt: string;
-}
+export type { TranslationReconciliationReport } from "@flowmind/contracts";
 
 export interface SegmentedTranslationOptions {
     scopeInstruction?: string;
@@ -50,6 +34,7 @@ export interface SegmentedTranslationOptions {
     targetLanguage?: string;
     stylePreferences?: string;
     resumeDraftSegments?: Record<string, DraftSegmentValue | Record<string, unknown>>;
+    sourceExtractionAudits?: TranslationSourceExtractionAudit[];
     checkpointPaths?: {
         segments: string;
         draftSegments: string;
@@ -1394,6 +1379,7 @@ export function reconcileTranslationSegments(input: {
     outputOccurrences?: string[];
     requestedStatus?: "passed" | "failed" | "cancelled";
     error?: string;
+    sourceExtractionAudits?: TranslationSourceExtractionAudit[];
 }): TranslationReconciliationReport {
     const sourceSegmentIds = input.sourceSegments.map(segment => segment.id);
     const expectedOutputSegmentIds = input.expectedSegments.map(segment => segment.id);
@@ -1428,6 +1414,8 @@ export function reconcileTranslationSegments(input: {
     return {
         version: 1,
         status: requestedStatus === "cancelled" ? "cancelled" : requestedStatus === "passed" && clean ? "passed" : "failed",
+        phase: "translation",
+        sourceSegmentCountKnown: true,
         sourceSegmentCount: sourceSegmentIds.length,
         expectedOutputSegmentCount: expectedOutputSegmentIds.length,
         plannedSegmentCount: input.plannedSegmentIds.length,
@@ -1444,6 +1432,17 @@ export function reconcileTranslationSegments(input: {
         missingOutputSegmentIds,
         unexpectedOutputSegmentIds,
         duplicateOutputSegmentIds,
+        ...(input.sourceExtractionAudits?.length
+            ? {
+                sourceExtractionAudits: input.sourceExtractionAudits,
+                unresolvedExtractionInputIds: input.sourceExtractionAudits.flatMap(audit =>
+                    audit.failedInputIds.map(inputId => `${audit.docId}:${inputId}`)
+                ),
+                skippedByExtractionPolicyInputIds: input.sourceExtractionAudits.flatMap(audit =>
+                    audit.skippedByPolicyInputIds.map(inputId => `${audit.docId}:${inputId}`)
+                ),
+            }
+            : {}),
         ...(input.error ? { error: input.error } : {}),
         checkedAt: new Date().toISOString(),
     };
@@ -1508,6 +1507,7 @@ export async function runSegmentedTranslation(
             outputOccurrences,
             requestedStatus,
             error,
+            sourceExtractionAudits: options.sourceExtractionAudits,
         });
         const serialized = JSON.stringify(report, null, 2);
         bus?.emit_vfs(checkpointPaths.reconciliation, serialized, report.status === "cancelled" ? { cancelled: true } : {});

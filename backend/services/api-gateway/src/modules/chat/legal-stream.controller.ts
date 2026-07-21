@@ -3,6 +3,7 @@ import { Body, Controller, Get, OnApplicationBootstrap, OnModuleDestroy, Post, P
 import * as crypto from "node:crypto";
 import * as path from "node:path";
 import { EventEmitter } from "node:events";
+import type { TranslationSourceExtractionAudit } from "@flowmind/contracts";
 
 import { AuthService } from "../auth/auth.service";
 import { CasesService } from "../cases/cases.service";
@@ -38,6 +39,7 @@ import {
     type SessionWorkflowState,
 } from "./intent-context";
 import { buildOaEvidenceIndex, type OaDocumentReadFailure, type OaIndexedSource } from "./oa-document-index";
+import { buildTranslationSourceExtractionFailureReport } from "./translation-preflight-reconciliation";
 const MAX_INLINE_DOCUMENT_CHARS = 400_000;
 const MAX_FILES_PER_REQUEST = 32;
 const MAX_TOTAL_DOCUMENT_CHARS = 120_000;
@@ -66,8 +68,18 @@ export function shouldRunTerminologyPreflight(sourceDocumentCount: number, sourc
 
 function throwExactTranslationExtractionError(filename: string, err: any): never {
     const reason = err?.message || String(err || "unknown error");
-    const error = new Error(`Translation source exact parsing failed for ${filename}: ${reason}`) as Error & { code?: string };
+    const error = new Error(`Translation source exact parsing failed for ${filename}: ${reason}`) as Error & {
+        code?: string;
+        detailCode?: string;
+        retryable?: boolean;
+        primaryStatus?: number;
+        fallbackStatus?: number;
+    };
     error.code = "TRANSLATION_SOURCE_PARSE_FAILED";
+    error.detailCode = String(err?.code || "DOCUMENT_READ_FAILED");
+    error.retryable = err?.retryable !== false;
+    if (Number.isFinite(err?.primaryStatus)) error.primaryStatus = Number(err.primaryStatus);
+    if (Number.isFinite(err?.fallbackStatus)) error.fallbackStatus = Number(err.fallbackStatus);
     throw error;
 }
 
@@ -755,7 +767,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                         taskReportedOutcome = { status, detail: event.data };
                     }
                 }
-                if (["document_parse_mode", "intent_classification_failed", "task_outcome", "terminology_preflight", "canvas_intent", "case_created"].includes(event.type)) {
+                if (["document_parse_mode", "intent_classification_failed", "task_outcome", "terminology_preflight", "canvas_intent", "case_created", "translation_reconciliation"].includes(event.type)) {
                     void this.workflowTaskService.recordEvent(workflowTask.id, event.type, event.data || {}).catch(() => {});
                 }
             }
@@ -955,6 +967,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
         const attachmentDocIds: string[] = [];
         let currentTurnAttachmentDocIds: string[] = [];
         const translationSourceParseModeByDocId: Record<string, ParseMode> = {};
+        const translationSourceExtractionAuditsByDocId: Record<string, TranslationSourceExtractionAudit> = {};
         const translationSourceTexts: Array<{ docId: string; filename: string; text: string }> = [];
         const oaSourceTexts: OaIndexedSource[] = [];
         const oaReadFailures: OaDocumentReadFailure[] = [];
@@ -1381,6 +1394,22 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
             if (attachmentDocIds.length > 0) {
                 emitProcessingStage("file_parsing", "running", { done: 0, total: attachmentDocIds.length });
             }
+            const emitTranslationExtractionFailure = (docId: string, filename: string, err: any) => {
+                const report = buildTranslationSourceExtractionFailureReport({
+                    docId,
+                    filename,
+                    error: err,
+                    completedAudits: Object.values(translationSourceExtractionAuditsByDocId),
+                });
+                const content = JSON.stringify(report, null, 2);
+                write({ type: "translation_reconciliation", data: report });
+                write({ type: "vfs_update", data: { path: "translation_reconciliation.json", content } });
+                console.error(
+                    `[LegalStream] translation source reconciliation status=failed phase=source_extraction `
+                    + `docId=${docId} unresolved=${report.unresolvedExtractionInputIds?.length || 0} `
+                    + `policySkipped=${report.skippedByExtractionPolicyInputIds?.length || 0}`
+                );
+            };
             let parsedAttachmentCount = 0;
             for (const docId of attachmentDocIds) {
                 const docRecord = await this.documentsService.getDocumentRecord(docId);
@@ -1404,6 +1433,9 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                         });
                         filename = result.filename;
                         text = result.text;
+                        const latestRecord = await this.documentsService.getDocumentRecord(docId);
+                        const extractionAudit = latestRecord.extractionAuditByMode?.exact;
+                        if (extractionAudit) translationSourceExtractionAuditsByDocId[docId] = extractionAudit;
                     } catch (err: any) {
                         if (!isTranslationIntent) {
                             console.warn(
@@ -1423,6 +1455,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                             console.warn(
                                 `[LegalStream] Exact Word translation extraction failed for ${docRecord.filename}; blocking translation: ${err?.message || err}`
                             );
+                            emitTranslationExtractionFailure(docId, docRecord.filename, err);
                             throwExactTranslationExtractionError(docRecord.filename, err);
                         }
                     }
@@ -1484,6 +1517,9 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                             });
                             filename = result.filename;
                             text = result.text;
+                            const latestRecord = await this.documentsService.getDocumentRecord(docId);
+                            const extractionAudit = latestRecord.extractionAuditByMode?.exact;
+                            if (extractionAudit) translationSourceExtractionAuditsByDocId[docId] = extractionAudit;
                         } catch (err: any) {
                             if (!isTranslationIntent) {
                                 console.warn(
@@ -1503,6 +1539,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                                 console.warn(
                                     `[LegalStream] Exact translation extraction failed for ${docRecord.filename}; blocking translation: ${err?.message || err}`
                                 );
+                                emitTranslationExtractionFailure(docId, docRecord.filename, err);
                                 throwExactTranslationExtractionError(docRecord.filename, err);
                             }
                         }
@@ -1852,6 +1889,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                     : Array.from(hydratedDocIds),
                 documentParseMode: parseMode,
                 translationSourceParseModeByDocId,
+                translationSourceExtractionAuditsByDocId,
                 classifiedIntent,
                 translationTargetLanguage,
                 orgId: user.orgId,

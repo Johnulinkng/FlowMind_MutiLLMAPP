@@ -97,6 +97,9 @@ export const translate_document: Tool = {
             targetLanguage: targetLanguage,
             stylePreferences: typeof args.__translationStylePreferences === "string" ? args.__translationStylePreferences : "",
             resumeDraftSegments,
+            sourceExtractionAudits: Array.isArray(args.__translationSourceExtractionAudits)
+                ? args.__translationSourceExtractionAudits
+                : [],
             checkpointPaths,
         });
         const selectedSource = result.segments
