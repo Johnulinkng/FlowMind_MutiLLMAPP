@@ -432,9 +432,12 @@ export function buildHourlyDistribution(logs: UsageLogRecord[]): HourlyPoint[] {
     const date = new Date(log.createdAt || 0);
     if (Number.isNaN(date.getTime())) continue;
     const h = date.getHours();
-    buckets[h].requestCount += 1;
-    buckets[h].totalTokens += Number(log.totalTokens || 0);
+    const bucket = buckets[h];
+    if (!bucket) continue;
+    bucket.requestCount += 1;
+    bucket.totalTokens += Number(log.totalTokens || 0);
   }
+
 
   return buckets;
 }
