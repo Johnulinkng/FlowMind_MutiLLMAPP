@@ -705,7 +705,7 @@ async function emitTranslationCompletionMetadata(
                 },
             ],
             undefined,
-            768,
+            2048,
             0.2,
             { responseFormat: { type: "json_object" } },
         );
@@ -722,7 +722,8 @@ async function emitTranslationCompletionMetadata(
         const reply = cleanShortText(parsed?.reply) || report.summary;
         if (!reply) throw new Error("Translation completion model returned no useful reply");
         bus.emit_reply_chunk(reply);
-    } catch {
+    } catch (error: any) {
+        console.error(`[TranslationCompletionMetadata] Falling back to structured content: ${error?.message || error}`);
         for (const document of report.documents) {
             document.displayTitle = deriveTranslationDocumentTitle(document);
         }
