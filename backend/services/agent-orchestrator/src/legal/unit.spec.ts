@@ -865,7 +865,7 @@ test("translation document source fetching does not downgrade exact parse mode",
         (globalThis as any).fetch = originalFetch;
     });
 
-    await t.test("allows exact-to-default fallback for translation", async () => {
+    await t.test("blocks exact-to-default fallback for translation", async () => {
         const urls: string[] = [];
         (globalThis as any).fetch = async (url: unknown) => {
             urls.push(String(url));
@@ -884,9 +884,8 @@ test("translation document source fetching does not downgrade exact parse mode",
         } as any);
 
         assert.deepStrictEqual(sources, []);
-        assert.strictEqual(urls.length, 2);
+        assert.strictEqual(urls.length, 1);
         assert.ok(urls[0]?.includes("parseMode=exact"));
-        assert.ok(urls[1]?.includes("parseMode=default"));
     });
 
     await t.test("keeps default fallback outside translation", async () => {

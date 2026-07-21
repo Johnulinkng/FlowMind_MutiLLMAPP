@@ -75,7 +75,33 @@ function hasMeaningfulExtractedText(text: string): boolean {
 const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
 const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
 const CASES_COLLECTION = "cases_collection";
-const EXACT_TEXT_STRUCTURE_VERSION = "office-native-body-v3";
+const EXACT_TEXT_STRUCTURE_VERSION = "office-native-body-v4";
+
+export interface OfficeGraphicOcrFailure {
+    objectId: string;
+    reason: string;
+}
+
+export class OfficeGraphicOcrIncompleteError extends Error {
+    readonly code = "OFFICE_GRAPHIC_OCR_INCOMPLETE";
+
+    constructor(
+        readonly failures: OfficeGraphicOcrFailure[],
+        readonly graphicObjectCount: number,
+        readonly eligibleGraphicCount: number,
+    ) {
+        const objectIds = failures.map(failure => failure.objectId).join(",");
+        const reasons = failures
+            .slice(0, 3)
+            .map(failure => `${failure.objectId}: ${failure.reason}`)
+            .join(" | ");
+        super(
+            `Office graphic OCR incomplete: failed=${failures.length} eligible=${eligibleGraphicCount} `
+            + `objects=${graphicObjectCount} failedObjectIds=${objectIds}${reasons ? ` reasons=${reasons}` : ""}`
+        );
+        this.name = "OfficeGraphicOcrIncompleteError";
+    }
+}
 
 type MammothHtmlNode = Record<string, any>;
 
@@ -1357,18 +1383,42 @@ export class DocumentsService {
 
             const embeddedText = new Map<string, string>();
             const hashes = new Map<string, Promise<string>>();
+            const failures: OfficeGraphicOcrFailure[] = [];
+            const policySkippedObjectIds: string[] = [];
             let nextIndex = 0;
-            let ocrCount = 0;
+            let ocrCompletedCount = 0;
+            let graphicTextDetectedCount = 0;
+            let eligibleGraphicCount = 0;
             const objectCount = Math.min(images.length, OFFICE_GRAPHICS_OCR_MAX_OBJECTS);
+            if (objectCount < images.length) {
+                for (let index = objectCount; index < images.length; index += 1) {
+                    failures.push({
+                        objectId: `graphic-object-${index + 1}`,
+                        reason: `not attempted because OFFICE_GRAPHICS_OCR_MAX_OBJECTS=${OFFICE_GRAPHICS_OCR_MAX_OBJECTS}`,
+                    });
+                }
+            }
             const worker = async () => {
                 while (nextIndex < objectCount) {
                     const index = nextIndex;
                     nextIndex += 1;
                     const image = images[index]!;
+                    const objectId = `graphic-object-${index + 1}`;
                     try {
                         const base64 = await image.read("base64");
                         const buffer = Buffer.from(base64, "base64");
-                        if (buffer.length < OFFICE_GRAPHICS_OCR_MIN_BYTES) continue;
+                        if (buffer.length < OFFICE_GRAPHICS_OCR_MIN_BYTES) {
+                            policySkippedObjectIds.push(objectId);
+                            continue;
+                        }
+                        if (!this.officeGraphicExtension(String(image.contentType || ""))) {
+                            failures.push({
+                                objectId,
+                                reason: `unsupported content type ${String(image.contentType || "unknown")}`,
+                            });
+                            continue;
+                        }
+                        eligibleGraphicCount += 1;
                         const hash = crypto.createHash("sha256").update(buffer).digest("hex");
                         let pending = hashes.get(hash);
                         if (!pending) {
@@ -1376,13 +1426,17 @@ export class DocumentsService {
                             hashes.set(hash, pending);
                         }
                         const text = await pending;
+                        ocrCompletedCount += 1;
                         if (text) {
                             embeddedText.set(`flowmind-embedded://${index}`, text);
-                            ocrCount += 1;
+                            graphicTextDetectedCount += 1;
                         }
                     } catch (error: any) {
                         if (error instanceof DocumentProcessingCancelledError || error?.message?.includes("cancelled")) throw error;
-                        console.warn(`[DocumentService] Embedded graphic OCR skipped docId=${docId} object=${index + 1}: ${error?.message || error}`);
+                        failures.push({
+                            objectId,
+                            reason: String(error?.message || error).slice(0, 1_000),
+                        });
                     }
                 }
             };
@@ -1390,6 +1444,17 @@ export class DocumentsService {
                 { length: Math.min(OFFICE_GRAPHICS_OCR_CONCURRENCY, Math.max(1, objectCount)) },
                 () => worker(),
             ));
+
+            console.log(
+                `[DocumentService] Office graphic extraction audit docId=${docId} objects=${images.length} `
+                + `eligible=${eligibleGraphicCount} ocrCompleted=${ocrCompletedCount} graphicTextDetected=${graphicTextDetectedCount} `
+                + `policySkipped=${policySkippedObjectIds.length} `
+                + `failed=${failures.length} policySkippedObjectIds=${policySkippedObjectIds.join(",") || "none"} `
+                + `failedObjectIds=${failures.map(failure => failure.objectId).join(",") || "none"}`
+            );
+            if (failures.length > 0) {
+                throw new OfficeGraphicOcrIncompleteError(failures, images.length, eligibleGraphicCount);
+            }
 
             const text = mammothHtmlToTranslationText(result.value, embeddedText);
             if (!hasMeaningfulExtractedText(text)) {
@@ -1399,7 +1464,8 @@ export class DocumentsService {
             }
             console.log(
                 `[DocumentService] Office native exact extraction finished docId=${docId} bodyChars=${text.length} `
-                + `graphicObjects=${images.length} graphicOcr=${ocrCount} elapsedMs=${Date.now() - startedAt}`
+                + `graphicObjects=${images.length} graphicOcr=${ocrCompletedCount} graphicTextDetected=${graphicTextDetectedCount} `
+                + `elapsedMs=${Date.now() - startedAt}`
             );
             return text;
         } finally {
@@ -1594,6 +1660,12 @@ export class DocumentsService {
                 return await this.extractOfficeNativeText(docId, filePath, filename, parseMode);
             } catch (nativeError: any) {
                 if (nativeError instanceof DocumentProcessingCancelledError || nativeError?.message?.includes("cancelled")) {
+                    throw nativeError;
+                }
+                if (nativeError instanceof OfficeGraphicOcrIncompleteError) {
+                    console.error(
+                        `[DocumentService] Office exact extraction blocked for ${filename}: code=${nativeError.code} ${nativeError.message}`
+                    );
                     throw nativeError;
                 }
                 console.warn(

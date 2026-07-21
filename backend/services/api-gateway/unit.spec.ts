@@ -595,7 +595,7 @@ test("DocumentsService.uploadDocumentBase64 inherits the shared exact cache vers
         filename: "canonical.docx",
         storagePath,
         contentHash,
-        parseVersionByMode: { exact: "office-native-body-v3" },
+        parseVersionByMode: { exact: "office-native-body-v4" },
         parseStatusByMode: { default: "pending", exact: "completed" },
         catalogStatus: "pending",
         ragStatus: "not_indexed",
@@ -632,7 +632,7 @@ test("DocumentsService.uploadDocumentBase64 inherits the shared exact cache vers
     assert.equal(result.deduplicated, true);
     assert.equal(result.storagePath, storagePath);
     assert.equal(result.parseStatusByMode?.exact, "completed");
-    assert.equal(result.parseVersionByMode?.exact, "office-native-body-v3");
+    assert.equal(result.parseVersionByMode?.exact, "office-native-body-v4");
 });
 
 // ─── 6. Ark OCR provider lifecycle ────────────────────────────────────────────
@@ -1354,6 +1354,44 @@ test("Office native HTML conversion preserves semantic formatting and embedded g
     assert.ok(text.includes("K<sub>AF</sub><sup>2</sup>"));
     assert.ok(text.includes("FIG. 1 authentication flow"));
     assert.ok(text.includes("| 字段 | 值 |"));
+});
+
+test("Office exact extraction reports failed graphic object ids and never falls back to lossy paged OCR", async () => {
+    const {
+        DocumentsService,
+        OfficeGraphicOcrIncompleteError,
+    } = await import("./src/modules/cases/documents.service");
+    const service = new DocumentsService({} as any, {} as any, {} as any) as any;
+    let pagedFallbackCalls = 0;
+    service.extractOfficeNativeText = async () => {
+        throw new OfficeGraphicOcrIncompleteError([
+            { objectId: "graphic-object-3", reason: "primary status=403 quotaFailure=true" },
+            { objectId: "graphic-object-8", reason: "fallback status=400" },
+        ], 26, 24);
+    };
+    service.convertOfficeToPdf = async () => {
+        pagedFallbackCalls += 1;
+        return "should-not-run.pdf";
+    };
+
+    await assert.rejects(
+        () => service.extractTextByStrategy("office_native_with_graphics_ocr", {
+            docId: "doc_graphic_failure",
+            filePath: "sample.docx",
+            filename: "sample.docx",
+            parseMode: "exact",
+        }),
+        (error: any) => {
+            assert.equal(error?.code, "OFFICE_GRAPHIC_OCR_INCOMPLETE");
+            assert.deepEqual(error?.failures?.map((failure: any) => failure.objectId), [
+                "graphic-object-3",
+                "graphic-object-8",
+            ]);
+            assert.match(error?.message || "", /failed=2/);
+            return true;
+        },
+    );
+    assert.equal(pagedFallbackCalls, 0);
 });
 
 test("Document OCR provider: default/explicit/invalid resolution", async () => {
