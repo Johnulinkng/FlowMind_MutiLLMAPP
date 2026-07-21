@@ -53,11 +53,13 @@ export const translate_document: Tool = {
                 segments: `${checkpointPrefix}/segments.json`,
                 draftSegments: `${checkpointPrefix}/draft_segments.json`,
                 draft: `${checkpointPrefix}/draft.txt`,
+                reconciliation: `${checkpointPrefix}/translation_reconciliation.json`,
             }
             : {
                 segments: "segments.json",
                 draftSegments: "draft_segments.json",
                 draft: "draft.txt",
+                reconciliation: "translation_reconciliation.json",
             };
         let resumeDraftSegments: Record<string, any> = {};
         try {
@@ -109,13 +111,17 @@ export const translate_document: Tool = {
         }
         globalVFS.write("draft_segments.json", JSON.stringify(result.draftSegments, null, 2));
         globalVFS.write("draft.txt", result.draft);
+        globalVFS.write("translation_reconciliation.json", JSON.stringify(result.reconciliation, null, 2));
         bus?.emit_vfs("draft_segments.json", JSON.stringify(result.draftSegments, null, 2));
         bus?.emit_vfs("draft.txt", result.draft);
+        bus?.emit_vfs("translation_reconciliation.json", JSON.stringify(result.reconciliation, null, 2));
         if (checkpointPrefix) {
             globalVFS.write(checkpointPaths.draftSegments, JSON.stringify(result.draftSegments, null, 2));
             globalVFS.write(checkpointPaths.draft, result.draft);
+            globalVFS.write(checkpointPaths.reconciliation, JSON.stringify(result.reconciliation, null, 2));
             bus?.emit_vfs(checkpointPaths.draftSegments, JSON.stringify(result.draftSegments, null, 2));
             bus?.emit_vfs(checkpointPaths.draft, result.draft);
+            bus?.emit_vfs(checkpointPaths.reconciliation, JSON.stringify(result.reconciliation, null, 2));
         }
 
         const meta: TranslationSegmentMeta[] = result.segments.map((s) => ({
@@ -141,6 +147,7 @@ export const translate_document: Tool = {
             status: "translated",
             artifact: "draft.txt",
             segmentCount: result.segments.length,
+            reconciliation: result.reconciliation,
             draft: result.draft,
             pipeline: "segmented_translation",
         };

@@ -61,6 +61,7 @@ test("Segmented translation: segmentation and batching", async (t) => {
         buildBatches,
         buildTranslationBatchMessages,
         estimateTranslationOutputTokens,
+        reconcileTranslationSegments,
         scopeSelectionPayload,
     } = await import("./tasks/segmented-translation");
 
@@ -222,6 +223,51 @@ test("Segmented translation: segmentation and batching", async (t) => {
         assert.ok(segments.some((segment: any) => segment.source.includes("计算机程序 产品及计算机程序。")));
         assert.ok(segments.some((segment: any) => segment.source.includes("一些设 备，例如零功耗设备")));
         assert.ok(!segments.some((segment: any) => segment.source === "备，例如零功耗设备的计算处理能力有限，其执行认证协议的运行时间长，功耗大，若采用"));
+    });
+
+    await t.test("keeps the screenshot patent sentence in one segment across a visual soft wrap", () => {
+        const segments = buildSegments([
+            "本申请实施例还提供一种第一设备,包括:处理器、与处理器通信的存储器,存储器用于存储",
+            "指令,当指令被所述处理器执行时,所述指令使所述第一设备执行上述方法。",
+        ].join("\n"));
+
+        assert.equal(segments.length, 1);
+        assert.equal(
+            segments[0]?.source,
+            "本申请实施例还提供一种第一设备,包括:处理器、与处理器通信的存储器,存储器用于存储 指令,当指令被所述处理器执行时,所述指令使所述第一设备执行上述方法。",
+        );
+    });
+
+    await t.test("reconciles every expected segment id and exposes omissions before success", () => {
+        const sourceSegments = buildSegments(["First paragraph.", "", "Second paragraph."].join("\n"));
+        const completeDraft = Object.fromEntries(sourceSegments.map(segment => [segment.id, {
+            target: `translated ${segment.id}`,
+            status: "translated" as const,
+            batchId: "batch_1",
+            updatedAt: new Date().toISOString(),
+        }]));
+        const passed = reconcileTranslationSegments({
+            sourceSegments,
+            expectedSegments: sourceSegments,
+            plannedSegmentIds: sourceSegments.map(segment => segment.id),
+            draftSegments: completeDraft,
+            outputOccurrences: sourceSegments.map(segment => segment.id),
+        });
+        assert.equal(passed.status, "passed");
+        assert.equal(passed.sourceSegmentCount, 2);
+        assert.equal(passed.outputSegmentCount, 2);
+        assert.deepEqual(passed.missingOutputSegmentIds, []);
+
+        const failed = reconcileTranslationSegments({
+            sourceSegments,
+            expectedSegments: sourceSegments,
+            plannedSegmentIds: sourceSegments.map(segment => segment.id),
+            draftSegments: { [sourceSegments[0]!.id]: completeDraft[sourceSegments[0]!.id]! },
+            outputOccurrences: [sourceSegments[0]!.id, sourceSegments[0]!.id],
+        });
+        assert.equal(failed.status, "failed");
+        assert.deepEqual(failed.missingOutputSegmentIds, [sourceSegments[1]!.id]);
+        assert.deepEqual(failed.duplicateOutputSegmentIds, [sourceSegments[0]!.id]);
     });
 
     await t.test("keeps OCR-wrapped bullet continuations in one logical markdown segment", () => {

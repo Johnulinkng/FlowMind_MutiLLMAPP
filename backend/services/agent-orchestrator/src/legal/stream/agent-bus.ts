@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import type { TranslationProgressEvent, TranslationSegmentEvent, TranslationSegmentMeta } from "@flowmind/contracts";
+import type { TranslationReconciliationReport } from "../tasks/segmented-translation";
 
 /**
  * AgentBus - per-session event bus for streaming agent events to SSE clients.
@@ -27,10 +28,10 @@ export class AgentBus extends EventEmitter {
         });
     }
 
-    emit_vfs(path: string, content: string) {
+    emit_vfs(path: string, content: string, metadata: Record<string, unknown> = {}) {
         this.emit("event", {
             type: "vfs_update",
-            data: { path, content, ts: Date.now() },
+            data: { path, content, ...metadata, ts: Date.now() },
         });
     }
 
@@ -115,6 +116,13 @@ export class AgentBus extends EventEmitter {
         this.emit("event", {
             type: "translation_failed",
             data: { reason, failedSegmentIds, ts: Date.now() },
+        });
+    }
+
+    emit_translation_reconciliation(report: TranslationReconciliationReport) {
+        this.emit("event", {
+            type: "translation_reconciliation",
+            data: { ...report, cancelled: report.status === "cancelled", ts: Date.now() },
         });
     }
 

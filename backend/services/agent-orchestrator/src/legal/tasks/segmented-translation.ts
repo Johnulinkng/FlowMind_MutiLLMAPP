@@ -18,6 +18,30 @@ export interface SegmentedTranslationResult {
     segments: TranslationSegment[];
     draftSegments: Record<string, DraftSegmentValue>;
     draft: string;
+    reconciliation: TranslationReconciliationReport;
+}
+
+export interface TranslationReconciliationReport {
+    version: 1;
+    status: "passed" | "failed" | "cancelled";
+    sourceSegmentCount: number;
+    expectedOutputSegmentCount: number;
+    plannedSegmentCount: number;
+    outputSegmentCount: number;
+    sourceSegmentIds: string[];
+    expectedOutputSegmentIds: string[];
+    outputSegmentIds: string[];
+    duplicateSourceSegmentIds: string[];
+    duplicateExpectedOutputSegmentIds: string[];
+    skippedByScopeSegmentIds: string[];
+    missingPlannedSegmentIds: string[];
+    unexpectedPlannedSegmentIds: string[];
+    duplicatePlannedSegmentIds: string[];
+    missingOutputSegmentIds: string[];
+    unexpectedOutputSegmentIds: string[];
+    duplicateOutputSegmentIds: string[];
+    error?: string;
+    checkedAt: string;
 }
 
 export interface SegmentedTranslationOptions {
@@ -30,6 +54,7 @@ export interface SegmentedTranslationOptions {
         segments: string;
         draftSegments: string;
         draft: string;
+        reconciliation: string;
     };
 }
 
@@ -294,7 +319,17 @@ function isCompactLayoutLine(lines: string[], index: number): boolean {
     const endsProseSentence = /[.!?。！？；;]\s*$/.test(line);
     const endsWrappedClause = /[,，、]\s*$/.test(line);
     const shortLabel = length <= 36 && /[:：]\s*$/.test(line);
-    const labelledValue = length <= 80 && /[:：]\s*\S/.test(line);
+    const asciiColon = line.indexOf(":");
+    const cjkColon = line.indexOf("：");
+    const colonOffsets = [asciiColon, cjkColon].filter(offset => offset >= 0);
+    const firstColonOffset = colonOffsets.length > 0 ? Math.min(...colonOffsets) : -1;
+    // Resume/contact rows use a short field label (for example "电话:" or
+    // "项目描述:"). A colon deep inside patent prose is ordinary sentence
+    // content and must not turn a visual soft wrap into a new block.
+    const labelledValue = length <= 80
+        && firstColonOffset > 0
+        && visualLength(line.slice(0, firstColonOffset)) <= 12
+        && line.slice(firstColonOffset + 1).trim().length > 0;
     const dateOrIdentifierRow = length <= 40 && /\d/.test(line) && /[-/_.@]/.test(line) && !endsProseSentence;
     const standaloneCompactRow = length <= 24 && !endsProseSentence && !endsWrappedClause;
 
@@ -1342,6 +1377,78 @@ async function runWithConcurrency<T>(
     if (firstError) throw firstError;
 }
 
+function duplicateIds(ids: string[]): string[] {
+    const counts = new Map<string, number>();
+    for (const id of ids) counts.set(id, (counts.get(id) || 0) + 1);
+    return Array.from(counts.entries())
+        .filter(([, count]) => count > 1)
+        .map(([id]) => id)
+        .sort();
+}
+
+export function reconcileTranslationSegments(input: {
+    sourceSegments: TranslationSegment[];
+    expectedSegments: TranslationSegment[];
+    plannedSegmentIds: string[];
+    draftSegments: Record<string, DraftSegmentValue | Record<string, unknown>>;
+    outputOccurrences?: string[];
+    requestedStatus?: "passed" | "failed" | "cancelled";
+    error?: string;
+}): TranslationReconciliationReport {
+    const sourceSegmentIds = input.sourceSegments.map(segment => segment.id);
+    const expectedOutputSegmentIds = input.expectedSegments.map(segment => segment.id);
+    const expectedSet = new Set(expectedOutputSegmentIds);
+    const plannedSet = new Set(input.plannedSegmentIds);
+    const outputSegmentIds = Object.entries(input.draftSegments)
+        .filter(([, value]) => typeof (value as any)?.target === "string" && String((value as any).target).trim().length > 0)
+        .map(([id]) => id)
+        .sort((left, right) => expectedOutputSegmentIds.indexOf(left) - expectedOutputSegmentIds.indexOf(right));
+    const outputSet = new Set(outputSegmentIds);
+    const outputOccurrences = input.outputOccurrences || outputSegmentIds;
+
+    const skippedByScopeSegmentIds = sourceSegmentIds.filter(id => !expectedSet.has(id));
+    const duplicateSourceSegmentIds = duplicateIds(sourceSegmentIds);
+    const duplicateExpectedOutputSegmentIds = duplicateIds(expectedOutputSegmentIds);
+    const missingPlannedSegmentIds = expectedOutputSegmentIds.filter(id => !plannedSet.has(id));
+    const unexpectedPlannedSegmentIds = input.plannedSegmentIds.filter(id => !expectedSet.has(id));
+    const duplicatePlannedSegmentIds = duplicateIds(input.plannedSegmentIds);
+    const missingOutputSegmentIds = expectedOutputSegmentIds.filter(id => !outputSet.has(id));
+    const unexpectedOutputSegmentIds = outputSegmentIds.filter(id => !expectedSet.has(id));
+    const duplicateOutputSegmentIds = duplicateIds(outputOccurrences);
+    const clean = duplicateSourceSegmentIds.length === 0
+        && duplicateExpectedOutputSegmentIds.length === 0
+        && missingPlannedSegmentIds.length === 0
+        && unexpectedPlannedSegmentIds.length === 0
+        && duplicatePlannedSegmentIds.length === 0
+        && missingOutputSegmentIds.length === 0
+        && unexpectedOutputSegmentIds.length === 0
+        && duplicateOutputSegmentIds.length === 0;
+    const requestedStatus = input.requestedStatus || "passed";
+
+    return {
+        version: 1,
+        status: requestedStatus === "cancelled" ? "cancelled" : requestedStatus === "passed" && clean ? "passed" : "failed",
+        sourceSegmentCount: sourceSegmentIds.length,
+        expectedOutputSegmentCount: expectedOutputSegmentIds.length,
+        plannedSegmentCount: input.plannedSegmentIds.length,
+        outputSegmentCount: outputSegmentIds.length,
+        sourceSegmentIds,
+        expectedOutputSegmentIds,
+        outputSegmentIds,
+        duplicateSourceSegmentIds,
+        duplicateExpectedOutputSegmentIds,
+        skippedByScopeSegmentIds,
+        missingPlannedSegmentIds,
+        unexpectedPlannedSegmentIds: Array.from(new Set(unexpectedPlannedSegmentIds)),
+        duplicatePlannedSegmentIds,
+        missingOutputSegmentIds,
+        unexpectedOutputSegmentIds,
+        duplicateOutputSegmentIds,
+        ...(input.error ? { error: input.error } : {}),
+        checkedAt: new Date().toISOString(),
+    };
+}
+
 export async function runSegmentedTranslation(
     sourceText: string,
     threadId: string,
@@ -1358,8 +1465,10 @@ export async function runSegmentedTranslation(
     const glossary = (options.glossary ?? []).map(normalizeGlossaryEntry).filter((entry): entry is TranslationTerminologyEntry => Boolean(entry));
     const stylePreferences = String(options.stylePreferences || "").trim();
     const batches = buildBatches(segments);
+    const plannedSegmentIds = batches.flatMap(batch => batch.segmentIds);
     const segmentMap = new Map(segments.map((s) => [s.id, s]));
     const draftSegments: Record<string, DraftSegmentValue> = {};
+    const outputOccurrences: string[] = [];
     const resumeDraftSegments = options.resumeDraftSegments || {};
     for (const segment of segments) {
         const candidate = resumeDraftSegments[segment.id] as any;
@@ -1372,6 +1481,7 @@ export async function runSegmentedTranslation(
             batchId: String(candidate?.batchId || "resumed"),
             updatedAt: String(candidate?.updatedAt || new Date().toISOString()),
         };
+        outputOccurrences.push(segment.id);
     }
     const pendingBatches = batches
         .map(batch => ({
@@ -1383,7 +1493,55 @@ export async function runSegmentedTranslation(
         segments: "segments.json",
         draftSegments: "draft_segments.json",
         draft: "draft.txt",
+        reconciliation: "translation_reconciliation.json",
     };
+
+    const emitReconciliation = (
+        requestedStatus: "passed" | "failed" | "cancelled",
+        error?: string,
+    ): TranslationReconciliationReport => {
+        const report = reconcileTranslationSegments({
+            sourceSegments,
+            expectedSegments: segments,
+            plannedSegmentIds,
+            draftSegments,
+            outputOccurrences,
+            requestedStatus,
+            error,
+        });
+        const serialized = JSON.stringify(report, null, 2);
+        bus?.emit_vfs(checkpointPaths.reconciliation, serialized, report.status === "cancelled" ? { cancelled: true } : {});
+        bus?.emit_translation_reconciliation(report);
+        console.log(
+            `[SegmentedTranslation] reconciliation status=${report.status} source=${report.sourceSegmentCount} `
+            + `expected=${report.expectedOutputSegmentCount} planned=${report.plannedSegmentCount} output=${report.outputSegmentCount} `
+            + `missing=${report.missingOutputSegmentIds.length} unexpected=${report.unexpectedOutputSegmentIds.length} `
+            + `duplicate=${report.duplicateOutputSegmentIds.length}`
+        );
+        return report;
+    };
+
+    const planAudit = reconcileTranslationSegments({
+        sourceSegments,
+        expectedSegments: segments,
+        plannedSegmentIds,
+        draftSegments: Object.fromEntries(segments.map(segment => [segment.id, {
+            target: "planned",
+            status: "translated",
+            batchId: "plan-audit",
+            updatedAt: new Date().toISOString(),
+        }])),
+        outputOccurrences: plannedSegmentIds,
+    });
+    if (planAudit.duplicateSourceSegmentIds.length > 0
+        || planAudit.duplicateExpectedOutputSegmentIds.length > 0
+        || planAudit.missingPlannedSegmentIds.length > 0
+        || planAudit.unexpectedPlannedSegmentIds.length > 0
+        || planAudit.duplicatePlannedSegmentIds.length > 0) {
+        const report = emitReconciliation("failed", "Segment plan coverage mismatch before translation");
+        bus?.emit_translation_failed("Segment plan coverage mismatch before translation", report.missingPlannedSegmentIds);
+        throw new Error("Segment plan coverage mismatch before translation");
+    }
 
     const meta: TranslationSegmentMeta[] = segments.map((s) => ({
         id: s.id,
@@ -1426,6 +1584,7 @@ export async function runSegmentedTranslation(
                 batchId: batch.batchId,
                 updatedAt: new Date().toISOString(),
             };
+            outputOccurrences.push(segmentId);
             const seg = segmentMap.get(segmentId);
             if (seg) {
                 bus?.emit_segment_translated({
@@ -1459,13 +1618,20 @@ export async function runSegmentedTranslation(
             DEFAULT_CONCURRENCY
         );
     } catch (err: any) {
-        bus?.emit_translation_failed(err?.message ?? "Translation pipeline failed", Array.from(failedIds));
+        const errorMessage = err?.message ?? "Translation pipeline failed";
+        const cancelled = /cancel/i.test(String(err?.name || "")) || /cancel/i.test(String(errorMessage));
+        const report = emitReconciliation(cancelled ? "cancelled" : "failed", errorMessage);
+        const failedSegmentIds = Array.from(new Set([
+            ...failedIds,
+            ...report.missingOutputSegmentIds,
+        ]));
+        bus?.emit_translation_failed(errorMessage, failedSegmentIds);
         throw err;
     }
 
-    const missing = segments.filter((s) => !draftSegments[s.id]).map((s) => s.id);
-    if (segments.length !== Object.keys(draftSegments).length || missing.length > 0) {
-        bus?.emit_translation_failed("Segment count mismatch after translation", missing);
+    const reconciliation = emitReconciliation("passed");
+    if (reconciliation.status !== "passed") {
+        bus?.emit_translation_failed("Segment reconciliation failed after translation", reconciliation.missingOutputSegmentIds);
         throw new Error("Segment count mismatch after translation");
     }
 
@@ -1478,5 +1644,6 @@ export async function runSegmentedTranslation(
         segments,
         draftSegments,
         draft: orderedDraft,
+        reconciliation,
     };
 }

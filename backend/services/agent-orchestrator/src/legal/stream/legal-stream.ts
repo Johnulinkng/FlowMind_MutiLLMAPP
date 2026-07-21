@@ -858,7 +858,7 @@ async function runTranslationFastPath(
     bus.emit_canvas_intent("translation");
     bus.emit_status("translator", "start", sources.length > 1 ? `Translating ${sources.length} files...` : "Translating document...");
 
-    const translatedDocs: Array<TranslationSource & { draft: string; draftSegmentsJson: string; segmentsJson: string }> = [];
+    const translatedDocs: Array<TranslationSource & { draft: string; draftSegmentsJson: string; segmentsJson: string; reconciliationJson: string }> = [];
     let translationQaStatus: "success" | "degraded" | "review_required" = "success";
 
     let overallTargetLanguage = normalizeTargetLanguage(promptContext?.translationTargetLanguage) || sources[0]?.targetLanguage;
@@ -898,6 +898,7 @@ async function runTranslationFastPath(
             draft: String(result?.draft || globalVFS.read("draft.txt") || ""),
             draftSegmentsJson: globalVFS.read("draft_segments.json") || "{}",
             segmentsJson: globalVFS.read("segments.json") || "[]",
+            reconciliationJson: globalVFS.read("translation_reconciliation.json") || JSON.stringify(result?.reconciliation || {}),
         });
         bus.emit_tool("translate_document", "success", source.title, latencyMs);
     }
@@ -913,16 +914,19 @@ async function runTranslationFastPath(
                 const draftPath = `${basePath}/draft.txt`;
                 const segmentsPath = `${basePath}/segments.json`;
                 const draftSegmentsPath = `${basePath}/draft_segments.json`;
+                const reconciliationPath = `${basePath}/translation_reconciliation.json`;
                 const translationEditsPath = `${basePath}/translation_edits.json`;
                 globalVFS.write(sourcePath, doc.text);
                 globalVFS.write(draftPath, doc.draft);
                 globalVFS.write(segmentsPath, doc.segmentsJson);
                 globalVFS.write(draftSegmentsPath, doc.draftSegmentsJson);
+                globalVFS.write(reconciliationPath, doc.reconciliationJson);
                 globalVFS.write(translationEditsPath, "{}");
                 bus.emit_vfs(sourcePath, doc.text);
                 bus.emit_vfs(draftPath, doc.draft);
                 bus.emit_vfs(segmentsPath, doc.segmentsJson);
                 bus.emit_vfs(draftSegmentsPath, doc.draftSegmentsJson);
+                bus.emit_vfs(reconciliationPath, doc.reconciliationJson);
                 bus.emit_vfs(translationEditsPath, "{}");
                 return {
                     id,
@@ -932,6 +936,7 @@ async function runTranslationFastPath(
                     draftPath,
                     segmentsPath,
                     draftSegmentsPath,
+                    reconciliationPath,
                     translationEditsPath,
                 };
             }),

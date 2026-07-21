@@ -524,6 +524,29 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
             return JSON.parse(vfsFiles?.["translation_manifest.json"] || "null");
         } catch { return null; }
     }, [isTranslation, vfsFiles]);
+    const translationReconciliation = useMemo(() => {
+        if (!isTranslation) return null;
+        try {
+            const activeDoc = readActiveTranslationDoc();
+            const raw = activeDoc?.reconciliationPath
+                ? vfsFiles?.[activeDoc.reconciliationPath]
+                : vfsFiles?.["translation_reconciliation.json"];
+            const parsed = JSON.parse(raw || "null");
+            if (!parsed || typeof parsed !== "object") return null;
+            return parsed as {
+                status: "passed" | "failed" | "cancelled";
+                sourceSegmentCount: number;
+                expectedOutputSegmentCount: number;
+                outputSegmentCount: number;
+                skippedByScopeSegmentIds?: string[];
+                missingOutputSegmentIds?: string[];
+                unexpectedOutputSegmentIds?: string[];
+                duplicateOutputSegmentIds?: string[];
+            };
+        } catch {
+            return null;
+        }
+    }, [isTranslation, vfsFiles]);
     const canvasDisplayName = useMemo(() => {
         const clip = (value: string) => {
             const clean = value.replace(/\s+/g, " ").trim();
@@ -1448,7 +1471,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
         setEditingParagraph(idx);
     }
 
-    function readActiveTranslationDoc(): { draftPath?: string; draftSegmentsPath?: string; translationEditsPath?: string } | null {
+    function readActiveTranslationDoc(): { draftPath?: string; draftSegmentsPath?: string; reconciliationPath?: string; translationEditsPath?: string } | null {
         try {
             const raw = vfsFiles?.["translation_active_doc.json"];
             if (!raw) return null;
@@ -1456,6 +1479,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
             return {
                 draftPath: typeof parsed?.draftPath === "string" ? parsed.draftPath : undefined,
                 draftSegmentsPath: typeof parsed?.draftSegmentsPath === "string" ? parsed.draftSegmentsPath : undefined,
+                reconciliationPath: typeof parsed?.reconciliationPath === "string" ? parsed.reconciliationPath : undefined,
                 translationEditsPath: typeof parsed?.translationEditsPath === "string" ? parsed.translationEditsPath : undefined,
             };
         } catch {
@@ -2823,6 +2847,28 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                             <div className="banner-right">
                                 翻译进度 0/{translationProgress.total}
                             </div>
+                        </div>
+                    )}
+                    {isTranslation && translationReconciliation && (
+                        <div
+                            className={`segment-reconciliation-banner ${translationReconciliation.status}`}
+                            title={[
+                                `输入 ${translationReconciliation.sourceSegmentCount}`,
+                                `应输出 ${translationReconciliation.expectedOutputSegmentCount}`,
+                                `实际输出 ${translationReconciliation.outputSegmentCount}`,
+                                `缺失 ${(translationReconciliation.missingOutputSegmentIds || []).join(", ") || "无"}`,
+                                `多余 ${(translationReconciliation.unexpectedOutputSegmentIds || []).join(", ") || "无"}`,
+                                `重复 ${(translationReconciliation.duplicateOutputSegmentIds || []).join(", ") || "无"}`,
+                            ].join("；")}
+                        >
+                            <strong>段落对账：{translationReconciliation.status === "passed" ? "通过" : translationReconciliation.status === "cancelled" ? "已取消" : "未通过"}</strong>
+                            <span>{translationReconciliation.outputSegmentCount}/{translationReconciliation.expectedOutputSegmentCount}</span>
+                            {(translationReconciliation.missingOutputSegmentIds?.length || 0) > 0 && (
+                                <em>缺失 {translationReconciliation.missingOutputSegmentIds!.length} 段</em>
+                            )}
+                            {(translationReconciliation.skippedByScopeSegmentIds?.length || 0) > 0 && (
+                                <em>按范围跳过 {translationReconciliation.skippedByScopeSegmentIds!.length} 段</em>
+                            )}
                         </div>
                     )}
                     {isTranslation && qaStats.status === "in_progress" && (
