@@ -136,7 +136,8 @@ export type WorkflowStageStatus =
   | "success"
   | "degraded"
   | "failed"
-  | "review_required";
+  | "review_required"
+  | "cancelled";
 
 export interface StoredWorkflowTaskStage {
   status: WorkflowStageStatus;

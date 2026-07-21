@@ -34,6 +34,9 @@ const WORKSPACE_DOCUMENT_LIST_LIMIT = 500;
 const CATALOG_HEAD_CHARS = 30_000;
 const CATALOG_TAIL_CHARS = 12_000;
 const DOCUMENT_TEXT_CHUNK_CHARS = 500_000;
+const OFFICE_GRAPHICS_OCR_CONCURRENCY = Math.max(1, Number(process.env.OFFICE_GRAPHICS_OCR_CONCURRENCY || 3));
+const OFFICE_GRAPHICS_OCR_MIN_BYTES = Math.max(0, Number(process.env.OFFICE_GRAPHICS_OCR_MIN_BYTES || 4096));
+const OFFICE_GRAPHICS_OCR_MAX_OBJECTS = Math.max(0, Number(process.env.OFFICE_GRAPHICS_OCR_MAX_OBJECTS || 48));
 
 async function retryWithBackoff<T>(
     fn: () => Promise<T>,
@@ -72,7 +75,113 @@ function hasMeaningfulExtractedText(text: string): boolean {
 const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
 const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
 const CASES_COLLECTION = "cases_collection";
-const EXACT_TEXT_STRUCTURE_VERSION = "markdown-structure-v2";
+const EXACT_TEXT_STRUCTURE_VERSION = "office-native-body-v3";
+
+type MammothHtmlNode = Record<string, any>;
+
+function renderMammothInline(nodes: MammothHtmlNode[], embeddedText: Map<string, string>): string {
+    return nodes.map(node => {
+        if (typeof node?.["#text"] === "string") return node["#text"];
+        const name = Object.keys(node || {}).find(key => key !== ":@");
+        if (!name) return "";
+        const children = Array.isArray(node[name]) ? node[name] : [];
+        const inner = renderMammothInline(children, embeddedText);
+        if (name === "strong" || name === "b") return `**${inner}**`;
+        if (name === "em" || name === "i") return `*${inner}*`;
+        if (name === "u") return `<u>${inner}</u>`;
+        if (name === "sub") return `<sub>${inner}</sub>`;
+        if (name === "sup") return `<sup>${inner}</sup>`;
+        if (name === "br") return "\n";
+        if (name === "a") {
+            const href = String(node?.[":@"]?.href || "").trim();
+            return href ? `[${inner}](${href})` : inner;
+        }
+        if (name === "img") {
+            const src = String(node?.[":@"]?.src || "");
+            const text = embeddedText.get(src)?.trim() || "";
+            return text ? `\n\n${text}\n\n` : "";
+        }
+        return inner;
+    }).join("");
+}
+
+function collectMammothTableRows(nodes: MammothHtmlNode[]): MammothHtmlNode[] {
+    const rows: MammothHtmlNode[] = [];
+    for (const node of nodes) {
+        const name = Object.keys(node || {}).find(key => key !== ":@");
+        if (!name) continue;
+        if (name === "tr") rows.push(node);
+        const children = Array.isArray(node[name]) ? node[name] : [];
+        rows.push(...collectMammothTableRows(children));
+    }
+    return rows;
+}
+
+function renderMammothTable(nodes: MammothHtmlNode[], embeddedText: Map<string, string>): string {
+    const rows = collectMammothTableRows(nodes).map(row => {
+        const cells = (row.tr || [])
+            .filter((node: MammothHtmlNode) => Object.prototype.hasOwnProperty.call(node, "td") || Object.prototype.hasOwnProperty.call(node, "th"))
+            .map((node: MammothHtmlNode) => {
+                const children = node.td || node.th || [];
+                return renderMammothInline(children, embeddedText).replace(/\s+/g, " ").trim();
+            });
+        return cells;
+    }).filter(cells => cells.length > 0);
+    if (rows.length === 0) return "";
+    const width = Math.max(...rows.map(row => row.length));
+    const normalized = rows.map(row => [...row, ...Array(Math.max(0, width - row.length)).fill("")]);
+    return [
+        `| ${normalized[0]!.join(" | ")} |`,
+        `| ${Array(width).fill("---").join(" | ")} |`,
+        ...normalized.slice(1).map(row => `| ${row.join(" | ")} |`),
+    ].join("\n");
+}
+
+function renderMammothBlocks(nodes: MammothHtmlNode[], embeddedText: Map<string, string>): string {
+    const blocks: string[] = [];
+    for (const node of nodes) {
+        if (typeof node?.["#text"] === "string") {
+            if (node["#text"].trim()) blocks.push(node["#text"]);
+            continue;
+        }
+        const name = Object.keys(node || {}).find(key => key !== ":@");
+        if (!name) continue;
+        const children = Array.isArray(node[name]) ? node[name] : [];
+        if (/^h[1-6]$/.test(name)) {
+            blocks.push(`${"#".repeat(Number(name.slice(1)))} ${renderMammothInline(children, embeddedText).trim()}`);
+        } else if (name === "p") {
+            blocks.push(renderMammothInline(children, embeddedText).trim());
+        } else if (name === "ul" || name === "ol") {
+            for (const child of children) {
+                if (!Array.isArray(child.li)) continue;
+                const item = renderMammothInline(child.li, embeddedText).trim();
+                if (item) blocks.push(name === "ul" ? `- ${item}` : item);
+            }
+        } else if (name === "table") {
+            blocks.push(renderMammothTable(children, embeddedText));
+        } else {
+            const nested = renderMammothBlocks(children, embeddedText).trim();
+            if (nested) blocks.push(nested);
+        }
+    }
+    return blocks.filter(Boolean).join("\n\n");
+}
+
+export function mammothHtmlToTranslationText(html: string, embeddedText: Map<string, string> = new Map()): string {
+    const parser = new XMLParser({
+        preserveOrder: true,
+        ignoreAttributes: false,
+        attributeNamePrefix: "",
+        trimValues: false,
+        parseTagValue: false,
+    });
+    const parsed = parser.parse(`<flowmind-root>${html}</flowmind-root>`) as MammothHtmlNode[];
+    const root = parsed.find(node => Array.isArray(node?.["flowmind-root"]));
+    return renderMammothBlocks(root?.["flowmind-root"] || [], embeddedText)
+        .replace(/[ \t]+\n/g, "\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+}
 
 function readVectorSize(vectors: unknown): number | null {
     if (!vectors || typeof vectors !== "object") return null;
@@ -319,6 +428,10 @@ export class DocumentsService {
         const initialErrorByMode: ParseErrorByMode = {};
         const initialStatus: StoredDocument["parseStatus"] = initialStatusByMode.default;
         const initialParseError = initialErrorByMode.default;
+        const inheritedExactParseVersion = hasCachedExactText
+            && canonicalDocument?.contentHash === contentHash
+            ? canonicalDocument.parseVersionByMode?.exact
+            : undefined;
 
         const inheritedCatalog = canonicalDocument?.contentHash === contentHash && canonicalDocument.catalogStatus === "completed"
             ? canonicalDocument.extractedMeta
@@ -333,6 +446,7 @@ export class DocumentsService {
             parseErrorByMode: initialErrorByMode,
             parseStatus: initialStatus,
             parseError: initialParseError,
+            ...(inheritedExactParseVersion ? { parseVersionByMode: { exact: inheritedExactParseVersion } } : {}),
             ragStatus: "not_indexed",
             contentHash,
             registryId,
@@ -657,7 +771,8 @@ export class DocumentsService {
 
     private async ensureExactCacheVersion(doc: StoredDocument): Promise<void> {
         if (doc.parseVersionByMode?.exact === EXACT_TEXT_STRUCTURE_VERSION) return;
-        const existing = this.exactCacheMigrations.get(doc.id);
+        const migrationKey = doc.storagePath;
+        const existing = this.exactCacheMigrations.get(migrationKey);
         if (existing) return existing;
 
         const migration = (async () => {
@@ -665,20 +780,36 @@ export class DocumentsService {
             if (!latest || latest.parseVersionByMode?.exact === EXACT_TEXT_STRUCTURE_VERSION) return;
             const cachePath = this.getTextCachePath(latest.storagePath, "exact");
             await fs.rm(cachePath, { force: true });
-            await this.store.documentTextChunks?.deleteMany({ docId: doc.id, parseMode: "exact" });
-            await this.store.documents.updateOne(
-                { id: doc.id },
-                {
-                    $set: {
-                        "parseVersionByMode.exact": EXACT_TEXT_STRUCTURE_VERSION,
-                        "parseStatusByMode.exact": "pending",
-                    },
-                    $unset: { "parseErrorByMode.exact": "" },
+            const sharedFilter = latest.contentHash
+                ? { lawyerId: latest.lawyerId, contentHash: latest.contentHash, storagePath: latest.storagePath }
+                : { id: latest.id };
+            let sharedDocIds = [latest.id];
+            if (typeof (this.store.documents as any).find === "function") {
+                const sharedDocuments = await this.store.documents.find(sharedFilter).project({ id: 1 }).toArray();
+                sharedDocIds = sharedDocuments.map(candidate => candidate.id).filter(Boolean);
+            }
+            await this.store.documentTextChunks?.deleteMany({ docId: { $in: sharedDocIds }, parseMode: "exact" });
+            const update = {
+                $set: {
+                    "parseVersionByMode.exact": EXACT_TEXT_STRUCTURE_VERSION,
+                    "parseStatusByMode.exact": "pending" as const,
                 },
+                $unset: { "parseErrorByMode.exact": "" as const },
+            };
+            if (typeof (this.store.documents as any).updateMany === "function") {
+                await this.store.documents.updateMany(sharedFilter, update);
+            } else {
+                await this.store.documents.updateOne(
+                    { id: doc.id },
+                    update,
+                );
+            }
+            console.log(
+                `[DocumentService] Invalidated legacy exact cache for ${latest.filename}; `
+                + `sharedDocuments=${sharedDocIds.length} structureVersion=${EXACT_TEXT_STRUCTURE_VERSION}`
             );
-            console.log(`[DocumentService] Invalidated legacy exact OCR cache for ${latest.filename}; structureVersion=${EXACT_TEXT_STRUCTURE_VERSION}`);
-        })().finally(() => this.exactCacheMigrations.delete(doc.id));
-        this.exactCacheMigrations.set(doc.id, migration);
+        })().finally(() => this.exactCacheMigrations.delete(migrationKey));
+        this.exactCacheMigrations.set(migrationKey, migration);
         return migration;
     }
 
@@ -1128,6 +1259,154 @@ export class DocumentsService {
         }
     }
 
+    private async convertOfficeToDocx(inputPath: string, outDir: string): Promise<string> {
+        await this.runCommand(
+            "soffice",
+            ["--headless", "--convert-to", "docx", "--outdir", outDir, inputPath],
+            "LibreOffice DOCX conversion"
+        );
+        const expected = path.join(outDir, `${path.parse(inputPath).name}.docx`);
+        try {
+            await fs.access(expected);
+            return expected;
+        } catch {
+            const candidates = (await fs.readdir(outDir)).filter(name => name.toLowerCase().endsWith(".docx"));
+            if (candidates.length !== 1) throw new Error(`No unambiguous DOCX output found after converting ${path.basename(inputPath)}`);
+            return path.join(outDir, candidates[0]!);
+        }
+    }
+
+    private officeGraphicExtension(contentType: string): string | null {
+        const normalized = contentType.toLocaleLowerCase();
+        const extensions: Record<string, string> = {
+            "image/png": ".png",
+            "image/jpeg": ".jpg",
+            "image/jpg": ".jpg",
+            "image/gif": ".gif",
+            "image/webp": ".webp",
+            "image/bmp": ".bmp",
+            "image/tiff": ".tiff",
+            "image/x-wmf": ".wmf",
+            "image/wmf": ".wmf",
+            "image/x-emf": ".emf",
+            "image/emf": ".emf",
+        };
+        return extensions[normalized] || null;
+    }
+
+    private async ocrOfficeGraphic(
+        docId: string,
+        parseMode: ParseMode,
+        tempDir: string,
+        index: number,
+        image: any,
+    ): Promise<string> {
+        const base64 = await image.read("base64");
+        const buffer = Buffer.from(base64, "base64");
+        if (buffer.length < OFFICE_GRAPHICS_OCR_MIN_BYTES) return "";
+        const extension = this.officeGraphicExtension(String(image.contentType || ""));
+        if (!extension) return "";
+
+        const basename = `embedded-${String(index + 1).padStart(3, "0")}`;
+        const sourcePath = path.join(tempDir, `${basename}${extension}`);
+        await fs.writeFile(sourcePath, buffer);
+        let ocrPath = sourcePath;
+        let ocrName = path.basename(sourcePath);
+
+        if (extension === ".wmf" || extension === ".emf") {
+            await this.runCommand(
+                "soffice",
+                ["--headless", "--convert-to", "png", "--outdir", tempDir, sourcePath],
+                "Embedded vector image conversion"
+            );
+            ocrPath = path.join(tempDir, `${basename}.png`);
+            await fs.access(ocrPath);
+            ocrName = path.basename(ocrPath);
+        }
+
+        const text = await this.extractTextWithOcrFallback(ocrPath, ocrName, undefined, {
+            cancellationCheck: async () => this.isCancellationRequested(docId, parseMode),
+            includePageMarkers: false,
+        });
+        return hasMeaningfulExtractedText(text) ? text.trim() : "";
+    }
+
+    private async extractOfficeNativeText(
+        docId: string,
+        filePath: string,
+        filename: string,
+        parseMode: ParseMode,
+    ): Promise<string> {
+        const startedAt = Date.now();
+        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), `flowmind-office-native-${docId}-`));
+        try {
+            const docxPath = path.extname(filename).toLowerCase() === ".doc"
+                ? await this.convertOfficeToDocx(filePath, tempDir)
+                : filePath;
+            const buffer = await fs.readFile(docxPath);
+            const images: any[] = [];
+            const convertImage = mammoth.images.imgElement((image: any) => {
+                const marker = `flowmind-embedded://${images.length}`;
+                images.push(image);
+                return Promise.resolve({ src: marker });
+            });
+            const result = await mammoth.convertToHtml(
+                { buffer },
+                { styleMap: ["u => u"], convertImage },
+            );
+
+            const embeddedText = new Map<string, string>();
+            const hashes = new Map<string, Promise<string>>();
+            let nextIndex = 0;
+            let ocrCount = 0;
+            const objectCount = Math.min(images.length, OFFICE_GRAPHICS_OCR_MAX_OBJECTS);
+            const worker = async () => {
+                while (nextIndex < objectCount) {
+                    const index = nextIndex;
+                    nextIndex += 1;
+                    const image = images[index]!;
+                    try {
+                        const base64 = await image.read("base64");
+                        const buffer = Buffer.from(base64, "base64");
+                        if (buffer.length < OFFICE_GRAPHICS_OCR_MIN_BYTES) continue;
+                        const hash = crypto.createHash("sha256").update(buffer).digest("hex");
+                        let pending = hashes.get(hash);
+                        if (!pending) {
+                            pending = this.ocrOfficeGraphic(docId, parseMode, tempDir, index, image);
+                            hashes.set(hash, pending);
+                        }
+                        const text = await pending;
+                        if (text) {
+                            embeddedText.set(`flowmind-embedded://${index}`, text);
+                            ocrCount += 1;
+                        }
+                    } catch (error: any) {
+                        if (error instanceof DocumentProcessingCancelledError || error?.message?.includes("cancelled")) throw error;
+                        console.warn(`[DocumentService] Embedded graphic OCR skipped docId=${docId} object=${index + 1}: ${error?.message || error}`);
+                    }
+                }
+            };
+            await Promise.all(Array.from(
+                { length: Math.min(OFFICE_GRAPHICS_OCR_CONCURRENCY, Math.max(1, objectCount)) },
+                () => worker(),
+            ));
+
+            const text = mammothHtmlToTranslationText(result.value, embeddedText);
+            if (!hasMeaningfulExtractedText(text)) {
+                const raw = await mammoth.extractRawText({ buffer });
+                if (!hasMeaningfulExtractedText(raw.value)) throw new Error("Office native extraction returned empty text");
+                return raw.value;
+            }
+            console.log(
+                `[DocumentService] Office native exact extraction finished docId=${docId} bodyChars=${text.length} `
+                + `graphicObjects=${images.length} graphicOcr=${ocrCount} elapsedMs=${Date.now() - startedAt}`
+            );
+            return text;
+        } finally {
+            await fs.rm(tempDir, { recursive: true, force: true });
+        }
+    }
+
     private async splitPdfToPagePdfs(pdfPath: string, outPrefix: string): Promise<string[]> {
         const outPattern = `${outPrefix}-%d.pdf`;
         await this.runCommand(
@@ -1309,8 +1588,19 @@ export class DocumentsService {
             return this.extractPdfByPagedOcr(docId, filePath, parseMode);
         }
 
-        if (strategy === "doc_or_docx_to_pdf_paged_ocr") {
-            console.log(`[DocumentService] Running exact pipeline for ${filename}: office -> pdf -> page-pdf OCR...`);
+        if (strategy === "office_native_with_graphics_ocr") {
+            console.log(`[DocumentService] Running exact pipeline for ${filename}: native body + embedded graphic OCR...`);
+            try {
+                return await this.extractOfficeNativeText(docId, filePath, filename, parseMode);
+            } catch (nativeError: any) {
+                if (nativeError instanceof DocumentProcessingCancelledError || nativeError?.message?.includes("cancelled")) {
+                    throw nativeError;
+                }
+                console.warn(
+                    `[DocumentService] Office native extraction failed for ${filename}; falling back to paged OCR: ${nativeError?.message || nativeError}`
+                );
+            }
+
             const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), `flowmind-office-${docId}-`));
             try {
                 const pdfPath = await this.convertOfficeToPdf(filePath, tempDir);
@@ -1495,6 +1785,18 @@ export class DocumentsService {
         if (parseMode === "exact") {
             await this.setModeStatus(docId, "exact", "completed");
             await this.clearModeError(docId, "exact");
+            if (typeof (this.store.documents as any).updateMany === "function") {
+                await this.store.documents.updateMany(
+                    { storagePath: filePath },
+                    {
+                        $set: {
+                            "parseVersionByMode.exact": EXACT_TEXT_STRUCTURE_VERSION,
+                            "parseStatusByMode.exact": "completed",
+                        },
+                        $unset: { "parseErrorByMode.exact": "" },
+                    },
+                );
+            }
             await catalogPromise;
             await this.setProcessingProgress(docId, "completed", "精确解析已完成", 100);
             return;

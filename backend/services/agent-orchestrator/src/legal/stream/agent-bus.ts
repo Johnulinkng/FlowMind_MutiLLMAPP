@@ -13,10 +13,10 @@ export class AgentBus extends EventEmitter {
         super();
     }
 
-    emit_status(agent: string, status: string, message: string) {
+    emit_status(agent: string, status: string, message: string, metadata: Record<string, unknown> = {}) {
         this.emit("event", {
             type: "agent_status",
-            data: { agent, status, message, ts: Date.now() },
+            data: { agent, status, message, ...metadata, ts: Date.now() },
         });
     }
 

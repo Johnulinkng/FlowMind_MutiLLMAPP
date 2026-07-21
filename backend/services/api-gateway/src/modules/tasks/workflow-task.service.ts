@@ -22,7 +22,7 @@ const TERMINAL_STATUSES = new Set<WorkflowTaskStatus>([
   "review_required",
   "cancelled",
 ]);
-const TERMINAL_STAGE_STATUSES: WorkflowStageStatus[] = ["success", "degraded", "failed", "review_required"];
+const TERMINAL_STAGE_STATUSES: WorkflowStageStatus[] = ["success", "degraded", "failed", "review_required", "cancelled"];
 
 export interface CreateWorkflowTaskInput {
   idempotencyKey: string;
@@ -479,18 +479,44 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
   }
 
   async fail(taskId: string, error: { code: string; message: string }, retryable: boolean, executionId?: string) {
-    const task = await this.store.workflowTasks.findOne({ id: taskId }, { projection: { attempt: 1, maxAttempts: 1 } });
+    const task = await this.store.workflowTasks.findOne(
+      { id: taskId },
+      { projection: { attempt: 1, maxAttempts: 1, stages: 1 } },
+    );
     const canRetry = retryable && (task?.attempt || 0) < (task?.maxAttempts || 3);
     const status: WorkflowTaskStatus = canRetry ? "retryable" : "failed";
     const now = new Date().toISOString();
-    await this.store.workflowTasks.updateOne(
-      { id: taskId, ...(executionId ? { executionId } : {}) },
+    const runningStages = Object.entries(task?.stages || {})
+      .filter(([, stage]) => stage.status === "running")
+      .map(([stageName]) => stageName);
+    const stageUpdates = Object.fromEntries(runningStages.flatMap(stageName => [
+      [`stages.${stageName}.status`, "failed"],
+      [`stages.${stageName}.finishedAt`, now],
+      [`stages.${stageName}.error`, error],
+    ]));
+    const result = await this.store.workflowTasks.updateOne(
       {
-        $set: { status, error: { ...error, retryable: canRetry }, updatedAt: now, ...(canRetry ? {} : { finishedAt: now }) },
+        id: taskId,
+        status: { $nin: Array.from(TERMINAL_STATUSES) },
+        ...(executionId ? { executionId } : {}),
+      },
+      {
+        $set: {
+          status,
+          error: { ...error, retryable: canRetry },
+          updatedAt: now,
+          ...(canRetry ? {} : { finishedAt: now }),
+          ...stageUpdates,
+        },
         $unset: { leaseUntil: "", leaseOwner: "", executionId: "" },
       },
     );
-    await this.recordEvent(taskId, "task_status", { status, error: { ...error, retryable: canRetry } });
+    if (result.modifiedCount > 0) {
+      for (const stage of runningStages) {
+        await this.recordEvent(taskId, "task_stage", { stage, status: "failed", error });
+      }
+      await this.recordEvent(taskId, "task_status", { status, error: { ...error, retryable: canRetry } });
+    }
   }
 
   async cancel(taskId: string, executionId?: string) {
@@ -504,6 +530,22 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
       { $set: { status: "cancelled", updatedAt: now, finishedAt: now }, $unset: { leaseUntil: "", leaseOwner: "", executionId: "", awaitingInputUntil: "" } },
     );
     if (result.modifiedCount > 0) {
+      const task = await this.store.workflowTasks.findOne({ id: taskId }, { projection: { stages: 1 } });
+      const runningStages = Object.entries(task?.stages || {})
+        .filter(([, stage]) => stage.status === "running")
+        .map(([stageName]) => stageName);
+      if (runningStages.length > 0) {
+        const error = { code: "WORKFLOW_CANCELLED", message: "The workflow was cancelled." };
+        const stageUpdates = Object.fromEntries(runningStages.flatMap(stageName => [
+          [`stages.${stageName}.status`, "cancelled"],
+          [`stages.${stageName}.finishedAt`, now],
+          [`stages.${stageName}.error`, error],
+        ]));
+        await this.store.workflowTasks.updateOne({ id: taskId, status: "cancelled" }, { $set: stageUpdates });
+        for (const stage of runningStages) {
+          await this.recordEvent(taskId, "task_stage", { stage, status: "cancelled", error });
+        }
+      }
       await this.recordEvent(taskId, "task_status", { status: "cancelled" });
     }
   }

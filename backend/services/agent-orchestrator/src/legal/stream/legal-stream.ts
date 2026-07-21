@@ -1088,7 +1088,11 @@ export async function runLegalStream(
         }
         console.error(`[runLegalStream] ERROR for thread=${threadId}:`, err.message ?? err);
         console.error(`[runLegalStream] Stack:`, err.stack ?? "no stack");
-        bus.emit_status("error", "error", err.message ?? "Unknown agent error");
+        bus.emit_status("error", "error", err.message ?? "Unknown agent error", {
+            code: err?.code || "LEGAL_STREAM_ERROR",
+            retryable: err?.retryable !== false,
+            ...(typeof err?.statusCode === "number" ? { statusCode: err.statusCode } : {}),
+        });
     }
 
     bus.emit_done();

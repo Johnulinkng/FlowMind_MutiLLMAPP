@@ -251,7 +251,7 @@ Task statuses are `queued | running | awaiting_input | retryable | success | deg
 All events have the shape `{ "type": string, "data": object }`.
 Switch on `type` to route each event to the correct UI component.
 
-Persistent task streams additionally emit `task_snapshot`, `task_stage`, `task_checkpoint`, `workflow_stage`, `task_outcome`, `terminology_preflight`, `translation_prompt_audit`, and `runtime_audit`. `workflow_stage.status` is `running | success | degraded | failed | review_required`; clients must not infer success from a content chunk. `task_checkpoint` and `translation_prompt_audit` are diagnostic/audit events, not user-facing text. `runtime_audit` is persisted for diagnostics but must not expose model/provider internals in ordinary user-facing copy.
+Persistent task streams additionally emit `task_snapshot`, `task_stage`, `task_checkpoint`, `workflow_stage`, `task_outcome`, `terminology_preflight`, `translation_prompt_audit`, and `runtime_audit`. `workflow_stage.status` is `running | success | degraded | failed | review_required | cancelled`; cancelled tasks must also close any running child stage as `cancelled`, and clients must not infer success from a content chunk. `task_checkpoint` and `translation_prompt_audit` are diagnostic/audit events, not user-facing text. `runtime_audit` is persisted for diagnostics but must not expose model/provider internals in ordinary user-facing copy.
 
 ### A. `session_created`
 Emitted when a new session is auto-created (only if `sessionId` was not provided).

@@ -8,6 +8,7 @@
 
 import test = require("node:test");
 import assert = require("node:assert");
+import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -576,6 +577,62 @@ test("DocumentsService.uploadDocumentBase64: duplicate without txt cache is pend
     assert.strictEqual(result.parseStatus, "pending");
     assert.strictEqual(enqueued, 1);
     assert.strictEqual(catalogEnqueued, 1);
+});
+
+test("DocumentsService.uploadDocumentBase64 inherits the shared exact cache version", async (t) => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-dedup-exact-version-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+    const storagePath = path.join(tmpDir, "canonical.docx");
+    const bytes = Buffer.from("same-office-content");
+    await fs.writeFile(storagePath, bytes);
+    await fs.writeFile(`${storagePath}.exact.txt`, "正文精确缓存", "utf-8");
+    const contentHash = crypto.createHash("sha256").update(bytes).digest("hex");
+    const canonical = {
+        id: "doc_canonical",
+        lawyerId: "lawyer_1",
+        caseId: "temp_old",
+        filename: "canonical.docx",
+        storagePath,
+        contentHash,
+        parseVersionByMode: { exact: "office-native-body-v3" },
+        parseStatusByMode: { default: "pending", exact: "completed" },
+        catalogStatus: "pending",
+        ragStatus: "not_indexed",
+    };
+    let inserted: any = null;
+    const store: any = {
+        cases: { findOne: async () => null },
+        fileRegistry: {
+            findOne: async () => ({ doc_id: canonical.id, storage_path: storagePath }),
+            updateOne: async () => ({}),
+        },
+        documents: {
+            findOne: async (query: any) => {
+                if (query?.$or) return null;
+                if (query?.id === canonical.id) return canonical;
+                if (inserted && query?.id === inserted.id) return inserted;
+                return null;
+            },
+            insertOne: async (doc: any) => { inserted = doc; },
+            updateOne: async () => ({}),
+        },
+    };
+    const processor: any = { addCatalogJob: async () => ({}) };
+    const service = new DocumentsService(store, {} as any, processor);
+
+    const result = await service.uploadDocumentBase64(
+        "temp_new",
+        "lawyer_1",
+        "canonical.docx",
+        bytes.toString("base64"),
+        "agent_read",
+    );
+
+    assert.equal(result.deduplicated, true);
+    assert.equal(result.storagePath, storagePath);
+    assert.equal(result.parseStatusByMode?.exact, "completed");
+    assert.equal(result.parseVersionByMode?.exact, "office-native-body-v3");
 });
 
 // ─── 6. Ark OCR provider lifecycle ────────────────────────────────────────────
@@ -1275,11 +1332,28 @@ test("ParserRouter: default/exact matrix", async () => {
     assert.strictEqual(ParserRouter.resolve("sample.xml", "default"), "xml_native");
 
     assert.strictEqual(ParserRouter.resolve("sample.txt", "exact"), "read_text");
-    assert.strictEqual(ParserRouter.resolve("sample.docx", "exact"), "doc_or_docx_to_pdf_paged_ocr");
-    assert.strictEqual(ParserRouter.resolve("sample.doc", "exact"), "doc_or_docx_to_pdf_paged_ocr");
+    assert.strictEqual(ParserRouter.resolve("sample.docx", "exact"), "office_native_with_graphics_ocr");
+    assert.strictEqual(ParserRouter.resolve("sample.doc", "exact"), "office_native_with_graphics_ocr");
     assert.strictEqual(ParserRouter.resolve("sample.pdf", "exact"), "pdf_paged_ocr");
     assert.strictEqual(ParserRouter.resolve("sample.png", "exact"), "image_ocr");
     assert.strictEqual(ParserRouter.resolve("sample.pptx", "exact"), "binary_ocr");
+});
+
+test("Office native HTML conversion preserves semantic formatting and embedded graphic text", async () => {
+    const { mammothHtmlToTranslationText } = await import("./src/modules/cases/documents.service");
+    const embedded = new Map([["flowmind-embedded://0", "FIG. 1 authentication flow"]]);
+    const text = mammothHtmlToTranslationText([
+        "<h2>背景技术</h2>",
+        "<p>正文 <u>新增特征</u> K<sub>AF</sub><sup>2</sup></p>",
+        "<p><img src=\"flowmind-embedded://0\" /></p>",
+        "<table><tr><td>字段</td><td>值</td></tr><tr><td>A</td><td>B</td></tr></table>",
+    ].join(""), embedded);
+
+    assert.ok(text.includes("## 背景技术"));
+    assert.ok(text.includes("<u>新增特征</u>"));
+    assert.ok(text.includes("K<sub>AF</sub><sup>2</sup>"));
+    assert.ok(text.includes("FIG. 1 authentication flow"));
+    assert.ok(text.includes("| 字段 | 值 |"));
 });
 
 test("Document OCR provider: default/explicit/invalid resolution", async () => {
@@ -1518,38 +1592,8 @@ test("DocumentsService.ensureDocumentText: exact mode enqueues parseMode-specifi
     assert.strictEqual(result.text, "exact text");
 });
 
-test("DocumentsService.processDocumentInternal: exact docx pipeline generates paged OCR text", async (t) => {
+test("DocumentsService.processDocumentInternal: exact docx pipeline prefers native body text", async (t) => {
     const { DocumentsService } = await import("./src/modules/cases/documents.service");
-
-    const originalFetch = globalThis.fetch;
-    const originalArkApiKey = process.env.ARK_API_KEY;
-    const originalProvider = process.env.DOCUMENT_OCR_PROVIDER;
-    process.env.DOCUMENT_OCR_PROVIDER = "ark";
-    process.env.ARK_API_KEY = "ark_test_key";
-
-    let fileUploadCount = 0;
-    globalThis.fetch = (async (url: any, init?: any) => {
-        const method = init?.method || "GET";
-        const urlStr = String(url);
-
-        if (urlStr.endsWith("/files") && method === "POST") {
-            fileUploadCount += 1;
-            return new Response(JSON.stringify({ id: `file_exact_${fileUploadCount}` }), { status: 200 });
-        }
-        if (/\/files\/file_exact_\d+$/.test(urlStr) && method === "GET") {
-            return new Response(JSON.stringify({ state: "active" }), { status: 200 });
-        }
-        if (urlStr.endsWith("/responses") && method === "POST") {
-            const body = JSON.parse(String(init?.body || "{}"));
-            const fileId = body?.input?.[0]?.content?.[0]?.file_id;
-            return new Response(JSON.stringify({ output_text: `text from ${fileId}` }), { status: 200 });
-        }
-        if (/\/files\/file_exact_\d+$/.test(urlStr) && method === "DELETE") {
-            return new Response("", { status: 200 });
-        }
-
-        return new Response("unexpected call", { status: 500 });
-    }) as any;
 
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-exact-docx-"));
     t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
@@ -1598,42 +1642,27 @@ test("DocumentsService.processDocumentInternal: exact docx pipeline generates pa
         { isCancellationRequested: async () => false } as any
     );
 
-    (service as any).runCommand = async (command: string, args: string[]) => {
-        if (command === "soffice") {
-            const outDir = args[4]!;
-            const inputPath = args[5]!;
-            await fs.writeFile(path.join(outDir, `${path.parse(inputPath).name}.pdf`), "pdf", "utf-8");
-            return;
-        }
-        if (command === "pdfseparate") {
-            const outPattern = args[1]!;
-            await fs.writeFile(outPattern.replace("%d", "1"), "p1", "utf-8");
-            await fs.writeFile(outPattern.replace("%d", "2"), "p2", "utf-8");
-            return;
-        }
-        throw new Error(`unexpected command: ${command}`);
-    };
+    (service as any).extractOfficeNativeText = async () => [
+        "# 背景技术",
+        "",
+        "正文包含 K<sub>AF</sub>，且没有页眉、行号或页码。",
+    ].join("\n");
+    (service as any).runCommand = async () => { throw new Error("paged OCR should not run when native extraction succeeds"); };
 
-    try {
-        await service.processDocumentInternal(
-            "doc_exact",
-            "case_1",
-            storagePath,
-            "sample.docx",
-            "translation",
-            "exact"
-        );
+    await service.processDocumentInternal(
+        "doc_exact",
+        "case_1",
+        storagePath,
+        "sample.docx",
+        "translation",
+        "exact"
+    );
 
-        const exactCache = await fs.readFile(`${storagePath}.exact.txt`, "utf-8");
-        assert.ok(exactCache.includes("<§§FM_PAGE:1§§>"));
-        assert.ok(exactCache.includes("text from file_exact_1"));
-        assert.ok(exactCache.includes("text from file_exact_2"));
-        assert.strictEqual(docState.parseStatusByMode.exact, "completed");
-    } finally {
-        globalThis.fetch = originalFetch;
-        process.env.ARK_API_KEY = originalArkApiKey;
-        process.env.DOCUMENT_OCR_PROVIDER = originalProvider;
-    }
+    const exactCache = await fs.readFile(`${storagePath}.exact.txt`, "utf-8");
+    assert.ok(exactCache.includes("# 背景技术"));
+    assert.ok(exactCache.includes("K<sub>AF</sub>"));
+    assert.equal(exactCache.includes("<§§FM_PAGE:"), false);
+    assert.strictEqual(docState.parseStatusByMode.exact, "completed");
 });
 
 test("DocumentsService.processDocumentInternal: exact pdf pipeline uses page-pdf OCR", async (t) => {

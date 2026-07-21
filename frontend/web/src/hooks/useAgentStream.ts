@@ -489,9 +489,11 @@ function applyEvent(prev: AgentStreamState, event: { type: string; data: any; id
                 const stage = toProcessingStageCode(stageName);
                 if (!stage) return events;
                 const value = raw as any;
+                const terminalSuccess = ["success", "degraded", "review_required"].includes(value?.status);
+                const terminalError = ["failed", "cancelled"].includes(value?.status);
                 events.push({
                     stage,
-                    status: value?.status === "success" ? "done" : value?.status === "failed" ? "error" : "running",
+                    status: terminalSuccess ? "done" : terminalError ? "error" : "running",
                     ...(typeof value?.detail?.done === "number" ? { done: value.detail.done } : {}),
                     ...(typeof value?.detail?.total === "number" ? { total: value.detail.total } : {}),
                     ts: Date.parse(value?.startedAt || value?.finishedAt || task.updatedAt) || Date.now(),

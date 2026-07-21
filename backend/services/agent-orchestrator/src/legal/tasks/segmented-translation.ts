@@ -1,6 +1,6 @@
 import type { TranslationSegment, TranslationSegmentMeta } from "@flowmind/contracts";
 import * as crypto from "node:crypto";
-import { chatCompletion, type LLMMessage } from "../llm/client";
+import { chatCompletion, isNonRetryableLLMError, type LLMMessage } from "../llm/client";
 import { resolveModelByRole } from "../llm/model-routing";
 import { getBus } from "../stream/agent-bus";
 import { buildTranslationScopeSelectionPrompt, buildTranslationSystemPrompt, type SupportedTranslationLanguage, type TranslationTerminologyEntry, type TranslationTermMap } from "../prompts";
@@ -38,7 +38,7 @@ interface TranslationBatch {
     segmentIds: string[];
     tokenEstimate: number;
     contextWindow: {
-        sectionCatalog: string[];
+        sectionPath: string[];
         prevSummaries: string[];
         nextSummaries: string[];
     };
@@ -52,7 +52,7 @@ interface SourceBlock {
 const DEFAULT_MAX_INPUT_TOKENS = Number(process.env.TRANSLATION_MAX_INPUT_TOKENS || 6000);
 const DEFAULT_RESERVED_OUTPUT_TOKENS = Number(process.env.TRANSLATION_RESERVED_OUTPUT_TOKENS || 2000);
 const DEFAULT_CONCURRENCY = Number(process.env.TRANSLATION_BATCH_CONCURRENCY || 8);
-const DEFAULT_MAX_SEGMENTS_PER_BATCH = Number(process.env.TRANSLATION_MAX_SEGMENTS_PER_BATCH || 6);
+const DEFAULT_MAX_SEGMENTS_PER_BATCH = Number(process.env.TRANSLATION_MAX_SEGMENTS_PER_BATCH || 24);
 const DEFAULT_OUTPUT_TOKENS = Number(process.env.TRANSLATION_OUTPUT_TOKENS || 8192);
 const PAGE_BREAK_RE = /<§§FM_PAGE:(\d+)§§>/g;
 
@@ -544,11 +544,12 @@ function truncateForSummary(text: string, max = 72): string {
     return `${t.slice(0, max - 3)}...`;
 }
 
-function buildSectionCatalog(segments: TranslationSegment[]): string[] {
-    return segments.map((s, idx) => {
-        const label = s.type === "heading" ? "H" : s.type === "list_item" ? "L" : s.type === "table_row" ? "T" : "P";
-        return `${idx + 1}. [${label}] ${truncateForSummary(s.source, 64)}`;
-    });
+function buildSectionPath(segments: TranslationSegment[], start: number): string[] {
+    return segments
+        .slice(0, start)
+        .filter(segment => segment.type === "heading")
+        .slice(-3)
+        .map(segment => truncateForSummary(segment.source, 96));
 }
 
 export function buildBatches(
@@ -560,7 +561,6 @@ export function buildBatches(
     const budget = Math.max(500, maxInputTokens - reservedOutputTokens);
     const segmentLimit = Math.max(1, maxSegmentsPerBatch);
     const batches: TranslationBatch[] = [];
-    const sectionCatalog = buildSectionCatalog(segments);
 
     let cursor = 0;
     let batchNum = 1;
@@ -592,7 +592,7 @@ export function buildBatches(
             segmentIds: ids,
             tokenEstimate: tokenSum,
             contextWindow: {
-                sectionCatalog,
+                sectionPath: buildSectionPath(segments, start),
                 prevSummaries,
                 nextSummaries,
             },
@@ -685,7 +685,7 @@ function batchPromptPayload(batchSegments: TranslationSegment[], batch: Translat
             segmentCount: batchSegments.length,
             segmentIds: batch.segmentIds,
         },
-        sections: batch.contextWindow.sectionCatalog,
+        sectionPath: batch.contextWindow.sectionPath,
         previousContext: batch.contextWindow.prevSummaries,
         nextContext: batch.contextWindow.nextSummaries,
         segments: batchSegments.map((s) => ({
@@ -975,33 +975,75 @@ export function selectGlossaryForBatch(
     return { text: rows.join("\n"), selected };
 }
 
-function scopeSelectionPayload(segments: TranslationSegment[], scopeInstruction: string) {
+interface TranslationScopeRange {
+    id: string;
+    startIndex: number;
+    endIndex: number;
+}
+
+const TRANSLATION_SCOPE_RANGE_SIZE = 32;
+
+export function scopeSelectionPayload(segments: TranslationSegment[], scopeInstruction: string) {
+    const ranges: Array<TranslationScopeRange & Record<string, unknown>> = [];
+    for (let startIndex = 0; startIndex < segments.length; startIndex += TRANSLATION_SCOPE_RANGE_SIZE) {
+        const endIndex = Math.min(segments.length, startIndex + TRANSLATION_SCOPE_RANGE_SIZE);
+        const group = segments.slice(startIndex, endIndex);
+        const headings = group
+            .filter(segment => segment.type === "heading")
+            .slice(0, 4)
+            .map(segment => truncateForSummary(segment.source, 96));
+        const samples = [group[0], group[Math.floor(group.length / 2)], group[group.length - 1]]
+            .filter((segment, index, values): segment is TranslationSegment => Boolean(segment) && values.indexOf(segment) === index)
+            .map(segment => truncateForSummary(segment.source, 120));
+        ranges.push({
+            id: `range_${String(ranges.length + 1).padStart(3, "0")}`,
+            startIndex,
+            endIndex,
+            startSegmentId: group[0]?.id,
+            endSegmentId: group[group.length - 1]?.id,
+            pageStart: group.find(segment => typeof segment.pageNumber === "number")?.pageNumber,
+            pageEnd: group.slice().reverse().find(segment => typeof segment.pageNumber === "number")?.pageNumber,
+            headings,
+            samples,
+        });
+    }
     return {
         userRequest: scopeInstruction,
-        segments: segments.map((s) => ({
-            id: s.id,
-            order: s.order,
-            type: s.type,
-            pageNumber: s.pageNumber,
-            sourcePreview: truncateForSummary(s.source, 220),
-        })),
+        ranges: ranges.map(({ startIndex: _startIndex, endIndex: _endIndex, ...range }) => range),
     };
+}
+
+function buildScopeRanges(segments: TranslationSegment[]): TranslationScopeRange[] {
+    const ranges: TranslationScopeRange[] = [];
+    for (let startIndex = 0; startIndex < segments.length; startIndex += TRANSLATION_SCOPE_RANGE_SIZE) {
+        ranges.push({
+            id: `range_${String(ranges.length + 1).padStart(3, "0")}`,
+            startIndex,
+            endIndex: Math.min(segments.length, startIndex + TRANSLATION_SCOPE_RANGE_SIZE),
+        });
+    }
+    return ranges;
 }
 
 function normalizeSelectedSegments(
     segments: TranslationSegment[],
-    selectedIds: unknown
+    selectedRangeIds: unknown
 ): TranslationSegment[] | null {
-    if (!Array.isArray(selectedIds)) return null;
+    if (!Array.isArray(selectedRangeIds)) return null;
 
     const requested = new Set(
-        selectedIds
+        selectedRangeIds
             .map((id) => (typeof id === "string" ? id.trim() : ""))
             .filter(Boolean)
     );
     if (requested.size === 0) return null;
 
-    const selected = segments.filter((segment) => requested.has(segment.id));
+    const selectedIndexes = new Set<number>();
+    for (const range of buildScopeRanges(segments)) {
+        if (!requested.has(range.id)) continue;
+        for (let index = range.startIndex; index < range.endIndex; index += 1) selectedIndexes.add(index);
+    }
+    const selected = segments.filter((_segment, index) => selectedIndexes.has(index));
     if (selected.length === 0 || selected.length === segments.length) return null;
     return selected;
 }
@@ -1030,7 +1072,7 @@ async function selectSegmentsForTranslation(
         const mode = String(parsed?.mode || "all").toLowerCase();
         if (mode !== "selected") return segments;
 
-        const selected = normalizeSelectedSegments(segments, parsed?.segmentIds);
+        const selected = normalizeSelectedSegments(segments, parsed?.rangeIds);
         if (!selected) return segments;
         console.log(`[SegmentedTranslation] Scope selected ${selected.length}/${segments.length} segments for translation.`);
         return selected;
@@ -1092,6 +1134,18 @@ export function buildTranslationBatchMessages(
     };
 }
 
+export function estimateTranslationOutputTokens(
+    batchSegments: TranslationSegment[],
+    maxOutputTokens = DEFAULT_OUTPUT_TOKENS,
+): number {
+    const sourceTokens = batchSegments.reduce((sum, segment) => sum + estimateTokens(segment.source), 0);
+    const jsonAndAlignmentOverhead = batchSegments.length * 64;
+    return Math.min(
+        Math.max(1024, maxOutputTokens),
+        Math.max(1024, Math.ceil(sourceTokens * 1.8 + jsonAndAlignmentOverhead)),
+    );
+}
+
 async function translateBatchOnce(
     batch: TranslationBatch,
     batchSegments: TranslationSegment[],
@@ -1126,7 +1180,7 @@ async function translateBatchOnce(
         resolveModelByRole("translation"),
         messages,
         undefined,
-        DEFAULT_OUTPUT_TOKENS,
+        estimateTranslationOutputTokens(batchSegments),
         0,
         { responseFormat: { type: "json_object" } }
     );
@@ -1194,6 +1248,7 @@ async function translateBatch(
         } catch (err: any) {
             lastError = err;
             console.warn(`[translateBatch] ${batch.batchId} attempt ${attempt + 1}/${TRANSLATE_BATCH_MAX_RETRIES + 1} failed: ${err?.message}`);
+            if (isNonRetryableLLMError(err)) throw err;
         }
 
         if (attempt < TRANSLATE_BATCH_MAX_RETRIES) {
@@ -1219,6 +1274,7 @@ async function translateBatch(
             } catch (err: any) {
                 lastError = err;
                 console.warn(`[translateBatch] ${repairBatch.batchId} failed: ${err?.message}`);
+                if (isNonRetryableLLMError(err)) throw err;
             }
         }
     }
@@ -1238,7 +1294,7 @@ async function translateBatch(
                 segmentIds: [segmentId],
                 tokenEstimate: estimateTokens(seg.source) + 48,
                 contextWindow: {
-                    sectionCatalog: batch.contextWindow.sectionCatalog,
+                    sectionPath: batch.contextWindow.sectionPath,
                     prevSummaries: batch.contextWindow.prevSummaries,
                     nextSummaries: batch.contextWindow.nextSummaries,
                 }
@@ -1250,6 +1306,7 @@ async function translateBatch(
             }
         } catch (err: any) {
             console.error(`[translateBatch] Individual translation fallback failed for segment ${segmentId}: ${err?.message || err}`);
+            if (isNonRetryableLLMError(err)) throw err;
         }
     }
 
@@ -1267,16 +1324,22 @@ async function runWithConcurrency<T>(
     concurrency: number
 ): Promise<void> {
     let index = 0;
+    let firstError: unknown;
     const run = async () => {
-        while (index < items.length) {
+        while (index < items.length && !firstError) {
             const current = items[index];
             index += 1;
             if (typeof current === "undefined") continue;
-            await worker(current);
+            try {
+                await worker(current);
+            } catch (error) {
+                firstError = error;
+            }
         }
     };
     const slots = Array.from({ length: Math.max(1, concurrency) }, () => run());
     await Promise.all(slots);
+    if (firstError) throw firstError;
 }
 
 export async function runSegmentedTranslation(

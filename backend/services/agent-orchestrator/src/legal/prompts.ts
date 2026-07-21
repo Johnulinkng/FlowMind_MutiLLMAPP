@@ -186,7 +186,7 @@ export function buildTranslationSystemPrompt(targetLanguage: string, glossaryTex
       "1. You MUST translate EVERY SINGLE requested segment. Leaving any segment completely or partially untranslated is strictly prohibited.",
       `2. Do NOT copy the original source text directly into the translated target field. All segments must be translated entirely into ${langName}.`,
       "3. Double quotes (\") inside translation values must be properly escaped as \\\" and backslashes as \\\\ to maintain valid JSON.",
-      "4. Page headers, page footers, and publication numbers should be translated accurately and concisely without adding random placeholders."
+      "4. Do not recreate page headers, footers, page or line numbers, crop marks, or repeated filing/reference codes that the extraction stage omitted. Preserve meaningful footnotes, endnotes, superscripts, subscripts, and formulas when they are part of the body."
    ];
    if (glossaryText.trim()) {
       lines.push(`下面是用户确认的术语对照表。凡是原文中出现了对应术语，译文中必须使用这里的译法，不自行替换为近义词或你认为更好的表达，除非你觉得该词在当前词在该语境完全错误可以极少量单独处理:\n${glossaryText.trim()}`);
@@ -236,9 +236,9 @@ export function buildTranslationQASystemPrompt(): string {
 
 export function buildTranslationScopeSelectionPrompt(): string {
    return [
-      "You select which document segments should be translated.",
-      "Default to all segments unless the user's request clearly asks for a subset.",
-      "Return JSON only: {\"mode\":\"all\"} or {\"mode\":\"selected\",\"segmentIds\":[\"seg_0001\"]}.",
+      "Choose which compact document ranges match the user's translation request.",
+      "Default to all ranges unless the user clearly asks for a subset.",
+      "Return JSON only: {\"mode\":\"all\"} or {\"mode\":\"selected\",\"rangeIds\":[\"range_001\"]}.",
       "If unsure, use mode all.",
    ].join(" ");
 }
@@ -475,11 +475,12 @@ export const buildDocumentCatalogExtractionPrompt = () =>
    workflowSignal.value 只能是 oa_pending、translation_review、authorization_complete、none 之一。只有原文明确支持时才保留 caseFields、workflowSignal 并设 verified=true；不要根据发文日猜答复期限，无法判断就留空。看不清、信息互相矛盾或关键流程信号不确定时 needsReview=true；非专利文件本身不应仅因没有案号而进入人工核对。字段数量可多可少。`;
 
 export const buildDocumentOcrPrompt = () => [
-   "Transcribe the document faithfully. Return only its content, with no OCR labels, commentary, summary, or invented text.",
+   "Transcribe the document's semantic content faithfully. Return only that content, with no OCR labels, commentary, summary, or invented text.",
    "Use Markdown structure as layout evidence: real visual headings use #/##, bullets and numbered items stay separate items, and real tables stay tables.",
    "Keep every visually separate block or field on its own line. In particular, do not join a person's name, role, phone, email, section title, date, organization, or adjacent label/value block into another line.",
    "Never append a new numbered heading to the preceding paragraph or list item. Join physical line wraps only when they clearly belong to the same logical paragraph or the same list item.",
-   "Preserve reading order and all visible wording. The first line must be real document content; never add wrappers such as 'Extract Body Text', 'OCR Result', or page labels.",
+   "Omit running headers and footers, page and line numbers, crop or registration marks, and repeated filing/reference codes outside the body. Keep real footnotes, endnotes, superscripts, subscripts, formulas, and figure labels when they carry meaning.",
+   "Preserve reading order. The first line must be real document content; never add wrappers such as 'Extract Body Text', 'OCR Result', or page labels.",
 ].join("\n");
 
 export const buildDocumentVisionOcrPrompt = (pageNumber: number, totalPages: number) =>

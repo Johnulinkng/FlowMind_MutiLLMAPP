@@ -56,7 +56,13 @@ test("VirtualFileSystem: read/write/list", async (t) => {
 
 // ─── 1.5 Segmented translation planner ───────────────────────────────────────
 test("Segmented translation: segmentation and batching", async (t) => {
-    const { buildSegments, buildBatches, buildTranslationBatchMessages } = await import("./tasks/segmented-translation");
+    const {
+        buildSegments,
+        buildBatches,
+        buildTranslationBatchMessages,
+        estimateTranslationOutputTokens,
+        scopeSelectionPayload,
+    } = await import("./tasks/segmented-translation");
 
     await t.test("preserves code blocks containing double newlines as a single segment", () => {
         const input = [
@@ -266,6 +272,27 @@ test("Segmented translation: segmentation and batching", async (t) => {
         const flattened = batches.flatMap((b: any) => b.segmentIds);
         assert.strictEqual(flattened.length, segments.length, "All segments should be covered");
         assert.strictEqual(new Set(flattened).size, segments.length, "No segment should be duplicated");
+    });
+
+    await t.test("batch and scope prompts stay bounded for long documents", () => {
+        const input = [
+            "# Background",
+            ...Array.from({ length: 1944 }, (_, index) => `Paragraph ${index + 1} with compact source text.`),
+        ].join("\n\n");
+        const segments = buildSegments(input);
+        const batches = buildBatches(segments);
+        const firstSegments = segments.filter(segment => batches[0]!.segmentIds.includes(segment.id));
+        const built = buildTranslationBatchMessages(batches[0]!, firstSegments, "zh", [], "");
+        const payload = JSON.parse(String(built.messages[1]?.content || "{}"));
+        const scope = scopeSelectionPayload(segments, "Translate the background section");
+
+        assert.equal(payload.sections, undefined);
+        assert.deepEqual(payload.sectionPath, []);
+        assert.ok(batches[0]!.segmentIds.length > 6);
+        assert.ok(String(built.messages[1]?.content || "").length < 12_000);
+        assert.ok(scope.ranges.length < 100);
+        assert.ok(JSON.stringify(scope).length < 40_000);
+        assert.ok(estimateTranslationOutputTokens(firstSegments) < 8192);
     });
 
     await t.test("actual batch prompt caps glossary at 80, resolves conflicts, and injects style", () => {
@@ -1095,6 +1122,8 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         assert.ok(prompt.includes("person's name, role, phone, email"));
         assert.ok(prompt.includes("Never append a new numbered heading"));
         assert.ok(prompt.includes("real visual headings use #/##"));
+        assert.ok(prompt.includes("Omit running headers and footers"));
+        assert.ok(prompt.includes("superscripts, subscripts"));
     });
 
     await t.test("Stage 0 prompt keeps checklist user-facing", async () => {
@@ -1416,6 +1445,44 @@ test("Gemini native stream routing avoids unsigned tool history", async () => {
         { role: "user", content: "full document text", cache_control: { type: "ephemeral" } },
     ]);
     assert.deepStrictEqual(messages[1], { role: "user", content: "full document text" });
+});
+
+test("LLM client logs the raw HTTP status and marks forbidden failures non-retryable", async () => {
+    const { chatCompletion, LLMProviderError } = await import("./llm/client");
+    const originalFetch = globalThis.fetch;
+    const originalConsoleError = console.error;
+    const logs: string[] = [];
+    globalThis.fetch = (async () => new Response("forbidden", { status: 403 })) as any;
+    console.error = (...args: any[]) => logs.push(args.map(String).join(" "));
+    try {
+        await assert.rejects(
+            () => chatCompletion("test-provider-model", [{ role: "user", content: "hello" }]),
+            (error: any) => {
+                assert.ok(error instanceof LLMProviderError);
+                assert.equal(error.statusCode, 403);
+                assert.equal(error.retryable, false);
+                assert.equal(error.code, "LLM_PROVIDER_HTTP_ERROR");
+                return true;
+            },
+        );
+        assert.ok(logs.some(line => line.includes("status=403")));
+        assert.ok(logs.some(line => line.includes("retryable=false")));
+
+        globalThis.fetch = (async () => new Response("quota rate limit", { status: 429 })) as any;
+        await assert.rejects(
+            () => chatCompletion("test-provider-model", [{ role: "user", content: "hello" }]),
+            (error: any) => {
+                assert.ok(error instanceof LLMProviderError);
+                assert.equal(error.statusCode, 429);
+                assert.equal(error.retryable, true);
+                assert.equal(error.code, "LLM_PROVIDER_RATE_LIMITED");
+                return true;
+            },
+        );
+    } finally {
+        globalThis.fetch = originalFetch;
+        console.error = originalConsoleError;
+    }
 });
 
 test("draft_oa_reply: Situation B and duplicate claims tab test", async (t) => {

@@ -59,6 +59,108 @@ export interface LLMCallOptions {
     responseFormat?: LLMResponseFormat;
 }
 
+export class LLMProviderError extends Error {
+    readonly code: string;
+    readonly model: string;
+    readonly provider: string;
+    readonly statusCode?: number;
+    readonly retryable: boolean;
+
+    constructor(input: {
+        code: string;
+        message: string;
+        model: string;
+        provider: string;
+        statusCode?: number;
+        retryable: boolean;
+    }) {
+        super(input.message);
+        this.name = "LLMProviderError";
+        this.code = input.code;
+        this.model = input.model;
+        this.provider = input.provider;
+        this.statusCode = input.statusCode;
+        this.retryable = input.retryable;
+    }
+}
+
+export function isNonRetryableLLMError(error: unknown): boolean {
+    return error instanceof LLMProviderError && error.retryable === false;
+}
+
+function providerForUrl(url: string): string {
+    return url.includes("api.deepseek.com") ? "deepseek" : "litellm";
+}
+
+function normalizeModelAlias(model: string): string {
+    return model === "ds-v4-flash" ? "deepseek-v4-flash" : model;
+}
+
+function nextFallbackModel(currentModel: string, fallbackAttempts: number): { model: string; nextAttempt: number } | null {
+    const currentAlias = normalizeModelAlias(currentModel);
+    for (let index = fallbackAttempts; index < FALLBACK_MODELS.length; index += 1) {
+        const candidate = FALLBACK_MODELS[index]!;
+        if (normalizeModelAlias(candidate) === currentAlias) continue;
+        return { model: candidate, nextAttempt: index + 1 };
+    }
+    return null;
+}
+
+function classifyHttpFailure(statusCode: number, rawBody: string) {
+    const body = rawBody.toLocaleLowerCase();
+    const quotaFailure = statusCode !== 429 && (
+        statusCode === 402
+        || body.includes("insufficient")
+        || body.includes("balance")
+        || body.includes("quota")
+        || body.includes("预扣费")
+        || body.includes("额度")
+        || body.includes("余额")
+    );
+    const retryable = !quotaFailure && (
+        statusCode === 408
+        || statusCode === 409
+        || statusCode === 425
+        || statusCode === 429
+        || statusCode >= 500
+    );
+    const code = quotaFailure
+        ? "LLM_PROVIDER_QUOTA_EXHAUSTED"
+        : statusCode === 429
+            ? "LLM_PROVIDER_RATE_LIMITED"
+            : "LLM_PROVIDER_HTTP_ERROR";
+    return { quotaFailure, retryable, code };
+}
+
+function logHttpFailure(input: {
+    model: string;
+    provider: string;
+    statusCode: number;
+    fallbackAttempt: number;
+    retryable: boolean;
+    quotaFailure: boolean;
+    rawBody: string;
+}) {
+    const bodyPreview = input.rawBody.replace(/\s+/g, " ").trim().slice(0, 800);
+    console.error(
+        `[LLM] request_failed provider=${input.provider} model=${input.model} status=${input.statusCode} `
+        + `fallbackAttempt=${input.fallbackAttempt} retryable=${input.retryable} quotaFailure=${input.quotaFailure}`
+        + (bodyPreview ? ` body=${JSON.stringify(bodyPreview)}` : "")
+    );
+}
+
+function buildHttpError(model: string, provider: string, statusCode: number, rawBody: string): LLMProviderError {
+    const failure = classifyHttpFailure(statusCode, rawBody);
+    return new LLMProviderError({
+        code: failure.code,
+        message: `LLM provider request failed for ${model} (status ${statusCode}).`,
+        model,
+        provider,
+        statusCode,
+        retryable: failure.retryable,
+    });
+}
+
 export function prepareMessagesForLiteLLM(messages: LLMMessage[]): LLMMessage[] {
     // LiteLLM router fallbacks can translate cache_control into Gemini
     // CachedContent. That is incompatible with system instructions and tools.
@@ -165,21 +267,24 @@ export async function chatCompletion(
 
     if (!response.ok) {
         const errText = await response.text();
-        const errLower = errText.toLowerCase();
-        const isBalanceError = response.status === 402 || 
-                               errLower.includes("insufficient") || 
-                               errLower.includes("balance") || 
-                               errLower.includes("quota") ||
-                               errLower.includes("预扣费") ||
-                               errLower.includes("额度") ||
-                               errLower.includes("余额");
+        const provider = providerForUrl(url);
+        const failure = classifyHttpFailure(response.status, errText);
+        logHttpFailure({
+            model,
+            provider,
+            statusCode: response.status,
+            fallbackAttempt: fallbackAttempts,
+            retryable: failure.retryable,
+            quotaFailure: failure.quotaFailure,
+            rawBody: errText,
+        });
 
-        if (isBalanceError && fallbackAttempts < FALLBACK_MODELS.length) {
-            const nextModel = FALLBACK_MODELS[fallbackAttempts] as string;
-            return chatCompletion(nextModel, messages, tools, maxTokens, fallbackAttempts + 1, options);
+        const fallback = failure.quotaFailure ? nextFallbackModel(model, fallbackAttempts) : null;
+        if (fallback) {
+            return chatCompletion(fallback.model, messages, tools, maxTokens, fallback.nextAttempt, options);
         }
 
-        throw new Error(`LiteLLM [${model}] error ${response.status}: ${errText}`);
+        throw buildHttpError(model, provider, response.status, errText);
     }
 
     return response.json() as Promise<LLMResponse>;
@@ -239,21 +344,24 @@ export async function chatCompletionStream(
 
     if (!response.ok) {
         const errText = await response.text();
-        const errLower = errText.toLowerCase();
-        const isBalanceError = response.status === 402 || 
-                               errLower.includes("insufficient") || 
-                               errLower.includes("balance") || 
-                               errLower.includes("quota") ||
-                               errLower.includes("预扣费") ||
-                               errLower.includes("额度") ||
-                               errLower.includes("余额");
+        const provider = providerForUrl(url);
+        const failure = classifyHttpFailure(response.status, errText);
+        logHttpFailure({
+            model,
+            provider,
+            statusCode: response.status,
+            fallbackAttempt: fallbackAttempts,
+            retryable: failure.retryable,
+            quotaFailure: failure.quotaFailure,
+            rawBody: errText,
+        });
 
-        if (isBalanceError && fallbackAttempts < FALLBACK_MODELS.length) {
-            const nextModel = FALLBACK_MODELS[fallbackAttempts] as string;
-            return chatCompletionStream(nextModel, messages, tools, maxTokens, onChunk, fallbackAttempts + 1, options);
+        const fallback = failure.quotaFailure ? nextFallbackModel(model, fallbackAttempts) : null;
+        if (fallback) {
+            return chatCompletionStream(fallback.model, messages, tools, maxTokens, onChunk, fallback.nextAttempt, options);
         }
 
-        throw new Error(`LiteLLM stream [${model}] error ${response.status}: ${errText}`);
+        throw buildHttpError(model, provider, response.status, errText);
     }
 
     const reader = response.body!.getReader();

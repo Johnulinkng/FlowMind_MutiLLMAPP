@@ -748,6 +748,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                         code: String(event.data?.code || "LEGAL_STREAM_ERROR"),
                         message: String(event.data?.message || "Legal workflow failed"),
                     };
+                    taskExecutionRetryable = event.data?.retryable !== false;
                 } else if (event.type === "task_outcome") {
                     const status = String(event.data?.status || "");
                     if (status === "success" || status === "degraded" || status === "review_required") {
@@ -2035,7 +2036,11 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 });
             }
 
-            write({ type: "agent_status", data: { agent: "system", status: "error", code, message, parseMode } });
+            taskExecutionRetryable = err?.retryable !== false;
+            write({
+                type: "agent_status",
+                data: { agent: "system", status: "error", code, message, parseMode, retryable: taskExecutionRetryable },
+            });
             write({ type: "done", data: {} });
         } finally {
             await sessionTitleUpdatePromise;
