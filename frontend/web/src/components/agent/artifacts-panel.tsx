@@ -2103,34 +2103,39 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
         });
 
         let frame = 0;
-        const measure = () => {
-            cancelAnimationFrame(frame);
-            frame = requestAnimationFrame(() => {
-                const next: Record<number, number> = {};
-                pairs.forEach(({ index, sourceMeasure, sourceInsets, targetMeasure, targetInsets }) => {
-                    // Measure unconstrained inner content rather than the outer
-                    // blocks carrying the previous min-height. This lets a pair
-                    // shrink after editing, selection changes, or pane widening.
-                    const sourceHeight = sourceMeasure.scrollHeight + sourceInsets;
-                    const targetHeight = targetMeasure.scrollHeight + targetInsets;
-                    next[index] = computePairedSegmentHeight(sourceHeight, targetHeight);
-                });
-                setPairedSegmentHeights(current => {
-                    const currentKeys = Object.keys(current);
-                    const nextKeys = Object.keys(next);
-                    if (currentKeys.length === nextKeys.length && nextKeys.every(key => current[Number(key)] === next[Number(key)])) {
-                        return current;
-                    }
-                    return next;
-                });
+        const applyMeasurement = () => {
+            frame = 0;
+            const next: Record<number, number> = {};
+            pairs.forEach(({ index, sourceMeasure, sourceInsets, targetMeasure, targetInsets }) => {
+                // Measure unconstrained inner content rather than the outer
+                // blocks carrying the previous min-height. This lets a pair
+                // shrink after editing, selection changes, or pane widening.
+                const sourceHeight = sourceMeasure.scrollHeight + sourceInsets;
+                const targetHeight = targetMeasure.scrollHeight + targetInsets;
+                next[index] = computePairedSegmentHeight(sourceHeight, targetHeight);
+            });
+            setPairedSegmentHeights(current => {
+                const currentKeys = Object.keys(current);
+                const nextKeys = Object.keys(next);
+                if (currentKeys.length === nextKeys.length && nextKeys.every(key => current[Number(key)] === next[Number(key)])) {
+                    return current;
+                }
+                return next;
             });
         };
-        const observer = new ResizeObserver(measure);
+        const scheduleMeasurement = () => {
+            if (frame) return;
+            frame = requestAnimationFrame(applyMeasurement);
+        };
+        const observer = new ResizeObserver(scheduleMeasurement);
         pairs.forEach(({ sourceMeasure, targetMeasure }) => {
             observer.observe(sourceMeasure);
             observer.observe(targetMeasure);
         });
-        measure();
+        // Do not defer the first pass: a burst of initial ResizeObserver
+        // notifications can otherwise keep cancelling the scheduled frame and
+        // leave a long document without any paired heights at all.
+        applyMeasurement();
         return () => {
             cancelAnimationFrame(frame);
             observer.disconnect();
