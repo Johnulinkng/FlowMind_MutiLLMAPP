@@ -291,11 +291,69 @@ function inferLegacyOutlineHeadingLevel(value: string): number | undefined {
   return undefined;
 }
 
+function legacyVisualLength(value: string): number {
+  return Array.from(value.replace(/\s+/g, "")).length;
+}
+
+function legacyLineSeparator(left: string, right: string): string {
+  const leftTail = left.trimEnd().slice(-1);
+  const rightHead = right.trimStart().slice(0, 1);
+  if (/[\u3400-\u9fff]/.test(leftTail) && /[\u3400-\u9fff]/.test(rightHead)) return "";
+  return " ";
+}
+
+function legacyEndsWithStrongContinuation(value: string): boolean {
+  const trimmed = value.trimEnd();
+  if (/(?:\u5408\u5e76|\u541e\u5e76|\u517c\u5e76)$/u.test(trimmed)) return false;
+  return /(?:\u5305\u62ec\u4f46\u4e0d|\u4ee5\u53ca|\u6216\u8005|\u5e76\u4e14|\u5176\u4e2d|\u90ae\u7bb1|\u7535\u5b50\u90ae\u7bb1|\u7f51\u5740|\u7f51\u7ad9|\u8d26\u53f7|\u5730\u5740|[\u5e76\u4ee5\u65e0\u4e0d\u53ca\u6216\u4e0e\u4e3a\u7684\u5730\u5f97\u5bf9\u5411\u7531\u5728\u5c06\u53ef\u987b\u9700\u82e5\u5982\u4e8e])$/u.test(trimmed)
+    || /(?:\b(?:and|or|the|of|to|for|with|by|as|in|on|at|from|into|including)|e-?mail|website|address)$/i.test(trimmed);
+}
+
+function legacyIsLabelledValueLine(value: string): boolean {
+  if (legacyVisualLength(value) > 80) return false;
+  const offsets = [value.indexOf(":"), value.indexOf("\uff1a")].filter(offset => offset >= 0);
+  if (offsets.length === 0) return false;
+  const firstColon = Math.min(...offsets);
+  return firstColon > 0
+    && legacyVisualLength(value.slice(0, firstColon)) <= 12
+    && value.slice(firstColon + 1).trim().length > 0;
+}
+
+function isLegacyWrappedParagraphContinuation(
+  previous: TranslationCheckpointSegment | undefined,
+  current: TranslationCheckpointSegment,
+): boolean {
+  if (previous?.type !== "paragraph" || current.type !== "paragraph") return false;
+  const previousSource = String(previous.source || "").trim();
+  const currentSource = String(current.source || "").trim();
+  const previousPage = previous.pageNumber ?? null;
+  const currentPage = current.pageNumber ?? null;
+  const samePage = previousPage === currentPage;
+  const adjacentPage = typeof previousPage === "number"
+    && typeof currentPage === "number"
+    && currentPage === previousPage + 1;
+  const strongContinuation = legacyEndsWithStrongContinuation(previousSource);
+  const currentCompactStandalone = legacyVisualLength(currentSource) <= 24
+    && !/[.!?\u3002\uff01\uff1f;\uff1b]\s*$/.test(currentSource)
+    && !/[,\uff0c\u3001]\s*$/.test(currentSource);
+  const labelledContinuation = /\u5305\u62ec\u4f46\u4e0d$/u.test(previousSource);
+  const addressContinuation = /(?:\u90ae\u7bb1|\u7535\u5b50\u90ae\u7bb1|e-?mail|\u7f51\u5740|\u7f51\u7ad9|website|address)$/i.test(previousSource)
+    && /[@/:._-]/.test(currentSource);
+
+  return (samePage || (adjacentPage && strongContinuation))
+    && legacyVisualLength(previousSource) >= 24
+    && !/[.!?\u3002\uff01\uff1f;\uff1b:\uff1a]\s*$/.test(previousSource)
+    && !/^(?:```|~~~)/.test(previousSource)
+    && !/^(?:```|~~~)/.test(currentSource)
+    && (!legacyIsLabelledValueLine(currentSource) || labelledContinuation)
+    && (!currentCompactStandalone || /[:\uff1a]\s*$/.test(currentSource) || strongContinuation || addressContinuation);
+}
+
 /**
  * Historical canvases replay persisted VFS checkpoints without re-running the
- * backend segmenter. Normalize only known transport artifacts and the exact
- * unfinished-list continuation shape so old documents benefit from current
- * rendering without mutating their stored source.
+ * backend segmenter. Normalize known transport artifacts and high-confidence
+ * visual wraps so old documents benefit from current rendering without
+ * mutating their stored source or their reconciliation report.
  */
 export function normalizeLegacyTranslationCheckpoint<T extends TranslationCheckpointSegment>(
   sourceSegments: T[],
@@ -327,6 +385,23 @@ export function normalizeLegacyTranslationCheckpoint<T extends TranslationCheckp
     }
 
     const previous = cleaned[cleaned.length - 1];
+    if (isLegacyWrappedParagraphContinuation(previous, segment)) {
+      previous!.source = `${String(previous!.source || "").trimEnd()}${legacyLineSeparator(String(previous!.source || ""), source)}${source}`;
+      if (nextDraftSegments) {
+        const previousDraft = nextDraftSegments[previous!.id];
+        const continuationDraft = nextDraftSegments[segment.id];
+        if (previousDraft && continuationDraft) {
+          const previousTarget = String(previousDraft.target || "").trimEnd();
+          const continuationTarget = String(continuationDraft.target || "").trimStart();
+          nextDraftSegments[previous!.id] = {
+            ...previousDraft,
+            target: `${previousTarget}${legacyLineSeparator(previousTarget, continuationTarget)}${continuationTarget}`,
+          };
+        }
+        delete nextDraftSegments[segment.id];
+      }
+      continue;
+    }
     const next = sorted[index + 1];
     const sourceBoundary = segment.type === "paragraph"
       && next?.type === "list_item"

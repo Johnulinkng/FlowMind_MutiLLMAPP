@@ -164,6 +164,46 @@ test("normalizeLegacyTranslationCheckpoint restores outline heading metadata wit
   assert.equal(normalized.draftSegments?.seg_0020.target, "(II) Vesting Schedule");
 });
 
+test("normalizeLegacyTranslationCheckpoint joins saved visual wraps without losing source or target text", () => {
+  const sourceSegments = [
+    { id: "seg_0015", order: 0, type: "paragraph" as const, source: "薪资发放:每月固定日期以银行转账方式发放,具体日期以", pageNumber: 1 },
+    { id: "seg_0016", order: 1, type: "paragraph" as const, source: "公司薪酬制度为准。依法缴纳的个人所得税由公司代扣代缴。", pageNumber: 2 },
+    { id: "seg_0020", order: 2, type: "paragraph" as const, source: "(二)归属计划", pageNumber: 2 },
+    { id: "seg_0021", order: 3, type: "paragraph" as const, source: "期权自您实际入职之日起，按以下计划逐年归属，归属须以您持续在职并", pageNumber: 2 },
+    { id: "seg_0022", order: 4, type: "paragraph" as const, source: "达成当年团队业务目标为前提:", pageNumber: 2 },
+  ];
+  const draftSegments = {
+    seg_0015: { id: "seg_0015", order: 0, target: "Salary payment is subject to the", batchId: "b1" },
+    seg_0016: { id: "seg_0016", order: 1, target: "Company compensation policy. Tax is withheld.", batchId: "b1" },
+    seg_0020: { id: "seg_0020", order: 2, target: "(II) Vesting Schedule", batchId: "b2" },
+    seg_0021: { id: "seg_0021", order: 3, target: "Vesting is subject to continuous employment and", batchId: "b2" },
+    seg_0022: { id: "seg_0022", order: 4, target: "achievement of annual team goals:", batchId: "b2" },
+  };
+
+  const normalized = normalizeLegacyTranslationCheckpoint(sourceSegments, draftSegments);
+
+  assert.deepEqual(normalized.sourceSegments.map(segment => segment.id), ["seg_0015", "seg_0020", "seg_0021"]);
+  assert.equal(
+    normalized.sourceSegments[0]?.source,
+    "薪资发放:每月固定日期以银行转账方式发放,具体日期以公司薪酬制度为准。依法缴纳的个人所得税由公司代扣代缴。",
+  );
+  assert.equal(normalized.sourceSegments[1]?.type, "heading");
+  assert.equal(
+    normalized.sourceSegments[2]?.source,
+    "期权自您实际入职之日起，按以下计划逐年归属，归属须以您持续在职并达成当年团队业务目标为前提:",
+  );
+  assert.equal(
+    normalized.draftSegments?.seg_0015.target,
+    "Salary payment is subject to the Company compensation policy. Tax is withheld.",
+  );
+  assert.equal(
+    normalized.draftSegments?.seg_0021.target,
+    "Vesting is subject to continuous employment and achievement of annual team goals:",
+  );
+  assert.equal(normalized.draftSegments?.seg_0016, undefined);
+  assert.equal(normalized.draftSegments?.seg_0022, undefined);
+});
+
 test("normalizeLegacyTranslationCheckpoint restores a swallowed numbered section title", () => {
   const sourceSegments = [
     { id: "seg_0001", order: 0, type: "list_item" as const, source: "- Intelligent routing; when there exists", pageNumber: 1 },
