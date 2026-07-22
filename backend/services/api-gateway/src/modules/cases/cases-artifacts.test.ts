@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { extractCaseArtifactDescriptors } from "./cases.service";
+import { deriveCaseWorkbenchKinds, extractCaseArtifactDescriptors } from "./cases.service";
 
 function canvasMessage(files: Record<string, string>, fallbackDraft = ""): string {
   const encoded = Buffer.from(JSON.stringify(files), "utf8").toString("base64");
@@ -136,4 +136,19 @@ test("derives a legacy translation title from structured content instead of a fi
   }).replace("__INTENT__:oa_drafting", "__INTENT__:translation");
 
   assert.equal(extractCaseArtifactDescriptors(content)[0]?.title, "季度渠道复盘");
+});
+
+test("derives workbench filters from structured workflow and artifact metadata", () => {
+  assert.deepEqual(deriveCaseWorkbenchKinds(
+    { workflowStatus: "oa_pending" },
+    [{ kind: "translation", canvasIntent: "translation" }],
+  ), ["oa", "translation"]);
+  assert.deepEqual(deriveCaseWorkbenchKinds(
+    { workflowStatus: "translation_review" },
+    [],
+  ), ["translation"]);
+  assert.deepEqual(deriveCaseWorkbenchKinds(
+    { patentNo: "WO202600001" },
+    [],
+  ), ["oa"]);
 });

@@ -8646,11 +8646,19 @@ button.fm-doc-entry {
 }
 
 .fm-picker-divider {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
   padding: 14px 2px 8px;
   color: var(--ink-faint);
   font-size: 0.7rem;
   font-weight: 800;
   text-transform: uppercase;
+}
+
+.fm-picker-divider > span {
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .fm-picker-list {

@@ -13,6 +13,35 @@ export type CaseArtifactDescriptor = {
     canvasIntent: string;
 };
 
+export type CaseWorkbenchKind = "oa" | "translation";
+
+export function deriveCaseWorkbenchKinds(
+    item: Pick<StoredCase, "workflowStatus" | "patentNo" | "filingDate" | "oaIssueDate" | "examiner" | "examType" | "techField">,
+    artifacts: Array<Pick<StoredCaseArtifact, "kind" | "canvasIntent">>,
+): CaseWorkbenchKind[] {
+    const kinds = new Set<CaseWorkbenchKind>();
+    if (["oa_pending", "draft_review", "authorized"].includes(String(item.workflowStatus || ""))) {
+        kinds.add("oa");
+    }
+    if (item.workflowStatus === "translation_review") {
+        kinds.add("translation");
+    }
+    if (item.patentNo || item.filingDate || item.oaIssueDate || item.examiner || item.examType || item.techField) {
+        kinds.add("oa");
+    }
+    for (const artifact of artifacts) {
+        const artifactKind = String(artifact.kind || "");
+        const canvasIntent = String(artifact.canvasIntent || "");
+        if (canvasIntent === "translation" || artifactKind === "translation") {
+            kinds.add("translation");
+        }
+        if (canvasIntent === "oa_drafting" || artifactKind.startsWith("oa_")) {
+            kinds.add("oa");
+        }
+    }
+    return ["oa", "translation"].filter((kind): kind is CaseWorkbenchKind => kinds.has(kind as CaseWorkbenchKind));
+}
+
 export type CaseTimelineEvent = {
     id: string;
     label: string;
@@ -384,7 +413,14 @@ export class CasesService {
             this.store.caseArtifacts.find({
                 caseId: { $in: caseIds },
                 indexVersion: CASE_ARTIFACT_INDEX_VERSION,
-            }).project({ id: 1, caseId: 1, title: 1, createdAt: 1 }).toArray(),
+            }).project<Pick<StoredCaseArtifact, "id" | "caseId" | "title" | "kind" | "canvasIntent" | "createdAt">>({
+                id: 1,
+                caseId: 1,
+                title: 1,
+                kind: 1,
+                canvasIntent: 1,
+                createdAt: 1,
+            }).toArray(),
         ]);
         const activeThreadIds = new Set(activeStreams.map((item) => item.threadId));
         const activeCaseIds = new Set(sessions.filter((item) => activeThreadIds.has(item.threadId)).map((item) => item.caseId));
@@ -407,6 +443,7 @@ export class CasesService {
             const caseDocuments = docsByCase.get(item.id) ?? [];
             const caseSessions = sessionsByCase.get(item.id) ?? [];
             const caseArtifacts = artifactsByCase.get(item.id) ?? [];
+            const workbenchKinds = deriveCaseWorkbenchKinds(item, caseArtifacts);
             const deadline = item.deadlineAt || item.replyDeadline;
             const deadlineDays = deadline ? Math.ceil((Date.parse(deadline) - Date.now()) / 86_400_000) : null;
             let caseStage = "ready";
@@ -541,6 +578,7 @@ export class CasesService {
                 deadlineDays,
                 documentCount: caseDocuments.length,
                 artifactCount: caseArtifacts.length,
+                workbenchKinds,
                 timelineEvents: timelineEvents.sort((a, b) => Date.parse(a.date) - Date.parse(b.date)),
                 workflowTasks,
             };

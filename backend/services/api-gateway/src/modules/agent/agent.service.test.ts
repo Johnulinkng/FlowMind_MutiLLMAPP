@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { Subject } from "rxjs";
 
-import { AgentClientService } from "./agent.service";
+import { AgentClientService, resolveDocumentVisionFallbackTimeoutMs } from "./agent.service";
 
 test("unsubscribing a legal stream settles its promise and ignores late events", async () => {
   const events: unknown[] = [];
@@ -25,4 +25,11 @@ test("unsubscribing a legal stream settles its promise and ignores late events",
 
   source.next({ type: "reply_chunk", data: { text: "late" } });
   assert.equal(events.length, 0);
+});
+
+test("vision OCR fallback uses a bounded stop-loss timeout", () => {
+  assert.equal(resolveDocumentVisionFallbackTimeoutMs(), 60_000);
+  assert.equal(resolveDocumentVisionFallbackTimeoutMs("45000"), 45_000);
+  assert.equal(resolveDocumentVisionFallbackTimeoutMs("300000"), 120_000);
+  assert.equal(resolveDocumentVisionFallbackTimeoutMs("invalid"), 60_000);
 });

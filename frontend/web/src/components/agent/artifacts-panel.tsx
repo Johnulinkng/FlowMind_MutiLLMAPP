@@ -175,6 +175,44 @@ function AsyncMarkdown({ content, remarkPlugins, rehypePlugins, components }: an
     return renderedHtml || <div className="markdown-loading-skeleton" />;
 }
 
+function TranslationPanePending({
+    side,
+    sourceReady,
+    active,
+}: {
+    side: "source" | "target";
+    sourceReady?: boolean;
+    active: boolean;
+}) {
+    const isSource = side === "source";
+    const title = !active
+        ? (isSource ? "尚未载入原文" : "尚未生成译文")
+        : isSource
+            ? "正在读取并整理原文"
+            : sourceReady
+                ? "原文已就绪，正在启动逐段翻译"
+                : "等待原文解析完成";
+    const detail = isSource
+        ? "正在识别标题、正文与段落结构；页眉、页脚、页码和无关角标会在结构化提取时过滤。"
+        : "译文会按原始段落 ID 逐段生成，完成后自动执行输入输出段落对账。";
+    return (
+        <div className={layoutStyles.translationPending} role="status" aria-live="polite">
+            <div className={layoutStyles.translationPendingHead}>
+                <span className={active ? layoutStyles.translationPendingPulse : layoutStyles.translationPendingDot} />
+                <div>
+                    <strong>{title}</strong>
+                    <span>{detail}</span>
+                </div>
+            </div>
+            <div className={layoutStyles.translationPendingPage} aria-hidden="true">
+                {[88, 96, 72, 91, 64].map((width, index) => (
+                    <span key={`${side}-${width}-${index}`} style={{ width: `${width}%`, animationDelay: `${index * 90}ms` }} />
+                ))}
+            </div>
+        </div>
+    );
+}
+
 type SourceSegment = {
     id: string;
     order: number;
@@ -2859,7 +2897,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                                 })}
                             </div>
                         ) : (
-                            <span style={{ color: "var(--ink-faint)", fontStyle: "italic", fontSize: "0.82rem" }}>（暂无原文）</span>
+                            <TranslationPanePending side="source" active={isGenerating} />
                         )}
                     </div>
                 )}
@@ -3155,11 +3193,11 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                             </div>
                         </div>
                     ) : (
-                        <div style={{ padding: "24px 0", color: "var(--ink-faint)", fontSize: "0.82rem", fontStyle: "italic" }}>
-                            {isGenerating ? (
-                                <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><Loader2 size={14} className="spin" /> 翻译中...</span>
-                            ) : "（尚无译文）"}
-                        </div>
+                        <TranslationPanePending
+                            side="target"
+                            sourceReady={sourceParagraphs.length > 0 || Boolean(sourceFullMarkdown.trim())}
+                            active={isGenerating}
+                        />
                     )}
                     {isGenerating && draft && (
                         <span className="typewriter-caret" />

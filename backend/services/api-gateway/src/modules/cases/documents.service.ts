@@ -92,6 +92,11 @@ function errorHttpStatus(error: any): number | undefined {
     return Number.isInteger(status) && status >= 100 && status <= 599 ? status : undefined;
 }
 
+function errorTransportCode(error: any): string | undefined {
+    const value = error?.transportCode ?? error?.cause?.code ?? error?.code;
+    return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
 function isRetryableHttpStatus(status: number | undefined): boolean {
     if (status == null) return true;
     return status === 408 || status === 409 || status === 425 || status === 429 || status >= 500;
@@ -1325,6 +1330,7 @@ export class DocumentsService {
         options?: { cancellationCheck?: () => Promise<boolean>; includePageMarkers?: boolean }
     ): Promise<string> {
         const resolvedPrompt = prompt || await this.getDocumentOcrPrompt();
+        const primaryStartedAt = Date.now();
         try {
             const text = await extractTextWithDocumentOcr(localPath, filename, resolvedPrompt, options);
             if (hasMeaningfulExtractedText(text)) return text;
@@ -1334,16 +1340,26 @@ export class DocumentsService {
                 throw primaryError;
             }
             const primaryStatus = errorHttpStatus(primaryError);
+            const primaryTransportCode = errorTransportCode(primaryError);
             const primaryRetryable = isRetryableHttpStatus(primaryStatus);
             console.warn(
                 `[DocumentOCR] primary_failed provider=${getDocumentOcrProvider()} status=${primaryStatus ?? "unknown"} `
-                + `retryable=${primaryRetryable} file=${filename} error=${primaryError?.message || primaryError}; `
+                + `transportCode=${primaryTransportCode ?? "unknown"} retryable=${primaryRetryable} `
+                + `elapsedMs=${Date.now() - primaryStartedAt} file=${filename} error=${primaryError?.message || primaryError}; `
                 + "trying legal-vision through agent TCP"
             );
+            const fallbackStartedAt = Date.now();
             try {
                 return await this.extractTextWithAgentVisionFallback(localPath, filename, options);
             } catch (fallbackError: any) {
                 const fallbackStatus = errorHttpStatus(fallbackError);
+                const fallbackTransportCode = errorTransportCode(fallbackError);
+                console.warn(
+                    `[DocumentOCR] fallback_failed provider=legal-vision status=${fallbackStatus ?? "unknown"} `
+                    + `transportCode=${fallbackTransportCode ?? "unknown"} elapsedMs=${Date.now() - fallbackStartedAt} `
+                    + `file=${filename} primaryStatus=${primaryStatus ?? "unknown"} `
+                    + `primaryTransportCode=${primaryTransportCode ?? "unknown"} error=${fallbackError?.message || fallbackError}`
+                );
                 throw new DocumentOcrProviderChainError(
                     primaryStatus,
                     fallbackStatus,

@@ -95,6 +95,7 @@ interface Case {
   deadlineDays?: number | null;
   documentCount?: number;
   artifactCount?: number;
+  workbenchKinds?: Array<"oa" | "translation">;
   patentNo?: string;
   applicant?: string;
   filingDate?: string;
@@ -1582,6 +1583,9 @@ function GlobalAiEntry({
     const caseId = documentWorkspaceCaseId(document);
     documentCountByCase.set(caseId, (documentCountByCase.get(caseId) ?? 0) + 1);
   }
+  const selectableCases = selectedFlow === "qa"
+    ? cases
+    : cases.filter((item) => item.workbenchKinds?.includes(selectedFlow));
   return (
     <>
       <button className="fm-ai-fab active" onClick={onClose} aria-label="关闭 AI 助手" title="关闭 AI 助手">
@@ -1663,9 +1667,12 @@ function GlobalAiEntry({
               <Plus size={16} />
               <span><strong>{creating ? "正在创建..." : "新建案件"}</strong><em>进入工作区后在右侧上传文件</em></span>
             </button>
-            <div className="fm-picker-divider">已有案件</div>
+            <div className="fm-picker-divider">
+              {selectedFlow === "oa" ? "OA / 专利案件" : selectedFlow === "translation" ? "翻译案件" : "已有案件"}
+              <span>{selectableCases.length}</span>
+            </div>
             <div className="fm-picker-list">
-              {cases.map((item) => (
+              {selectableCases.map((item) => (
                 <button
                   key={item.id}
                   onClick={() => {
@@ -1689,7 +1696,15 @@ function GlobalAiEntry({
                   <span className={`fm-status-pill ${caseTone(item)}`}>{caseWorkflowLabel(item)}</span>
                 </button>
               ))}
-              {cases.length === 0 && <div className="fm-empty-left">暂无案件，请先新建案件。</div>}
+              {selectableCases.length === 0 && (
+                <div className="fm-empty-left">
+                  {selectedFlow === "oa"
+                    ? "暂无已归类的 OA / 专利案件，请新建案件后上传相关文件。"
+                    : selectedFlow === "translation"
+                      ? "暂无已有翻译产物的案件，请新建案件开始翻译。"
+                      : "暂无案件，请先新建案件。"}
+                </div>
+              )}
             </div>
             <button className="fm-picker-back" onClick={() => onModeChange("menu")}><ArrowLeft size={14} /> 返回工作流</button>
           </div>

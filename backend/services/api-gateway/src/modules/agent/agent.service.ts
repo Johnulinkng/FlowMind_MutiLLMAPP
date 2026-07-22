@@ -5,6 +5,15 @@ import { firstValueFrom, timeout } from "rxjs";
 
 import { env } from "../../common/env";
 
+const DEFAULT_DOCUMENT_VISION_FALLBACK_TIMEOUT_MS = 60_000;
+
+export function resolveDocumentVisionFallbackTimeoutMs(rawValue?: string): number {
+  const parsed = Number(rawValue);
+  return Number.isFinite(parsed) && parsed >= 5_000
+    ? Math.min(Math.floor(parsed), 120_000)
+    : DEFAULT_DOCUMENT_VISION_FALLBACK_TIMEOUT_MS;
+}
+
 export interface LegalIntentClassification {
   intent: string;
   isTranslation: boolean;
@@ -204,12 +213,17 @@ export class AgentClientService implements OnModuleDestroy {
     pageNumber: number;
     totalPages: number;
   }): Promise<{ text: string }> {
+    const timeoutMs = resolveDocumentVisionFallbackTimeoutMs(process.env.DOCUMENT_VISION_FALLBACK_TIMEOUT_MS);
+    const startedAt = Date.now();
     try {
       return await firstValueFrom(
-        this.client.send<{ text: string }>("agent.document.vision_ocr", payload).pipe(timeout(300000))
+        this.client.send<{ text: string }>("agent.document.vision_ocr", payload).pipe(timeout(timeoutMs))
       );
     } catch (err: any) {
-      console.error("[AgentClientService] Vision OCR fallback failed:", err?.message || err);
+      console.error(
+        `[AgentClientService] Vision OCR fallback failed filename=${payload.filename} `
+        + `timeoutMs=${timeoutMs} elapsedMs=${Date.now() - startedAt} error=${err?.message || err}`
+      );
       throw err;
     }
   }
