@@ -2056,10 +2056,8 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
 
     const estimatedHeight = draft && isGenerating ? getHeight("draft") : undefined;
 
-    const [pairedSegmentHeights, setPairedSegmentHeights] = useState<Record<number, number>>({});
     useEffect(() => {
         if (translationViewMode !== "compare" || renderSourceAsFullMarkdown || renderTargetAsFullMarkdown) {
-            setPairedSegmentHeights({});
             return;
         }
 
@@ -2072,18 +2070,19 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
             return [style.paddingTop, style.paddingBottom, style.borderTopWidth, style.borderBottomWidth]
                 .reduce((sum, value) => sum + (Number.parseFloat(value) || 0), 0);
         };
-        const targetByIndex = new Map<number, { measure: HTMLElement; insets: number }>();
+        const targetByIndex = new Map<number, { outer: HTMLElement; measure: HTMLElement; insets: number }>();
         targetPane.querySelectorAll<HTMLElement>("[data-trans-idx]").forEach(outer => {
             const index = Number(outer.dataset.transIdx);
             const measureElement = outer.querySelector<HTMLElement>("[data-segment-measure]");
             if (Number.isFinite(index) && measureElement) {
-                targetByIndex.set(index, { measure: measureElement, insets: verticalInsets(outer) });
+                targetByIndex.set(index, { outer, measure: measureElement, insets: verticalInsets(outer) });
             }
         });
         const pairs: Array<{
-            index: number;
+            sourceOuter: HTMLElement;
             sourceMeasure: HTMLElement;
             sourceInsets: number;
+            targetOuter: HTMLElement;
             targetMeasure: HTMLElement;
             targetInsets: number;
         }> = [];
@@ -2093,34 +2092,39 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
             const target = targetByIndex.get(index);
             if (Number.isFinite(index) && sourceMeasure && target) {
                 pairs.push({
-                    index,
+                    sourceOuter,
                     sourceMeasure,
                     sourceInsets: verticalInsets(sourceOuter),
+                    targetOuter: target.outer,
                     targetMeasure: target.measure,
                     targetInsets: target.insets,
                 });
             }
         });
+        sourcePane.dataset.pairedAlignment = String(pairs.length);
+        targetPane.dataset.pairedAlignment = String(pairs.length);
 
         let frame = 0;
         const applyMeasurement = () => {
             frame = 0;
-            const next: Record<number, number> = {};
-            pairs.forEach(({ index, sourceMeasure, sourceInsets, targetMeasure, targetInsets }) => {
+            // Batch every layout read before writing styles so a 1945-segment
+            // document does not alternate between forced reflow and mutation.
+            const measured = pairs.map(({ sourceOuter, sourceMeasure, sourceInsets, targetOuter, targetMeasure, targetInsets }) => {
                 // Measure unconstrained inner content rather than the outer
                 // blocks carrying the previous min-height. This lets a pair
                 // shrink after editing, selection changes, or pane widening.
                 const sourceHeight = sourceMeasure.scrollHeight + sourceInsets;
                 const targetHeight = targetMeasure.scrollHeight + targetInsets;
-                next[index] = computePairedSegmentHeight(sourceHeight, targetHeight);
+                return {
+                    height: computePairedSegmentHeight(sourceHeight, targetHeight),
+                    sourceOuter,
+                    targetOuter,
+                };
             });
-            setPairedSegmentHeights(current => {
-                const currentKeys = Object.keys(current);
-                const nextKeys = Object.keys(next);
-                if (currentKeys.length === nextKeys.length && nextKeys.every(key => current[Number(key)] === next[Number(key)])) {
-                    return current;
-                }
-                return next;
+            measured.forEach(({ height, sourceOuter, targetOuter }) => {
+                const value = `${height}px`;
+                if (sourceOuter.style.minHeight !== value) sourceOuter.style.minHeight = value;
+                if (targetOuter.style.minHeight !== value) targetOuter.style.minHeight = value;
             });
         };
         const scheduleMeasurement = () => {
@@ -2139,6 +2143,12 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
         return () => {
             cancelAnimationFrame(frame);
             observer.disconnect();
+            delete sourcePane.dataset.pairedAlignment;
+            delete targetPane.dataset.pairedAlignment;
+            pairs.forEach(({ sourceOuter, targetOuter }) => {
+                sourceOuter.style.removeProperty("min-height");
+                targetOuter.style.removeProperty("min-height");
+            });
         };
     }, [displayParagraphs.length, documentKey, isExpanded, renderSourceAsFullMarkdown, renderTargetAsFullMarkdown, sourceParagraphs.length, translationViewMode]);
 
@@ -2840,7 +2850,6 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                                                 segment?.headingLevel ? `heading-level-${segment.headingLevel}` : "",
                                                 activeSourceIndex === idx ? "active" : "",
                                             ].filter(Boolean).join(" ")}
-                                            style={pairedSegmentHeights[idx] ? { minHeight: pairedSegmentHeights[idx] } : undefined}
                                         >
                                             <div data-segment-measure>
                                                 {renderTerminologyMarkdown(stripPageBreakMarkers(para), "source")}
@@ -3044,7 +3053,6 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                                              segment ? `segment-${segment.type}` : "",
                                              segment?.headingLevel ? `heading-level-${segment.headingLevel}` : ""
                                         ].filter(Boolean).join(" ")}
-                                        style={pairedSegmentHeights[idx] ? { minHeight: pairedSegmentHeights[idx] } : undefined}
                                         data-trans-idx={idx}
                                         onClick={(event) => {
                                              if (isInteractiveParagraphTarget(event.target)) {
