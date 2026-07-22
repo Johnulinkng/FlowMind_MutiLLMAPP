@@ -1483,6 +1483,9 @@ export class DocumentsService {
             let ocrCompletedCount = 0;
             let graphicTextDetectedCount = 0;
             let eligibleGraphicCount = 0;
+            let ocrRequestCount = 0;
+            let ocrInputBytes = 0;
+            let deduplicatedInputCount = 0;
             let circuitBreakerReason = "";
             let circuitBreakerPrimaryStatus: number | undefined;
             let circuitBreakerFallbackStatus: number | undefined;
@@ -1523,8 +1526,12 @@ export class DocumentsService {
                         const hash = crypto.createHash("sha256").update(buffer).digest("hex");
                         let pending = hashes.get(hash);
                         if (!pending) {
+                            ocrRequestCount += 1;
+                            ocrInputBytes += buffer.length;
                             pending = this.ocrOfficeGraphic(docId, parseMode, tempDir, index, image);
                             hashes.set(hash, pending);
+                        } else {
+                            deduplicatedInputCount += 1;
                         }
                         const text = await pending;
                         ocrCompletedCount += 1;
@@ -1578,6 +1585,9 @@ export class DocumentsService {
                 status,
                 inputObjectCount: images.length,
                 eligibleInputCount: eligibleGraphicCount,
+                ocrRequestCount,
+                ocrInputBytes,
+                deduplicatedInputCount,
                 completedInputIds: [...ocrCompletedObjectIds].sort(),
                 textDetectedInputIds: [...textDetectedObjectIds].sort(),
                 skippedByPolicyInputIds: [...policySkippedObjectIds].sort(),
@@ -1594,6 +1604,7 @@ export class DocumentsService {
             console.log(
                 `[DocumentService] Office graphic extraction audit docId=${docId} objects=${images.length} `
                 + `eligible=${eligibleGraphicCount} ocrCompleted=${ocrCompletedCount} graphicTextDetected=${graphicTextDetectedCount} `
+                + `ocrRequests=${ocrRequestCount} ocrInputBytes=${ocrInputBytes} deduplicated=${deduplicatedInputCount} `
                 + `policySkipped=${policySkippedObjectIds.length} `
                 + `failed=${failures.length} circuitBreaker=${circuitBreakerReason ? "open" : "closed"} `
                 + `policySkippedObjectIds=${policySkippedObjectIds.join(",") || "none"} `

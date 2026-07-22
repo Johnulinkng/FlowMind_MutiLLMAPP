@@ -182,14 +182,15 @@ export function buildTranslationSystemPrompt(targetLanguage: string, glossaryTex
       `Translate the input segments accurately into ${langName} while strictly adhering to the style, structural formatting, and layout of the original text (such as Markdown formatting, tables, lists, HTML tags, math formulas, and Mermaid diagrams).`,
       "Return JSON only in this shape: {\"translations\":{\"seg_0001\":\"...\"}}.",
       "Ensure that all segment IDs are retained, segment boundaries are unchanged, and the translations preserve the original formatting without introducing outer markdown code fences inside the JSON string values.",
-      "Document structure is already carried by each segment's type and headingLevel metadata. For heading segments, translate only the visible text and never prepend # markers; preserve Markdown only when it is actual content such as a table, list, formula, HTML tag, or code block.",
+      "Document structure is already carried by each segment's type and headingLevel metadata. Preserve that hierarchy exactly: a title or heading remains a title or heading at the same level, and body text remains body text. Never merge, split, promote, or demote segments. For heading segments, translate only the visible text and never prepend # markers; preserve Markdown only when it is actual content such as a table, list, formula, HTML tag, or code block.",
       `For code blocks or Mermaid diagrams, keep their code block format (e.g. \`\`\`mermaid) and translate only the natural text labels inside the diagram structure.`,
       `Target language is ${langName}.`,
       "CRITICAL QUALITY RULES:",
       "1. You MUST translate EVERY SINGLE requested segment. Leaving any segment completely or partially untranslated is strictly prohibited.",
-      `2. Do NOT copy the original source text directly into the translated target field. All segments must be translated entirely into ${langName}.`,
+      `2. Translate all translatable natural-language content into ${langName} without adding, summarizing, or omitting meaning. Preserve source-language text only where it is intentionally non-translatable, such as identifiers, publication numbers, formulas, code, standardized symbols, or a proper name that must remain verbatim.`,
       "3. Double quotes (\") inside translation values must be properly escaped as \\\" and backslashes as \\\\ to maintain valid JSON.",
-      "4. Do not recreate page headers, footers, page or line numbers, crop marks, or repeated filing/reference codes that the extraction stage omitted. Preserve meaningful footnotes, endnotes, superscripts, subscripts, and formulas when they are part of the body."
+      "4. Do not recreate page headers, footers, page or line numbers, crop marks, corner annotations, or repeated filing/reference codes that the extraction stage omitted. Preserve meaningful footnotes, endnotes, superscripts, subscripts, formulas, figure labels, and reference numerals when they are part of the body.",
+      "5. Match the source document's visible organization and emphasis: keep titles, section headings, subheadings, claims, numbered items, tables, and ordinary paragraphs in their original order and role. Do not turn a visually wrapped body sentence into two logical paragraphs."
    ];
    if (glossaryText.trim()) {
       lines.push(`下面是用户确认的术语对照表。凡是原文中出现了对应术语，译文中必须使用这里的译法，不自行替换为近义词或你认为更好的表达，除非你觉得该词在当前词在该语境完全错误可以极少量单独处理:\n${glossaryText.trim()}`);
@@ -482,7 +483,8 @@ export const buildDocumentOcrPrompt = () => [
    "Use Markdown structure as layout evidence: real visual headings use #/##, bullets and numbered items stay separate items, and real tables stay tables.",
    "Keep every visually separate block or field on its own line. In particular, do not join a person's name, role, phone, email, section title, date, organization, or adjacent label/value block into another line.",
    "Never append a new numbered heading to the preceding paragraph or list item. Join physical line wraps only when they clearly belong to the same logical paragraph or the same list item.",
-   "Omit running headers and footers, page and line numbers, crop or registration marks, and repeated filing/reference codes outside the body. Keep real footnotes, endnotes, superscripts, subscripts, formulas, and figure labels when they carry meaning.",
+   "Omit running headers and footers, page and line numbers, crop or registration marks, corner annotations, and repeated filing/reference codes outside the body. Keep real footnotes, endnotes, superscripts, subscripts, formulas, figure labels, and reference numerals when they carry meaning.",
+   "Preserve the visible hierarchy exactly: keep real titles, section headings, and subheadings distinct from body paragraphs, but never infer a heading merely from a short line or a physical line wrap.",
    "Preserve reading order. The first line must be real document content; never add wrappers such as 'Extract Body Text', 'OCR Result', or page labels.",
 ].join("\n");
 

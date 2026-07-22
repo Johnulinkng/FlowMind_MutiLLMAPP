@@ -1204,6 +1204,20 @@ async function translateBatchOnce(
         0,
         { responseFormat: { type: "json_object" } }
     );
+    const responseUsage = response.usage || {};
+    getBus(threadId || "")?.emit_translation_prompt_audit({
+        phase: "completed",
+        batchId: batch.batchId,
+        requestedModel: response._flowmind?.requestedModel,
+        resolvedModel: response._flowmind?.resolvedModel || response.model,
+        provider: response._flowmind?.provider,
+        promptTokens: Number(responseUsage.prompt_tokens ?? responseUsage.promptTokens ?? 0) || 0,
+        completionTokens: Number(responseUsage.completion_tokens ?? responseUsage.completionTokens ?? 0) || 0,
+        totalTokens: Number(responseUsage.total_tokens ?? responseUsage.totalTokens ?? 0)
+            || (Number(responseUsage.prompt_tokens ?? responseUsage.promptTokens ?? 0) || 0)
+                + (Number(responseUsage.completion_tokens ?? responseUsage.completionTokens ?? 0) || 0),
+        responseCost: Number(response._flowmind?.responseCost || 0) || 0,
+    });
     const raw = response.choices[0]?.message?.content;
     if (typeof raw !== "string" || raw.trim() === "") {
         throw new Error(`Empty translation response for ${batch.batchId}`);

@@ -44,6 +44,21 @@ export interface LLMTool {
 
 export interface LLMResponse {
     id: string;
+    model?: string;
+    usage?: {
+        prompt_tokens?: number;
+        completion_tokens?: number;
+        total_tokens?: number;
+        promptTokens?: number;
+        completionTokens?: number;
+        totalTokens?: number;
+    };
+    _flowmind?: {
+        requestedModel: string;
+        resolvedModel: string;
+        provider: string;
+        responseCost: number;
+    };
     choices: {
         message: LLMMessage;
         finish_reason: "stop" | "tool_calls" | "length" | "content_filter";
@@ -287,7 +302,14 @@ export async function chatCompletion(
         throw buildHttpError(model, provider, response.status, errText);
     }
 
-    return response.json() as Promise<LLMResponse>;
+    const payload = await response.json() as LLMResponse;
+    payload._flowmind = {
+        requestedModel: model,
+        resolvedModel: String(payload.model || model),
+        provider: providerForUrl(url),
+        responseCost: Number(response.headers.get("x-litellm-response-cost") || 0) || 0,
+    };
+    return payload;
 }
 
 export async function chatCompletionStream(

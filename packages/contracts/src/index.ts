@@ -262,6 +262,12 @@ export interface TranslationSourceExtractionAudit {
   status: "passed" | "failed";
   inputObjectCount: number;
   eligibleInputCount: number;
+  /** Unique OCR input chains actually started after policy filtering and hash de-duplication. */
+  ocrRequestCount?: number;
+  /** Total source bytes submitted to those unique OCR input chains before any provider-side encoding. */
+  ocrInputBytes?: number;
+  /** Eligible objects that reused an already-started OCR result for identical content. */
+  deduplicatedInputCount?: number;
   completedInputIds: string[];
   textDetectedInputIds: string[];
   skippedByPolicyInputIds: string[];

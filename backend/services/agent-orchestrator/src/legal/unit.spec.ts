@@ -1164,6 +1164,16 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         assert.equal(prompt.includes("throw"), false);
     });
 
+    await t.test("translation prompt preserves document hierarchy and meaningful annotations", () => {
+        const prompt = buildTranslationSystemPrompt("zh");
+        assert.ok(prompt.includes("same level"));
+        assert.ok(prompt.includes("body text remains body text"));
+        assert.ok(prompt.includes("Never merge, split, promote, or demote segments"));
+        assert.ok(prompt.includes("corner annotations"));
+        assert.ok(prompt.includes("reference numerals"));
+        assert.ok(prompt.includes("visually wrapped body sentence"));
+    });
+
     await t.test("translation completion prompt requires report-grounded substance", () => {
         const prompt = buildTranslationCompletionReplyPrompt();
         assert.ok(prompt.includes("concrete themes or sections"));
@@ -1189,6 +1199,8 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         assert.ok(prompt.includes("real visual headings use #/##"));
         assert.ok(prompt.includes("Omit running headers and footers"));
         assert.ok(prompt.includes("superscripts, subscripts"));
+        assert.ok(prompt.includes("visible hierarchy exactly"));
+        assert.ok(prompt.includes("physical line wrap"));
     });
 
     await t.test("Stage 0 prompt keeps checklist user-facing", async () => {
@@ -1547,6 +1559,28 @@ test("LLM client logs the raw HTTP status and marks forbidden failures non-retry
     } finally {
         globalThis.fetch = originalFetch;
         console.error = originalConsoleError;
+    }
+});
+
+test("LLM client preserves provider token usage and response cost metadata", async () => {
+    const { chatCompletion } = await import("./llm/client");
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify({
+        id: "response_1",
+        model: "resolved-model",
+        usage: { prompt_tokens: 12, completion_tokens: 34, total_tokens: 46 },
+        choices: [{ message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+    }), {
+        status: 200,
+        headers: { "x-litellm-response-cost": "0.0123" },
+    })) as any;
+    try {
+        const response = await chatCompletion("requested-model", [{ role: "user", content: "hello" }]);
+        assert.equal(response.usage?.total_tokens, 46);
+        assert.equal(response._flowmind?.resolvedModel, "resolved-model");
+        assert.equal(response._flowmind?.responseCost, 0.0123);
+    } finally {
+        globalThis.fetch = originalFetch;
     }
 });
 

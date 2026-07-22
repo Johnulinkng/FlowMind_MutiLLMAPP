@@ -40,6 +40,7 @@ import {
 } from "./intent-context";
 import { buildOaEvidenceIndex, type OaDocumentReadFailure, type OaIndexedSource } from "./oa-document-index";
 import { buildTranslationSourceExtractionFailureReport } from "./translation-preflight-reconciliation";
+import { estimateVisibleAgentUsage } from "./legal-stream-usage";
 const MAX_INLINE_DOCUMENT_CHARS = 400_000;
 const MAX_FILES_PER_REQUEST = 32;
 const MAX_TOTAL_DOCUMENT_CHARS = 120_000;
@@ -1028,6 +1029,15 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
         };
 
         let lastPersistedTranslationPercent = -1;
+        const translationProviderUsage = {
+            promptTokens: 0,
+            completionTokens: 0,
+            totalTokens: 0,
+            responseCost: 0,
+            callCount: 0,
+            models: new Set<string>(),
+            providers: new Set<string>(),
+        };
         const onEvent = (event: any) => {
             if (this.activeStreams.get(threadId)?.isCancelled && event.data?.cancelled !== true) return;
 
@@ -1103,6 +1113,16 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                     "translation_prompt_audit",
                     event.data || {},
                 ).catch(() => {});
+            }
+
+            if (event.type === "translation_prompt_audit" && event.data?.phase === "completed") {
+                translationProviderUsage.promptTokens += Number(event.data?.promptTokens || 0) || 0;
+                translationProviderUsage.completionTokens += Number(event.data?.completionTokens || 0) || 0;
+                translationProviderUsage.totalTokens += Number(event.data?.totalTokens || 0) || 0;
+                translationProviderUsage.responseCost += Number(event.data?.responseCost || 0) || 0;
+                translationProviderUsage.callCount += 1;
+                if (event.data?.resolvedModel) translationProviderUsage.models.add(String(event.data.resolvedModel));
+                if (event.data?.provider) translationProviderUsage.providers.add(String(event.data.provider));
             }
 
             if (event.type === "tool_execution") {
@@ -2021,12 +2041,13 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 }
             }
 
-            // Estimate and record usage since agent orchestrator does not emit raw token usage
-            const historyChars = structuredHistory.reduce((sum: number, m: any) => sum + (m.content?.length ?? 0), 0);
-            const promptChars = (expandedQuery || "").length + historyChars;
-            const responseChars = (finalMsgToSave || "").length;
-            const promptTokens = Math.ceil(promptChars * 0.75) || 10;
-            const completionTokens = Math.ceil(responseChars * 0.75) || 10;
+            // Record only the visible orchestration envelope here. Durable Base64 VFS files are
+            // persistence payloads, not model output, and must never be billed as generated tokens.
+            const visibleUsage = estimateVisibleAgentUsage({
+                expandedQuery: expandedQuery || "",
+                historyContents: structuredHistory.map((message: any) => String(message?.content || "")),
+                persistedAssistantContent: finalMsgToSave || "",
+            });
             
             if (executionWritable) await this.storeService.appendUsage({
                 id: `usage_${crypto.randomUUID().replace(/-/g, "")}`,
@@ -2039,11 +2060,34 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 durationMs: Date.now() - startMs,
                 useWebSearch: false,
                 hasImage: imageBase64Uris.length > 0,
-                promptTokens,
-                completionTokens,
-                totalTokens: promptTokens + completionTokens,
-                responseCost: (promptTokens + completionTokens) * 0.000005,
+                promptTokens: visibleUsage.promptTokens,
+                completionTokens: visibleUsage.completionTokens,
+                totalTokens: visibleUsage.totalTokens,
+                responseCost: 0,
                 promptPreview: normalizedQuery.slice(0, 160),
+                error: "",
+                ...(workflowTask ? {
+                    workflowTaskId: workflowTask.id,
+                    workflowExecutionId: workflowTask.executionId,
+                } : {}),
+            }).catch(() => {});
+
+            if (executionWritable && translationProviderUsage.callCount > 0) await this.storeService.appendUsage({
+                id: `usage_${crypto.randomUUID().replace(/-/g, "")}`,
+                userId: user.id,
+                userLabel: user.displayName || user.id,
+                modelId: Array.from(translationProviderUsage.models).join(",") || "translation-provider",
+                provider: Array.from(translationProviderUsage.providers).join(",") || "litellm",
+                createdAt: new Date().toISOString(),
+                success: true,
+                durationMs: Date.now() - startMs,
+                useWebSearch: false,
+                hasImage: false,
+                promptTokens: translationProviderUsage.promptTokens,
+                completionTokens: translationProviderUsage.completionTokens,
+                totalTokens: translationProviderUsage.totalTokens,
+                responseCost: translationProviderUsage.responseCost,
+                promptPreview: `translation provider usage (${translationProviderUsage.callCount} calls)`,
                 error: "",
                 ...(workflowTask ? {
                     workflowTaskId: workflowTask.id,

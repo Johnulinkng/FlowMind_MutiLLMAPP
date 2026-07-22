@@ -162,9 +162,14 @@ async function extractTextWithGeminiInline(
                 throw error;
             }
 
-            const text = extractTextFromGenerateContent(JSON.parse(raw));
+            const payload = JSON.parse(raw);
+            const text = extractTextFromGenerateContent(payload);
+            const usage = payload?.usageMetadata || {};
             console.log(
-                `[GeminiFile] Inline extracted ${text.length} chars from ${filename} model=${model} mime=${inline.mimeType} inferMs=${Date.now() - inferStartMs} totalMs=${Date.now() - totalStartMs}`
+                `[GeminiFile] Inline extracted ${text.length} chars from ${filename} model=${model} mime=${inline.mimeType} `
+                + `inputBytes=${Buffer.byteLength(inline.data, "base64")} promptTokens=${Number(usage.promptTokenCount || 0)} `
+                + `candidateTokens=${Number(usage.candidatesTokenCount || 0)} totalTokens=${Number(usage.totalTokenCount || 0)} `
+                + `cachedTokens=${Number(usage.cachedContentTokenCount || 0)} inferMs=${Date.now() - inferStartMs} totalMs=${Date.now() - totalStartMs}`
             );
             return text;
         } finally {
@@ -268,9 +273,13 @@ export async function extractTextWithGemini(
         const inferElapsedMs = Date.now() - inferStartMs;
 
         const text = response.text ?? "";
+        const usage = (response as any).usageMetadata || {};
         const totalElapsedMs = Date.now() - totalStartMs;
         console.log(
-            `[GeminiFile] Extracted ${text.length} chars from ${filename} model=${getGeminiFileModel()} inferMs=${inferElapsedMs} totalMs=${totalElapsedMs}`
+            `[GeminiFile] Extracted ${text.length} chars from ${filename} model=${getGeminiFileModel()} inputBytes=${stat.size} `
+            + `promptTokens=${Number(usage.promptTokenCount || 0)} candidateTokens=${Number(usage.candidatesTokenCount || 0)} `
+            + `totalTokens=${Number(usage.totalTokenCount || 0)} cachedTokens=${Number(usage.cachedContentTokenCount || 0)} `
+            + `inferMs=${inferElapsedMs} totalMs=${totalElapsedMs}`
         );
         return text;
     } finally {
