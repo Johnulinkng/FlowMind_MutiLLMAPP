@@ -2150,7 +2150,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                 targetOuter.style.removeProperty("min-height");
             });
         };
-    }, [displayParagraphs.length, documentKey, isExpanded, renderSourceAsFullMarkdown, renderTargetAsFullMarkdown, sourceParagraphs.length, translationViewMode]);
+    }, [displayParagraphs.length, documentKey, isContentReady, isExpanded, renderSourceAsFullMarkdown, renderTargetAsFullMarkdown, sourceParagraphs.length, translationViewMode]);
 
     const uploadedSourceContent = sourceDocText || vfsFiles?.["source.txt"] || "";
     const referenceContent = (isTranslation || isOaDrafting)
