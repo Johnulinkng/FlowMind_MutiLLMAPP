@@ -138,6 +138,32 @@ test("normalizeLegacyTranslationCheckpoint cleans persisted OCR wrappers and mer
   assert.equal(normalized.draftSegments?.seg_0005.order, 1);
 });
 
+test("normalizeLegacyTranslationCheckpoint restores outline heading metadata without changing ids or text", () => {
+  const sourceSegments = [
+    { id: "seg_0012", order: 0, type: "paragraph" as const, source: "二、薪酬待遇", pageNumber: 1 },
+    { id: "seg_0013", order: 1, type: "paragraph" as const, source: "基本薪资:税前人民币 18,000 元/月。", pageNumber: 1 },
+    { id: "seg_0020", order: 2, type: "paragraph" as const, source: "(二)归属计划", pageNumber: 3 },
+  ];
+  const draftSegments = {
+    seg_0012: { id: "seg_0012", order: 0, target: "II. Compensation and Benefits", batchId: "b1" },
+    seg_0013: { id: "seg_0013", order: 1, target: "Base salary: RMB 18,000 per month.", batchId: "b1" },
+    seg_0020: { id: "seg_0020", order: 2, target: "(II) Vesting Schedule", batchId: "b2" },
+  };
+
+  const normalized = normalizeLegacyTranslationCheckpoint(sourceSegments, draftSegments);
+
+  assert.deepEqual(
+    normalized.sourceSegments.map(segment => ({ id: segment.id, type: segment.type, level: segment.headingLevel })),
+    [
+      { id: "seg_0012", type: "heading", level: 2 },
+      { id: "seg_0013", type: "paragraph", level: undefined },
+      { id: "seg_0020", type: "heading", level: 3 },
+    ],
+  );
+  assert.equal(normalized.draftSegments?.seg_0012.target, "II. Compensation and Benefits");
+  assert.equal(normalized.draftSegments?.seg_0020.target, "(II) Vesting Schedule");
+});
+
 test("normalizeLegacyTranslationCheckpoint restores a swallowed numbered section title", () => {
   const sourceSegments = [
     { id: "seg_0001", order: 0, type: "list_item" as const, source: "- Intelligent routing; when there exists", pageNumber: 1 },

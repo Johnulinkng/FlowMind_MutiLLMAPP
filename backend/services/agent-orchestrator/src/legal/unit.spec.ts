@@ -121,6 +121,32 @@ test("Segmented translation: segmentation and batching", async (t) => {
         assert.ok(built.systemPrompt.includes("never prepend # markers"));
     });
 
+    await t.test("recognizes compact Chinese and Roman outline headings without promoting body list sentences", () => {
+        const input = [
+            "一、职位与职责",
+            "",
+            "本段正文完整结束。",
+            "",
+            "(二)归属计划",
+            "",
+            "（一）申请人应当在期限内提交材料。",
+            "",
+            "IV. Confidentiality",
+        ].join("\n");
+        const segments = buildSegments(input);
+
+        assert.deepEqual(
+            segments.map(segment => ({ source: segment.source, type: segment.type, level: segment.headingLevel })),
+            [
+                { source: "一、职位与职责", type: "heading", level: 2 },
+                { source: "本段正文完整结束。", type: "paragraph", level: undefined },
+                { source: "(二)归属计划", type: "heading", level: 3 },
+                { source: "（一）申请人应当在期限内提交材料。", type: "paragraph", level: undefined },
+                { source: "IV. Confidentiality", type: "heading", level: 2 },
+            ],
+        );
+    });
+
     await t.test("buildSegments extracts page markers as metadata", () => {
         const input = [
             "<§§FM_PAGE:1§§>",
@@ -307,6 +333,83 @@ test("Segmented translation: segmentation and batching", async (t) => {
             "- Intelligent routing automatically decides Re-Research / Revise / Complete paths; when there exists a key gap, it falls back to DeepScout for supplementary research.",
         );
         assert.equal(segments[1]?.id, "seg_0002");
+    });
+
+    await t.test("joins high-confidence OCR paragraph wraps, including an adjacent page, without losing text", () => {
+        const input = [
+            "<§§FM_PAGE:1§§>",
+            "薪资发放:每月固定日期以银行转账方式发放,具体日期以",
+            "",
+            "<§§FM_PAGE:2§§>",
+            "公司薪酬制度为准。依法缴纳的个人所得税由公司代扣代缴。",
+            "",
+            "三、期权激励承诺",
+            "",
+            "期权自您实际入职之日起，按以下计划逐年归属，归属须以您持续在职并",
+            "",
+            "达成当年团队业务目标为前提:",
+            "",
+            "1. 入职满第 12 个月:归属 5%;",
+        ].join("\n");
+        const segments = buildSegments(input);
+
+        assert.equal(segments.length, 4);
+        assert.equal(
+            segments[0]?.source,
+            "薪资发放:每月固定日期以银行转账方式发放,具体日期以公司薪酬制度为准。依法缴纳的个人所得税由公司代扣代缴。",
+        );
+        assert.equal(segments[0]?.pageNumber, 1);
+        assert.deepEqual(
+            { source: segments[1]?.source, type: segments[1]?.type, level: segments[1]?.headingLevel },
+            { source: "三、期权激励承诺", type: "heading", level: 2 },
+        );
+        assert.equal(segments[1]?.pageNumber, 2);
+        assert.equal(
+            segments[2]?.source,
+            "期权自您实际入职之日起，按以下计划逐年归属，归属须以您持续在职并达成当年团队业务目标为前提:",
+        );
+        assert.equal(segments[3]?.source, "1. 入职满第 12 个月:归属 5%;");
+        assert.deepEqual(segments.map(segment => segment.id), ["seg_0001", "seg_0002", "seg_0003", "seg_0004"]);
+        const withoutPageMarkers = input.replace(/<§§FM_PAGE:\d+§§>/g, "").replace(/\s+/g, "");
+        const rebuiltText = segments.map(segment => segment.source).join("").replace(/\s+/g, "");
+        assert.equal(rebuiltText, withoutPageMarkers);
+    });
+
+    await t.test("repairs a wrapped CJK word and keeps real compact fields and list boundaries separate", () => {
+        const input = [
+            "参照物，再引入对比文件3的测距测角方案。那么组合后的方案将面临以下无",
+            "法克服的障碍:",
+            "",
+            "这是一个足够长但没有句末标点的填写说明用于验证真实字段不会被吞并",
+            "",
+            "姓名: 张三",
+            "",
+            "以下材料必须逐项提供:",
+            "",
+            "- 身份证明",
+        ].join("\n");
+        const segments = buildSegments(input);
+
+        assert.equal(segments[0]?.source, "参照物，再引入对比文件3的测距测角方案。那么组合后的方案将面临以下无法克服的障碍:");
+        assert.equal(segments[1]?.source, "这是一个足够长但没有句末标点的填写说明用于验证真实字段不会被吞并");
+        assert.equal(segments[2]?.source, "姓名: 张三");
+        assert.equal(segments[3]?.source, "以下材料必须逐项提供:");
+        assert.equal(segments[4]?.type, "list_item");
+    });
+
+    await t.test("joins the reported long-sentence storage instruction wrap into one segment", () => {
+        const input = [
+            "本申请实施例还提供一种第一设备,包括:处理器、与处理器通信的存储器,存储器用于存储",
+            "",
+            "指令,当指令被所述处理器执行时,所述指令使所述第一设备执行上述方法。",
+        ].join("\n");
+        const segments = buildSegments(input);
+
+        assert.equal(segments.length, 1);
+        assert.equal(
+            segments[0]?.source,
+            "本申请实施例还提供一种第一设备,包括:处理器、与处理器通信的存储器,存储器用于存储指令,当指令被所述处理器执行时,所述指令使所述第一设备执行上述方法。",
+        );
     });
 
     await t.test("preserves a numbered section title before its nested bullet list", () => {

@@ -1,4 +1,7 @@
 import { useRef, useCallback } from "react";
+import { computeAlignedScrollTop } from "@/lib/canvas-layout/translation-alignment";
+
+type PaneSide = "left" | "right";
 
 export function usePaneScrollSync(
     sourceRef: React.RefObject<HTMLElement | null>,
@@ -8,7 +11,30 @@ export function usePaneScrollSync(
 ) {
     const isSyncingRef = useRef(false);
 
-    const handleScroll = useCallback((source: "left" | "right") => {
+    const alignElements = useCallback((from: HTMLElement, to: HTMLElement, fromElement: HTMLElement, toElement: HTMLElement) => {
+        const fromRect = from.getBoundingClientRect();
+        const toRect = to.getBoundingClientRect();
+        const fromElementRect = fromElement.getBoundingClientRect();
+        const toElementRect = toElement.getBoundingClientRect();
+
+        to.scrollTop = computeAlignedScrollTop({
+            fromPaneTop: fromRect.top,
+            fromElementTop: fromElementRect.top,
+            toPaneTop: toRect.top,
+            toElementTop: toElementRect.top,
+            toScrollTop: to.scrollTop,
+            toScrollHeight: to.scrollHeight,
+            toClientHeight: to.clientHeight,
+        });
+    }, []);
+
+    const releaseSyncLock = useCallback(() => {
+        requestAnimationFrame(() => {
+            isSyncingRef.current = false;
+        });
+    }, []);
+
+    const handleScroll = useCallback((source: PaneSide) => {
         if (isSyncingRef.current) return;
         isSyncingRef.current = true;
 
@@ -49,22 +75,36 @@ export function usePaneScrollSync(
                         const targetAttr = source === "left" ? "data-trans-idx" : "data-para-idx";
                         const matchingEl = to.querySelector<HTMLElement>(`[${targetAttr}="${mappedIdx}"]`);
                         if (matchingEl) {
-                            const activeElRect = activeEl.getBoundingClientRect();
-                            const matchingElRect = matchingEl.getBoundingClientRect();
-                            
-                            const relativeOffset = activeElRect.top - fromRect.top;
-                            const matchingElTopInContainer = matchingElRect.top - to.getBoundingClientRect().top + to.scrollTop;
-                            to.scrollTop = matchingElTopInContainer - relativeOffset;
+                            alignElements(from, to, activeEl, matchingEl);
                         }
                     }
                 }
             }
         }
 
-        requestAnimationFrame(() => {
-            isSyncingRef.current = false;
-        });
-    }, [sourceRef, targetRef, srcToTransMap, transToSrcMap]);
+        releaseSyncLock();
+    }, [alignElements, releaseSyncLock, sourceRef, targetRef, srcToTransMap, transToSrcMap]);
 
-    return handleScroll;
+    const alignPeerToIndex = useCallback((source: PaneSide, index: number) => {
+        const from = source === "left" ? sourceRef.current : targetRef.current;
+        const to = source === "left" ? targetRef.current : sourceRef.current;
+        if (!from || !to) return;
+
+        const mappedIndex = source === "left"
+            ? (srcToTransMap?.[index] ?? index)
+            : (transToSrcMap?.[index] ?? index);
+        if (mappedIndex < 0) return;
+
+        const fromAttr = source === "left" ? "data-para-idx" : "data-trans-idx";
+        const toAttr = source === "left" ? "data-trans-idx" : "data-para-idx";
+        const fromElement = from.querySelector<HTMLElement>(`[${fromAttr}="${index}"]`);
+        const toElement = to.querySelector<HTMLElement>(`[${toAttr}="${mappedIndex}"]`);
+        if (!fromElement || !toElement) return;
+
+        isSyncingRef.current = true;
+        alignElements(from, to, fromElement, toElement);
+        releaseSyncLock();
+    }, [alignElements, releaseSyncLock, sourceRef, srcToTransMap, targetRef, transToSrcMap]);
+
+    return { handleScroll, alignPeerToIndex };
 }

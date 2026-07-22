@@ -274,6 +274,23 @@ function splitTrailingOrderedHeading(value: string, expectedOrdinal?: string): T
   return null;
 }
 
+function inferLegacyOutlineHeadingLevel(value: string): number | undefined {
+  const visible = value
+    .trim()
+    .replace(/^\*{1,2}|\*{1,2}$/g, "")
+    .trim();
+  if (Array.from(visible).length > 48 || /[.!?\u3002\uff01\uff1f;\uff1b:\uff1a]\s*$/.test(visible)) {
+    return undefined;
+  }
+  if (/^(?:[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341\u767e\u5343\u3007\u96f6\u4e24]+[\u3001.\uff0e]|[IVXLCDM]+[\u3001.\uff0e])\s*\S/i.test(visible)) {
+    return 2;
+  }
+  if (/^[\uff08(](?:[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341\u767e\u5343\u3007\u96f6\u4e24]+|[IVXLCDM]+)[\uff09)]\s*\S/i.test(visible)) {
+    return 3;
+  }
+  return undefined;
+}
+
 /**
  * Historical canvases replay persisted VFS checkpoints without re-running the
  * backend segmenter. Normalize only known transport artifacts and the exact
@@ -289,7 +306,15 @@ export function normalizeLegacyTranslationCheckpoint<T extends TranslationCheckp
   const cleaned: T[] = [];
 
   for (let index = 0; index < sorted.length; index += 1) {
-    const segment = sorted[index]!;
+    const rawSegment = sorted[index]!;
+    const inferredHeadingLevel = rawSegment.type === "paragraph"
+      ? inferLegacyOutlineHeadingLevel(String(rawSegment.source || ""))
+      : undefined;
+    // Old checkpoints keep their original segment ids and translated text;
+    // only restore structural metadata that the previous segmenter omitted.
+    const segment = inferredHeadingLevel
+      ? { ...rawSegment, type: "heading" as const, headingLevel: inferredHeadingLevel }
+      : rawSegment;
     const source = String(segment.source || "").trim();
     const lastKept = cleaned[cleaned.length - 1];
     const startsNewPage = !lastKept || (segment.pageNumber ?? null) !== (lastKept.pageNumber ?? null);

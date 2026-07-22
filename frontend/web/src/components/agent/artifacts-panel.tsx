@@ -10,6 +10,7 @@ import { MarkdownCodeBlock } from "./markdown-code";
 import { getVisibleCanvasArtifacts, isOaDraftingIntent, parseCanvasArtifacts, resolveOaDualDocsFromVfs } from "@/lib/canvas-artifacts";
 import { cleanTranslationText, normalizeLegacyTranslationCheckpoint, normalizeSpacing, normalizeTranslationSegmentText } from "@/lib/translation-text";
 import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
+import { computePairedSegmentHeight } from "@/lib/canvas-layout/translation-alignment";
 import { derivePageBreaksFromSegments, parsePageBreakAnnotatedText, stripPageBreakMarkers, type ParsedPageBreak } from "@/lib/page-breaks";
 import type { CanvasParagraphContext, PendingCanvasParagraphRevision } from "@/lib/canvas-revision";
 import { BookOpen, Check, ChevronDown, ChevronUp, Download, EyeOff, FileText, Loader2, Pencil, Sparkles, Star, X } from "lucide-react";
@@ -428,7 +429,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
     const [activeTransIndex, setActiveTransIndex] = useState<number | null>(null);
     const [srcToTransMap, setSrcToTransMap] = useState<number[]>([]);
     const [transToSrcMap, setTransToSrcMap] = useState<number[]>([]);
-    const handleScroll = usePaneScrollSync(sourcePaneRef, transPaneRef, srcToTransMap, transToSrcMap);
+    const { handleScroll, alignPeerToIndex } = usePaneScrollSync(sourcePaneRef, transPaneRef, srcToTransMap, transToSrcMap);
     // Which paragraph is currently being edited in textarea
     const [editingParagraph, setEditingParagraph] = useState<number | null>(null);
     const [editingParagraphText, setEditingParagraphText] = useState<string>("");
@@ -1452,12 +1453,16 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
         setActiveSourceIndex(idx);
         const mappedTransIdx = srcToTransMap[idx] ?? -1;
         setActiveTransIndex(mappedTransIdx >= 0 ? mappedTransIdx : null);
+        // The clicked source block is already visible. Move only its peer pane,
+        // and keep scrolling local to the two panes (never the outer canvas).
+        requestAnimationFrame(() => alignPeerToIndex("left", idx));
     }
 
     function focusTranslationParagraph(idx: number) {
         setActiveTransIndex(idx);
         const mappedSourceIdx = transToSrcMap[idx] ?? -1;
         setActiveSourceIndex(mappedSourceIdx >= 0 ? mappedSourceIdx : null);
+        requestAnimationFrame(() => alignPeerToIndex("right", idx));
     }
 
     function isInteractiveParagraphTarget(target: EventTarget | null): boolean {
@@ -2022,24 +2027,6 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
         }
     }, [activeSourceIndex, activeTransIndex, sourceParagraphs.length, displayParagraphs.length]);
 
-    useEffect(() => {
-        if (activeSourceIndex !== null) {
-            const srcEl = sourcePaneRef.current?.querySelector<HTMLElement>(`[data-para-idx="${activeSourceIndex}"]`);
-            srcEl?.scrollIntoView({ behavior: "smooth", block: "center" });
-        }
-    }, [activeSourceIndex]);
-
-    useEffect(() => {
-        if (activeTransIndex !== null) {
-            const safeTransIdx = Math.min(activeTransIndex, Math.max(0, displayParagraphs.length - 1));
-            const transEl = transPaneRef.current?.querySelector<HTMLElement>(`[data-trans-idx="${safeTransIdx}"]`);
-            transEl?.scrollIntoView({ behavior: "smooth", block: "center" });
-        }
-        // Streaming new segments must not repeatedly recenter a paragraph that
-        // the user selected earlier. Only an explicit selection change scrolls.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeTransIndex]);
-
     // Handle text selection in translation area → show floating menu
     // Streaming layout measurement via pretext — no DOM reflow
     const [panelWidth, setPanelWidth] = useState(420);
@@ -2080,20 +2067,53 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
         const targetPane = transPaneRef.current;
         if (!sourcePane || !targetPane) return;
 
+        const verticalInsets = (element: HTMLElement): number => {
+            const style = window.getComputedStyle(element);
+            return [style.paddingTop, style.paddingBottom, style.borderTopWidth, style.borderBottomWidth]
+                .reduce((sum, value) => sum + (Number.parseFloat(value) || 0), 0);
+        };
+        const targetByIndex = new Map<number, { measure: HTMLElement; insets: number }>();
+        targetPane.querySelectorAll<HTMLElement>("[data-trans-idx]").forEach(outer => {
+            const index = Number(outer.dataset.transIdx);
+            const measureElement = outer.querySelector<HTMLElement>("[data-segment-measure]");
+            if (Number.isFinite(index) && measureElement) {
+                targetByIndex.set(index, { measure: measureElement, insets: verticalInsets(outer) });
+            }
+        });
+        const pairs: Array<{
+            index: number;
+            sourceMeasure: HTMLElement;
+            sourceInsets: number;
+            targetMeasure: HTMLElement;
+            targetInsets: number;
+        }> = [];
+        sourcePane.querySelectorAll<HTMLElement>("[data-para-idx]").forEach(sourceOuter => {
+            const index = Number(sourceOuter.dataset.paraIdx);
+            const sourceMeasure = sourceOuter.querySelector<HTMLElement>("[data-segment-measure]");
+            const target = targetByIndex.get(index);
+            if (Number.isFinite(index) && sourceMeasure && target) {
+                pairs.push({
+                    index,
+                    sourceMeasure,
+                    sourceInsets: verticalInsets(sourceOuter),
+                    targetMeasure: target.measure,
+                    targetInsets: target.insets,
+                });
+            }
+        });
+
         let frame = 0;
         const measure = () => {
             cancelAnimationFrame(frame);
             frame = requestAnimationFrame(() => {
                 const next: Record<number, number> = {};
-                sourcePane.querySelectorAll<HTMLElement>("[data-para-idx]").forEach(sourceElement => {
-                    const index = Number(sourceElement.dataset.paraIdx);
-                    const targetElement = targetPane.querySelector<HTMLElement>(`[data-trans-idx="${index}"]`);
-                    if (!Number.isFinite(index) || !targetElement) return;
-                    // Never add a growth offset here. These elements already use
-                    // the previous measurement as min-height; adding even 2px
-                    // creates a ResizeObserver feedback loop that stretches every
-                    // pair forever and makes the canvas appear to auto-scroll.
-                    next[index] = Math.ceil(Math.max(sourceElement.scrollHeight, targetElement.scrollHeight));
+                pairs.forEach(({ index, sourceMeasure, sourceInsets, targetMeasure, targetInsets }) => {
+                    // Measure unconstrained inner content rather than the outer
+                    // blocks carrying the previous min-height. This lets a pair
+                    // shrink after editing, selection changes, or pane widening.
+                    const sourceHeight = sourceMeasure.scrollHeight + sourceInsets;
+                    const targetHeight = targetMeasure.scrollHeight + targetInsets;
+                    next[index] = computePairedSegmentHeight(sourceHeight, targetHeight);
                 });
                 setPairedSegmentHeights(current => {
                     const currentKeys = Object.keys(current);
@@ -2106,14 +2126,16 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
             });
         };
         const observer = new ResizeObserver(measure);
-        sourcePane.querySelectorAll<HTMLElement>("[data-para-idx]").forEach(element => observer.observe(element));
-        targetPane.querySelectorAll<HTMLElement>("[data-trans-idx]").forEach(element => observer.observe(element));
+        pairs.forEach(({ sourceMeasure, targetMeasure }) => {
+            observer.observe(sourceMeasure);
+            observer.observe(targetMeasure);
+        });
         measure();
         return () => {
             cancelAnimationFrame(frame);
             observer.disconnect();
         };
-    }, [displayParagraphs.length, isExpanded, renderSourceAsFullMarkdown, renderTargetAsFullMarkdown, sourceParagraphs.length, translationViewMode]);
+    }, [displayParagraphs.length, documentKey, isExpanded, renderSourceAsFullMarkdown, renderTargetAsFullMarkdown, sourceParagraphs.length, translationViewMode]);
 
     const uploadedSourceContent = sourceDocText || vfsFiles?.["source.txt"] || "";
     const referenceContent = (isTranslation || isOaDrafting)
@@ -2814,7 +2836,9 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                                             ].filter(Boolean).join(" ")}
                                             style={pairedSegmentHeights[idx] ? { minHeight: pairedSegmentHeights[idx] } : undefined}
                                         >
-                                            {renderTerminologyMarkdown(stripPageBreakMarkers(para), "source")}
+                                            <div data-segment-measure>
+                                                {renderTerminologyMarkdown(stripPageBreakMarkers(para), "source")}
+                                            </div>
                                         </div>
                                     );
                                 })}
@@ -3028,39 +3052,30 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                                              }
                                          }}
                                      >
-                                         {hasRevision ? renderCanvasParagraphRevision() : editingParagraph === idx ? (
-                                            <>
-                                                <TiptapEditor
-                                                    initialContent={editingParagraphText}
-                                                    onChange={(markdown) => setEditingParagraphText(markdown)}
-                                                    onBlur={() => finishParagraphEdit(idx, editingParagraphText)}
-                                                    terms={[]}
-                                                    onHoverTerm={() => {}}
-                                                />
-                                                <div className="translation-edit-hint" aria-hidden="true">
-                                                    <span>正在编辑</span>
-                                                    <em>失焦保存 · Esc 退出</em>
+                                         <div data-segment-measure>
+                                             {hasRevision ? renderCanvasParagraphRevision() : editingParagraph === idx ? (
+                                                <>
+                                                    <TiptapEditor
+                                                        initialContent={editingParagraphText}
+                                                        onChange={(markdown) => setEditingParagraphText(markdown)}
+                                                        onBlur={() => finishParagraphEdit(idx, editingParagraphText)}
+                                                        terms={[]}
+                                                        onHoverTerm={() => {}}
+                                                    />
+                                                    <div className="translation-edit-hint" aria-hidden="true">
+                                                        <span>正在编辑</span>
+                                                        <em>失焦保存 · Esc 退出</em>
+                                                    </div>
+                                                </>
+                                             ) : (
+                                                <div className={editorStyles.blockContentReadonly} style={{ cursor: "text" }}>
+                                                    {editedParaIndices.has(idx) && termSuggestions[idx]?.diffs && !savedTermParaIndices.has(idx)
+                                                        ? renderParagraphWithDiffs(stripPageBreakMarkers(para), termSuggestions[idx]!.diffs)
+                                                        : renderTextWithPropagatedEdits(stripPageBreakMarkers(para), idx, sourceContext)}
                                                 </div>
-                                            </>
-                                         ) : (
-                                            <div className={editorStyles.blockContentReadonly} style={{ cursor: "text" }}>
-                                                {editedParaIndices.has(idx) && termSuggestions[idx]?.diffs && !savedTermParaIndices.has(idx)
-                                                    ? renderParagraphWithDiffs(stripPageBreakMarkers(para), termSuggestions[idx]!.diffs)
-                                                    : renderTextWithPropagatedEdits(stripPageBreakMarkers(para), idx, sourceContext)}
-                                            </div>
-                                         )}
-                                         {isActiveTranslation && editingParagraph !== idx && !hasRevision && (
-                                             <div className="para-action-bar" onClick={(event) => event.stopPropagation()}>
-                                                 <button className="para-action-btn" type="button" onClick={() => onDiscuss?.(paragraphContext)} title="在右侧输入要求后让 AI 调整这段译文">
-                                                     <Sparkles size={13} /> 询问 AI
-                                                 </button>
-                                                 <button className="para-action-btn" type="button" onClick={() => startParagraphEdit(idx, displayParagraphs[idx] ?? para)} title="直接编辑这段译文">
-                                                     <Pencil size={13} /> 编辑
-                                                 </button>
-                                             </div>
-                                         )}
-                                         {renderTermSuggestion(idx)}
-                                        {editingParagraph !== idx && (
+                                             )}
+                                             {renderTermSuggestion(idx)}
+                                            {editingParagraph !== idx && (
                                             <>
                                                 {draftSeg?.changes && draftSeg.changes.length > 0 && (
                                                     <div style={{
@@ -3109,7 +3124,18 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                                                     </div>
                                                 )}
                                             </>
-                                        )}
+                                            )}
+                                         </div>
+                                         {isActiveTranslation && editingParagraph !== idx && !hasRevision && (
+                                             <div className="para-action-bar" onClick={(event) => event.stopPropagation()}>
+                                                 <button className="para-action-btn" type="button" onClick={() => onDiscuss?.(paragraphContext)} title="在右侧输入要求后让 AI 调整这段译文">
+                                                     <Sparkles size={13} /> 询问 AI
+                                                 </button>
+                                                 <button className="para-action-btn" type="button" onClick={() => startParagraphEdit(idx, displayParagraphs[idx] ?? para)} title="直接编辑这段译文">
+                                                     <Pencil size={13} /> 编辑
+                                                 </button>
+                                             </div>
+                                         )}
                                     </div>
                                 )})}
                             </div>

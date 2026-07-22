@@ -19,6 +19,7 @@ import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { normalizeNextRouterPath } from "@/lib/app-paths";
 import { boundDocumentPreview } from "@/lib/document-preview";
 import { reconcileSessionActivity } from "@/lib/session-activity";
+import { activeCanvasAfterSubmission, resolveCanvasPresentation } from "@/lib/canvas-presentation";
 import { preloadTerminology, useTerminologyStore } from "@/lib/terminology-store";
 import type { CanvasParagraphContext, PendingCanvasParagraphRevision } from "@/lib/canvas-revision";
 import { useI18n } from "@/components/providers/i18n-provider";
@@ -2711,7 +2712,9 @@ export default function WorkbenchPage() {
 
   const handleSubmit = useCallback((query: string, caseId?: string, forceNewSession = false, revisionContext?: CanvasParagraphContext) => {
     setCanvasDismissed(false);
-    setActiveCanvasMsgId(null);
+    // Paragraph-only AI revisions render a reviewable diff over the current
+    // artifact. Keep that artifact mounted while the non-canvas stream runs.
+    setActiveCanvasMsgId((current) => activeCanvasAfterSubmission(current, Boolean(revisionContext)));
     setRequestedArtifactId(null);
     setActiveSourceDocument(null);
     if (caseId || activeCaseId) {
@@ -3486,13 +3489,16 @@ export default function WorkbenchPage() {
     segments: liveSegments,
     draftSegments: liveDraftSegments,
   };
-  const shouldUseLiveCanvas = state.isStreaming || pendingDraftMarkerId !== null || (!latestHistoryCanvasContent && hasLiveCanvasSignal);
+  const canvasPresentation = resolveCanvasPresentation({
+    activeCanvasId: activeCanvasMsgId,
+    pendingDraftMarkerId,
+    latestHistoryCanvasId: latestHistoryCanvasMessage?.id ?? null,
+    hasStreamingCanvasSignal,
+    hasDoneCanvasSignal,
+  });
+  const shouldUseLiveCanvas = canvasPresentation.shouldUseLiveCanvas;
   const baseCanvasContent = activeCanvasContent ?? (shouldUseLiveCanvas ? liveCanvasContent : latestHistoryCanvasContent);
-  const currentCanvasKey =
-    activeCanvasMsgId ??
-    pendingDraftMarkerId ??
-    (!state.isStreaming ? latestHistoryCanvasMessage?.id ?? null : null) ??
-    (hasLiveCanvasSignal ? "__live__" : null);
+  const currentCanvasKey = canvasPresentation.currentCanvasKey;
   const currentCanvasMessage = currentCanvasKey
     ? chatMessages.find(m => m.id === currentCanvasKey) ?? null
     : null;
@@ -4002,7 +4008,7 @@ export default function WorkbenchPage() {
                     segments={canvasPanelContent.segments ?? state.segments}
                     draftSegments={canvasPanelContent.draftSegments ?? state.draftSegments}
                     translationProgress={state.translationProgress}
-                    isGenerating={state.isStreaming}
+                    isGenerating={canvasPresentation.isCanvasGenerating}
                     canvasIntent={normalizeCanvasIntent(canvasPanelContent.intent ?? state.canvasIntent)}
                     onClose={handleCloseCanvas}
                     vfsFiles={canvasPanelContent.vfsFiles ?? state.vfsFiles}

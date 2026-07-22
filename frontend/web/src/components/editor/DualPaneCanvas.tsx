@@ -133,7 +133,7 @@ export default function DualPaneCanvas({ caseId }: { caseId: string }) {
   }, []);
 
   // Synced scrolling
-  const handleScroll = usePaneScrollSync(leftPaneRef, rightPaneRef, null, null);
+  const { handleScroll } = usePaneScrollSync(leftPaneRef, rightPaneRef, null, null);
 
   const handleUpdate = useCallback((id: string, newText: string) => {
     setSegments(prev => prev.map(s => s.id === id ? { ...s, target: newText, modified: true } : s));

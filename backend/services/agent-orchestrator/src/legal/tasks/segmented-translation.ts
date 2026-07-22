@@ -192,6 +192,86 @@ function mergeWrappedListContinuations(segments: TranslationSegment[]): Translat
     }));
 }
 
+function logicalLineSeparator(left: string, right: string): string {
+    const leftTail = left.trimEnd().slice(-1);
+    const rightHead = right.trimStart().slice(0, 1);
+    if (/[㐀-鿿]/.test(leftTail) && /[㐀-鿿]/.test(rightHead)) return "";
+    return " ";
+}
+
+function isLabelledValueLine(line: string): boolean {
+    const length = visualLength(line);
+    if (length > 80) return false;
+    const colonOffsets = [line.indexOf(":"), line.indexOf("：")].filter(offset => offset >= 0);
+    if (colonOffsets.length === 0) return false;
+    const firstColonOffset = Math.min(...colonOffsets);
+    return firstColonOffset > 0
+        && visualLength(line.slice(0, firstColonOffset)) <= 12
+        && line.slice(firstColonOffset + 1).trim().length > 0;
+}
+
+function endsWithStrongContinuation(value: string): boolean {
+    const trimmed = value.trimEnd();
+    if (/(?:合并|吞并|兼并)$/u.test(trimmed)) return false;
+    return /(?:包括但不|以及|或者|并且|其中|邮箱|电子邮箱|网址|网站|账号|地址|[并以无不及或与为的地得对向由在将可须需若如于])$/u.test(trimmed)
+        || /(?:\b(?:and|or|the|of|to|for|with|by|as|in|on|at|from|into|including)|e-?mail|website|address)$/i.test(trimmed);
+}
+
+/**
+ * Exact page OCR occasionally emits a blank line for a purely visual wrap.
+ * At that point the block splitter has already produced two paragraph
+ * segments, so repair only the high-confidence unfinished-prose shape. Short
+ * layout rows remain separate, as do headings, lists, tables and completed
+ * sentences. An adjacent page is allowed because a sentence may span a page.
+ */
+function mergeWrappedParagraphContinuations(segments: TranslationSegment[]): TranslationSegment[] {
+    const merged: TranslationSegment[] = [];
+
+    for (const segment of segments) {
+        const previous = merged[merged.length - 1];
+        const previousPage = previous?.pageNumber ?? null;
+        const currentPage = segment.pageNumber ?? null;
+        const samePage = previousPage === currentPage;
+        const adjacentPage = typeof previousPage === "number"
+            && typeof currentPage === "number"
+            && currentPage === previousPage + 1;
+        const previousSource = String(previous?.source || "").trim();
+        const currentSource = String(segment.source || "").trim();
+        const previousIsLongUnfinishedProse = visualLength(previousSource) >= 24
+            && !/[.!?。！？；;：:]\s*$/.test(previousSource);
+        const currentIsLabelledValue = isLabelledValueLine(currentSource);
+        const currentIsCompactStandaloneRow = visualLength(currentSource) <= 24
+            && !/[.!?。！？；;]\s*$/.test(currentSource)
+            && !/[,，、]\s*$/.test(currentSource);
+        const strongContinuation = endsWithStrongContinuation(previousSource);
+        const currentLooksLikeAddressContinuation = /(?:邮箱|电子邮箱|e-?mail|网址|网站|website|address)$/i.test(previousSource)
+            && /[@/:._-]/.test(currentSource);
+        const labelledValueIsContinuation = /(?:包括但不)$/u.test(previousSource);
+        const isFencedBlock = /^(?:```|~~~)/.test(previousSource) || /^(?:```|~~~)/.test(currentSource);
+
+        if (
+            previous?.type === "paragraph"
+            && segment.type === "paragraph"
+            && (samePage || (adjacentPage && strongContinuation))
+            && !isFencedBlock
+            && previousIsLongUnfinishedProse
+            && (!currentIsLabelledValue || labelledValueIsContinuation)
+            && (!currentIsCompactStandaloneRow || /[:：]\s*$/.test(currentSource) || strongContinuation || currentLooksLikeAddressContinuation)
+        ) {
+            previous.source = `${previousSource}${logicalLineSeparator(previousSource, currentSource)}${currentSource}`;
+            continue;
+        }
+
+        merged.push({ ...segment });
+    }
+
+    return merged.map((segment, order) => ({
+        ...segment,
+        id: `seg_${String(order + 1).padStart(4, "0")}`,
+        order,
+    }));
+}
+
 type TrailingOrderedHeading = {
     body: string;
     heading: string;
@@ -254,6 +334,17 @@ function isHeading(line: string): { yes: boolean; level?: number } {
     if (hash) return { yes: true, level: (hash[1] ?? "").length };
     if (/^\s*(?:第[一二三四五六七八九十百千]+[章节条款]|article\s+[ivx0-9a-z]+)/i.test(line)) {
         return { yes: true, level: 2 };
+    }
+    const visible = line
+        .trim()
+        .replace(/^\*{1,2}|\*{1,2}$/g, "")
+        .trim();
+    const compactHeading = visualLength(visible) <= 48 && !/[.!?。！？；;：:]\s*$/.test(visible);
+    if (compactHeading && /^(?:[一二三四五六七八九十百千〇零两]+[、．.]|[IVXLCDM]+[、．.])\s*\S/i.test(visible)) {
+        return { yes: true, level: 2 };
+    }
+    if (compactHeading && /^(?:[（(][一二三四五六七八九十百千〇零两]+[）)]|[（(][IVXLCDM]+[）)])\s*\S/i.test(visible)) {
+        return { yes: true, level: 3 };
     }
     return { yes: false };
 }
@@ -555,7 +646,9 @@ export function buildSegments(sourceText: string): TranslationSegment[] {
         flush();
     }
 
-    return mergeWrappedListContinuations(splitParagraphsBeforeNestedLists(segments));
+    return mergeWrappedParagraphContinuations(
+        mergeWrappedListContinuations(splitParagraphsBeforeNestedLists(segments))
+    );
 }
 
 function truncateForSummary(text: string, max = 72): string {

@@ -9209,8 +9209,7 @@ button.fm-doc-entry {
   white-space: nowrap;
 }
 
-.oa-paragraph-block.active,
-.translation-paragraph-block.active { padding-top: 38px; }
+.oa-paragraph-block.active { padding-top: 38px; }
 
 .para-action-bar {
   top: 5px;
