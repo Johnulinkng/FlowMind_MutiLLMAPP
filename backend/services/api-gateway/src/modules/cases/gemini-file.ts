@@ -141,10 +141,7 @@ async function extractTextWithGeminiInline(
                                 ],
                             },
                         ],
-                        generationConfig: {
-                            temperature: 0,
-                            maxOutputTokens: getInlineMaxOutputTokens()
-                        }
+                        generationConfig: buildGeminiOcrGenerationConfig()
                     }),
                     signal: controller.signal
                 });
@@ -168,7 +165,8 @@ async function extractTextWithGeminiInline(
             console.log(
                 `[GeminiFile] Inline extracted ${text.length} chars from ${filename} model=${model} mime=${inline.mimeType} `
                 + `inputBytes=${Buffer.byteLength(inline.data, "base64")} promptTokens=${Number(usage.promptTokenCount || 0)} `
-                + `candidateTokens=${Number(usage.candidatesTokenCount || 0)} totalTokens=${Number(usage.totalTokenCount || 0)} `
+                + `candidateTokens=${Number(usage.candidatesTokenCount || 0)} thoughtsTokens=${Number(usage.thoughtsTokenCount || 0)} `
+                + `totalTokens=${Number(usage.totalTokenCount || 0)} `
                 + `cachedTokens=${Number(usage.cachedContentTokenCount || 0)} inferMs=${Date.now() - inferStartMs} totalMs=${Date.now() - totalStartMs}`
             );
             return text;
@@ -268,6 +266,7 @@ export async function extractTextWithGemini(
                     ],
                 },
             ],
+            config: buildGeminiOcrGenerationConfig(),
         });
         await throwIfCancelled(options?.cancellationCheck);
         const inferElapsedMs = Date.now() - inferStartMs;
@@ -278,6 +277,7 @@ export async function extractTextWithGemini(
         console.log(
             `[GeminiFile] Extracted ${text.length} chars from ${filename} model=${getGeminiFileModel()} inputBytes=${stat.size} `
             + `promptTokens=${Number(usage.promptTokenCount || 0)} candidateTokens=${Number(usage.candidatesTokenCount || 0)} `
+            + `thoughtsTokens=${Number(usage.thoughtsTokenCount || 0)} `
             + `totalTokens=${Number(usage.totalTokenCount || 0)} cachedTokens=${Number(usage.cachedContentTokenCount || 0)} `
             + `inferMs=${inferElapsedMs} totalMs=${totalElapsedMs}`
         );
@@ -289,6 +289,17 @@ export async function extractTextWithGemini(
             console.warn(`[GeminiFile] Failed to delete remote file ${activeFile.name}:`, err);
         }
     }
+}
+
+export function buildGeminiOcrGenerationConfig() {
+    return {
+        temperature: 0,
+        maxOutputTokens: getInlineMaxOutputTokens(),
+        thinkingConfig: {
+            thinkingBudget: 0,
+            includeThoughts: false,
+        },
+    };
 }
 
 /**

@@ -285,8 +285,9 @@ function buildRecent(
 }
 
 function filterLogsByDays(logs: UsageLogRecord[], days: number) {
+  const normalize = (items: UsageLogRecord[]) => items.map(normalizeUsageForAnalytics);
   if (!days || days <= 0) {
-    return [...logs];
+    return normalize(logs);
   }
 
   const threshold = new Date();
@@ -294,10 +295,31 @@ function filterLogsByDays(logs: UsageLogRecord[], days: number) {
   threshold.setDate(threshold.getDate() - (days - 1));
   const floor = threshold.getTime();
 
-  return logs.filter((log) => {
+  return normalize(logs.filter((log) => {
     const value = new Date(log.createdAt || 0).getTime();
     return Number.isFinite(value) && value >= floor;
-  });
+  }));
+}
+
+/**
+ * The FlowMind orchestrator row measures the durable response envelope and
+ * request latency. It is not a provider bill: the envelope can contain Base64
+ * artifacts, while actual translation/provider calls are recorded separately.
+ * Keep the row for operational request counts and duration, but never include
+ * its historical token estimates or derived response cost in billing views.
+ */
+function normalizeUsageForAnalytics(log: UsageLogRecord): UsageLogRecord {
+  if (log.modelId !== "agent-orchestrator" || log.provider !== "flowmind") {
+    return log;
+  }
+
+  return {
+    ...log,
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    responseCost: 0,
+  };
 }
 
 function sanitizeUser(user: StoredUser) {

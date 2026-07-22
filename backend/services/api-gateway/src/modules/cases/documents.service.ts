@@ -77,7 +77,13 @@ function hasMeaningfulExtractedText(text: string): boolean {
 const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
 const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
 const CASES_COLLECTION = "cases_collection";
-const EXACT_TEXT_STRUCTURE_VERSION = "office-native-body-v6";
+const EXACT_TEXT_STRUCTURE_VERSION = "office-native-body-v7";
+export const OFFICE_TRANSLATION_STYLE_MAP = [
+    "p[style-name='Spec Title'] => h1:fresh",
+    "p[style-name='Spec Heading'] => h2:fresh",
+    "p[style-name='Claims Heading'] => h2:fresh",
+    "p[style-name='Abstract Title'] => h2:fresh",
+];
 
 function errorHttpStatus(error: any): number | undefined {
     const status = Number(error?.status ?? error?.statusCode);
@@ -1469,7 +1475,7 @@ export class DocumentsService {
             });
             const result = await mammoth.convertToHtml(
                 { buffer },
-                { styleMap: ["u => u"], convertImage },
+                { styleMap: ["u => u", ...OFFICE_TRANSLATION_STYLE_MAP], convertImage },
             );
 
             const embeddedText = new Map<string, string>();
