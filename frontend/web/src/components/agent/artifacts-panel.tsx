@@ -2801,6 +2801,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                             flex: 1,
                             minWidth: 0,
                             overflowY: "auto",
+                            overflowX: "hidden",
                             display: "flex",
                             flexDirection: "column"
                         }}
@@ -2810,7 +2811,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                             原文 Source
                         </div>
                         {(sourceParagraphs.length > 0 || sourceFullMarkdown.trim()) ? (
-                            <div style={{ flex: 1, overflowX: "hidden" }}>
+                            <div style={{ flex: 1, minWidth: 0 }}>
                                 {renderSourceAsFullMarkdown ? (
                                     <div className={`translation-source-block structural-markdown-block ${layoutStyles.block}`}>
                                         {renderTerminologyMarkdown(stripPageBreakMarkers(sourceFullMarkdown), "source")}
@@ -2853,7 +2854,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                     ref={transPaneRef}
                     className={`translation-pane translation-target-pane ${layoutStyles.pane}`}
                     onScroll={() => handleScroll("right")}
-                    style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0, overflowY: "auto", position: "relative" }}
+                    style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0, overflowY: "auto", overflowX: "hidden", position: "relative" }}
                 >
                     {isTranslation && (
                         <div className={`translation-pane-heading target ${layoutStyles.paneHeading}`} style={{ display: "flex", alignItems: "center", width: "100%", justifyContent: "flex-start", gap: "8px" }}>
@@ -2993,7 +2994,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                         </div>
                     )}
                     {(draft || displayParagraphs.length > 0 || displayBreaks.length > 0) ? (
-                        <div style={{ flex: 1, overflowX: "hidden" }}>
+                        <div style={{ flex: 1, minWidth: 0 }}>
                             <div className={`doc-markdown translation-doc-markdown ${layoutStyles.compactDoc}`} style={{ fontSize: "0.88rem", color: "var(--ink)" }}>
                                 {renderTargetAsFullMarkdown ? (
                                     <div className={`translation-paragraph-block structural-markdown-block ${layoutStyles.block}`}>
