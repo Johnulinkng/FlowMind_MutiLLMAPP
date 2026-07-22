@@ -109,6 +109,7 @@ export interface StoredMessage {
     canvasContext?: Record<string, unknown>;
     workflowTaskId?: string;
     workflowExecutionId?: string;
+    canvasPayloadId?: string;
   };
   threadId?: string;
 }
@@ -317,6 +318,15 @@ export interface StoredArchiveImport {
   autoArchive?: boolean;
 }
 
+export interface StoredCanvasPayload {
+  id: string;
+  sessionId: string;
+  messageId: string;
+  files: Record<string, string>;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ExtractedCaseField {
   value: string;
   evidence: string;
@@ -450,6 +460,7 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
   public cases!: Collection<StoredCase>;
   public sessions!: Collection<StoredSession>;
   public messages!: Collection<StoredMessage>;
+  public canvasPayloads!: Collection<StoredCanvasPayload>;
   public caseArtifacts!: Collection<StoredCaseArtifact>;
   public archiveImports!: Collection<StoredArchiveImport>;
   public userPreferences!: Collection<StoredUserPreference>;
@@ -480,6 +491,7 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
     this.cases = db.collection<StoredCase>("cases");
     this.sessions = db.collection<StoredSession>("sessions");
     this.messages = db.collection<StoredMessage>("messages");
+    this.canvasPayloads = db.collection<StoredCanvasPayload>("canvas_payloads");
     this.caseArtifacts = db.collection<StoredCaseArtifact>("case_artifacts");
     this.archiveImports = db.collection<StoredArchiveImport>("archive_imports");
     this.userPreferences = db.collection<StoredUserPreference>("user_preferences");
@@ -526,6 +538,10 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
         { "metadata.workflowTaskId": 1, role: 1 },
         { unique: true, partialFilterExpression: { "metadata.workflowTaskId": { $type: "string" } } },
       ),
+
+      this.canvasPayloads.createIndex({ id: 1 }, { unique: true }),
+      this.canvasPayloads.createIndex({ messageId: 1 }, { unique: true }),
+      this.canvasPayloads.createIndex({ sessionId: 1, updatedAt: -1 }),
 
       this.caseArtifacts.createIndex({ id: 1 }, { unique: true }),
       this.caseArtifacts.createIndex({ caseId: 1, createdAt: -1 }),

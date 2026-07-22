@@ -40,17 +40,22 @@ function decodeArtifactCanvasFiles(raw: string): Record<string, string> {
     }
 }
 
-function readArtifactEnvelope(content: string): { intent: string; files: Record<string, string>; fallbackDraft: string } | null {
+function readArtifactEnvelope(
+    content: string,
+    resolvedFiles?: Record<string, string>,
+): { intent: string; files: Record<string, string>; fallbackDraft: string; vfsRef?: string } | null {
     const markerIndex = content.indexOf("__DRAFT_READY__");
     if (markerIndex < 0) return null;
     const lines = content.slice(markerIndex).replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n");
     let intent = "document_drafting";
     let encodedFiles = "";
+    let vfsRef = "";
     let draftStartIndex = lines.length;
     for (let index = 1; index < lines.length; index += 1) {
         const line = lines[index] ?? "";
         if (line.startsWith("__INTENT__:")) intent = line.slice("__INTENT__:".length).trim() || intent;
         else if (line.startsWith("__VFS_FILES__:")) encodedFiles = line.slice("__VFS_FILES__:".length).trim();
+        else if (line.startsWith("__VFS_REF__:")) vfsRef = line.slice("__VFS_REF__:".length).trim();
         else if (line.startsWith("__DOC_ID__:")) continue;
         else if (line.trim() === "") {
             draftStartIndex = index + 1;
@@ -62,8 +67,9 @@ function readArtifactEnvelope(content: string): { intent: string; files: Record<
     }
     return {
         intent,
-        files: encodedFiles ? decodeArtifactCanvasFiles(encodedFiles) : {},
+        files: resolvedFiles ?? (encodedFiles ? decodeArtifactCanvasFiles(encodedFiles) : {}),
         fallbackDraft: lines.slice(draftStartIndex).join("\n").trim(),
+        ...(vfsRef ? { vfsRef } : {}),
     };
 }
 
@@ -100,8 +106,11 @@ function contentTitleFromCanvasFiles(files: Record<string, string>, prefix = "")
     return compactArtifactTitle(firstContentLine);
 }
 
-export function extractCaseArtifactDescriptors(content: string): CaseArtifactDescriptor[] {
-    const envelope = readArtifactEnvelope(content);
+export function extractCaseArtifactDescriptors(
+    content: string,
+    resolvedFiles?: Record<string, string>,
+): CaseArtifactDescriptor[] {
+    const envelope = readArtifactEnvelope(content, resolvedFiles);
     if (!envelope) return [];
     const descriptors: CaseArtifactDescriptor[] = [];
     const canvasPayload = envelope.files["canvas_artifacts.json"];
@@ -242,9 +251,66 @@ export class CasesService {
         }
     }
 
+    private canvasPayloadId(messageId: string): string {
+        return `canvas_${messageId}`;
+    }
+
+    private readCanvasPayloadRef(content: string): string {
+        for (const line of String(content || "").replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n")) {
+            if (line.startsWith("__VFS_REF__:")) return line.slice("__VFS_REF__:".length).trim();
+        }
+        return "";
+    }
+
+    private async detachCanvasPayload(
+        messageId: string,
+        sessionId: string,
+        content: string,
+    ): Promise<{ content: string; canvasPayloadId?: string }> {
+        if (!String(content || "").includes("__DRAFT_READY__")) return { content };
+        const lines = String(content || "").replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n");
+        const inlineIndex = lines.findIndex(line => line.startsWith("__VFS_FILES__:"));
+        if (inlineIndex < 0) {
+            const existingRef = this.readCanvasPayloadRef(content);
+            return { content, ...(existingRef ? { canvasPayloadId: existingRef } : {}) };
+        }
+
+        const encoded = lines[inlineIndex]!.slice("__VFS_FILES__:".length).trim();
+        const files = this.decodeCanvasFiles(encoded);
+        const payloadId = this.canvasPayloadId(messageId);
+        const now = new Date().toISOString();
+        await this.store.canvasPayloads.updateOne(
+            { messageId },
+            {
+                $set: { id: payloadId, sessionId, messageId, files, updatedAt: now },
+                $setOnInsert: { createdAt: now },
+            },
+            { upsert: true },
+        );
+        lines[inlineIndex] = `__VFS_REF__:${payloadId}`;
+        return { content: lines.join("\n"), canvasPayloadId: payloadId };
+    }
+
+    async getCanvasFilesForMessage(message: Pick<StoredMessage, "id" | "sessionId" | "content">): Promise<Record<string, string>> {
+        const ref = this.readCanvasPayloadRef(message.content);
+        if (ref) {
+            const payload = await this.store.canvasPayloads.findOne({ id: ref, messageId: message.id, sessionId: message.sessionId });
+            return payload?.files ?? {};
+        }
+        const envelope = readArtifactEnvelope(message.content);
+        return envelope?.files ?? {};
+    }
+
+    async getCanvasPayload(sessionId: string, messageId: string): Promise<{ files: Record<string, string> }> {
+        const message = await this.store.messages.findOne({ id: messageId, sessionId, role: "assistant" });
+        if (!message) throw new NotFoundException("Canvas message not found");
+        return { files: await this.getCanvasFilesForMessage(message) };
+    }
+
     private async indexCanvasMessage(message: StoredMessage): Promise<void> {
         if (message.role !== "assistant") return;
-        const descriptors = extractCaseArtifactDescriptors(message.content);
+        const files = await this.getCanvasFilesForMessage(message);
+        const descriptors = extractCaseArtifactDescriptors(message.content, files);
         if (descriptors.length === 0) {
             await this.store.caseArtifacts.deleteMany({ messageId: message.id });
             return;
@@ -490,7 +556,12 @@ export class CasesService {
         );
     }
 
-    private updateDraftReadyBlock(content: string, patch: { intent?: string; draft?: string; vfsFiles?: Record<string, string> }): string | null {
+    private updateDraftReadyBlock(
+        content: string,
+        patch: { intent?: string; draft?: string; vfsFiles?: Record<string, string> },
+        existingVfs: Record<string, string>,
+        payloadId: string,
+    ): { content: string; files: Record<string, string> } | null {
         const marker = "__DRAFT_READY__";
         const markerIndex = content.indexOf(marker);
         if (markerIndex < 0) return null;
@@ -499,17 +570,15 @@ export class CasesService {
         const lines = content.slice(markerIndex).split(/\r?\n/);
         let docIdLine = "";
         let currentIntent = "";
-        let encodedVfs = "";
 
         for (const line of lines.slice(1)) {
             if (line.startsWith("__DOC_ID__:")) docIdLine = line.trim();
             else if (line.startsWith("__INTENT__:")) currentIntent = line.slice("__INTENT__:".length).trim();
-            else if (line.startsWith("__VFS_FILES__:")) encodedVfs = line.slice("__VFS_FILES__:".length).trim();
+            else if (line.startsWith("__VFS_FILES__:") || line.startsWith("__VFS_REF__:")) continue;
             else if (line.trim() === "") break;
             else break;
         }
 
-        const existingVfs = encodedVfs ? this.decodeCanvasFiles(encodedVfs) : {};
         const nextVfs = { ...existingVfs, ...(patch.vfsFiles ?? {}) };
         const primaryDraft = String(
             patch.draft ??
@@ -523,10 +592,13 @@ export class CasesService {
         const metaLines = [
             ...(docIdLine ? [docIdLine] : []),
             `__INTENT__:${intent}`,
-            `__VFS_FILES__:${this.encodeCanvasFiles(nextVfs)}`,
+            `__VFS_REF__:${payloadId}`,
         ];
 
-        return `${before ? `${before}\n\n` : ""}${marker}\n${metaLines.join("\n")}${primaryDraft ? `\n\n${primaryDraft}` : ""}`.trim();
+        return {
+            content: `${before ? `${before}\n\n` : ""}${marker}\n${metaLines.join("\n")}${primaryDraft ? `\n\n${primaryDraft}` : ""}`.trim(),
+            files: nextVfs,
+        };
     }
 
     // --- Cases ---
@@ -748,17 +820,26 @@ export class CasesService {
         const workflowTaskId = typeof metadata?.workflowTaskId === "string" ? metadata.workflowTaskId.trim() : "";
         if (workflowTaskId) {
             const now = new Date().toISOString();
+            const existing = await this.store.messages.findOne({
+                "metadata.workflowTaskId": workflowTaskId,
+                role: role as StoredMessage["role"],
+            });
+            const messageId = existing?.id || this.createId("msg");
+            const detached = await this.detachCanvasPayload(messageId, sessionId, content);
+            const nextMetadata = detached.canvasPayloadId
+                ? { ...(metadata || {}), canvasPayloadId: detached.canvasPayloadId }
+                : metadata;
             await this.store.messages.updateOne(
                 { "metadata.workflowTaskId": workflowTaskId, role: role as StoredMessage["role"] },
                 {
                     $set: {
                         sessionId,
-                        content,
-                        metadata,
+                        content: detached.content,
+                        metadata: nextMetadata,
                         ...(threadId ? { threadId } : {}),
                     },
                     $setOnInsert: {
-                        id: this.createId("msg"),
+                        id: messageId,
                         role: role as StoredMessage["role"],
                         createdAt: now,
                     },
@@ -774,13 +855,18 @@ export class CasesService {
             await this.touchSessionAndCase(sessionId, now);
             return persisted;
         }
+        const messageId = this.createId("msg");
+        const detached = await this.detachCanvasPayload(messageId, sessionId, content);
+        const nextMetadata = detached.canvasPayloadId
+            ? { ...(metadata || {}), canvasPayloadId: detached.canvasPayloadId }
+            : metadata;
         const msg: StoredMessage = {
-            id: this.createId("msg"),
+            id: messageId,
             sessionId,
             role: role as "user" | "assistant" | "system" | "tool",
-            content,
+            content: detached.content,
             createdAt: new Date().toISOString(),
-            ...(metadata ? { metadata } : {}),
+            ...(nextMetadata ? { metadata: nextMetadata } : {}),
             ...(threadId ? { threadId } : {})
         };
         await this.store.messages.insertOne(msg);
@@ -796,7 +882,10 @@ export class CasesService {
             .toArray();
         const messageIds = messages.map(message => message.id);
         if (messageIds.length > 0) {
-            await this.store.caseArtifacts.deleteMany({ messageId: { $in: messageIds } });
+            await Promise.all([
+                this.store.caseArtifacts.deleteMany({ messageId: { $in: messageIds } }),
+                this.store.canvasPayloads.deleteMany({ messageId: { $in: messageIds } }),
+            ]);
         }
         await Promise.all([
             this.store.messages.deleteMany({ "metadata.workflowTaskId": taskId }),
@@ -824,7 +913,19 @@ export class CasesService {
         // threadIds, so filtering by the session's latest thread would hide earlier replies
         // and their Canvas payloads. Cancelled/late outputs are already rejected or purged by
         // the workflow write lease and cancellation path; history must therefore stay complete.
-        return this.store.messages.find({ sessionId }).sort({ createdAt: 1 }).toArray();
+        const messages = await this.store.messages.find({ sessionId }).sort({ createdAt: 1 }).toArray();
+        for (const message of messages) {
+            if (message.role !== "assistant" || !message.content.includes("__VFS_FILES__:")) continue;
+            const detached = await this.detachCanvasPayload(message.id, sessionId, message.content);
+            if (!detached.canvasPayloadId || detached.content === message.content) continue;
+            await this.store.messages.updateOne(
+                { id: message.id, sessionId },
+                { $set: { content: detached.content, "metadata.canvasPayloadId": detached.canvasPayloadId } },
+            );
+            message.content = detached.content;
+            message.metadata = { ...(message.metadata || {}), canvasPayloadId: detached.canvasPayloadId };
+        }
+        return messages;
     }
 
     async getWorkflowTaskAssistantMessage(taskId: string): Promise<StoredMessage | null> {
@@ -850,19 +951,29 @@ export class CasesService {
             : await this.store.messages.find(baseFilter).sort({ createdAt: -1 }).limit(1).next();
         if (!message) throw new NotFoundException("Canvas message not found");
 
-        const nextContent = this.updateDraftReadyBlock(message.content, patch);
-        if (!nextContent) throw new NotFoundException("Canvas marker not found");
+        const existingFiles = await this.getCanvasFilesForMessage(message);
+        const payloadId = this.canvasPayloadId(message.id);
+        const updated = this.updateDraftReadyBlock(message.content, patch, existingFiles, payloadId);
+        if (!updated) throw new NotFoundException("Canvas marker not found");
+        const updatedAt = new Date().toISOString();
+        await this.store.canvasPayloads.updateOne(
+            { messageId: message.id },
+            {
+                $set: { id: payloadId, sessionId, messageId: message.id, files: updated.files, updatedAt },
+                $setOnInsert: { createdAt: message.createdAt || updatedAt },
+            },
+            { upsert: true },
+        );
 
         await this.store.messages.updateOne(
             { id: message.id, sessionId },
-            { $set: { content: nextContent } }
+            { $set: { content: updated.content, "metadata.canvasPayloadId": payloadId } }
         );
-        const updatedAt = new Date().toISOString();
         await this.store.sessions.updateOne(
             { id: sessionId, lawyerId },
             { $set: { updatedAt } }
         );
-        await this.indexCanvasMessage({ ...message, content: nextContent });
+        await this.indexCanvasMessage({ ...message, content: updated.content });
         await this.touchCaseForSession(sessionId, updatedAt);
         return { id: message.id };
     }
@@ -889,19 +1000,29 @@ export class CasesService {
             : await this.store.messages.find(baseFilter).sort({ createdAt: -1 }).limit(1).next();
         if (!message) throw new NotFoundException("Canvas message not found");
 
-        const nextContent = this.updateDraftReadyBlock(message.content, patch);
-        if (!nextContent) throw new NotFoundException("Canvas marker not found");
+        const existingFiles = await this.getCanvasFilesForMessage(message);
+        const payloadId = this.canvasPayloadId(message.id);
+        const updated = this.updateDraftReadyBlock(message.content, patch, existingFiles, payloadId);
+        if (!updated) throw new NotFoundException("Canvas marker not found");
+        const updatedAt = new Date().toISOString();
+        await this.store.canvasPayloads.updateOne(
+            { messageId: message.id },
+            {
+                $set: { id: payloadId, sessionId, messageId: message.id, files: updated.files, updatedAt },
+                $setOnInsert: { createdAt: message.createdAt || updatedAt },
+            },
+            { upsert: true },
+        );
 
         await this.store.messages.updateOne(
             { id: message.id, sessionId },
-            { $set: { content: nextContent } }
+            { $set: { content: updated.content, "metadata.canvasPayloadId": payloadId } }
         );
-        const updatedAt = new Date().toISOString();
         await this.store.sessions.updateOne(
             { id: sessionId },
             { $set: { updatedAt } }
         );
-        await this.indexCanvasMessage({ ...message, content: nextContent });
+        await this.indexCanvasMessage({ ...message, content: updated.content });
         await this.touchCaseForSession(sessionId, updatedAt);
         return { id: message.id };
     }

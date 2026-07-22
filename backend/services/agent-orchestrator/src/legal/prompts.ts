@@ -190,7 +190,7 @@ export function buildTranslationSystemPrompt(targetLanguage: string, glossaryTex
       `2. Translate all translatable natural-language content into ${langName} without adding, summarizing, or omitting meaning. Preserve source-language text only where it is intentionally non-translatable, such as identifiers, publication numbers, formulas, code, standardized symbols, or a proper name that must remain verbatim.`,
       "3. Double quotes (\") inside translation values must be properly escaped as \\\" and backslashes as \\\\ to maintain valid JSON.",
       "4. Do not recreate page headers, footers, page or line numbers, crop marks, corner annotations, or repeated filing/reference codes that the extraction stage omitted. Preserve meaningful footnotes, endnotes, superscripts, subscripts, formulas, figure labels, and reference numerals when they are part of the body.",
-      "5. Match the source document's visible organization and emphasis: keep titles, section headings, subheadings, claims, numbered items, tables, and ordinary paragraphs in their original order and role. Do not turn a visually wrapped body sentence into two logical paragraphs."
+      "5. Match the source document's visible organization and emphasis: keep titles, section headings, subheadings, bold or italic emphasis, claims, numbered items, tables, and ordinary paragraphs in their original order and role. Do not turn a visually wrapped body sentence into two logical paragraphs."
    ];
    if (glossaryText.trim()) {
       lines.push(`下面是用户确认的术语对照表。凡是原文中出现了对应术语，译文中必须使用这里的译法，不自行替换为近义词或你认为更好的表达，除非你觉得该词在当前词在该语境完全错误可以极少量单独处理:\n${glossaryText.trim()}`);
@@ -481,6 +481,7 @@ export const buildDocumentCatalogExtractionPrompt = () =>
 export const buildDocumentOcrPrompt = () => [
    "Transcribe the document's semantic content faithfully. Return only that content, with no OCR labels, commentary, summary, or invented text.",
    "Use Markdown structure as layout evidence: real visual headings use #/##, bullets and numbered items stay separate items, and real tables stay tables.",
+   "Preserve meaningful visual emphasis with Markdown **bold** or *italic* only where the source actually uses that emphasis; do not mark ordinary body text as emphasized.",
    "Keep every visually separate block or field on its own line. In particular, do not join a person's name, role, phone, email, section title, date, organization, or adjacent label/value block into another line.",
    "Never append a new numbered heading to the preceding paragraph or list item. Join physical line wraps only when they clearly belong to the same logical paragraph or the same list item.",
    "Omit running headers and footers, page and line numbers, crop or registration marks, corner annotations, and repeated filing/reference codes outside the body. Keep real footnotes, endnotes, superscripts, subscripts, formulas, figure labels, and reference numerals when they carry meaning.",

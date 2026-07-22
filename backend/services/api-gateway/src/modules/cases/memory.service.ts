@@ -15,7 +15,7 @@ function cleanMessageContent(content: string, maxDraftChars = 1000): string {
     const lines = content.slice(markerIndex).split(/\r?\n/);
     let metaLinesCount = 1; // including __DRAFT_READY__ itself
     for (const line of lines.slice(1)) {
-        if (line.startsWith("__DOC_ID__:") || line.startsWith("__INTENT__:") || line.startsWith("__VFS_FILES__:")) {
+        if (line.startsWith("__DOC_ID__:") || line.startsWith("__INTENT__:") || line.startsWith("__VFS_FILES__:") || line.startsWith("__VFS_REF__:")) {
             metaLinesCount++;
         } else {
             break;

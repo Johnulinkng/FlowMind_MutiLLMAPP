@@ -30,6 +30,7 @@
     "smoke:api": "node .\\scripts\\smoke-flowmind.mjs --base-url http://127.0.0.1:4300",
     "benchmark": "node ./scripts/benchmark-flowmind.mjs",
     "benchmark:no-docker": "node ./scripts/benchmark-flowmind.mjs --no-docker-up",
+    "accept:test-translation": "node ./scripts/accept-test-translation.mjs",
     "smoke:patent-standards": "npm run build --workspace @flowmind/agent-orchestrator && node ./scripts/smoke-patent-translation-standards.mjs"
   },
   "devDependencies": {

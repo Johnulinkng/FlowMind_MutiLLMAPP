@@ -343,7 +343,7 @@ type DocumentParseModeEvent = {
 
 Translation fast path still emits the normal canvas events: `canvas_intent: "translation"`, `vfs_update` for `source.txt`, `segment_parsed`, repeated `segment_translated` / `translation_progress`, `vfs_update` for `segments.json`, `draft_segments.json`, and `draft.txt`, `draft_snapshot`, then `done`. Before success it must also emit `translation_reconciliation` and persist `translation_reconciliation.json`, comparing the complete source/expected/planned/output segment ID sets; missing, unexpected, or duplicate IDs fail the translation instead of allowing a partial draft to appear complete. If exact source extraction fails before segment IDs can be created, the gateway must still emit and persist the same report with `phase: "source_extraction"`, `sourceSegmentCountKnown: false`, `unresolvedExtractionInputIds`, `skippedByExtractionPolicyInputIds`, and the per-document extraction audit. The canvas must label this as “源文提取未完成”, not display a misleading `0/0` success. Successful translation reports also carry the source extraction audits so policy-skipped graphic/page inputs remain visible next to the final segment reconciliation. When a translation request includes current attachments, the gateway prepares the requested parse cache but does not inline long attachment text into the agent prompt; the agent fetches the full source through `/api/v1/internal/documents/:docId/text?parseMode=<mode>` using `attachmentDocIds` and `translationSourceParseModeByDocId`. This prevents `MAX_INLINE_DOCUMENT_CHARS` truncation from shortening the translation source. Hydrated historical documents remain available for OA/legal reasoning context and must not be folded into the translation source. If the user directly pastes text and asks for translation without attachments, the agent extracts the pasted source text and translates it through the same segmented pipeline. When LLM intent classification selects translation but no readable source reaches this step, the Agent emits a short LLM-generated upload/paste prompt and completes normally; it must not mark the task as an internal error.
 
-Translation prompt audits have a `phase: "completed"` record for each actual provider response, including resolved model, provider token usage, and the provider-reported LiteLLM cost when available. Usage accounting aggregates those measured translation responses separately. The persisted assistant message also contains durable Base64 VFS files; that storage envelope must be removed before estimating the visible orchestration reply and always has zero estimated cost. Never count `__VFS_FILES__` or `__DRAFT_READY__` payload bytes as generated model tokens.
+Translation prompt audits have a `phase: "completed"` record for each actual provider response, including resolved model, provider token usage, and the provider-reported LiteLLM cost when available. Usage accounting aggregates those measured translation responses separately. Durable Canvas files are stored in the independent `canvas_payloads` collection; assistant messages contain only a compact `__VFS_REF__:<payloadId>` marker. Legacy inline `__VFS_FILES__` messages are migrated lazily when history is read. Neither inline legacy payloads nor compact VFS references count as generated model tokens.
 
 For multi-file translation, the backend also emits `translation_manifest.json` plus per-file VFS paths under `translations/<docId>/source.txt`, `translations/<docId>/draft.txt`, `translations/<docId>/segments.json`, `translations/<docId>/draft_segments.json`, and `translations/<docId>/translation_reconciliation.json`. The frontend should create one named translation canvas entry per manifest document, using the file title for the chat button label. When `segments.json` entries include `pageNumber`, the translation canvas should render the existing page-break card at the matching source and target segment positions.
 
@@ -639,6 +639,8 @@ Assistant message `metadata.processingEvents` and `metadata.toolEvents` are pers
 
 The endpoint returns every persisted message in chronological order for the session, including assistant replies and `__DRAFT_READY__` Canvas payloads written by earlier durable workflow executions. `threadId` identifies one execution for cancellation, leases, and reconnect; it is not a conversation-history scope and must never be used to hide earlier turns. Cancelled or lease-lost late output is rejected or purged on the write path.
 
+Message history stays lightweight: Canvas messages expose `metadata.canvasPayloadId` plus a hidden `__VFS_REF__:<payloadId>` marker, not the Base64 file bundle. The frontend requests `GET /api/v1/sessions/:sessionId/canvas/:messageId` only when the user opens that artifact, then hydrates the Canvas from the returned `files`. This lazy endpoint enforces the same authenticated session access as message history.
+
 ### GET /api/v1/cases/:caseId/artifacts
 Returns the generated-artifact directory for the whole case, aggregated across all sessions. Legacy assistant messages containing `__DRAFT_READY__` are indexed lazily into `case_artifacts`; each row includes `sessionId`, `messageId`, stable `artifactId`, title, kind, creation time, and `sessionTitle`. The frontend disambiguates repeated formal titles with session title plus time, then opens the exact source session/message/artifact.
 
@@ -735,12 +737,12 @@ The final `vfs_update` snapshot remains authoritative and replaces any in-progre
 Verified case fields fill missing `cases` values. Human-reviewed fields use `reviewed: true` and may replace a previously extracted value. Unverified or evidence-free fields remain in `extractedMeta` for review and never overwrite case data. Unknown/non-patent documents keep their natural category and flexible `additionalFields`; they are not forced into a patent schema or marked for review merely because they have no patent number.
 
 **Document Processing Tracks:**
-1. Lightweight catalog path (all uploads and file-center batch imports): read the first 2-3 pages plus the last page for paged files, persist that sample as `document_text_chunks.parseMode="catalog"`, then classify and extract core metadata. This path does not embed the full file. If the configured Gemini/Ark OCR provider fails, the gateway renders only those selected pages as JPEG and sends them over private TCP 4501 to the agent's `legal-vision` model; api-gateway does not call that model directly.
+1. Lightweight catalog path (all uploads and file-center batch imports): read the first 2-3 pages plus the last page for paged files, persist that sample as `document_text_chunks.parseMode="catalog"`, then classify and extract core metadata. This path does not embed the full file. If the sample is empty, dominated by control characters, or consists of opaque hash-like tokens, it remains `processing` and immediately queues the normal full parse instead of publishing misleading AI metadata. If the configured Gemini/Ark OCR provider fails, the gateway renders only those selected pages as JPEG and sends them over private TCP 4501 to the agent's `legal-vision` model; api-gateway does not call that model directly.
 2. Deep task path (lazy/on-demand): OA generation, explicit `read_document_section`, or the file-center deep action triggers complete default parsing and Qdrant indexing. Translation may request exact full-document OCR for fidelity; its source is still archived in MongoDB even when the translation path does not need semantic indexing.
 3. Current task and archive share the same document record. A completed light catalog does not block later full-document intelligence extraction. Full results upgrade `sourceScope` to `full`, merge cited references and flexible fields, and preserve fields confirmed by a human reviewer.
 4. Subsequent agent requests receive only the case file catalog (`docId`, category, summary, key content, cited references, review/fullness flags). The model calls `read_document_section(docId)` when it needs original text; that call waits for on-demand parsing instead of injecting every case file body.
 5. A verified `workflowSignal` can drive `cases.workflowStatus`: OA notice -> `oa_pending`, translation deliverable -> `translation_review`, authorization notice -> `authorized`. `oa_pending` outranks translation review, and an authorized case is not reopened by older files. Unverified or review-required signals never change the case state.
-6. Canvas source text: `source.txt` is persisted in `__VFS_FILES__` when available so live and historical translation/OA canvases keep original and generated content separated.
+6. Canvas source text: `source.txt` and generated files are persisted in an independent `canvas_payloads` record. The assistant message keeps only `__VFS_REF__`, so ordinary history loading does not transfer the full Base64 bundle.
 7. On API startup, missing/pending catalogs and catalog jobs left in `processing` for more than 15 minutes are re-queued. Catalog jobs retry with exponential backoff, and the file-center polling loop reflects the persisted result.
 
 **Supported file types:** `.pdf`, `.doc`, `.docx`, `.txt`, `.md`, `.csv`, `.xml`, `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.tif`, `.tiff`
@@ -1862,9 +1864,10 @@ Historical canvas restore may include hidden assistant-message metadata:
 - `__DRAFT_READY__`
 - `__DOC_ID__:<id>`
 - `__INTENT__:<translation|oa_drafting|document_drafting>`
+- `__VFS_REF__:<payloadId>`
 - `__VFS_FILES__:<base64-json>`
 
-These markers are persistence-only and must never be rendered in normal chat text.
+`__VFS_FILES__` is a legacy inline format only. New writes use `__VFS_REF__`; history reads migrate old messages and the lazy Canvas endpoint returns the resolved file map. These markers are persistence-only and must never be rendered in normal chat text.
 If the live stream state has been reset by a later non-canvas chat turn, `WorkbenchPage` falls back to the latest historical message that carries `canvasContent` so the canvas panel opens with the last valid artifact instead of an empty shell.
 When the user edits a translation or OA paragraph, or accepts an AI paragraph diff, the frontend PATCHes the persisted canvas bundle so history restore keeps the user's changes. Both canvas types use Tiptap paragraph editing; the removed Monaco whole-document path is no longer part of the user experience. The workbench shows `正在保存 / 已保存 / 保存失败` status, and the API gateway updates both session and case timestamps:
 
@@ -1996,6 +1999,7 @@ When `canvasIntent === "translation"`, the dual-pane translation view supports p
 | `GET` | `/api/v1/cases/:caseId/sessions` | Yes | List sessions for case |
 | `GET` | `/api/v1/sessions` | Yes | List all sessions |
 | `GET` | `/api/v1/sessions/:sessionId/messages` | Yes | Get messages |
+| `GET` | `/api/v1/sessions/:sessionId/canvas/:messageId` | Yes | Lazily load the independently stored Canvas VFS payload |
 | `POST` | `/api/v1/cases/:caseId/documents` | Yes | Upload document (Body: `{ filename, base64Content, intent: 'vectorize' \| 'agent_read' }`) |
 | `GET` | `/api/v1/cases/:caseId/documents` | Yes | List documents |
 | `GET` | `/api/v1/documents` | Yes | List the current user's document catalog, including legacy unfiled files |
@@ -2004,6 +2008,7 @@ When `canvasIntent === "translation"`, the dual-pane translation view supports p
 | `GET` | `/api/v1/documents/:docId/raw` | Yes | Stream an owned original document for PDF/image preview |
 | `POST` | `/api/v1/documents/:docId/catalog` | Yes | Retry lightweight catalog extraction without embedding |
 | `POST` | `/api/v1/documents/:docId/deep-parse` | Yes | Start owned lazy full parsing and Qdrant indexing |
+| `POST` | `/api/v1/documents/:docId/exact-parse` | Yes | Clear the owned exact cache and queue a fresh full-fidelity extraction for acceptance testing |
 | `PATCH` | `/api/v1/documents/:docId/catalog-review` | Yes | Confirm flexible catalog metadata and apply reviewed case fields |
 | `DELETE` | `/api/v1/cases/:caseId/documents/:docId` | Yes | Delete document |
 | `PATCH` | `/api/v1/cases/:caseId/documents/:docId/status` | Yes | Update review status |
@@ -2032,6 +2037,8 @@ When `canvasIntent === "translation"`, the dual-pane translation view supports p
 | `GET` | `/api/agent/capabilities` | No | Agent capabilities |
 | `POST` | `/api/agent/plan` | No | Generate agent plan |
 
+`GET /api/v1/documents/:docId/text?parseMode=exact` may return a catalog preview with `ready: true, partial: true` while exact extraction is still running. Acceptance callers must wait for `partial: false` and `sourceParseMode: "exact"`. A completed exact response may include `extractionAudit` with input-object coverage, failed/skipped IDs, OCR request count, OCR input bytes, and circuit-breaker status.
+
 ---
 
 ## 21. Workspace titles, artifact summaries, and terminal replay
@@ -2042,5 +2049,7 @@ When `canvasIntent === "translation"`, the dual-pane translation view supports p
 - For completed translations, both the artifact index and Canvas navigation prefer `displayTitle`/report `title`. Legacy records without this metadata derive a title from their structured segments or Markdown body and must not fall back to a fixed label such as “译文”.
 - Canvas artifact bodies are Markdown contracts. Preserve actual heading, list, table, and paragraph boundaries. Translation checkpoints additionally carry segment `type` and optional `headingLevel`, which remain the primary rendering structure.
 - Exact-OCR translation segmentation keeps compact neighbouring layout rows (for example a resume name, role, phone, email, date, and organisation) as separate paragraph segments. Only long physical line wraps are joined back into one logical paragraph.
+- Exact extraction and translation preserve semantic Markdown headings plus meaningful bold/italic emphasis. Repeated headers, footers, page numbers, crop marks, line numbers, and corner publication codes are omitted, while meaningful footnotes, superscripts, subscripts, formulas, and figure labels remain.
+- The workbench artifact list de-duplicates the same live and persisted artifact by message/artifact identity (with kind/title as the transition fallback), while leaving same-named artifacts from other sessions visible.
 - Reconnecting `GET /api/v1/legal/tasks/:taskId/events` after a task has already reached a terminal state replays the persisted task snapshot, Canvas intent/checkpoints, assistant reply, and then `done`. The client must consume these events exactly like a live stream; a terminal snapshot alone is not a complete reply.
 - A pristine workspace with no sessions, files, or artifacts shows onboarding only. Workflow status and recent-update rows appear after real work exists.

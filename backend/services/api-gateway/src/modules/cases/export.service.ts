@@ -458,6 +458,7 @@ export class ExportService {
             .replace(/^__DOC_ID__:.*$/gm, "")
             .replace(/^__INTENT__:.*$/gm, "")
             .replace(/^__VFS_FILES__:.*$/gm, "")
+            .replace(/^__VFS_REF__:.*$/gm, "")
             .replace(/<mark\s+risk="(?:safe|warn|danger)">([\s\S]*?)<\/mark>/g, "$1")
             .trim();
 

@@ -595,7 +595,7 @@ test("DocumentsService.uploadDocumentBase64 inherits the shared exact cache vers
         filename: "canonical.docx",
         storagePath,
         contentHash,
-        parseVersionByMode: { exact: "office-native-body-v6" },
+        parseVersionByMode: { exact: "office-native-body-v9" },
         extractionAuditByMode: {
             exact: {
                 version: 1,
@@ -653,7 +653,7 @@ test("DocumentsService.uploadDocumentBase64 inherits the shared exact cache vers
     assert.equal(result.deduplicated, true);
     assert.equal(result.storagePath, storagePath);
     assert.equal(result.parseStatusByMode?.exact, "completed");
-    assert.equal(result.parseVersionByMode?.exact, "office-native-body-v6");
+    assert.equal(result.parseVersionByMode?.exact, "office-native-body-v9");
     assert.equal(result.extractionAuditByMode?.exact?.status, "passed");
     assert.equal(result.extractionAuditByMode?.exact?.docId, result.id);
 });
@@ -1365,6 +1365,69 @@ test("GeminiFile: inline transport uses generateContent with inlineData", async 
     }
 });
 
+test("GeminiFile: batch OCR sends independent images once and maps every object id", async (t) => {
+    const geminiModule = await import("./src/modules/cases/gemini-file");
+    const originalEnv = {
+        GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+        GEMINI_BASE_URL: process.env.GEMINI_BASE_URL,
+        GEMINI_FILE_MODEL: process.env.GEMINI_FILE_MODEL,
+    };
+    const originalFetch = globalThis.fetch;
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "gemini-batch-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+    const restoreEnv = (key: string, value: string | undefined) => {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+    };
+
+    try {
+        process.env.GEMINI_API_KEY = "nova_test_key";
+        process.env.GEMINI_BASE_URL = "https://us.novaiapi.com";
+        process.env.GEMINI_FILE_MODEL = "gemini-test-model";
+        const firstPath = path.join(tmpDir, "first.png");
+        const secondPath = path.join(tmpDir, "second.png");
+        await Promise.all([
+            fs.writeFile(firstPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x01])),
+            fs.writeFile(secondPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x02])),
+        ]);
+
+        let requestCount = 0;
+        let capturedBody: any = null;
+        globalThis.fetch = (async (_url: any, init?: any) => {
+            requestCount += 1;
+            capturedBody = JSON.parse(String(init?.body || "{}"));
+            return new Response(JSON.stringify({
+                candidates: [{ content: { parts: [{ text: JSON.stringify({
+                    items: {
+                        "graphic-object-1": "first label",
+                        "graphic-object-2": "second label",
+                    },
+                }) }] } }],
+                usageMetadata: { promptTokenCount: 40, candidatesTokenCount: 10, totalTokenCount: 50 },
+            }), { status: 200 });
+        }) as any;
+
+        const result = await geminiModule.extractTextWithGeminiBatch([
+            { id: "graphic-object-1", localPath: firstPath, filename: "first.png" },
+            { id: "graphic-object-2", localPath: secondPath, filename: "second.png" },
+        ], "Transcribe labels exactly");
+
+        assert.strictEqual(requestCount, 1);
+        assert.deepStrictEqual(result, {
+            "graphic-object-1": "first label",
+            "graphic-object-2": "second label",
+        });
+        const parts = capturedBody.contents[0].parts;
+        assert.strictEqual(parts.filter((part: any) => part.inlineData).length, 2);
+        assert.strictEqual(capturedBody.generationConfig.responseMimeType, "application/json");
+    } finally {
+        globalThis.fetch = originalFetch;
+        restoreEnv("GEMINI_API_KEY", originalEnv.GEMINI_API_KEY);
+        restoreEnv("GEMINI_BASE_URL", originalEnv.GEMINI_BASE_URL);
+        restoreEnv("GEMINI_FILE_MODEL", originalEnv.GEMINI_FILE_MODEL);
+    }
+});
+
 test("GeminiFile: file upload availability follows inline transport config", async () => {
     const geminiModule = await import("./src/modules/cases/gemini-file");
     const originalTransport = process.env.GEMINI_FILE_TRANSPORT;
@@ -1389,6 +1452,22 @@ test("GeminiFile: file upload availability follows inline transport config", asy
         assert.strictEqual(geminiModule.isGeminiFileUploadAvailable(), false);
     } finally {
         restore();
+    }
+});
+
+test("Gemini OCR thinking budget remains automatic unless an A/B value is explicit", async () => {
+    const { buildGeminiOcrGenerationConfig } = await import("./src/modules/cases/gemini-file");
+    const original = process.env.GEMINI_OCR_THINKING_BUDGET;
+    try {
+        delete process.env.GEMINI_OCR_THINKING_BUDGET;
+        assert.strictEqual("thinkingConfig" in buildGeminiOcrGenerationConfig(), false);
+        process.env.GEMINI_OCR_THINKING_BUDGET = "0";
+        assert.deepStrictEqual(buildGeminiOcrGenerationConfig().thinkingConfig, { thinkingBudget: 0 });
+        process.env.GEMINI_OCR_THINKING_BUDGET = "not-a-number";
+        assert.strictEqual("thinkingConfig" in buildGeminiOcrGenerationConfig(), false);
+    } finally {
+        if (original === undefined) delete process.env.GEMINI_OCR_THINKING_BUDGET;
+        else process.env.GEMINI_OCR_THINKING_BUDGET = original;
     }
 });
 
@@ -2574,6 +2653,30 @@ test("DocumentsService.processDocumentCatalog reruns completed catalogs only whe
     assert.strictEqual(extractionCount, 1);
 });
 
+test("DocumentsService.processDocumentCatalog never publishes opaque preview metadata and queues full parsing", async () => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+    const store = {
+        documents: {
+            findOne: async () => ({ id: "doc_resume", catalogStatus: "pending" }),
+            updateOne: async () => ({ modifiedCount: 1 }),
+        },
+    };
+    const service = new DocumentsService(store as any, {} as any, {} as any);
+    let intelligenceCount = 0;
+    let queued: any[] | null = null;
+    (service as any).extractCatalogSource = async () => (
+        "[first pages 1-1] 20b6dc4862d572b31HB83di8GVpVwYm7VvyYWOejmfPYNBJn"
+    );
+    (service as any).persistArchivedText = async () => {};
+    (service as any).extractAndPersistDocumentIntelligence = async () => { intelligenceCount += 1; };
+    (service as any).queueDocumentProcessing = async (...args: any[]) => { queued = args; };
+
+    await service.processDocumentCatalog("doc_resume", "case_1", "resume.pdf", "resume.pdf");
+
+    assert.strictEqual(intelligenceCount, 0);
+    assert.deepStrictEqual(queued, ["doc_resume", "default", { indexForRag: false }]);
+});
+
 test("DocumentsService upgrades a confident light catalog to full metadata and preserves reviewed fields", async () => {
     const { DocumentsService } = await import("./src/modules/cases/documents.service");
     const document: any = {
@@ -2886,5 +2989,75 @@ test("CasesService derives timeline events and tasks from persisted case activit
     assert.ok(caseItem.timelineEvents.some((event: any) => event.label === "已生成 对照分析表"));
     assert.ok(caseItem.workflowTasks.some((task: any) => task.label === "核对技术方案" && task.status === "running"));
     assert.ok(!caseItem.workflowTasks.some((task: any) => task.label === "接收 OA 通知"));
+});
+
+test("CasesService stores Canvas VFS outside the message and lazy-loads it by reference", async () => {
+    const { CasesService } = await import("./src/modules/cases/cases.service");
+    const messages = new Map<string, any>();
+    const payloads = new Map<string, any>();
+    const session = { id: "session_canvas", caseId: "case_canvas", lawyerId: "lawyer_1", title: "Canvas", updatedAt: "" };
+    const applySet = (target: any, set: Record<string, any>) => {
+        for (const [key, value] of Object.entries(set || {})) {
+            if (key === "metadata.canvasPayloadId") {
+                target.metadata = { ...(target.metadata || {}), canvasPayloadId: value };
+            } else target[key] = value;
+        }
+    };
+    const store: any = {
+        sessions: {
+            findOne: async (filter: any) => filter.id === session.id ? session : null,
+            updateOne: async (_filter: any, update: any) => { applySet(session, update.$set); },
+        },
+        cases: { updateOne: async () => ({ modifiedCount: 1 }) },
+        messages: {
+            insertOne: async (message: any) => { messages.set(message.id, { ...message }); },
+            findOne: async (filter: any) => Array.from(messages.values()).find(message =>
+                (!filter.id || message.id === filter.id)
+                && (!filter.sessionId || message.sessionId === filter.sessionId)
+                && (!filter.role || message.role === filter.role)
+            ) || null,
+            find: () => ({ sort: () => ({ toArray: async () => Array.from(messages.values()) }) }),
+            updateOne: async (filter: any, update: any) => {
+                const message = messages.get(filter.id);
+                if (message) applySet(message, update.$set);
+            },
+        },
+        canvasPayloads: {
+            updateOne: async (filter: any, update: any) => {
+                const current = Array.from(payloads.values()).find(item => item.messageId === filter.messageId) || {};
+                const next = { ...current, ...(update.$setOnInsert || {}), ...(update.$set || {}) };
+                payloads.set(next.id, next);
+            },
+            findOne: async (filter: any) => Array.from(payloads.values()).find(item =>
+                (!filter.id || item.id === filter.id)
+                && (!filter.messageId || item.messageId === filter.messageId)
+                && (!filter.sessionId || item.sessionId === filter.sessionId)
+            ) || null,
+            deleteMany: async () => ({ deletedCount: 0 }),
+        },
+        caseArtifacts: {
+            updateOne: async () => ({ modifiedCount: 1 }),
+            deleteMany: async () => ({ deletedCount: 0 }),
+        },
+    };
+    const service = new CasesService(store);
+    const files = {
+        "draft.txt": "# Authentication Method\n\nTranslated body.",
+        "segments.json": JSON.stringify([{ id: "seg_0001", order: 0, type: "heading", source: "认证方法" }]),
+        "draft_segments.json": JSON.stringify({ seg_0001: { target: "Authentication Method" } }),
+    };
+    const encoded = Buffer.from(JSON.stringify(files), "utf8").toString("base64");
+    const saved = await service.saveMessage(
+        session.id,
+        "assistant",
+        `完成\n\n__DRAFT_READY__\n__INTENT__:translation\n__VFS_FILES__:${encoded}\n\n${files["draft.txt"]}`,
+    );
+
+    assert.ok(saved.content.includes("__VFS_REF__:canvas_"));
+    assert.ok(!saved.content.includes("__VFS_FILES__:"));
+    const history = await service.getMessages(session.id);
+    assert.ok(!history[0].content.includes(encoded));
+    const payload = await service.getCanvasPayload(session.id, saved.id);
+    assert.deepStrictEqual(payload.files, files);
 });
 

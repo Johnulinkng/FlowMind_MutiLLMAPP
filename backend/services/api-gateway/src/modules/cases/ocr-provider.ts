@@ -5,6 +5,7 @@ import * as geminiFile from "./gemini-file";
 export type DocumentOcrProvider = "gemini" | "ark";
 
 export type DocumentOcrCancellationCheck = () => Promise<boolean>;
+export type DocumentBatchOcrInput = { id: string; localPath: string; filename: string };
 
 export function resolveDocumentOcrProvider(rawValue?: string | null): DocumentOcrProvider {
     const normalized = (rawValue || "").trim().toLowerCase();
@@ -36,4 +37,19 @@ export async function extractTextWithDocumentOcr(
     return geminiFile.extractTextWithGemini(localPath, filename, prompt, {
         cancellationCheck: options?.cancellationCheck,
     });
+}
+
+export async function extractTextWithDocumentOcrBatch(
+    inputs: DocumentBatchOcrInput[],
+    prompt: string,
+    options?: { cancellationCheck?: DocumentOcrCancellationCheck },
+): Promise<Record<string, string>> {
+    if (getDocumentOcrProvider() === "gemini") {
+        return geminiFile.extractTextWithGeminiBatch(inputs, prompt, options);
+    }
+    const entries = await Promise.all(inputs.map(async input => [
+        input.id,
+        await arkFile.extractTextWithArk(input.localPath, input.filename, prompt, options),
+    ] as const));
+    return Object.fromEntries(entries);
 }

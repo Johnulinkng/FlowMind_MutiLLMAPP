@@ -18,6 +18,7 @@ const OA_OPTIONS_BLOCK_REGEX = /```json:oa_options\s*\n([\s\S]*?)```/gi;
 
 const SCENARIO_LOADERS = {
   translation: () => import("../benchmarks/scenarios/translation.mjs"),
+  structure: () => import("../benchmarks/scenarios/structure.mjs"),
   oa: () => import("../benchmarks/scenarios/oa.mjs"),
 };
 
@@ -120,6 +121,7 @@ async function main() {
           client,
           streamTimeoutMs,
           attachmentFiles,
+          freshExtraction: isTrueFlag(args["fresh-extraction"]),
         });
         const outcome = evaluateScenarioOutcome(data);
         scenarioResults.push({
@@ -228,6 +230,13 @@ class FlowMindBenchmarkClient {
     });
   }
 
+  async fetchCanvasPayload(sessionId, messageId) {
+    return this.requestJson(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/canvas/${encodeURIComponent(messageId)}`,
+      { method: "GET" }
+    );
+  }
+
   async uploadDocument(caseId, filePath) {
     const filename = path.basename(filePath);
     const buffer = await fsp.readFile(filePath);
@@ -242,6 +251,19 @@ class FlowMindBenchmarkClient {
     return this.requestJson(`/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`, {
       method: "GET",
     });
+  }
+
+  async rebuildExactDocument(docId) {
+    return this.requestJson(`/api/v1/documents/${encodeURIComponent(docId)}/exact-parse`, {
+      method: "POST",
+    });
+  }
+
+  async fetchDocumentText(docId, parseMode = "exact") {
+    return this.requestJson(
+      `/api/v1/documents/${encodeURIComponent(docId)}/text?parseMode=${encodeURIComponent(parseMode)}`,
+      { method: "GET" }
+    );
   }
 
   async runLegalStream({ query, caseId, sessionId, timeoutMs }) {
@@ -474,11 +496,12 @@ function printUsage() {
     "  node ./scripts/benchmark-flowmind.mjs [options]",
     "",
     "Options:",
-    "  --scenarios translation,oa    Scenario list. Default: all",
+    "  --scenarios translation,structure,oa    Scenario list. Default: all",
     "  --api-base-url URL           API base url. Default: http://127.0.0.1:4300",
     "  --identifier EMAIL_OR_PHONE  Login identifier",
     "  --password PASSWORD          Login password",
     "  --attachments PATHS         Required. Comma-separated attachment file paths",
+    "  --fresh-extraction          Force a new exact OCR/extraction before the scenario",
     "  --output PATH                Output json path",
     "  --no-docker-up               Do not start docker compose",
     "  --no-build                   Start docker without --build",
@@ -564,7 +587,7 @@ function evaluateScenarioOutcome(data) {
       : {};
 
   const failedChecks = [];
-  if (data?.stream?.ok !== true) {
+  if (data?.requiresStream !== false && data?.stream?.ok !== true) {
     failedChecks.push("streamOk");
   }
 

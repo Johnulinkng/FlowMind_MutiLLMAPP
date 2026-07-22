@@ -1,0 +1,77 @@
+name: Translation acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      translation_file:
+        description: Absolute path to the uncached large translation fixture on the self-hosted runner
+        required: true
+        type: string
+      structure_files:
+        description: Comma-separated absolute paths to 2-3 structure fixtures
+        required: true
+        type: string
+      repeats:
+        description: Runs per thinking configuration (3 minimum for comparison)
+        required: true
+        default: "3"
+        type: string
+      thinking_budgets:
+        description: current, or comma-separated auto,0 for an A/B run
+        required: true
+        default: current
+        type: string
+      deploy_test:
+        description: Deploy dev to the test server before acceptance
+        required: true
+        default: false
+        type: boolean
+
+concurrency:
+  group: flowmind-test-translation-acceptance
+  cancel-in-progress: false
+
+jobs:
+  acceptance:
+    runs-on: [self-hosted, windows, flowmind-test]
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Run structure and full translation acceptance
+        shell: pwsh
+        env:
+          FLOWMIND_BENCH_IDENTIFIER: ${{ secrets.FLOWMIND_TEST_IDENTIFIER }}
+          FLOWMIND_BENCH_PASSWORD: ${{ secrets.FLOWMIND_TEST_PASSWORD }}
+          FLOWMIND_TEST_SSH_KEY_PATH: ${{ secrets.FLOWMIND_TEST_SSH_KEY_PATH }}
+        run: |
+          $acceptanceArgs = @(
+            "./scripts/accept-test-translation.mjs",
+            "--api-base-url", "https://test.flowmind.love",
+            "--translation-file", "${{ inputs.translation_file }}",
+            "--structure-files", "${{ inputs.structure_files }}",
+            "--repeats", "${{ inputs.repeats }}",
+            "--thinking-budgets", "${{ inputs.thinking_budgets }}"
+          )
+          if ("${{ inputs.deploy_test }}" -eq "true") {
+            $acceptanceArgs += @("--deploy", "--ssh-key", $env:FLOWMIND_TEST_SSH_KEY_PATH)
+          } elseif ("${{ inputs.thinking_budgets }}" -ne "current") {
+            $acceptanceArgs += @("--ssh-key", $env:FLOWMIND_TEST_SSH_KEY_PATH)
+          }
+          node @acceptanceArgs
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: translation-acceptance-reports
+          path: benchmarks/results/acceptance-*
+          if-no-files-found: error

@@ -1179,18 +1179,15 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
             let previousVfsFiles: Record<string, string> = {};
             for (let i = rawMsgs.length - 1; i >= 0; i--) {
                 const msg = rawMsgs[i];
-                if (msg.role === "assistant" && msg.content && msg.content.includes("__VFS_FILES__:")) {
-                    const lines = msg.content.split(/\r?\n/);
-                    const vfsLine = lines.find((l: string) => l.startsWith("__VFS_FILES__:"));
-                    if (vfsLine) {
-                        try {
-                            const vfsStr = vfsLine.slice("__VFS_FILES__:".length).trim();
-                            const vfsData = JSON.parse(Buffer.from(vfsStr, "base64").toString("utf8"));
+                if (msg.role === "assistant" && msg.content && msg.content.includes("__DRAFT_READY__")) {
+                    try {
+                        const vfsData = await this.casesService.getCanvasFilesForMessage(msg);
+                        if (Object.keys(vfsData).length > 0) {
                             previousVfsFiles = vfsData;
                             break;
-                        } catch (e) {
-                            // ignore parsing error
                         }
+                    } catch {
+                        // Ignore a stale Canvas reference and continue scanning older messages.
                     }
                 }
             }

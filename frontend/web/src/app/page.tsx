@@ -425,6 +425,10 @@ function buildWorkspaceDocuments(messages: ChatMsg[]): WorkspaceDocument[] {
   return Array.from(documents.values());
 }
 
+function workspaceArtifactIdentity(item: Pick<WorkspaceDocument, "kind" | "title">): string {
+  return `${String(item.kind || "document").trim().toLowerCase()}\u0000${String(item.title || "").trim().toLowerCase().split(/\s+/).join(" ")}`;
+}
+
 function createLazyCanvasContent(params: {
   intent: string;
   encodedVfs: string;
@@ -445,11 +449,25 @@ function createLazyCanvasContent(params: {
   };
 }
 
-function hydrateLazyCanvasContents(content: CanvasContent): CanvasContent[] {
-  if (!content.lazyVfsEncoded) return [content];
+function createRemoteCanvasContent(params: {
+  intent: string;
+  vfsRef: string;
+  fallbackDraft: string;
+  docId: string | null;
+}): CanvasContent {
+  return {
+    intent: params.intent,
+    title: canvasTitleForIntent(params.intent),
+    draft: params.fallbackDraft,
+    sourceDocText: params.docId ? `__LAZY_DOC__:${params.docId}` : "",
+    lazyVfsRef: params.vfsRef,
+    lazyFallbackDraft: params.fallbackDraft,
+    lazyDocId: params.docId,
+  };
+}
 
+function hydrateCanvasContentsFromFiles(content: CanvasContent, vfsFiles: Record<string, string>): CanvasContent[] {
   const intent = normalizeCanvasIntent(content.intent);
-  const vfsFiles = decodeCanvasFiles(content.lazyVfsEncoded);
   const translationCanvases = intent === "translation"
     ? buildTranslationCanvasContents(vfsFiles, intent)
     : [];
@@ -457,7 +475,6 @@ function hydrateLazyCanvasContents(content: CanvasContent): CanvasContent[] {
 
   const draft = selectCanvasDraftFromVfs(vfsFiles, intent, content.lazyFallbackDraft ?? content.draft ?? "");
   const sourceDocText = vfsFiles["source.txt"] || (content.lazyDocId ? `__LAZY_DOC__:${content.lazyDocId}` : content.sourceDocText ?? "");
-
   return [{
     ...content,
     title: intent === "translation"
@@ -469,9 +486,16 @@ function hydrateLazyCanvasContents(content: CanvasContent): CanvasContent[] {
     segments: parseSegments(vfsFiles["segments.json"]),
     draftSegments: parseDraftSegments(vfsFiles["draft_segments.json"]),
     lazyVfsEncoded: undefined,
+    lazyVfsRef: undefined,
     lazyFallbackDraft: undefined,
     lazyDocId: undefined,
   }];
+}
+
+function hydrateLazyCanvasContents(content: CanvasContent): CanvasContent[] {
+  if (!content.lazyVfsEncoded) return [content];
+  const vfsFiles = decodeCanvasFiles(content.lazyVfsEncoded);
+  return hydrateCanvasContentsFromFiles(content, vfsFiles);
 }
 
 function hydrateLazyCanvasContent(content: CanvasContent): CanvasContent {
@@ -2816,6 +2840,7 @@ export default function WorkbenchPage() {
             let embeddedDocId: string | null = null;
             let embeddedIntent: string | null = null;
             let embeddedVfsEncoded = "";
+            let embeddedVfsRef = "";
             let draftStartIdx = 1; // default: content starts after first line
             for (let li = 1; li < lines.length; li++) {
               const line = lines[li] ?? "";
@@ -2827,6 +2852,9 @@ export default function WorkbenchPage() {
                 draftStartIdx = li + 1;
               } else if (line.startsWith("__VFS_FILES__:")) {
                 embeddedVfsEncoded = line.slice("__VFS_FILES__:".length).trim();
+                draftStartIdx = li + 1;
+              } else if (line.startsWith("__VFS_REF__:")) {
+                embeddedVfsRef = line.slice("__VFS_REF__:".length).trim();
                 draftStartIdx = li + 1;
               } else if (line.trim() === "") {
                 draftStartIdx = li + 1;
@@ -2854,6 +2882,13 @@ export default function WorkbenchPage() {
               canvasContent = createLazyCanvasContent({
                 intent: normalizedIntent,
                 encodedVfs: embeddedVfsEncoded,
+                fallbackDraft,
+                docId,
+              });
+            } else if (embeddedVfsRef) {
+              canvasContent = createRemoteCanvasContent({
+                intent: normalizedIntent,
+                vfsRef: embeddedVfsRef,
                 fallbackDraft,
                 docId,
               });
@@ -2909,9 +2944,21 @@ export default function WorkbenchPage() {
             Boolean(message.canvasContent) && message.persistedMessageId === focusArtifact.messageId
           );
           const target = targetIndex >= 0 ? hydratedMessages[targetIndex] : null;
-          const focusedCanvases = target?.canvasContent
-            ? hydrateLazyCanvasContents(target.canvasContent)
-            : [];
+          let focusedCanvasContent = target?.canvasContent ?? null;
+          let focusedCanvases: CanvasContent[] = [];
+          if (focusedCanvasContent?.lazyVfsRef && target?.persistedMessageId) {
+            const payloadResponse = await fetch(
+              `/api/v1/sessions/${encodeURIComponent(sessionId)}/canvas/${encodeURIComponent(target.persistedMessageId)}`,
+              { credentials: "include" },
+            );
+            if (payloadResponse.ok) {
+              const payload = await payloadResponse.json() as { files?: Record<string, string> };
+              focusedCanvases = hydrateCanvasContentsFromFiles(focusedCanvasContent, payload.files ?? {});
+            }
+          }
+          if (focusedCanvases.length === 0 && focusedCanvasContent) {
+            focusedCanvases = hydrateLazyCanvasContents(focusedCanvasContent);
+          }
           let focusedMessages = hydratedMessages;
           let focusedMessageId: string | null = null;
           if (target && focusedCanvases.length === 1) {
@@ -3516,10 +3563,22 @@ export default function WorkbenchPage() {
         let latestVfsFiles: Record<string, string> | null = null;
         for (let i = data.length - 1; i >= 0; i--) {
           const m = data[i]!;
-          if (m.role === "assistant" && m.content?.includes("__DRAFT_READY__") && m.content.includes("__VFS_FILES__:")) {
+          if (m.role === "assistant" && m.content?.includes("__DRAFT_READY__")) {
             const vfsLine = m.content.split("\n").find(l => l.startsWith("__VFS_FILES__:"));
-            if (vfsLine) {
-              const files = decodeCanvasFiles(vfsLine.slice("__VFS_FILES__:".length).trim());
+            const vfsRefLine = m.content.split("\n").find(l => l.startsWith("__VFS_REF__:"));
+            let files: Record<string, string> = {};
+            if (vfsLine) files = decodeCanvasFiles(vfsLine.slice("__VFS_FILES__:".length).trim());
+            else if (vfsRefLine) {
+              const payloadResponse = await fetch(
+                `/api/v1/sessions/${encodeURIComponent(activeSessionId)}/canvas/${encodeURIComponent(m.id)}`,
+                { credentials: "include" },
+              );
+              if (payloadResponse.ok) {
+                const payload = await payloadResponse.json() as { files?: Record<string, string> };
+                files = payload.files ?? {};
+              }
+            }
+            if (Object.keys(files).length > 0) {
               const draftSegs = parseDraftSegments(files["draft_segments.json"]);
               if (draftSegs?.__qaStatus?.status !== "in_progress") {
                 latestVfsFiles = files;
@@ -3610,7 +3669,7 @@ export default function WorkbenchPage() {
 
   const handleCloseCanvas = collapseCanvas;
 
-  const handleViewCanvas = useCallback((msgId: string) => {
+  const handleViewCanvas = useCallback(async (msgId: string) => {
     setShellView("case");
     setCanvasSaveStatus("idle");
     setActiveSourceDocument(null);
@@ -3621,7 +3680,22 @@ export default function WorkbenchPage() {
       return;
     }
 
-    const hydratedCanvases = hydrateLazyCanvasContents(target.canvasContent);
+    let hydratedCanvases: CanvasContent[];
+    if (target.canvasContent.lazyVfsRef && target.persistedMessageId && activeSessionId) {
+      try {
+        const response = await fetch(
+          `/api/v1/sessions/${encodeURIComponent(activeSessionId)}/canvas/${encodeURIComponent(target.persistedMessageId)}`,
+          { credentials: "include" },
+        );
+        if (!response.ok) throw new Error(`canvas_payload_${response.status}`);
+        const payload = await response.json() as { files?: Record<string, string> };
+        hydratedCanvases = hydrateCanvasContentsFromFiles(target.canvasContent, payload.files ?? {});
+      } catch {
+        hydratedCanvases = [target.canvasContent];
+      }
+    } else {
+      hydratedCanvases = hydrateLazyCanvasContents(target.canvasContent);
+    }
     const firstCanvas = hydratedCanvases[0] ?? target.canvasContent;
     const nextActiveId = hydratedCanvases.length > 1
       ? `${msgId}_${firstCanvas.translationDocId ?? 0}`
@@ -3643,7 +3717,7 @@ export default function WorkbenchPage() {
     }));
     setActiveCanvasMsgId(nextActiveId);
     setCanvasDismissed(false);
-  }, [chatMessages]);
+  }, [activeSessionId, chatMessages]);
 
   const handleViewDocument = useCallback((document: WorkspaceDocument) => {
     if (document.sessionId && document.persistedMessageId) {
@@ -3765,13 +3839,18 @@ export default function WorkbenchPage() {
       createdAt: artifact.createdAt,
       sessionTitle: artifact.sessionTitle,
     }));
-    const indexedMessageIds = new Set(indexed.map((item) => item.persistedMessageId));
+    const currentSessionIndexed = indexed.filter(item => item.sessionId === activeSessionId);
+    const indexedMessageIds = new Set(currentSessionIndexed.map((item) => item.persistedMessageId));
+    const indexedArtifactIds = new Set(currentSessionIndexed.map((item) => item.artifactId).filter(Boolean));
+    const indexedArtifactIdentities = new Set(currentSessionIndexed.map(workspaceArtifactIdentity));
     const live = buildWorkspaceDocuments(chatMessages).filter((item) => {
       const message = chatMessages.find((candidate) => candidate.id === item.messageId);
-      return !message?.persistedMessageId || !indexedMessageIds.has(message.persistedMessageId);
+      if (message?.persistedMessageId && indexedMessageIds.has(message.persistedMessageId)) return false;
+      if (item.artifactId && indexedArtifactIds.has(item.artifactId)) return false;
+      return !indexedArtifactIdentities.has(workspaceArtifactIdentity(item));
     });
     return [...live, ...indexed];
-  }, [caseArtifacts, chatMessages]);
+  }, [activeSessionId, caseArtifacts, chatMessages]);
   const navItems: Array<{ id: Exclude<ShellView, "case">; label: string; icon: ReactNode }> = [
     { id: "dashboard", label: "仪表台", icon: <Activity size={15} /> },
     { id: "cases", label: "案件库", icon: <FolderOpen size={15} /> },

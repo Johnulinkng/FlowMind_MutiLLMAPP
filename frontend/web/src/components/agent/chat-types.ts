@@ -8,6 +8,7 @@ export type CanvasContent = {
   segments?: { id: string; order: number; type: "heading" | "paragraph" | "list_item" | "table_row"; source?: string; pageNumber?: number | null }[];
   draftSegments?: Record<string, any>;
   lazyVfsEncoded?: string;
+  lazyVfsRef?: string;
   lazyFallbackDraft?: string;
   lazyDocId?: string | null;
 };

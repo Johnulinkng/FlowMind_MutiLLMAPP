@@ -98,6 +98,17 @@ export class CasesController {
         return this.casesService.getMessages(sessionId);
     }
 
+    @Get("sessions/:sessionId/canvas/:messageId")
+    async getCanvasPayload(
+        @Req() request: FastifyRequest,
+        @Param("sessionId") sessionId: string,
+        @Param("messageId") messageId: string,
+    ) {
+        const user = await this.authService.requireAuth(request);
+        await this.casesService.getSession(sessionId, user.id);
+        return this.casesService.getCanvasPayload(sessionId, messageId);
+    }
+
     @Patch("sessions/:sessionId/canvas")
     async updateCanvasMessage(
         @Req() request: FastifyRequest,
@@ -351,6 +362,18 @@ export class CasesController {
         if (document.lawyerId !== user.id) throw new ForbiddenException("Document access denied");
         await this.documentsService.queueDocumentProcessing(docId, "default", { indexForRag: true });
         return { id: docId, parseStatus: "processing", ragStatus: "pending", tier: "deep" };
+    }
+
+    @Post("documents/:docId/exact-parse")
+    async rebuildOwnedDocumentExactText(
+        @Req() request: FastifyRequest,
+        @Param("docId") docId: string,
+    ) {
+        const user = await this.authService.requireAuth(request);
+        const document = await this.documentsService.getDocumentRecord(docId);
+        if (document.lawyerId !== user.id) throw new ForbiddenException("Document access denied");
+        await this.documentsService.rebuildExactDocumentText(docId);
+        return { id: docId, parseStatus: "pending", parseMode: "exact" };
     }
 
     @Patch("documents/:docId/catalog-review")

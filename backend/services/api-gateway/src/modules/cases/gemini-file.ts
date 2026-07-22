@@ -291,10 +291,115 @@ export async function extractTextWithGemini(
     }
 }
 
+export type GeminiBatchOcrInput = {
+    id: string;
+    localPath: string;
+    filename: string;
+};
+
+function parseBatchOcrResponse(rawText: string, expectedIds: string[]): Record<string, string> {
+    let text = rawText.trim();
+    if (text.startsWith("```")) {
+        const firstNewline = text.indexOf("\n");
+        const closingFence = text.lastIndexOf("```");
+        if (firstNewline >= 0 && closingFence > firstNewline) text = text.slice(firstNewline + 1, closingFence).trim();
+    }
+    const parsed = JSON.parse(text);
+    const items = parsed?.items && typeof parsed.items === "object" && !Array.isArray(parsed.items)
+        ? parsed.items as Record<string, unknown>
+        : {};
+    return Object.fromEntries(expectedIds.map(id => [id, typeof items[id] === "string" ? items[id]!.trim() : ""]));
+}
+
+/** Sends a small group of independent graphic objects in one Gemini request. */
+export async function extractTextWithGeminiBatch(
+    inputs: GeminiBatchOcrInput[],
+    prompt: string,
+    options?: { cancellationCheck?: GeminiCancellationCheck },
+): Promise<Record<string, string>> {
+    if (inputs.length === 0) return {};
+    const totalStartMs = Date.now();
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) throw new Error("[GeminiFile] GEMINI_API_KEY not configured");
+    await throwIfCancelled(options?.cancellationCheck);
+
+    const inlineInputs = await Promise.all(inputs.map(async input => ({
+        input,
+        inline: await buildInlinePart(input.localPath, input.filename),
+    })));
+    const inputBytes = inlineInputs.reduce((sum, item) => sum + Buffer.byteLength(item.inline.data, "base64"), 0);
+    const controller = new AbortController();
+    const timeoutMs = getInlineTimeoutMs();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    const model = getGeminiFileModel();
+    const url = `${getGeminiBaseUrl()}/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    try {
+        const parts: any[] = [{
+            text: [
+                prompt,
+                `You are receiving ${inputs.length} independent graphic objects. Transcribe each object independently.`,
+                `Return JSON only: {"items":{${inputs.map(input => `"${input.id}":"exact transcription or empty string"`).join(",")}}}.`,
+                "Do not merge text between objects and do not omit any requested id.",
+            ].join("\n"),
+        }];
+        for (const item of inlineInputs) {
+            parts.push({ text: `[OBJECT ${item.input.id}]` });
+            parts.push({ inlineData: { mimeType: item.inline.mimeType, data: item.inline.data } });
+        }
+        await throwIfCancelled(options?.cancellationCheck);
+        let response: Response;
+        try {
+            response = await fetch(url, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    contents: [{ role: "user", parts }],
+                    generationConfig: {
+                        ...buildGeminiOcrGenerationConfig(),
+                        responseMimeType: "application/json",
+                    },
+                }),
+                signal: controller.signal,
+            });
+        } catch (error: any) {
+            if (error?.name === "AbortError") {
+                throw new Error(`[GeminiFile] Batch inline generateContent timed out after ${timeoutMs}ms`);
+            }
+            throw error;
+        }
+        const raw = await response.text();
+        if (!response.ok) {
+            const error = new Error(`[GeminiFile] Batch inline generateContent failed ${response.status}: ${raw.slice(0, 1000)}`);
+            Object.assign(error, { status: response.status, responseBody: raw.slice(0, 1000) });
+            throw error;
+        }
+        const payload = JSON.parse(raw);
+        const result = parseBatchOcrResponse(extractTextFromGenerateContent(payload), inputs.map(input => input.id));
+        const usage = payload?.usageMetadata || {};
+        console.log(
+            `[GeminiFile] Batch inline extracted objects=${inputs.length} nonEmpty=${Object.values(result).filter(Boolean).length} `
+            + `model=${model} inputBytes=${inputBytes} promptTokens=${Number(usage.promptTokenCount || 0)} `
+            + `candidateTokens=${Number(usage.candidatesTokenCount || 0)} thoughtsTokens=${Number(usage.thoughtsTokenCount || 0)} `
+            + `totalTokens=${Number(usage.totalTokenCount || 0)} totalMs=${Date.now() - totalStartMs}`
+        );
+        return result;
+    } finally {
+        clearTimeout(timeout);
+        await Promise.all(inlineInputs.map(item => item.inline.cleanup()));
+    }
+}
+
 export function buildGeminiOcrGenerationConfig() {
+    const rawThinkingBudget = process.env.GEMINI_OCR_THINKING_BUDGET;
+    const thinkingBudget = rawThinkingBudget === undefined || rawThinkingBudget.trim() === ""
+        ? undefined
+        : Number(rawThinkingBudget);
     return {
         temperature: 0,
         maxOutputTokens: getInlineMaxOutputTokens(),
+        ...(Number.isInteger(thinkingBudget) && Number(thinkingBudget) >= 0
+            ? { thinkingConfig: { thinkingBudget: Number(thinkingBudget) } }
+            : {}),
     };
 }
 

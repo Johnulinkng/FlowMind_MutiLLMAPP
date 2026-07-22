@@ -15,6 +15,48 @@ export function getLastAssistantMessage(messages) {
   return null;
 }
 
+function buildCanvasAudit(files) {
+  const parseJson = (name, fallback) => {
+    try {
+      return JSON.parse(files?.[name] || JSON.stringify(fallback));
+    } catch {
+      return fallback;
+    }
+  };
+  const segments = parseJson("segments.json", []);
+  const drafts = parseJson("draft_segments.json", {});
+  const reconciliation = parseJson("translation_reconciliation.json", null);
+  const sourceIds = Array.isArray(segments) ? segments.map(segment => String(segment?.id || "")).filter(Boolean) : [];
+  const outputIds = Object.entries(drafts && typeof drafts === "object" ? drafts : {})
+    .filter(([, value]) => typeof value?.target === "string" && value.target.trim().length > 0)
+    .map(([id]) => id);
+  const sourceSet = new Set(sourceIds);
+  const outputSet = new Set(outputIds);
+  const sourceBoldSegmentIds = Array.isArray(segments)
+    ? segments.filter(segment => String(segment?.source || "").includes("**")).map(segment => String(segment.id))
+    : [];
+  const outputBoldSegmentIds = Object.entries(drafts && typeof drafts === "object" ? drafts : {})
+    .filter(([, value]) => typeof value?.target === "string" && value.target.includes("**"))
+    .map(([id]) => id);
+  const duplicates = values => values.filter((value, index) => values.indexOf(value) !== index);
+  return {
+    fileKeys: Object.keys(files || {}).sort(),
+    sourceSegmentCount: sourceIds.length,
+    outputSegmentCount: outputIds.length,
+    missingOutputSegmentIds: sourceIds.filter(id => !outputSet.has(id)),
+    unexpectedOutputSegmentIds: outputIds.filter(id => !sourceSet.has(id)),
+    duplicateSourceSegmentIds: [...new Set(duplicates(sourceIds))],
+    duplicateOutputSegmentIds: [...new Set(duplicates(outputIds))],
+    headingCount: Array.isArray(segments) ? segments.filter(segment => segment?.type === "heading").length : 0,
+    headingLevels: Array.isArray(segments)
+      ? segments.filter(segment => segment?.type === "heading").map(segment => Number(segment?.headingLevel || 0))
+      : [],
+    sourceBoldSegmentIds,
+    outputBoldSegmentIds,
+    reconciliation,
+  };
+}
+
 export function readScenarioFiles(rootDir, relativePaths = []) {
   return relativePaths.map((item) => path.resolve(rootDir, item));
 }
@@ -27,6 +69,7 @@ export async function runDocumentScenario({
   prompt,
   relativeFiles,
   timeoutMs,
+  forceExactExtraction = false,
   onCompleted,
 }) {
   const caseId = `temp_benchmark_${scenarioId}_${Date.now()}`;
@@ -34,12 +77,42 @@ export async function runDocumentScenario({
   const uploadedDocuments = [];
   for (const filePath of files) {
     const uploaded = await client.uploadDocument(caseId, filePath);
+    let exactExtractionMs = null;
+    let exactPayload = null;
+    if (forceExactExtraction) {
+      const extractionStartedAt = Date.now();
+      await client.rebuildExactDocument(uploaded.id);
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        exactPayload = await client.fetchDocumentText(uploaded.id, "exact");
+        if (
+          exactPayload?.ready
+          && exactPayload.partial === false
+          && exactPayload.sourceParseMode === "exact"
+          && typeof exactPayload.text === "string"
+          && exactPayload.text.trim()
+        ) break;
+        await new Promise(resolve => setTimeout(resolve, 2_000));
+      }
+      if (
+        !exactPayload?.ready
+        || exactPayload.partial !== false
+        || exactPayload.sourceParseMode !== "exact"
+        || typeof exactPayload.text !== "string"
+        || !exactPayload.text.trim()
+      ) {
+        throw new Error(`Fresh exact extraction timed out for ${path.basename(filePath)}`);
+      }
+      exactExtractionMs = Date.now() - extractionStartedAt;
+    }
     uploadedDocuments.push({
       id: uploaded.id,
       filename: uploaded.filename,
       parseStatus: uploaded.parseStatus,
       parseStatusByMode: uploaded.parseStatusByMode || null,
       localPath: filePath,
+      exactExtractionMs,
+      exactExtractionAudit: exactPayload?.extractionAudit || null,
     });
   }
 
@@ -55,6 +128,11 @@ export async function runDocumentScenario({
 
   const messages = await client.fetchSessionMessages(streamResult.sessionId);
   const assistant = getLastAssistantMessage(messages);
+  let canvasAudit = null;
+  if (assistant?.id && assistant?.content?.includes("__DRAFT_READY__")) {
+    const canvasPayload = await client.fetchCanvasPayload(streamResult.sessionId, assistant.id);
+    canvasAudit = buildCanvasAudit(canvasPayload?.files || {});
+  }
   const payload = {
     scenarioId,
     scenarioName,
@@ -74,6 +152,7 @@ export async function runDocumentScenario({
       assistantMessageId: assistant?.id || null,
       assistantCreatedAt: assistant?.createdAt || null,
     },
+    canvasAudit,
   };
 
   if (typeof onCompleted === "function") {

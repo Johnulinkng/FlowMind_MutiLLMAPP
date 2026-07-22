@@ -20,12 +20,13 @@ import { forwardRef, Inject } from "@nestjs/common";
 import { XMLParser } from "fast-xml-parser";
 import { DocumentProcessor } from "./document.processor";
 import { shouldQueueEmbeddingForUpload, type UploadIntent } from "./document-indexing-decision";
-import { extractTextWithDocumentOcr, getDocumentOcrProvider } from "./ocr-provider";
+import { extractTextWithDocumentOcr, extractTextWithDocumentOcrBatch, getDocumentOcrProvider } from "./ocr-provider";
 import { ParserRouter, type ParseStrategy } from "./parser-router";
 import type { ParseErrorByMode, ParseMode, ParseStatus, ParseStatusByMode } from "./parse-mode";
 import { globalSubprocessLimiter } from "../../common/subprocess-limiter";
 import { preferWorkspaceDocument } from "./document-catalog-quality";
 import type { TranslationSourceExtractionAudit } from "@flowmind/contracts";
+import { assessCatalogSourceQuality } from "./catalog-source-quality";
 const DOCUMENT_READY_TIMEOUT_MS = 1_800_000;
 const DOCUMENT_READY_POLL_MS = 1_000;
 const PAGE_SEPARATOR_PREFIX = "<§§FM_PAGE";
@@ -36,6 +37,7 @@ const CATALOG_HEAD_CHARS = 30_000;
 const CATALOG_TAIL_CHARS = 12_000;
 const DOCUMENT_TEXT_CHUNK_CHARS = 500_000;
 const OFFICE_GRAPHICS_OCR_CONCURRENCY = Math.max(1, Number(process.env.OFFICE_GRAPHICS_OCR_CONCURRENCY || 3));
+const OFFICE_GRAPHICS_OCR_BATCH_SIZE = Math.min(4, Math.max(1, Number(process.env.OFFICE_GRAPHICS_OCR_BATCH_SIZE || 3)));
 const OFFICE_GRAPHICS_OCR_MIN_BYTES = Math.max(0, Number(process.env.OFFICE_GRAPHICS_OCR_MIN_BYTES || 4096));
 const OFFICE_GRAPHICS_OCR_MAX_OBJECTS = Math.max(0, Number(process.env.OFFICE_GRAPHICS_OCR_MAX_OBJECTS || 48));
 
@@ -77,7 +79,7 @@ function hasMeaningfulExtractedText(text: string): boolean {
 const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
 const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
 const CASES_COLLECTION = "cases_collection";
-const EXACT_TEXT_STRUCTURE_VERSION = "office-native-body-v8";
+const EXACT_TEXT_STRUCTURE_VERSION = "office-native-body-v9";
 export const OFFICE_TRANSLATION_STYLE_MAP = [
     "p[style-name='Spec Title'] => h1:fresh",
     "p[style-name='Spec Heading'] => h2:fresh",
@@ -1382,6 +1384,34 @@ export class DocumentsService {
         }
     }
 
+    async rebuildExactDocumentText(docId: string): Promise<void> {
+        const doc = await this.store.documents.findOne({ id: docId });
+        if (!doc) throw new NotFoundException("Document not found");
+        await this.documentProcessor.removeQueuedJob(docId, "exact").catch(() => undefined);
+        await this.documentProcessor.clearCancellation(docId, "exact").catch(() => undefined);
+        await fs.rm(this.getTextCachePath(doc.storagePath, "exact"), { force: true });
+        const sharedFilter = doc.contentHash
+            ? { lawyerId: doc.lawyerId, contentHash: doc.contentHash, storagePath: doc.storagePath }
+            : { id: doc.id };
+        const sharedDocuments = await this.store.documents.find(sharedFilter).project({ id: 1 }).toArray();
+        const sharedDocIds = sharedDocuments.map(candidate => candidate.id).filter(Boolean);
+        await this.store.documentTextChunks.deleteMany({ docId: { $in: sharedDocIds }, parseMode: "exact" });
+        await this.store.documents.updateMany(
+            sharedFilter,
+            {
+                $set: {
+                    "parseVersionByMode.exact": EXACT_TEXT_STRUCTURE_VERSION,
+                    "parseStatusByMode.exact": "pending",
+                },
+                $unset: {
+                    "parseErrorByMode.exact": "",
+                    "extractionAuditByMode.exact": "",
+                },
+            },
+        );
+        await this.queueDocumentProcessing(docId, "exact");
+    }
+
     private async convertOfficeToDocx(inputPath: string, outDir: string): Promise<string> {
         await this.runCommand(
             "soffice",
@@ -1417,43 +1447,6 @@ export class DocumentsService {
         return extensions[normalized] || null;
     }
 
-    private async ocrOfficeGraphic(
-        docId: string,
-        parseMode: ParseMode,
-        tempDir: string,
-        index: number,
-        image: any,
-    ): Promise<string> {
-        const base64 = await image.read("base64");
-        const buffer = Buffer.from(base64, "base64");
-        if (buffer.length < OFFICE_GRAPHICS_OCR_MIN_BYTES) return "";
-        const extension = this.officeGraphicExtension(String(image.contentType || ""));
-        if (!extension) return "";
-
-        const basename = `embedded-${String(index + 1).padStart(3, "0")}`;
-        const sourcePath = path.join(tempDir, `${basename}${extension}`);
-        await fs.writeFile(sourcePath, buffer);
-        let ocrPath = sourcePath;
-        let ocrName = path.basename(sourcePath);
-
-        if (extension === ".wmf" || extension === ".emf") {
-            await this.runCommand(
-                "soffice",
-                ["--headless", "--convert-to", "png", "--outdir", tempDir, sourcePath],
-                "Embedded vector image conversion"
-            );
-            ocrPath = path.join(tempDir, `${basename}.png`);
-            await fs.access(ocrPath);
-            ocrName = path.basename(ocrPath);
-        }
-
-        const text = await this.extractTextWithOcrFallback(ocrPath, ocrName, undefined, {
-            cancellationCheck: async () => this.isCancellationRequested(docId, parseMode),
-            includePageMarkers: false,
-        });
-        return hasMeaningfulExtractedText(text) ? text.trim() : "";
-    }
-
     private async extractOfficeNativeText(
         docId: string,
         filePath: string,
@@ -1479,13 +1472,11 @@ export class DocumentsService {
             );
 
             const embeddedText = new Map<string, string>();
-            const hashes = new Map<string, Promise<string>>();
             const failures: OfficeGraphicOcrFailure[] = [];
             const policySkippedObjectIds: string[] = [];
             const ocrCompletedObjectIds: string[] = [];
             const textDetectedObjectIds: string[] = [];
             const settledObjectIds = new Set<string>();
-            let nextIndex = 0;
             let ocrCompletedCount = 0;
             let graphicTextDetectedCount = 0;
             let eligibleGraphicCount = 0;
@@ -1505,71 +1496,198 @@ export class DocumentsService {
                     settledObjectIds.add(`graphic-object-${index + 1}`);
                 }
             }
-            const worker = async () => {
-                while (nextIndex < objectCount) {
-                    if (circuitBreakerReason) return;
-                    const index = nextIndex;
-                    nextIndex += 1;
+            type PreparedGraphic = {
+                index: number;
+                objectIds: string[];
+                indexes: number[];
+                filePath: string;
+                filename: string;
+                byteLength: number;
+            };
+            const uniqueByHash = new Map<string, PreparedGraphic>();
+            let nextPrepareIndex = 0;
+            const prepareWorker = async () => {
+                while (nextPrepareIndex < objectCount) {
+                    const index = nextPrepareIndex;
+                    nextPrepareIndex += 1;
                     const image = images[index]!;
                     const objectId = `graphic-object-${index + 1}`;
                     try {
-                        const base64 = await image.read("base64");
-                        const buffer = Buffer.from(base64, "base64");
+                        const buffer = Buffer.from(await image.read("base64"), "base64");
                         if (buffer.length < OFFICE_GRAPHICS_OCR_MIN_BYTES) {
                             policySkippedObjectIds.push(objectId);
                             settledObjectIds.add(objectId);
                             continue;
                         }
-                        if (!this.officeGraphicExtension(String(image.contentType || ""))) {
-                            failures.push({
-                                objectId,
-                                reason: `unsupported content type ${String(image.contentType || "unknown")}`,
-                            });
+                        const extension = this.officeGraphicExtension(String(image.contentType || ""));
+                        if (!extension) {
+                            failures.push({ objectId, reason: `unsupported content type ${String(image.contentType || "unknown")}` });
                             settledObjectIds.add(objectId);
                             continue;
                         }
                         eligibleGraphicCount += 1;
                         const hash = crypto.createHash("sha256").update(buffer).digest("hex");
-                        let pending = hashes.get(hash);
-                        if (!pending) {
-                            ocrRequestCount += 1;
-                            ocrInputBytes += buffer.length;
-                            pending = this.ocrOfficeGraphic(docId, parseMode, tempDir, index, image);
-                            hashes.set(hash, pending);
-                        } else {
+                        const duplicate = uniqueByHash.get(hash);
+                        if (duplicate) {
+                            duplicate.objectIds.push(objectId);
+                            duplicate.indexes.push(index);
                             deduplicatedInputCount += 1;
+                            continue;
                         }
-                        const text = await pending;
-                        ocrCompletedCount += 1;
-                        ocrCompletedObjectIds.push(objectId);
-                        settledObjectIds.add(objectId);
-                        if (text) {
-                            embeddedText.set(`flowmind-embedded://${index}`, text);
-                            graphicTextDetectedCount += 1;
-                            textDetectedObjectIds.push(objectId);
+                        const basename = `embedded-${String(index + 1).padStart(3, "0")}`;
+                        const sourcePath = path.join(tempDir, `${basename}${extension}`);
+                        await fs.writeFile(sourcePath, buffer);
+                        let filePath = sourcePath;
+                        let graphicFilename = path.basename(sourcePath);
+                        if (extension === ".wmf" || extension === ".emf") {
+                            await this.runCommand(
+                                "soffice",
+                                ["--headless", "--convert-to", "png", "--outdir", tempDir, sourcePath],
+                                "Embedded vector image conversion",
+                            );
+                            filePath = path.join(tempDir, `${basename}.png`);
+                            await fs.access(filePath);
+                            graphicFilename = path.basename(filePath);
                         }
+                        uniqueByHash.set(hash, {
+                            index,
+                            objectIds: [objectId],
+                            indexes: [index],
+                            filePath,
+                            filename: graphicFilename,
+                            byteLength: buffer.length,
+                        });
                     } catch (error: any) {
                         if (error instanceof DocumentProcessingCancelledError || error?.message?.includes("cancelled")) throw error;
-                        failures.push({
-                            objectId,
-                            reason: String(error?.message || error).slice(0, 1_000),
-                        });
+                        failures.push({ objectId, reason: String(error?.message || error).slice(0, 1_000) });
                         settledObjectIds.add(objectId);
-                        if (error?.retryable === false && !circuitBreakerReason) {
-                            circuitBreakerReason = `non-retryable provider chain failure from ${objectId}`;
-                            circuitBreakerPrimaryStatus = Number.isFinite(error?.primaryStatus) ? Number(error.primaryStatus) : undefined;
-                            circuitBreakerFallbackStatus = Number.isFinite(error?.fallbackStatus) ? Number(error.fallbackStatus) : undefined;
-                            console.error(
-                                `[DocumentOCR] circuit_breaker_open docId=${docId} trigger=${objectId} `
-                                + `primaryStatus=${error?.primaryStatus ?? "unknown"} fallbackStatus=${error?.fallbackStatus ?? "unknown"}`
-                            );
-                        }
                     }
                 }
             };
             await Promise.all(Array.from(
                 { length: Math.min(OFFICE_GRAPHICS_OCR_CONCURRENCY, Math.max(1, objectCount)) },
-                () => worker(),
+                () => prepareWorker(),
+            ));
+
+            const prepared = Array.from(uniqueByHash.values()).sort((left, right) => left.index - right.index);
+            const batches: PreparedGraphic[][] = [];
+            const batchSize = getDocumentOcrProvider() === "gemini" ? OFFICE_GRAPHICS_OCR_BATCH_SIZE : 1;
+            for (let index = 0; index < prepared.length; index += batchSize) {
+                batches.push(prepared.slice(index, index + batchSize));
+            }
+            const resolvedPrompt = await this.getDocumentOcrPrompt();
+            let nextBatchIndex = 0;
+            let terminalBatchPrimaryFailure: { error: any; status: number | undefined } | null = null;
+            const recordText = (graphic: PreparedGraphic, text: string) => {
+                for (let aliasIndex = 0; aliasIndex < graphic.objectIds.length; aliasIndex += 1) {
+                    const objectId = graphic.objectIds[aliasIndex]!;
+                    const originalIndex = graphic.indexes[aliasIndex]!;
+                    ocrCompletedCount += 1;
+                    ocrCompletedObjectIds.push(objectId);
+                    settledObjectIds.add(objectId);
+                    if (text) {
+                        embeddedText.set(`flowmind-embedded://${originalIndex}`, text);
+                        graphicTextDetectedCount += 1;
+                        textDetectedObjectIds.push(objectId);
+                    }
+                }
+            };
+            const recordFailure = (graphic: PreparedGraphic, error: any) => {
+                for (const objectId of graphic.objectIds) {
+                    failures.push({ objectId, reason: String(error?.message || error).slice(0, 1_000) });
+                    settledObjectIds.add(objectId);
+                }
+                if (error?.retryable === false && !circuitBreakerReason) {
+                    const trigger = graphic.objectIds[0]!;
+                    circuitBreakerReason = `non-retryable provider chain failure from ${trigger}`;
+                    circuitBreakerPrimaryStatus = Number.isFinite(error?.primaryStatus) ? Number(error.primaryStatus) : undefined;
+                    circuitBreakerFallbackStatus = Number.isFinite(error?.fallbackStatus) ? Number(error.fallbackStatus) : undefined;
+                    console.error(
+                        `[DocumentOCR] circuit_breaker_open docId=${docId} trigger=${trigger} `
+                        + `primaryStatus=${error?.primaryStatus ?? "unknown"} fallbackStatus=${error?.fallbackStatus ?? "unknown"}`
+                    );
+                }
+            };
+            const batchWorker = async () => {
+                while (nextBatchIndex < batches.length) {
+                    if (circuitBreakerReason) return;
+                    const batch = batches[nextBatchIndex++]!;
+                    const batchIds = batch.map(graphic => graphic.objectIds[0]!);
+                    let batchResults: Record<string, string> = {};
+                    if (batch.length > 1 && resolvedPrompt && !terminalBatchPrimaryFailure) {
+                        try {
+                            ocrRequestCount += 1;
+                            ocrInputBytes += batch.reduce((sum, graphic) => sum + graphic.byteLength, 0);
+                            batchResults = await extractTextWithDocumentOcrBatch(
+                                batch.map(graphic => ({
+                                    id: graphic.objectIds[0]!,
+                                    localPath: graphic.filePath,
+                                    filename: graphic.filename,
+                                })),
+                                resolvedPrompt,
+                                { cancellationCheck: async () => this.isCancellationRequested(docId, parseMode) },
+                            );
+                        } catch (batchError: any) {
+                            if (batchError instanceof DocumentProcessingCancelledError || batchError?.message?.includes("cancelled")) throw batchError;
+                            const primaryStatus = errorHttpStatus(batchError);
+                            const primaryRetryable = isRetryableHttpStatus(primaryStatus);
+                            console.warn(
+                                `[DocumentOCR] graphic_batch_failed docId=${docId} objects=${batchIds.join(",")} `
+                                + `status=${primaryStatus ?? "unknown"} retryable=${primaryRetryable}; `
+                                + `${primaryRetryable ? "retrying objects individually" : "bypassing the failed primary channel"}`
+                            );
+                            if (!primaryRetryable) terminalBatchPrimaryFailure = { error: batchError, status: primaryStatus };
+                        }
+                    }
+
+                    for (const graphic of batch) {
+                        if (circuitBreakerReason) return;
+                        const resultId = graphic.objectIds[0]!;
+                        let text = String(batchResults[resultId] || "").trim();
+                        try {
+                            if (!hasMeaningfulExtractedText(text)) {
+                                ocrRequestCount += 1;
+                                ocrInputBytes += graphic.byteLength;
+                                const fallbackOptions = {
+                                    cancellationCheck: async () => this.isCancellationRequested(docId, parseMode),
+                                    includePageMarkers: false,
+                                };
+                                if (terminalBatchPrimaryFailure) {
+                                    try {
+                                        text = await this.extractTextWithAgentVisionFallback(
+                                            graphic.filePath,
+                                            graphic.filename,
+                                            fallbackOptions,
+                                        );
+                                    } catch (fallbackError: any) {
+                                        throw new DocumentOcrProviderChainError(
+                                            terminalBatchPrimaryFailure.status,
+                                            errorHttpStatus(fallbackError),
+                                            false,
+                                            `${getDocumentOcrProvider()} batch OCR failed: ${terminalBatchPrimaryFailure.error?.message || terminalBatchPrimaryFailure.error}; `
+                                            + `legal-vision fallback failed: ${fallbackError?.message || fallbackError}`,
+                                        );
+                                    }
+                                } else {
+                                    text = await this.extractTextWithOcrFallback(
+                                        graphic.filePath,
+                                        graphic.filename,
+                                        resolvedPrompt,
+                                        fallbackOptions,
+                                    );
+                                }
+                            }
+                            recordText(graphic, hasMeaningfulExtractedText(text) ? text.trim() : "");
+                        } catch (error: any) {
+                            if (error instanceof DocumentProcessingCancelledError || error?.message?.includes("cancelled")) throw error;
+                            recordFailure(graphic, error);
+                        }
+                    }
+                }
+            };
+            await Promise.all(Array.from(
+                { length: Math.min(OFFICE_GRAPHICS_OCR_CONCURRENCY, Math.max(1, batches.length)) },
+                () => batchWorker(),
             ));
 
             if (circuitBreakerReason) {
@@ -2001,6 +2119,22 @@ export class DocumentsService {
             const text = await this.extractCatalogSource(docId, filePath, filename);
             if (!hasMeaningfulExtractedText(text)) throw new Error("Catalog text extraction is empty");
             await this.persistArchivedText(docId, "catalog", text);
+            const sourceQuality = assessCatalogSourceQuality(text);
+            if (!sourceQuality.publishable) {
+                console.warn(
+                    `[DocumentService] Catalog preview deferred docId=${docId} filename=${filename} `
+                    + `reason=${sourceQuality.reason} visibleChars=${sourceQuality.visibleCharacterCount} `
+                    + `longestToken=${sourceQuality.longestTokenLength}`
+                );
+                await this.setProcessingProgress(
+                    docId,
+                    "catalog_extracting",
+                    "轻量预览未获得可靠正文，等待全文解析",
+                    45,
+                );
+                await this.queueDocumentProcessing(docId, "default", { indexForRag: false });
+                return;
+            }
             await this.extractAndPersistDocumentIntelligence(docId, caseId, filename, text, "catalog");
         } catch (err: any) {
             await this.setCatalogFailed(docId, err?.message || "Document catalog extraction failed");
@@ -3070,6 +3204,7 @@ export class DocumentsService {
         sourceScope: "catalog" | "full";
         parseMode: ParseMode;
         sourceParseMode: ParseMode;
+        extractionAudit?: TranslationSourceExtractionAudit;
     }> {
         const doc = await this.store.documents.findOne({ id: docId });
         if (!doc) throw new NotFoundException("Document not found");
@@ -3084,7 +3219,10 @@ export class DocumentsService {
                 partial: false,
                 sourceScope: "full",
                 parseMode,
-                sourceParseMode
+                sourceParseMode,
+                ...(sourceParseMode === "exact" && doc.extractionAuditByMode?.exact
+                    ? { extractionAudit: doc.extractionAuditByMode.exact }
+                    : {}),
             };
         }
 

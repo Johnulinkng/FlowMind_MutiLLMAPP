@@ -1,6 +1,6 @@
 export function assistantVisibleTextForUsage(content: string): string {
     const text = String(content || "");
-    const markers = ["\n\n__DRAFT_READY__", "\n__VFS_FILES__:"];
+    const markers = ["\n\n__DRAFT_READY__", "\n__VFS_FILES__:", "\n__VFS_REF__:"];
     let end = text.length;
     for (const marker of markers) {
         const index = text.indexOf(marker);

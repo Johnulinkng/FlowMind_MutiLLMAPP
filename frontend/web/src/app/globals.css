@@ -10053,6 +10053,9 @@ button.fm-doc-entry {
 .attachment-ring-spinner {
   animation: fm-ring-spin 0.9s linear infinite;
   will-change: transform;
+  transform-box: fill-box;
+  transform-origin: center;
+  display: block;
 }
 
 /* 鈹€鈹€鈹€ Density Rules 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
