@@ -295,10 +295,6 @@ export function buildGeminiOcrGenerationConfig() {
     return {
         temperature: 0,
         maxOutputTokens: getInlineMaxOutputTokens(),
-        thinkingConfig: {
-            thinkingBudget: 0,
-            includeThoughts: false,
-        },
     };
 }
 
