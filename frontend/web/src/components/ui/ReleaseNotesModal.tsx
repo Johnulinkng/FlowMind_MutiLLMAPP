@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, Sparkles, Wrench, X } from "lucide-react";
 
-export const CURRENT_VERSION = "v2.0.0";
+export const CURRENT_VERSION = "v2.0.1";
 
 export const RELEASE_NOTES = [
     {
@@ -28,8 +28,8 @@ export const RELEASE_NOTES = [
     },
     {
         type: "fix",
-        title: "登录与资源加载优化",
-        description: "优化了官网进入平台的同域跳转和静态资源缓存，减少重复加载，在跨地域网络下进入工作台更加顺畅。"
+        title: "小问题修复",
+        description: "修复了一些小的问题。"
     }
 ] as const;
 
