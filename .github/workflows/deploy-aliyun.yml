@@ -25,62 +25,56 @@ jobs:
             chmod 700 /root/.ssh
             ssh-keyscan github.com >> /root/.ssh/known_hosts 2>/dev/null
 
-            # 3. Pull latest code — preserve existing deploy/.env
+            # 3. Pull latest code while preserving the server-owned deploy/.env
             cd /root/FlowMind
             if [ -d ".git" ]; then
               echo "Pulling latest changes..."
-              git fetch origin main
-              git reset --hard origin/main
+              git pull --ff-only origin main
             else
               echo "Initializing Git Repository..."
               git clone git@github.com:Johnulinkng/FlowMind_MutiLLMAPP.git .
             fi
 
-            # 4. Inject Environment Secrets (only if secrets are provided)
-            cat > deploy/.env << 'ENVEOF'
-            FLOWMIND_APP_TITLE=FlowMind Legal AI
-            FLOWMIND_STAGE=production
-            FLOWMIND_ALLOW_REGISTRATION=true
-            FLOWMIND_CORS_ORIGIN=https://www.flowmind.love
-            FLOWMIND_COOKIE_SAME_SITE=lax
-            FLOWMIND_SECURE_COOKIES=true
-            FLOWMIND_COOKIE_DOMAIN=.flowmind.love
-            MONGODB_DB_NAME=flowmind_platform
-            MONGODB_ROOT_USERNAME=flowmind
-            MONGODB_ROOT_PASSWORD=${{ secrets.MONGODB_ROOT_PASSWORD }}
-            MONGODB_URI=mongodb://flowmind:${{ secrets.MONGODB_ROOT_PASSWORD }}@mongodb:27017/flowmind_platform?authSource=admin
-            SESSION_SECRET=${{ secrets.SESSION_SECRET }}
-            FLOWMIND_BOOTSTRAP_ADMIN_EMAIL=${{ secrets.ADMIN_EMAIL }}
-            FLOWMIND_BOOTSTRAP_ADMIN_PASSWORD=${{ secrets.ADMIN_PASSWORD }}
-            FLOWMIND_BOOTSTRAP_ADMIN_PHONE=${{ secrets.ADMIN_PHONE }}
-            FLOWMIND_BOOTSTRAP_ADMIN_NAME=FlowMind Admin
-            LITELLM_MASTER_KEY=${{ secrets.LITELLM_MASTER_KEY }}
-            OPENAI_API_KEY=${{ secrets.OPENAI_API_KEY }}
-            GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}
-            DEEPSEEK_API_KEY=${{ secrets.DEEPSEEK_API_KEY }}
-            DASHSCOPE_API_KEY=${{ secrets.DASHSCOPE_API_KEY }}
-            HUGGINGFACE_API_KEY=${{ secrets.HUGGINGFACE_API_KEY }}
-            ALIYUN_ACCESS_KEY_ID=LTAI5t8xgmTmaoF5W7CrpV11
-            ALIYUN_ACCESS_KEY_SECRET=wazx0vAvmvEFvnMQfX2Uii0TrCbU0S
-            ALIYUN_SMS_SIGN_NAME=深圳流思数字科技
-            ALIYUN_SMS_TEMPLATE_CODE=SMS_505705005
-            HUGGINGFACE_API_BASE=${{ secrets.HUGGINGFACE_API_BASE }}
-            ENVEOF
-            sed -i 's/\r//g' deploy/.env
+            # 4. Production secrets and environment policy are server-owned.
+            #    Never recreate this file from a partial CI secret set.
+            test -s deploy/.env || { echo "deploy/.env is missing or empty"; exit 1; }
 
-            # 5. Rebuild and restart only stateless app containers
-            #    NEVER touch mongodb/qdrant/redis — their volumes hold persistent data
+            # 5. Stop memory-heavy stateless services, then build serially.
+            #    A failed build restores the previous images and containers.
             cd deploy
-            docker compose build agent-orchestrator api-gateway web
-            docker compose stop agent-orchestrator api-gateway web caddy litellm 2>/dev/null || true
-            docker compose rm -f agent-orchestrator api-gateway web caddy litellm 2>/dev/null || true
-            docker compose up -d --remove-orphans
+            export FLOWMIND_COMMIT_SHA="$(git -C .. rev-parse --short HEAD)"
+            export FLOWMIND_BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            restore_previous_release() {
+              status=$?
+              if [ "$status" -ne 0 ]; then
+                echo ">>> BUILD FAILED - restoring previous containers <<<"
+                docker compose up -d --remove-orphans || true
+              fi
+              exit "$status"
+            }
+            trap restore_previous_release EXIT
+
+            docker system prune -f
+            docker compose stop caddy flowmind-landing web api-gateway agent-orchestrator litellm 2>/dev/null || true
+            docker compose build web
+            docker compose build flowmind-landing
+            docker compose build agent-orchestrator
+            docker compose build api-gateway
+            docker compose up -d mongodb redis qdrant litellm
+            docker compose up -d agent-orchestrator
+            docker compose up -d api-gateway
+            docker compose up -d web
+            docker compose up -d flowmind-landing
+            docker compose up -d caddy
+            trap - EXIT
             docker image prune -f
 
             # 6. Quick health check
-            sleep 10
+            sleep 30
             if curl -sf --max-time 15 http://localhost:4300/api/health | grep -q '"ok":true'; then
               echo ">>> DEPLOYMENT COMPLETE — health OK <<<"
             else
-              echo ">>> DEPLOYMENT COMPLETE — WARNING: health check failed, check logs <<<"
+              echo ">>> DEPLOYMENT FAILED - health check did not pass <<<"
+              docker compose ps
+              exit 1
             fi
