@@ -5,6 +5,7 @@ import { CasesService } from "./cases.service";
 import { DocumentsService } from "./documents.service";
 import { ExportService, type PatentOfficeExportFormat } from "./export.service";
 import { ArchiveImportService } from "./archive-import.service";
+import { isUserOwnedUnfiledCollection } from "./document-case-scope";
 
 @Controller("api/v1")
 export class CasesController {
@@ -223,7 +224,8 @@ export class CasesController {
     @Delete("cases/:caseId/documents/:docId")
     async deleteDocument(@Req() request: FastifyRequest, @Param("caseId") caseId: string, @Param("docId") docId: string) {
         const user = await this.authService.requireAuth(request);
-        if (!caseId.startsWith("temp_") && !caseId.startsWith("session_")) {
+        const isOwnUnfiledCollection = isUserOwnedUnfiledCollection(caseId, user.id);
+        if (!isOwnUnfiledCollection && !caseId.startsWith("temp_") && !caseId.startsWith("session_")) {
             await this.casesService.getCase(caseId, user.orgId, user.id);
         } else if (caseId.startsWith("session_")) {
             await this.casesService.getSession(caseId, user.id);

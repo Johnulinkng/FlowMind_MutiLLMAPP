@@ -2014,6 +2014,9 @@ When `canvasIntent === "translation"`, the dual-pane translation view supports p
 | `POST` | `/api/v1/documents/:docId/exact-parse` | Yes | Clear the owned exact cache and queue a fresh full-fidelity extraction for acceptance testing |
 | `PATCH` | `/api/v1/documents/:docId/catalog-review` | Yes | Confirm flexible catalog metadata and apply reviewed case fields |
 | `DELETE` | `/api/v1/cases/:caseId/documents/:docId` | Yes | Permanently delete the logical document, derived data, and its physical file only when no duplicate record still shares that file |
+
+After case unlinking, permanent deletion uses the returned owner-scoped `caseId` (`unfiled_<userId>`). The gateway accepts only the signed-in user's own unfiled collection; another user's unfiled id is never a valid deletion scope.
+
 | `PATCH` | `/api/v1/cases/:caseId/documents/:docId/status` | Yes | Update review status |
 | `GET` | `/api/v1/cases/:caseId/translations` | Yes | List translations |
 | `PUT` | `/api/v1/cases/:caseId/translations` | Yes | Save translation edits |

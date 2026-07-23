@@ -13,6 +13,13 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 
+test("document deletion accepts only the signed-in user's unfiled collection", async () => {
+    const { isUserOwnedUnfiledCollection } = await import("./src/modules/cases/document-case-scope");
+    assert.equal(isUserOwnedUnfiledCollection("unfiled_user_1", "user_1"), true);
+    assert.equal(isUserOwnedUnfiledCollection("unfiled_user_2", "user_1"), false);
+    assert.equal(isUserOwnedUnfiledCollection("case_1", "user_1"), false);
+});
+
 // ─── Mock StoreService ────────────────────────────────────────────────────────
 function makeMockStore() {
     const mem: any[] = [];
