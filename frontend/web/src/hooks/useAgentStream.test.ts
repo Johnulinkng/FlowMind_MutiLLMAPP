@@ -43,6 +43,7 @@ test("task retry discards false completion prose but keeps canvas and execution 
     vfsFiles: { "draft.txt": "checkpoint draft" },
     processingEvents: [{ stage: "translation" as const, status: "error" as const, ts: 1 }],
     currentStage: { stage: "translation" as const, status: "error" as const, ts: 1 },
+    translationError: { reason: "Segment reconciliation failed", failedSegmentIds: ["seg_1"] },
   };
 
   const next = applyEvent(previous, {
@@ -55,6 +56,7 @@ test("task retry discards false completion prose but keeps canvas and execution 
   assert.equal(next.visibleReply, "");
   assert.equal(next.vfsFiles["draft.txt"], "checkpoint draft");
   assert.equal(next.currentStage?.status, "running");
+  assert.equal(next.translationError, null);
   assert.equal((next.statusEvents.at(-1)?.message || "").includes("完整性校验"), true);
 });
 
@@ -73,4 +75,78 @@ test("done never closes the UI while the durable task is retryable", () => {
   assert.equal(next.isStreaming, true);
   assert.equal(next.agentStatus, "supervisor");
   assert.equal(next.taskStatus, "retryable");
+});
+
+test("successful terminal snapshots override stale errors from a failed attempt", () => {
+  const previous = {
+    ...INITIAL_STATE,
+    taskId: "task_1",
+    taskStatus: "retryable" as const,
+    agentStatus: "error" as const,
+    isStreaming: true,
+    error: "Task execution is still active",
+    translationError: { reason: "missing segment", failedSegmentIds: ["seg_1250"] },
+  };
+  const next = applyEvent(previous, {
+    type: "task_snapshot",
+    data: {
+      task: {
+        id: "task_1",
+        status: "success",
+        stages: { translation: { status: "success", detail: { done: 1515, total: 1515 } } },
+        updatedAt: "2026-07-23T00:10:00.000Z",
+      },
+    },
+  });
+
+  assert.equal(next.isStreaming, false);
+  assert.equal(next.agentStatus, "done");
+  assert.equal(next.error, null);
+  assert.equal(next.translationError, null);
+  assert.equal(next.currentStage?.status, "done");
+});
+
+test("successful done event cannot inherit an earlier attempt error state", () => {
+  const previous = {
+    ...INITIAL_STATE,
+    taskId: "task_1",
+    taskStatus: "success" as const,
+    agentStatus: "error" as const,
+    error: "old attempt failed",
+    translationError: { reason: "old attempt failed", failedSegmentIds: ["seg_1"] },
+  };
+  const next = applyEvent(previous, {
+    type: "done",
+    data: { taskId: "task_1", taskStatus: "success" },
+  });
+
+  assert.equal(next.agentStatus, "done");
+  assert.equal(next.error, null);
+  assert.equal(next.translationError, null);
+});
+
+test("large translations use batch checkpoints instead of per-segment map clones", () => {
+  const previous = {
+    ...INITIAL_STATE,
+    translationProgress: { done: 500, total: 1515, percent: 33 },
+  };
+  const next = applyEvent(previous, {
+    type: "segment_translated",
+    data: { id: "seg_0501", order: 500, target: "target", batchId: "batch_20" },
+  });
+
+  assert.equal(next, previous);
+});
+
+test("large translation progress coalesces updates within the same percentage", () => {
+  const previous = {
+    ...INITIAL_STATE,
+    translationProgress: { done: 500, total: 1515, percent: 33 },
+  };
+  const next = applyEvent(previous, {
+    type: "translation_progress",
+    data: { done: 501, total: 1515, percent: 33 },
+  });
+
+  assert.equal(next, previous);
 });

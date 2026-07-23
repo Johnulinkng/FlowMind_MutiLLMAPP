@@ -148,6 +148,8 @@ export const INITIAL_STATE: AgentStreamState = {
     canvasParagraphRevision: null,
 };
 
+const LARGE_TRANSLATION_SEGMENT_THRESHOLD = 300;
+
 /**
  * useAgentStream - connects to the SSE legal agent stream and manages
  * all real-time state for the 3-panel artifact UI.
@@ -198,8 +200,6 @@ export function useAgentStream() {
 
         let currentSessionId = sessionId;
         let currentTaskId: string | null = null;
-        let lastError: any = null;
-
         const MAX_CREATE_RETRIES = 2;
         const MAX_STREAM_RECONNECTS = 8;
 
@@ -250,7 +250,6 @@ export function useAgentStream() {
                     }));
                     break;
                 } catch (error) {
-                    lastError = error;
                     if (createAttempt >= MAX_CREATE_RETRIES) {
                         const message = error instanceof Error ? error.message : "Task creation failed";
                         setState(prev => ({ ...prev, error: message, isStreaming: false, agentStatus: "error" }));
@@ -294,9 +293,11 @@ export function useAgentStream() {
             }
         }
 
-        for (let attempt = 0; attempt <= MAX_STREAM_RECONNECTS; attempt++) {
+        let consecutiveNetworkReconnects = 0;
+        let reconnectDelayMs = 0;
+        while (!controller.signal.aborted) {
             if (controller.signal.aborted) {
-                console.log(`[SSE-DEBUG] signal already aborted before attempt ${attempt}, bailing`);
+                console.log("[SSE-DEBUG] signal already aborted before reconnect, bailing");
                 return;
             }
 
@@ -308,19 +309,18 @@ export function useAgentStream() {
                 ? `/api/v1/legal/tasks/${encodeURIComponent(currentTaskId)}/events`
                 : `/api/v1/legal/stream?${qs.toString()}`;
 
-            // Delay before retry (not on first attempt)
-            if (attempt > 0) {
-                console.log(`[SSE-DEBUG] waiting 1500ms before retry attempt ${attempt + 1}`);
-                
-                await new Promise(r => setTimeout(r, 1500));
+            if (reconnectDelayMs > 0) {
+                console.log(`[SSE-DEBUG] waiting ${reconnectDelayMs}ms before reconnect`);
+                await new Promise(r => setTimeout(r, reconnectDelayMs));
                 if (controller.signal.aborted) {
                     console.log(`[SSE-DEBUG] signal aborted during retry wait, bailing`);
                     return;
                 }
             }
+            reconnectDelayMs = 0;
 
             try {
-                console.log(`[SSE-DEBUG] fetch() starting attempt ${attempt + 1}/${MAX_STREAM_RECONNECTS + 1}, aborted=${controller.signal.aborted}`);
+                console.log(`[SSE-DEBUG] fetch() starting, networkReconnects=${consecutiveNetworkReconnects}, aborted=${controller.signal.aborted}`);
                 const response = await fetch(url, {
                     method: "GET",
                     headers: { Accept: "text/event-stream" },
@@ -368,6 +368,8 @@ export function useAgentStream() {
                 const decoder = new TextDecoder();
                 let buffer = "";
                 let taskWaiting = false;
+                let taskRetryAfterMs = 1500;
+                let sawDone = false;
 
                 while (true) {
                     const { done, value } = await reader.read();
@@ -391,9 +393,18 @@ export function useAgentStream() {
                         if (event.type === "session_created" && event.data?.sessionId) {
                             currentSessionId = event.data.sessionId;
                         }
-                        if (event.type === "task_waiting" || event.type === "task_retrying") taskWaiting = true;
-                        if (event.type === "done" && ["queued", "running", "retryable"].includes(String(event.data?.taskStatus || ""))) {
+                        if (event.type === "task_waiting" || event.type === "task_retrying") {
                             taskWaiting = true;
+                            const requestedDelay = Number(event.data?.retryAfterMs);
+                            if (Number.isFinite(requestedDelay)) {
+                                taskRetryAfterMs = Math.min(10_000, Math.max(1_000, requestedDelay));
+                            }
+                        }
+                        if (event.type === "done") {
+                            sawDone = true;
+                            if (["queued", "running", "retryable"].includes(String(event.data?.taskStatus || ""))) {
+                                taskWaiting = true;
+                            }
                         }
 
                         setState(prev => applyEvent(prev, event));
@@ -401,9 +412,17 @@ export function useAgentStream() {
                 }
 
                 if (taskWaiting) {
-                    const reattachError = new Error("Task execution is still active; reconnecting to its event stream.") as Error & { taskReconnect?: boolean };
-                    reattachError.taskReconnect = true;
-                    throw reattachError;
+                    // Do not spend the network retry budget while the server is
+                    // explicitly telling us the durable task is still active.
+                    consecutiveNetworkReconnects = 0;
+                    reconnectDelayMs = taskRetryAfterMs;
+                    setState(prev => ({ ...prev, error: null, isStreaming: true, agentStatus: "supervisor" }));
+                    console.log(`[SSE] Durable task is still active; reattaching in ${taskRetryAfterMs}ms`);
+                    continue;
+                }
+
+                if (!sawDone) {
+                    throw new Error("Stream ended before the durable task reached a terminal state.");
                 }
 
                 // Stream completed successfully — no retry needed
@@ -411,27 +430,18 @@ export function useAgentStream() {
                 setState(prev => applyEvent(prev, { type: "done", data: { taskId: currentTaskId } }));
                 return;
             } catch (err: any) {
-                console.log(`[SSE-DEBUG] catch: name=${err.name}, message=${err.message}, attempt=${attempt + 1}/${MAX_STREAM_RECONNECTS + 1}`);
+                console.log(`[SSE-DEBUG] catch: name=${err.name}, message=${err.message}, networkReconnects=${consecutiveNetworkReconnects}`);
                 if (err.name === "AbortError") return;
-                lastError = err;
                 // Only retry on network-level failures (not HTTP errors from the server)
-                const isTaskReconnect = err?.taskReconnect === true;
                 const isNetworkError = !err.message?.startsWith("Stream failed:");
-                if ((!isTaskReconnect && !isNetworkError) || attempt >= MAX_STREAM_RECONNECTS) {
+                if (!isNetworkError || consecutiveNetworkReconnects >= MAX_STREAM_RECONNECTS) {
                     setState(prev => ({ ...prev, error: err.message, isStreaming: false, agentStatus: "error" }));
                     return;
                 }
-                if (isTaskReconnect) {
-                    setState(prev => ({ ...prev, error: null, isStreaming: true, agentStatus: "supervisor" }));
-                }
-                // Will retry on next loop iteration
-                console.warn(`[SSE] Stream will reattach (attempt ${attempt + 1}/${MAX_STREAM_RECONNECTS + 1})`, err.message);
+                consecutiveNetworkReconnects += 1;
+                reconnectDelayMs = 1500;
+                console.warn(`[SSE] Stream will reconnect (${consecutiveNetworkReconnects}/${MAX_STREAM_RECONNECTS})`, err.message);
             }
-        }
-
-        // Exhausted retries
-        if (lastError) {
-            setState(prev => ({ ...prev, error: lastError.message, isStreaming: false, agentStatus: "error" }));
         }
         abortRef.current = null;
     }, []);
@@ -509,6 +519,7 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
                     : null;
             const taskContinues = ["queued", "running", "retryable"].includes(String(task.status || ""));
             const taskFailed = ["failed", "cancelled"].includes(String(task.status || ""));
+            const taskSucceeded = ["success", "degraded", "review_required"].includes(String(task.status || ""));
             return {
                 ...prev,
                 taskId: String(task.id || prev.taskId || "") || null,
@@ -522,8 +533,8 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
                     : prev.terminologyPreflight,
                 sessionId: task.sessionId || prev.sessionId,
                 isStreaming: !["success", "degraded", "failed", "review_required", "cancelled"].includes(task.status),
-                agentStatus: taskContinues ? "supervisor" : taskFailed ? "error" : prev.agentStatus,
-                error: taskContinues
+                agentStatus: taskContinues ? "supervisor" : taskFailed ? "error" : taskSucceeded ? "done" : prev.agentStatus,
+                error: taskContinues || taskSucceeded
                     ? null
                     : taskFailed
                         ? String(task.error?.message || prev.error || "任务未能完成")
@@ -531,6 +542,7 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
                 processingEvents: processingEvents.length > 0 ? processingEvents : prev.processingEvents,
                 currentStage: processingEvents.at(-1) || prev.currentStage,
                 translationProgress: recoveredTranslationProgress || prev.translationProgress,
+                translationError: taskSucceeded ? null : prev.translationError,
             };
         }
         case "task_outcome": {
@@ -583,6 +595,7 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
                 isStreaming: true,
                 agentStatus: "supervisor",
                 error: null,
+                translationError: null,
                 // A failed attempt's prose can claim completion, so discard only
                 // that transient reply. Keep VFS/checkpoints and trace visible.
                 replyChunks: [],
@@ -746,6 +759,13 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
             };
         }
         case "segment_translated": {
+            const segmentCount = prev.translationProgress?.total || prev.segments.length;
+            if (segmentCount > LARGE_TRANSLATION_SEGMENT_THRESHOLD) {
+                // Large translations already publish authoritative
+                // draft_segments.json checkpoints after each batch. Avoid cloning
+                // an ever-growing segment map for every individual segment.
+                return prev;
+            }
             const seg: TranslationSegmentEvent = {
                 id: event.data.id,
                 order: event.data.order,
@@ -758,20 +778,28 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
             };
         }
         case "translation_progress": {
+            const nextProgress = event.data as TranslationProgressEvent;
+            if (
+                nextProgress.total > LARGE_TRANSLATION_SEGMENT_THRESHOLD
+                && nextProgress.done < nextProgress.total
+                && prev.translationProgress?.percent === nextProgress.percent
+            ) {
+                return prev;
+            }
             if (!prev.hasStructuredProcessingStage) {
                 return {
                     ...prev,
-                    translationProgress: event.data,
+                    translationProgress: nextProgress,
                     currentStage: {
                         stage: "translation",
                         status: "running",
-                        ...(typeof event.data?.done === "number" ? { done: event.data.done } : {}),
-                        ...(typeof event.data?.total === "number" ? { total: event.data.total } : {}),
+                        ...(typeof nextProgress.done === "number" ? { done: nextProgress.done } : {}),
+                        ...(typeof nextProgress.total === "number" ? { total: nextProgress.total } : {}),
                         ts: Date.now(),
                     },
                 };
             }
-            return { ...prev, translationProgress: event.data };
+            return { ...prev, translationProgress: nextProgress };
         }
         case "translation_failed": {
             const nextState: AgentStreamState = {
@@ -933,7 +961,9 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
             const finalCurrentStage = canMarkStagesDone && prev.currentStage?.status === "running"
                 ? { ...prev.currentStage, status: "done" as const, ts: Date.now() }
                 : prev.currentStage;
-            const failed = terminalTaskStatus === "failed" || prev.agentStatus === "error";
+            const terminalSucceeded = ["success", "degraded", "review_required"].includes(String(terminalTaskStatus || ""));
+            const failed = ["failed", "cancelled"].includes(String(terminalTaskStatus || ""))
+                || (!terminalTaskStatus && prev.agentStatus === "error");
             return {
                 ...prev,
                 taskId: event.data?.taskId || prev.taskId,
@@ -942,6 +972,8 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
                 agentStatus: failed ? "error" : "done",
                 oaOptionsLoading: false,
                 currentStage: finalCurrentStage,
+                error: terminalSucceeded ? null : prev.error,
+                translationError: terminalSucceeded ? null : prev.translationError,
                 processingEvents: finalProcessingEvents.length > 0 
                     ? finalProcessingEvents 
                     : (finalCurrentStage ? upsertProcessingEvent(prev.processingEvents, finalCurrentStage) : prev.processingEvents),
