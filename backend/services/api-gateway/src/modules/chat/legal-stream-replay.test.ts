@@ -7,6 +7,7 @@ import type {
   StoredWorkflowTaskCheckpoint,
 } from "../storage/store.service";
 import {
+  buildFinalTaskLifecycleEvents,
   buildTerminalTaskReplayEvents,
   shouldPublishWorkflowCompletion,
   shouldRunTerminologyPreflight,
@@ -67,4 +68,41 @@ test("failed workflow attempts never publish or replay a completed assistant ans
   assert.equal(events.some(event => event.type === "reply_chunk"), false);
   assert.equal(events.some(event => event.type === "canvas_intent"), false);
   assert.equal(events.find(event => event.type === "agent_status")?.data.status, "error");
+});
+
+test("final lifecycle events close ordinary chat only after the persisted task succeeds", () => {
+  const task = {
+    id: "task_fast_chat",
+    status: "success",
+    attempt: 1,
+    maxAttempts: 3,
+  } as StoredWorkflowTask;
+
+  const events = buildFinalTaskLifecycleEvents(task);
+
+  assert.deepEqual(events.map(event => event.type), ["task_snapshot", "done"]);
+  assert.equal(events[0]?.data.task.status, "success");
+  assert.deepEqual(events.at(-1)?.data, {
+    taskId: "task_fast_chat",
+    taskStatus: "success",
+  });
+});
+
+test("final lifecycle events tell reattached clients to continue retryable tasks", () => {
+  const task = {
+    id: "task_translation_retry",
+    status: "retryable",
+    attempt: 2,
+    maxAttempts: 3,
+  } as StoredWorkflowTask;
+
+  const events = buildFinalTaskLifecycleEvents(task);
+
+  assert.deepEqual(events.map(event => event.type), [
+    "task_snapshot",
+    "task_retrying",
+    "done",
+  ]);
+  assert.equal(events[1]?.data.retryAfterMs, 1500);
+  assert.equal(events.at(-1)?.data.taskStatus, "retryable");
 });

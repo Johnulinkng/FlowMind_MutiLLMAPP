@@ -234,6 +234,31 @@ export function buildTerminalTaskReplayEvents(
     return events;
 }
 
+export function buildFinalTaskLifecycleEvents(
+    task: StoredWorkflowTask,
+): Array<{ type: string; data: any }> {
+    const events: Array<{ type: string; data: any }> = [
+        { type: "task_snapshot", data: { task } },
+    ];
+    if (task.status === "retryable") {
+        events.push({
+            type: "task_retrying",
+            data: {
+                taskId: task.id,
+                status: task.status,
+                attempt: task.attempt,
+                maxAttempts: task.maxAttempts,
+                retryAfterMs: 1500,
+            },
+        });
+    }
+    events.push({
+        type: "done",
+        data: { taskId: task.id, taskStatus: task.status },
+    });
+    return events;
+}
+
 @Controller("api/v1/legal")
 export class LegalStreamController implements OnApplicationBootstrap, OnModuleDestroy {
     private activeStreams = new Map<string, {
@@ -691,8 +716,16 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
         if (active) {
             console.log(`[LegalStream] Re-attaching client to existing stream for thread=${threadId}`);
             const { bus, promise } = active;
+            let sawFinalTaskLifecycle = false;
 
             const writeReattached = (event: any) => {
+                if (
+                    event?.type === "done"
+                    && event?.data?.taskId
+                    && event?.data?.taskStatus
+                ) {
+                    sawFinalTaskLifecycle = true;
+                }
                 try {
                     reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
                 } catch {
@@ -727,6 +760,20 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
             try {
                 await promise;
             } finally {
+                // The worker's model-level `done` can arrive while the durable
+                // task snapshot still says `running`. Always finish a reattached
+                // subscriber with the persisted lifecycle result, including if
+                // it connected during the cache/listener hand-off window.
+                if (workflowTask && !sawFinalTaskLifecycle) {
+                    const finalizedTask = await this.workflowTaskService
+                        .getOwned(workflowTask.id, user.id)
+                        .catch(() => null);
+                    if (finalizedTask) {
+                        for (const event of buildFinalTaskLifecycleEvents(finalizedTask)) {
+                            writeReattached(event);
+                        }
+                    }
+                }
                 clearInterval(localHeartbeat);
                 bus.off("event", onEvent);
                 reply.raw.end();
@@ -738,9 +785,13 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
         if (workflowTask) {
             const claimed = await this.workflowTaskService.claim(workflowTask.id, user.id, this.workerId);
             if (!claimed) {
-                reply.raw.end(`data: ${JSON.stringify({
+                reply.raw.write(`data: ${JSON.stringify({
                     type: "task_waiting",
                     data: { taskId: workflowTask.id, status: workflowTask.status, retryAfterMs: 1500 },
+                })}\n\n`);
+                reply.raw.end(`data: ${JSON.stringify({
+                    type: "done",
+                    data: { taskId: workflowTask.id, taskStatus: workflowTask.status },
                 })}\n\n`);
                 return;
             }
@@ -2179,23 +2230,13 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
             if (workflowTask) {
                 const finalizedTask = await this.workflowTaskService.getOwned(workflowTask.id, user.id).catch(() => null);
                 if (finalizedTask) {
-                    writeToRawReply({ type: "task_snapshot", data: { task: finalizedTask } });
-                    if (finalizedTask.status === "retryable") {
-                        writeToRawReply({
-                            type: "task_retrying",
-                            data: {
-                                taskId: finalizedTask.id,
-                                status: finalizedTask.status,
-                                attempt: finalizedTask.attempt,
-                                maxAttempts: finalizedTask.maxAttempts,
-                                retryAfterMs: 1500,
-                            },
-                        });
+                    // Publish through the shared bus so every currently attached
+                    // browser receives the persisted terminal task state. Writing
+                    // only to the background worker reply leaves reattached clients
+                    // stuck on the earlier model-level `done(status=running)`.
+                    for (const event of buildFinalTaskLifecycleEvents(finalizedTask)) {
+                        write(event);
                     }
-                    writeToRawReply({
-                        type: "done",
-                        data: { taskId: finalizedTask.id, taskStatus: finalizedTask.status },
-                    });
                 }
             }
             if (sseHeartbeat) clearInterval(sseHeartbeat);

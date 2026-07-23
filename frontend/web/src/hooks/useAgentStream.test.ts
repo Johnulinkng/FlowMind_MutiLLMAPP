@@ -77,6 +77,43 @@ test("done never closes the UI while the durable task is retryable", () => {
   assert.equal(next.taskStatus, "retryable");
 });
 
+test("ordinary chat waits for the persisted success snapshot after model-level done", () => {
+  const running = {
+    ...INITIAL_STATE,
+    taskId: "task_fast_chat",
+    taskStatus: "running" as const,
+    isStreaming: true,
+    agentStatus: "assistant" as const,
+    visibleReply: "你好，我在这里。",
+  };
+  const afterModelDone = applyEvent(running, {
+    type: "done",
+    data: {},
+  });
+  assert.equal(afterModelDone.isStreaming, true);
+  assert.equal(afterModelDone.agentStatus, "supervisor");
+
+  const afterPersistedSuccess = applyEvent(afterModelDone, {
+    type: "task_snapshot",
+    data: {
+      task: {
+        id: "task_fast_chat",
+        status: "success",
+        stages: { reply_generation: { status: "success" } },
+        updatedAt: "2026-07-23T15:54:23.358Z",
+      },
+    },
+  });
+  const completed = applyEvent(afterPersistedSuccess, {
+    type: "done",
+    data: { taskId: "task_fast_chat", taskStatus: "success" },
+  });
+
+  assert.equal(completed.isStreaming, false);
+  assert.equal(completed.agentStatus, "done");
+  assert.equal(completed.visibleReply, "你好，我在这里。");
+});
+
 test("successful terminal snapshots override stale errors from a failed attempt", () => {
   const previous = {
     ...INITIAL_STATE,
