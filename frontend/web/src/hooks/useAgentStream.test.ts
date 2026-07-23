@@ -53,7 +53,7 @@ test("task retry discards false completion prose but keeps canvas and execution 
 
   assert.equal(next.isStreaming, true);
   assert.equal(next.agentStatus, "supervisor");
-  assert.equal(next.visibleReply, "");
+  assert.equal(next.visibleReply.includes("正在自动补齐遗漏段落"), true);
   assert.equal(next.vfsFiles["draft.txt"], "checkpoint draft");
   assert.equal(next.currentStage?.status, "running");
   assert.equal(next.translationError, null);
@@ -149,4 +149,42 @@ test("large translation progress coalesces updates within the same percentage", 
   });
 
   assert.equal(next, previous);
+});
+
+test("near-complete translation progress stays at 99 percent until all segments exist", () => {
+  const previous = {
+    ...INITIAL_STATE,
+    translationProgress: { done: 1450, total: 1472, percent: 98 },
+  };
+  const next = applyEvent(previous, {
+    type: "translation_progress",
+    data: { done: 1469, total: 1472, percent: 100 },
+  });
+
+  assert.equal(next.translationProgress?.done, 1469);
+  assert.equal(next.translationProgress?.percent, 99);
+});
+
+test("retryable agent errors become a repair state with a visible chat placeholder", () => {
+  const previous = {
+    ...INITIAL_STATE,
+    taskId: "task_1",
+    agentStatus: "supervisor" as const,
+    isStreaming: true,
+    currentStage: { stage: "translation" as const, status: "error" as const, ts: 1 },
+    processingEvents: [{ stage: "translation" as const, status: "error" as const, ts: 1 }],
+    translationError: { reason: "missing segments", failedSegmentIds: ["seg_1426"] },
+  };
+  const next = applyEvent(previous, {
+    type: "agent_status",
+    data: { agent: "system", status: "error", retryable: true, message: "Segment count mismatch" },
+  });
+
+  assert.equal(next.agentStatus, "supervisor");
+  assert.equal(next.error, null);
+  assert.equal(next.currentStage?.status, "running");
+  assert.equal(next.processingEvents[0]?.status, "running");
+  assert.equal(next.translationError, null);
+  assert.equal(next.visibleReply.includes("正在自动补齐遗漏段落"), true);
+  assert.equal(next.statusEvents.at(-1)?.status, "working");
 });

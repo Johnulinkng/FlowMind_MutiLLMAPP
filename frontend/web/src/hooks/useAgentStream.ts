@@ -149,6 +149,17 @@ export const INITIAL_STATE: AgentStreamState = {
 };
 
 const LARGE_TRANSLATION_SEGMENT_THRESHOLD = 300;
+const RETRY_VISIBLE_MESSAGE = "译文主体已生成，正在自动补齐遗漏段落并完成完整性校验，请稍候。";
+
+function normalizeTranslationProgress(value: Partial<TranslationProgressEvent> | null | undefined): TranslationProgressEvent | null {
+    if (!value || typeof value.done !== "number" || typeof value.total !== "number") return null;
+    const done = Math.max(0, value.done);
+    const total = Math.max(0, value.total);
+    const computedPercent = total > 0
+        ? (done >= total ? 100 : Math.min(99, Math.floor((done / total) * 100)))
+        : 100;
+    return { done, total, percent: computedPercent };
+}
 
 /**
  * useAgentStream - connects to the SSE legal agent stream and manages
@@ -491,6 +502,14 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
         case "task_snapshot": {
             const task = event.data?.task;
             if (!task) return prev;
+            const taskContinues = ["queued", "running", "retryable"].includes(String(task.status || ""));
+            const taskFailed = ["failed", "cancelled"].includes(String(task.status || ""));
+            const taskSucceeded = ["success", "degraded", "review_required"].includes(String(task.status || ""));
+            const taskIsRecovering = taskContinues && (
+                prev.agentStatus === "error"
+                || Boolean(prev.translationError)
+                || Object.values(task.stages || {}).some((raw: any) => raw?.status === "failed")
+            );
             const processingEvents = Object.entries(task.stages || {}).reduce<ProcessingStageEvent[]>((events, [stageName, raw]) => {
                 const stage = toProcessingStageCode(stageName);
                 if (!stage) return events;
@@ -499,7 +518,7 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
                 const terminalError = ["failed", "cancelled"].includes(value?.status);
                 events.push({
                     stage,
-                    status: terminalSuccess ? "done" : terminalError ? "error" : "running",
+                    status: terminalSuccess ? "done" : terminalError && !taskContinues ? "error" : "running",
                     ...(typeof value?.detail?.done === "number" ? { done: value.detail.done } : {}),
                     ...(typeof value?.detail?.total === "number" ? { total: value.detail.total } : {}),
                     ts: Date.parse(value?.startedAt || value?.finishedAt || task.updatedAt) || Date.now(),
@@ -507,19 +526,7 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
                 return events;
             }, []);
             const translationDetail = task.stages?.translation?.detail;
-            const recoveredTranslationProgress =
-                typeof translationDetail?.done === "number" && typeof translationDetail?.total === "number"
-                    ? {
-                        done: translationDetail.done,
-                        total: translationDetail.total,
-                        percent: typeof translationDetail.percent === "number"
-                            ? translationDetail.percent
-                            : Math.round((translationDetail.done / Math.max(1, translationDetail.total)) * 100),
-                    }
-                    : null;
-            const taskContinues = ["queued", "running", "retryable"].includes(String(task.status || ""));
-            const taskFailed = ["failed", "cancelled"].includes(String(task.status || ""));
-            const taskSucceeded = ["success", "degraded", "review_required"].includes(String(task.status || ""));
+            const recoveredTranslationProgress = normalizeTranslationProgress(translationDetail);
             return {
                 ...prev,
                 taskId: String(task.id || prev.taskId || "") || null,
@@ -542,7 +549,12 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
                 processingEvents: processingEvents.length > 0 ? processingEvents : prev.processingEvents,
                 currentStage: processingEvents.at(-1) || prev.currentStage,
                 translationProgress: recoveredTranslationProgress || prev.translationProgress,
-                translationError: taskSucceeded ? null : prev.translationError,
+                translationError: taskSucceeded || taskIsRecovering ? null : prev.translationError,
+                ...(taskIsRecovering ? {
+                    replyChunks: [],
+                    directReply: "",
+                    visibleReply: RETRY_VISIBLE_MESSAGE,
+                } : taskSucceeded && prev.visibleReply === RETRY_VISIBLE_MESSAGE ? { visibleReply: "" } : {}),
             };
         }
         case "task_outcome": {
@@ -563,6 +575,15 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
             };
         }
         case "task_waiting": {
+            const retryingAfterError = prev.processingEvents.some(stage => stage.status === "error")
+                || prev.agentStatus === "error"
+                || Boolean(prev.translationError);
+            const resumedProcessingEvents = retryingAfterError
+                ? prev.processingEvents.map(stage => stage.status === "error" ? { ...stage, status: "running" as const, ts: Date.now() } : stage)
+                : prev.processingEvents;
+            const resumedCurrentStage = retryingAfterError && prev.currentStage?.status === "error"
+                ? { ...prev.currentStage, status: "running" as const, ts: Date.now() }
+                : prev.currentStage;
             return {
                 ...prev,
                 taskId: event.data?.taskId || prev.taskId,
@@ -570,6 +591,14 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
                 isStreaming: true,
                 agentStatus: "supervisor",
                 error: null,
+                translationError: retryingAfterError ? null : prev.translationError,
+                processingEvents: resumedProcessingEvents,
+                currentStage: resumedCurrentStage,
+                ...(retryingAfterError ? {
+                    replyChunks: [],
+                    directReply: "",
+                    visibleReply: RETRY_VISIBLE_MESSAGE,
+                } : {}),
             };
         }
         case "task_retrying": {
@@ -588,6 +617,9 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
             const retryStage = prev.currentStage
                 ? { ...prev.currentStage, status: "running" as const, ts: Date.now() }
                 : null;
+            const retryProcessingEvents = prev.processingEvents.map(stage =>
+                stage.status === "error" ? { ...stage, status: "running" as const, ts: Date.now() } : stage
+            );
             return {
                 ...prev,
                 taskId: event.data?.taskId || prev.taskId,
@@ -600,13 +632,13 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
                 // that transient reply. Keep VFS/checkpoints and trace visible.
                 replyChunks: [],
                 directReply: "",
-                visibleReply: "",
+                visibleReply: RETRY_VISIBLE_MESSAGE,
                 draftChunks: [],
                 statusEvents: upsertById(prev.statusEvents, retryEvent, retryEvent.id),
                 currentStage: retryStage,
                 processingEvents: retryStage
-                    ? upsertProcessingEvent(prev.processingEvents, retryStage)
-                    : prev.processingEvents,
+                    ? upsertProcessingEvent(retryProcessingEvents, retryStage)
+                    : retryProcessingEvents,
             };
         }
         case "processing_stage": {
@@ -630,9 +662,23 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
         case "agent_status": {
             const ev: AgentStatusEvent = { ...event.data, id: event.id };
             const retrying = ev.status === "error" && ev.retryable !== false && Boolean(prev.taskId);
+            const displayEvent: AgentStatusEvent = retrying
+                ? {
+                    ...ev,
+                    agent: "system",
+                    status: "working",
+                    message: "本轮结果正在自动补齐遗漏段落并重新校验",
+                }
+                : ev;
             const agentStatus: AgentStatus =
                 retrying ? "supervisor" : ev.status === "error" ? "error" :
                     (ev.agent as AgentStatus) ?? prev.agentStatus;
+            const resumedProcessingEvents = retrying
+                ? prev.processingEvents.map(stage => stage.status === "error" ? { ...stage, status: "running" as const, ts: Date.now() } : stage)
+                : prev.processingEvents;
+            const resumedCurrentStage = retrying && prev.currentStage?.status === "error"
+                ? { ...prev.currentStage, status: "running" as const, ts: Date.now() }
+                : prev.currentStage;
             return {
                 ...prev,
                 agentStatus,
@@ -642,7 +688,15 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
                     : ev.status === "error"
                         ? String(ev.message || prev.error || "任务未能完成")
                         : prev.error,
-                statusEvents: upsertById(prev.statusEvents, ev, event.id),
+                statusEvents: upsertById(prev.statusEvents, displayEvent, event.id),
+                translationError: retrying ? null : prev.translationError,
+                processingEvents: resumedProcessingEvents,
+                currentStage: resumedCurrentStage,
+                ...(retrying ? {
+                    replyChunks: [],
+                    directReply: "",
+                    visibleReply: RETRY_VISIBLE_MESSAGE,
+                } : {}),
             };
         }
         case "session_created": {
@@ -710,11 +764,7 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
                         }));
                         const done = Object.keys(draftSegments).length;
                         const total = segments.length || translationProgress?.total || done;
-                        translationProgress = {
-                            done,
-                            total,
-                            percent: total > 0 ? Math.round((done / total) * 100) : 100,
-                        };
+                        translationProgress = normalizeTranslationProgress({ done, total }) || translationProgress;
                     }
                 }
             } catch {
@@ -778,7 +828,8 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
             };
         }
         case "translation_progress": {
-            const nextProgress = event.data as TranslationProgressEvent;
+            const nextProgress = normalizeTranslationProgress(event.data);
+            if (!nextProgress) return prev;
             if (
                 nextProgress.total > LARGE_TRANSLATION_SEGMENT_THRESHOLD
                 && nextProgress.done < nextProgress.total
@@ -944,6 +995,14 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
             const terminalTaskStatus = event.data?.taskStatus || prev.taskStatus;
             const taskContinues = ["queued", "running", "retryable"].includes(String(terminalTaskStatus || ""));
             if (taskContinues) {
+                const resumedProcessingEvents = prev.processingEvents.map(stage =>
+                    stage.status === "error" ? { ...stage, status: "running" as const, ts: Date.now() } : stage
+                );
+                const resumedCurrentStage = prev.currentStage?.status === "error"
+                    ? { ...prev.currentStage, status: "running" as const, ts: Date.now() }
+                    : prev.currentStage;
+                const retryingAfterError = resumedProcessingEvents !== prev.processingEvents
+                    && prev.processingEvents.some(stage => stage.status === "error");
                 return {
                     ...prev,
                     taskId: event.data?.taskId || prev.taskId,
@@ -951,7 +1010,15 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
                     isStreaming: true,
                     agentStatus: "supervisor",
                     error: null,
+                    translationError: null,
                     oaOptionsLoading: false,
+                    processingEvents: resumedProcessingEvents,
+                    currentStage: resumedCurrentStage,
+                    ...(retryingAfterError ? {
+                        replyChunks: [],
+                        directReply: "",
+                        visibleReply: RETRY_VISIBLE_MESSAGE,
+                    } : {}),
                 };
             }
             const canMarkStagesDone = !["awaiting_input", "failed", "review_required", "cancelled"].includes(String(terminalTaskStatus || ""));

@@ -63,6 +63,7 @@ test("Segmented translation: segmentation and batching", async (t) => {
         estimateTranslationOutputTokens,
         reconcileTranslationSegments,
         scopeSelectionPayload,
+        translationProgressPercent,
     } = await import("./tasks/segmented-translation");
 
     await t.test("preserves code blocks containing double newlines as a single segment", () => {
@@ -441,6 +442,27 @@ test("Segmented translation: segmentation and batching", async (t) => {
         const flattened = batches.flatMap((b: any) => b.segmentIds);
         assert.strictEqual(flattened.length, segments.length, "All segments should be covered");
         assert.strictEqual(new Set(flattened).size, segments.length, "No segment should be duplicated");
+    });
+
+    await t.test("batches stay below the practical output ceiling for dense figure text", () => {
+        const segments = Array.from({ length: 23 }, (_, index) => ({
+            id: `seg_${String(index + 1).padStart(4, "0")}`,
+            order: index,
+            type: "paragraph" as const,
+            source: index % 3 === 0
+                ? `图示步骤 ${index + 1}`
+                : "第二网元接收认证消息并基于共享密钥完成认证信息校验",
+        }));
+        const batches = buildBatches(segments, 6000, 2000, 24, 900);
+        const flattened = batches.flatMap(batch => batch.segmentIds);
+
+        assert.ok(batches.length > 1, "Dense figure text should not be sent as one oversized JSON batch");
+        assert.deepEqual(flattened, segments.map(segment => segment.id));
+    });
+
+    await t.test("progress never reports 100 percent before every segment exists", () => {
+        assert.equal(translationProgressPercent(1469, 1472), 99);
+        assert.equal(translationProgressPercent(1472, 1472), 100);
     });
 
     await t.test("batch and scope prompts stay bounded for long documents", () => {

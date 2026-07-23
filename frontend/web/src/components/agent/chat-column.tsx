@@ -2123,7 +2123,10 @@ function ExecutionTrace({ processingEvents, toolEvents, agentStatus, currentStag
       return stage.status === "done" ? "附件文本已准备" : "OCR 识别与文本抽取中";
     }
     if (stage.stage === "intent_classifying") return stage.status === "done" ? "已确认任务类型和处理路径" : "正在判断任务类型";
-    if (stage.stage === "translation") return stage.status === "done" ? "译文已生成" : "正在生成译文";
+    if (stage.stage === "translation") {
+      if (stage.status === "done") return "译文已生成";
+      return taskStatus === "retryable" ? "正在自动补齐遗漏段落并重新校验" : "正在生成译文";
+    }
     if (stage.stage === "oa_planning") return stage.status === "done" ? "已完成法律推理与答复方案" : "正在进行法律推理与策略规划";
     if (stage.stage === "business_processing") return stage.status === "done" ? "案件上下文已整理" : "正在整理案件上下文";
     if (stage.stage === "reply_generation") return stage.status === "done" ? "回复已整理" : "正在整理回复";
@@ -2131,6 +2134,7 @@ function ExecutionTrace({ processingEvents, toolEvents, agentStatus, currentStag
   }
 
   const allDone = hasStages && processingEvents.every(e => e.status === "done");
+  const retrying = taskStatus === "retryable";
   const reviewRequired = taskStatus === "review_required";
   const degraded = taskStatus === "degraded";
   const hasError = processingEvents.some(e => e.status === "error") || taskStatus === "failed" || taskStatus === "cancelled";
@@ -2142,12 +2146,15 @@ function ExecutionTrace({ processingEvents, toolEvents, agentStatus, currentStag
     ? "自动质检未通过，待律师复核"
     : degraded
       ? "任务已生成，但存在降级项"
-      : displayDone
-    ? "全部步骤已完成"
-    : hasError ? "处理过程中出现异常"
-    : hasStages
-      ? (activeStageName ? activeStageName : "处理中")
-      : (agentStatus === "researcher" ? "资料检索中" : "初始化中");
+      : retrying
+        ? "正在自动补齐遗漏内容"
+        : displayDone
+          ? "全部步骤已完成"
+          : hasError
+            ? "处理过程中出现异常"
+            : hasStages
+              ? (activeStageName ? activeStageName : "处理中")
+              : (agentStatus === "researcher" ? "资料检索中" : "初始化中");
 
   return (
     <div className={`exec-trace-card ${displayDone ? "done" : hasError || reviewRequired || degraded ? "error" : "running"}`}>

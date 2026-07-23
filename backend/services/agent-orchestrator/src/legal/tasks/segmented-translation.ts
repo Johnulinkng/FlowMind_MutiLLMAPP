@@ -64,6 +64,7 @@ const DEFAULT_RESERVED_OUTPUT_TOKENS = Number(process.env.TRANSLATION_RESERVED_O
 const DEFAULT_CONCURRENCY = Number(process.env.TRANSLATION_BATCH_CONCURRENCY || 8);
 const DEFAULT_MAX_SEGMENTS_PER_BATCH = Number(process.env.TRANSLATION_MAX_SEGMENTS_PER_BATCH || 24);
 const DEFAULT_OUTPUT_TOKENS = Number(process.env.TRANSLATION_OUTPUT_TOKENS || 8192);
+const DEFAULT_BATCH_OUTPUT_TARGET_TOKENS = Number(process.env.TRANSLATION_BATCH_OUTPUT_TARGET_TOKENS || 900);
 const PAGE_BREAK_RE = /<§§FM_PAGE:(\d+)§§>/g;
 
 function healSplitWords(text: string): string {
@@ -669,10 +670,12 @@ export function buildBatches(
     segments: TranslationSegment[],
     maxInputTokens = DEFAULT_MAX_INPUT_TOKENS,
     reservedOutputTokens = DEFAULT_RESERVED_OUTPUT_TOKENS,
-    maxSegmentsPerBatch = DEFAULT_MAX_SEGMENTS_PER_BATCH
+    maxSegmentsPerBatch = DEFAULT_MAX_SEGMENTS_PER_BATCH,
+    maxEstimatedOutputTokens = DEFAULT_BATCH_OUTPUT_TARGET_TOKENS,
 ): TranslationBatch[] {
     const budget = Math.max(500, maxInputTokens - reservedOutputTokens);
     const segmentLimit = Math.max(1, maxSegmentsPerBatch);
+    const outputBudget = Math.max(256, maxEstimatedOutputTokens);
     const batches: TranslationBatch[] = [];
 
     let cursor = 0;
@@ -680,15 +683,22 @@ export function buildBatches(
     while (cursor < segments.length) {
         const start = cursor;
         let tokenSum = 0;
+        let sourceTokenSum = 0;
         const ids: string[] = [];
 
         while (cursor < segments.length) {
             const seg = segments[cursor]!;
-            const next = estimateTokens(seg.source) + 48;
+            const sourceTokens = estimateTokens(seg.source);
+            const next = sourceTokens + 48;
+            const projectedOutputTokens = Math.ceil(
+                (sourceTokenSum + sourceTokens) * 1.8 + (ids.length + 1) * 64
+            );
             if (ids.length >= segmentLimit) break;
             if (ids.length > 0 && tokenSum + next > budget) break;
+            if (ids.length > 0 && projectedOutputTokens > outputBudget) break;
             ids.push(seg.id);
             tokenSum += next;
+            sourceTokenSum += sourceTokens;
             cursor += 1;
         }
 
@@ -1003,6 +1013,12 @@ function normalizeGlossaryEntry(entry: TranslationTerminologyEntry): Translation
         ...(typeof entry.isPreferred === "boolean" ? { isPreferred: entry.isPreferred } : {}),
         ...(entry.updatedAt ? { updatedAt: String(entry.updatedAt).trim() } : {}),
     };
+}
+
+export function translationProgressPercent(done: number, total: number): number {
+    if (total <= 0) return 100;
+    if (done >= total) return 100;
+    return Math.min(99, Math.max(0, Math.floor((Math.max(0, done) / total) * 100)));
 }
 
 function glossarySourceTerm(entry: TranslationTerminologyEntry, sourceLanguage: SupportedTranslationLanguage): string {
@@ -1671,7 +1687,7 @@ export async function runSegmentedTranslation(
         bus?.emit_translation_progress({
             done,
             total: segments.length,
-            percent: segments.length > 0 ? Math.round((done / segments.length) * 100) : 100,
+            percent: translationProgressPercent(done, segments.length),
         });
     }
     const failedIds = new Set<string>();
@@ -1705,7 +1721,7 @@ export async function runSegmentedTranslation(
             bus?.emit_translation_progress({
                 done,
                 total: segments.length,
-                percent: segments.length > 0 ? Math.round((done / segments.length) * 100) : 100,
+                percent: translationProgressPercent(done, segments.length),
             });
         }
         bus?.emit_vfs(checkpointPaths.draftSegments, JSON.stringify(draftSegments, null, 2));
