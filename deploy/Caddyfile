@@ -52,9 +52,17 @@
             header_up X-Forwarded-Proto https
         }
         @htmlPagesLanding {
-            not path /_next/static/*
+            path / /login
         }
         header @htmlPagesLanding >Cache-Control "no-cache, no-store, must-revalidate"
+
+        # Public media filenames are stable across a release. Keep a short
+        # browser cache so mainland visitors do not repeatedly download large
+        # videos over the Singapore route, while still allowing quick updates.
+        @landingMedia {
+            path *.mp4 *.webm *.png *.jpg *.jpeg *.webp *.svg *.ico *.woff *.woff2
+        }
+        header @landingMedia >Cache-Control "public, max-age=3600, stale-while-revalidate=86400"
     }
 }
 

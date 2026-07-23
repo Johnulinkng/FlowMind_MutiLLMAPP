@@ -1,7 +1,5 @@
 import type { NextConfig } from "next";
 
-const isProduction = process.env.NODE_ENV === "production";
-
 const nextConfig: NextConfig = {
   output: "standalone",
   // assetPrefix removed because Caddy handles root /_next/static without rewrite

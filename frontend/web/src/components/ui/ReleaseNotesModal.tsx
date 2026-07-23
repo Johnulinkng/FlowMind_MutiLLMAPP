@@ -3,28 +3,33 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, Sparkles, Wrench, X } from "lucide-react";
 
-export const CURRENT_VERSION = "v1.5.0";
+export const CURRENT_VERSION = "v2.0.0";
 
 export const RELEASE_NOTES = [
     {
         type: "feature",
-        title: "同域路由分流架构升级",
-        description: "移除了独立的 app. 子域名，改为基于 Caddy 网关的同域路径分发方案，统一前后端流量，彻底解决跨域(CORS)与 Cookie 共享问题。"
+        title: "全新智能工作台",
+        description: "重新设计案件、文件、任务与成果的协作方式。对话可以自然进入工作台，处理中的内容、进度和历史成果都能在同一处继续查看。"
     },
     {
         type: "feature",
-        title: "全新企业级官网落地页",
-        description: "官网页面全面升级。采用更具设计感、更有温度的暖色调配色体系；重新梳理了企业级 AI 工作流的核心文案与业务架构。"
+        title: "翻译阅读与编辑体验重构",
+        description: "原文与译文按结构对齐展示，支持逐段定位、直接编辑和连续核对；标题、表格、附图与长文档结构呈现更加清晰。"
     },
     {
         type: "enhance",
-        title: "官网交互与动画升级",
-        description: "重新设计了联系我们的模块交互，加入了更加美观的动态微信二维码弹窗，提升商务与技术对接体验。"
+        title: "长文档任务更稳定",
+        description: "翻译、解析和文稿生成支持持续保存进度。页面切换或任务耗时较长时，可重新回到原任务继续查看，减少重复处理。"
+    },
+    {
+        type: "enhance",
+        title: "专业翻译质量增强",
+        description: "个人术语库会自动参与翻译，并加强了长文档完整性、专业术语一致性以及译文结构的检查与恢复能力。"
     },
     {
         type: "fix",
-        title: "前端路由跳转及构建问题修复",
-        description: "修复了在 basePath 模式下 Next.js 的路由嵌套跳转问题，优化了 Docker 构建过程中的依赖拉取机制。"
+        title: "登录与资源加载优化",
+        description: "优化了官网进入平台的同域跳转和静态资源缓存，减少重复加载，在跨地域网络下进入工作台更加顺畅。"
     }
 ] as const;
 

@@ -1018,11 +1018,7 @@ export default function LandingPage() {
     const handleClick = (e: MouseEvent) => {
       const target = (e.target as HTMLElement).closest('a');
       if (target && target.getAttribute('href') === appLoginUrl) {
-        e.preventDefault();
         setIsNavigating(true);
-        setTimeout(() => {
-          window.location.href = appLoginUrl;
-        }, 50);
       }
     };
     document.addEventListener('click', handleClick);
