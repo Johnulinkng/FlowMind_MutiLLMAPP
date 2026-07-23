@@ -6,7 +6,11 @@ import type {
   StoredWorkflowTask,
   StoredWorkflowTaskCheckpoint,
 } from "../storage/store.service";
-import { buildTerminalTaskReplayEvents, shouldRunTerminologyPreflight } from "./legal-stream.controller";
+import {
+  buildTerminalTaskReplayEvents,
+  shouldPublishWorkflowCompletion,
+  shouldRunTerminologyPreflight,
+} from "./legal-stream.controller";
 
 test("terminal task replay restores reply, trace snapshot, and canvas checkpoints", () => {
   const task = {
@@ -43,4 +47,24 @@ test("large or multi-document translations do not block on terminology preflight
   assert.equal(shouldRunTerminologyPreflight(1, 24_000), true);
   assert.equal(shouldRunTerminologyPreflight(1, 130_000), false);
   assert.equal(shouldRunTerminologyPreflight(2, 8_000), false);
+});
+
+test("failed workflow attempts never publish or replay a completed assistant answer", () => {
+  assert.equal(shouldPublishWorkflowCompletion(null), true);
+  assert.equal(shouldPublishWorkflowCompletion({ code: "SEGMENT_MISMATCH", message: "3 segments missing" }), false);
+
+  const task = {
+    id: "task_failed_translation",
+    status: "failed",
+    stages: { translation: { status: "failed" } },
+  } as unknown as StoredWorkflowTask;
+  const staleAssistantMessage = {
+    role: "assistant",
+    content: "已为您完成翻译。\n\n__DRAFT_READY__\n__INTENT__:translation",
+  } as StoredMessage;
+
+  const events = buildTerminalTaskReplayEvents(task, staleAssistantMessage, []);
+  assert.equal(events.some(event => event.type === "reply_chunk"), false);
+  assert.equal(events.some(event => event.type === "canvas_intent"), false);
+  assert.equal(events.find(event => event.type === "agent_status")?.data.status, "error");
 });

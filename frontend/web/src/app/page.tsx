@@ -38,6 +38,8 @@ const ArtifactsPanel = dynamic(
   { loading: () => <div style={{ padding: 24, color: "var(--ink-muted)", fontSize: "0.85rem" }}>Loading canvas...</div> },
 );
 
+const DISPLAY_TIME_ZONE = "Asia/Shanghai";
+
 type TranslationCanvasPatch = {
   draft: string;
   draftSegments?: CanvasContent["draftSegments"];
@@ -579,14 +581,14 @@ function formatDate(value?: string | null): string {
   if (!value) return "未设置";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "未设置";
-  return date.toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" });
+  return date.toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit", timeZone: DISPLAY_TIME_ZONE });
 }
 
 function formatDateTime(value?: string | null): string {
   if (!value) return "暂无记录";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "暂无记录";
-  return date.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return date.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: DISPLAY_TIME_ZONE });
 }
 
 function formatFileSize(bytes: number): string {
@@ -733,6 +735,16 @@ function DashboardSurface({
   onOpenSession: (session: Session) => void;
   onStartFlow: (flow: QuickFlow) => void;
 }) {
+  const [dashboardDateLabel, setDashboardDateLabel] = useState("");
+  useEffect(() => {
+    setDashboardDateLabel(new Intl.DateTimeFormat("zh-CN", {
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+      timeZone: DISPLAY_TIME_ZONE,
+    }).format(new Date()));
+  }, []);
+
   const activeSessions = sessions.filter((session) => session.isActive || sessionTaskStatus[session.id] === "processing");
   const caseIds = new Set(cases.map((item) => item.id));
   const filedDocuments = documents.filter((document) => caseIds.has(documentWorkspaceCaseId(document)));
@@ -748,7 +760,7 @@ function DashboardSurface({
 
   return (
     <main className="fm-page fm-dashboard">
-      <div className="fm-dash-date">{new Date().toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" })}</div>
+      <div className="fm-dash-date">{dashboardDateLabel || "\u00A0"}</div>
       <div className="fm-dash-greet">欢迎回来，{userName || "FlowMind 用户"}</div>
 
       <button className={`fm-ai-banner${loading ? " loading" : ""}`} onClick={() => onNavigate(bannerTarget)} disabled={loading}>

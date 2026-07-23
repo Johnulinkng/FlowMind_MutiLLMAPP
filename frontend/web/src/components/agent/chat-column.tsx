@@ -13,7 +13,7 @@ import { shouldShowDetailedTrace } from "@/lib/execution-trace";
 import type { ChatMsg } from "./chat-types";
 import { MarkdownCodeBlock } from "./markdown-code";
 import traceStyles from "./chat-trace.module.css";
-import { BookOpen, Check, Sparkles, X } from "lucide-react";
+import { BookOpen, Check, FolderMinus, MoreHorizontal, Sparkles, Trash2, X } from "lucide-react";
 
 interface Suggestion { label: string; body: string; }
 
@@ -85,6 +85,10 @@ type ChatColumnText = {
   processingPlaceholder: string;
   inputPlaceholder: string;
   removeFile: string;
+  removeFromRequest: string;
+  removeFromCase: string;
+  removeFromCaseHint: string;
+  deleteFilePermanently: string;
   attachFile: string;
   send: string;
   copy: string;
@@ -206,11 +210,16 @@ function buildOaOptionSubmitPrompt(question: string, option: OaOptionItem): stri
 }
 
 function caseIdFromStorageUri(uri: string | undefined): string | undefined {
+  return storageDocumentRefFromUri(uri)?.caseId;
+}
+
+function storageDocumentRefFromUri(uri: string | undefined): { caseId: string; docId: string } | null {
   const prefix = "storage://";
-  if (!uri?.startsWith(prefix)) return undefined;
+  if (!uri?.startsWith(prefix)) return null;
   const rest = uri.slice(prefix.length);
   const slash = rest.indexOf("/");
-  return slash > 0 ? rest.slice(0, slash) : undefined;
+  if (slash <= 0 || slash >= rest.length - 1) return null;
+  return { caseId: rest.slice(0, slash), docId: rest.slice(slash + 1) };
 }
 
 function normalizeLanguage(value: unknown, fallback: LanguageCode): LanguageCode {
@@ -548,6 +557,8 @@ export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, pr
 
   // Store uploaded URIs right away
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFileState[]>([]);
+  const [attachmentMenuIndex, setAttachmentMenuIndex] = useState<number | null>(null);
+  const [attachmentActionBusy, setAttachmentActionBusy] = useState<string | null>(null);
   const [terminologyPreflight, setTerminologyPreflight] = useState<TerminologyPreflightState>({ status: "idle" });
 
   useEffect(() => {
@@ -555,6 +566,8 @@ export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, pr
     setUploadedFiles([]);
     setFiles([]);
     setIsUploading(false);
+    setAttachmentMenuIndex(null);
+    setAttachmentActionBusy(null);
   }, [activeConvId, activeCaseId]);
 
   useEffect(() => {
@@ -852,6 +865,55 @@ export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, pr
 
   function removeFile(idx: number) {
     setUploadedFiles((prev) => prev.filter((_, i) => i !== idx));
+    setAttachmentMenuIndex(null);
+  }
+
+  async function removeFileFromCase(idx: number) {
+    const upload = uploadedFiles[idx];
+    const storageRef = storageDocumentRefFromUri(upload?.uri);
+    if (!upload || !storageRef) return;
+    if (!window.confirm(`将“${upload.file.name}”移出当前案件？\n\n文件仍会保留在文件中心，可稍后重新归档。`)) return;
+
+    const actionKey = `unlink:${storageRef.docId}`;
+    setAttachmentActionBusy(actionKey);
+    try {
+      const response = await fetch(
+        `/api/v1/cases/${encodeURIComponent(storageRef.caseId)}/documents/${encodeURIComponent(storageRef.docId)}/case-link`,
+        { method: "DELETE", credentials: "include", cache: "no-store" },
+      );
+      if (!response.ok) throw new Error(await response.text().catch(() => ""));
+      setUploadedFiles((current) => current.filter((item) => item !== upload));
+      setAttachmentMenuIndex(null);
+      onDocumentsChanged?.();
+    } catch {
+      window.alert("移出案件失败，请稍后重试。");
+    } finally {
+      setAttachmentActionBusy(null);
+    }
+  }
+
+  async function deleteFilePermanently(idx: number) {
+    const upload = uploadedFiles[idx];
+    const storageRef = storageDocumentRefFromUri(upload?.uri);
+    if (!upload || !storageRef) return;
+    if (!window.confirm(`永久删除“${upload.file.name}”？\n\n该操作会删除文件、解析结果和索引，且无法恢复。`)) return;
+
+    const actionKey = `delete:${storageRef.docId}`;
+    setAttachmentActionBusy(actionKey);
+    try {
+      const response = await fetch(
+        `/api/v1/cases/${encodeURIComponent(storageRef.caseId)}/documents/${encodeURIComponent(storageRef.docId)}`,
+        { method: "DELETE", credentials: "include", cache: "no-store" },
+      );
+      if (!response.ok) throw new Error(await response.text().catch(() => ""));
+      setUploadedFiles((current) => current.filter((item) => item !== upload));
+      setAttachmentMenuIndex(null);
+      onDocumentsChanged?.();
+    } catch {
+      window.alert("永久删除失败，请稍后重试。");
+    } finally {
+      setAttachmentActionBusy(null);
+    }
   }
 
   /** Auto-upload files and fire a translation request — no manual send needed */
@@ -1387,7 +1449,54 @@ export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, pr
                     </svg>
                   )}
                   <span style={{ color: f.error ? "var(--red)" : "inherit" }}>{f.file.name}</span>
-                  {f.uri && <button onClick={() => removeFile(i)} aria-label={text.removeFile}>&times;</button>}
+                  {f.uri && (
+                    <>
+                      <button
+                        type="button"
+                        className="attachment-remove-request"
+                        onClick={() => removeFile(i)}
+                        aria-label={text.removeFromRequest}
+                        title={`${text.removeFromRequest}（文件仍保留在案件中）`}
+                      >
+                        <X size={12} />
+                      </button>
+                      <span className="attachment-actions-wrap">
+                        <button
+                          type="button"
+                          className="attachment-actions-trigger"
+                          onClick={() => setAttachmentMenuIndex((current) => current === i ? null : i)}
+                          aria-label="文件操作"
+                          aria-expanded={attachmentMenuIndex === i}
+                          title="文件操作"
+                        >
+                          <MoreHorizontal size={14} />
+                        </button>
+                        {attachmentMenuIndex === i && (
+                          <span className="attachment-actions-menu" role="menu">
+                            <button
+                              type="button"
+                              role="menuitem"
+                              disabled={attachmentActionBusy !== null}
+                              onClick={() => void removeFileFromCase(i)}
+                            >
+                              <FolderMinus size={14} />
+                              <span><strong>{text.removeFromCase}</strong><small>{text.removeFromCaseHint}</small></span>
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="danger"
+                              disabled={attachmentActionBusy !== null}
+                              onClick={() => void deleteFilePermanently(i)}
+                            >
+                              <Trash2 size={14} />
+                              <span><strong>{text.deleteFilePermanently}</strong><small>删除文件、解析结果和索引</small></span>
+                            </button>
+                          </span>
+                        )}
+                      </span>
+                    </>
+                  )}
                   {f.error && <button onClick={() => removeFile(i)} aria-label={text.removeFile}>&times;</button>}
                 </span>
               ))}

@@ -1998,6 +1998,77 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
 }
 .attachment-chip button:hover { opacity: 1; }
 
+.attachment-actions-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.attachment-chip .attachment-remove-request,
+.attachment-chip .attachment-actions-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+}
+
+.attachment-chip .attachment-remove-request:hover,
+.attachment-chip .attachment-actions-trigger:hover {
+  background: rgba(15, 23, 42, 0.08);
+}
+
+.attachment-actions-menu {
+  position: absolute;
+  z-index: 40;
+  right: 0;
+  bottom: calc(100% + 8px);
+  display: grid;
+  width: 236px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-elevated, #fff);
+  box-shadow: var(--shadow-lg);
+  color: var(--ink);
+}
+
+.attachment-chip .attachment-actions-menu > button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: var(--r-sm);
+  opacity: 1;
+  text-align: left;
+}
+
+.attachment-chip .attachment-actions-menu > button:hover {
+  background: var(--bg-subtle);
+}
+
+.attachment-chip .attachment-actions-menu > button.danger {
+  color: var(--red);
+}
+
+.attachment-actions-menu strong,
+.attachment-actions-menu small {
+  display: block;
+}
+
+.attachment-actions-menu strong {
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.attachment-actions-menu small {
+  margin-top: 2px;
+  color: var(--ink-muted);
+  font-size: 0.69rem;
+}
+
 /* Ring spinner for uploading state */
 .attachment-ring-spinner {
   animation: ring-spin 0.9s linear infinite;

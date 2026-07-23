@@ -231,6 +231,17 @@ export class CasesController {
         return this.documentsService.deleteDocument(caseId, user.id, docId);
     }
 
+    @Delete("cases/:caseId/documents/:docId/case-link")
+    async unlinkDocumentFromCase(@Req() request: FastifyRequest, @Param("caseId") caseId: string, @Param("docId") docId: string) {
+        const user = await this.authService.requireAuth(request);
+        if (!caseId.startsWith("temp_") && !caseId.startsWith("session_")) {
+            await this.casesService.getCase(caseId, user.orgId, user.id);
+        } else if (caseId.startsWith("session_")) {
+            await this.casesService.getSession(caseId, user.id);
+        }
+        return this.documentsService.unlinkDocumentFromCase(caseId, user.id, docId);
+    }
+
     @Patch("cases/:caseId/documents/:docId/status")
     async updateDocumentStatus(
         @Req() request: FastifyRequest,

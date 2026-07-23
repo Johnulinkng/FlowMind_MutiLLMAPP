@@ -180,7 +180,9 @@ GET /api/v1/legal/tasks/:taskId/events
 
 New translation and OA work must first create a durable task. `POST /api/v1/legal/tasks` requires an `Idempotency-Key` header and accepts `{ query, sessionId?, caseId? }`. Reusing the same key with the same payload returns the existing task; reusing it with different content returns `409`. Creation schedules execution in the api-gateway's Mongo-backed workflow worker immediately; opening SSE is not required to start the task. The returned task survives page navigation, refresh, SSE disconnects, and api-gateway process replacement because status, leases, execution fencing ids, stages, VFS checkpoints, audit data, and replayable events are persisted in MongoDB. A resumed translation reuses completed segment/QA checkpoints rather than generating a second copy. The worker polls queued/retryable tasks and recovers expired leases after an interrupted process.
 
-`GET /api/v1/legal/tasks/:taskId/events` is the SSE execution/reconnect endpoint. A disconnected browser only detaches its transport; it does not cancel the task. Reconnect with the same task id to replay persisted events and attach to an active worker. Expired execution leases become `retryable`. Explicit retry and cancellation use `POST /api/v1/legal/tasks/:taskId/retry` and `POST /api/v1/legal/tasks/:taskId/cancel`.
+`GET /api/v1/legal/tasks/:taskId/events` is the SSE execution/reconnect endpoint. A disconnected browser only detaches its transport; it does not cancel the task. Reconnect with the same task id to replay persisted events and attach to an active worker. Expired execution leases become `retryable`. When one execution attempt fails validation but the durable task can continue, the stream emits `task_snapshot(status=retryable)`, `task_retrying`, and `done(taskStatus=retryable)`; `done` closes only that transport and the client must reconnect to the same task id without clearing Canvas checkpoints. Explicit retry and cancellation use `POST /api/v1/legal/tasks/:taskId/retry` and `POST /api/v1/legal/tasks/:taskId/cancel`.
+
+A durable execution attempt must not persist an assistant completion, final Canvas message, successful usage row, or memory update until terminal validation succeeds. Retry checkpoints remain internal and resumable, but they must never be replayed as a completed answer.
 
 The legacy `GET /api/v1/legal/stream?q=...` entry remains for compatibility, but the workbench must use the task-first flow.
 
@@ -251,7 +253,7 @@ Task statuses are `queued | running | awaiting_input | retryable | success | deg
 All events have the shape `{ "type": string, "data": object }`.
 Switch on `type` to route each event to the correct UI component.
 
-Persistent task streams additionally emit `task_snapshot`, `task_stage`, `task_checkpoint`, `workflow_stage`, `task_outcome`, `terminology_preflight`, `translation_prompt_audit`, and `runtime_audit`. `workflow_stage.status` is `running | success | degraded | failed | review_required | cancelled`; cancelled tasks must also close any running child stage as `cancelled`, and clients must not infer success from a content chunk. `task_checkpoint` and `translation_prompt_audit` are diagnostic/audit events, not user-facing text. `runtime_audit` is persisted for diagnostics but must not expose model/provider internals in ordinary user-facing copy.
+Persistent task streams additionally emit `task_snapshot`, `task_stage`, `task_checkpoint`, `task_retrying`, `workflow_stage`, `task_outcome`, `terminology_preflight`, `translation_prompt_audit`, and `runtime_audit`. `workflow_stage.status` is `running | success | degraded | failed | review_required | cancelled`; cancelled tasks must also close any running child stage as `cancelled`, and clients must not infer success from a content chunk. `task_retrying` means the durable task is continuing under the same `taskId`; preserve Canvas/VFS checkpoints, discard any unvalidated completion prose, keep the execution trace visible, and reconnect. `task_checkpoint` and `translation_prompt_audit` are diagnostic/audit events, not user-facing text. `runtime_audit` is persisted for diagnostics but must not expose model/provider internals in ordinary user-facing copy.
 
 ### A. `session_created`
 Emitted when a new session is auto-created (only if `sessionId` was not provided).
@@ -2004,13 +2006,14 @@ When `canvasIntent === "translation"`, the dual-pane translation view supports p
 | `GET` | `/api/v1/cases/:caseId/documents` | Yes | List documents |
 | `GET` | `/api/v1/documents` | Yes | List the current user's document catalog, including legacy unfiled files |
 | `PATCH` | `/api/v1/documents/:docId/case` | Yes | Link a user-owned legacy document to a formal case without changing its storage URI |
+| `DELETE` | `/api/v1/cases/:caseId/documents/:docId/case-link` | Yes | Remove a document from the current case while keeping it as an unfiled File Center item |
 | `GET` | `/api/v1/documents/:docId/text` | Yes | Get owned document cached text and parse readiness for center preview |
 | `GET` | `/api/v1/documents/:docId/raw` | Yes | Stream an owned original document for PDF/image preview |
 | `POST` | `/api/v1/documents/:docId/catalog` | Yes | Retry lightweight catalog extraction without embedding |
 | `POST` | `/api/v1/documents/:docId/deep-parse` | Yes | Start owned lazy full parsing and Qdrant indexing |
 | `POST` | `/api/v1/documents/:docId/exact-parse` | Yes | Clear the owned exact cache and queue a fresh full-fidelity extraction for acceptance testing |
 | `PATCH` | `/api/v1/documents/:docId/catalog-review` | Yes | Confirm flexible catalog metadata and apply reviewed case fields |
-| `DELETE` | `/api/v1/cases/:caseId/documents/:docId` | Yes | Delete document |
+| `DELETE` | `/api/v1/cases/:caseId/documents/:docId` | Yes | Permanently delete the logical document, derived data, and its physical file only when no duplicate record still shares that file |
 | `PATCH` | `/api/v1/cases/:caseId/documents/:docId/status` | Yes | Update review status |
 | `GET` | `/api/v1/cases/:caseId/translations` | Yes | List translations |
 | `PUT` | `/api/v1/cases/:caseId/translations` | Yes | Save translation edits |

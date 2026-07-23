@@ -67,6 +67,12 @@ export function shouldRunTerminologyPreflight(sourceDocumentCount: number, sourc
     return sourceDocumentCount <= 1 && sourceCharacters <= TERMINOLOGY_PREFLIGHT_MAX_SOURCE_CHARS;
 }
 
+export function shouldPublishWorkflowCompletion(
+    executionError: { code: string; message: string } | null,
+): boolean {
+    return executionError === null;
+}
+
 function throwExactTranslationExtractionError(filename: string, err: any): never {
     const reason = err?.message || String(err || "unknown error");
     const error = new Error(`Translation source exact parsing failed for ${filename}: ${reason}`) as Error & {
@@ -193,7 +199,8 @@ export function buildTerminalTaskReplayEvents(
         });
     }
 
-    const content = String(assistantMessage?.content || "");
+    const canReplayPublishedCompletion = ["success", "degraded", "review_required"].includes(task.status);
+    const content = canReplayPublishedCompletion ? String(assistantMessage?.content || "") : "";
     const markerIndex = content.indexOf("__DRAFT_READY__");
     const replyText = (markerIndex >= 0 ? content.slice(0, markerIndex) : content).trim();
     const internalBlock = markerIndex >= 0 ? content.slice(markerIndex) : "";
@@ -766,6 +773,12 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                     const status = String(event.data?.status || "");
                     if (status === "success" || status === "degraded" || status === "review_required") {
                         taskReportedOutcome = { status, detail: event.data };
+                    } else if (status === "failed") {
+                        taskExecutionError = {
+                            code: String(event.data?.code || "WORKFLOW_FAILED"),
+                            message: String(event.data?.message || "Legal workflow failed validation"),
+                        };
+                        taskExecutionRetryable = event.data?.retryable !== false;
                     }
                 }
                 if (["document_parse_mode", "intent_classification_failed", "task_outcome", "terminology_preflight", "canvas_intent", "case_created", "translation_reconciliation"].includes(event.type)) {
@@ -1100,6 +1113,12 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 const status = String(event.data?.status || "");
                 if (status === "success" || status === "degraded" || status === "review_required") {
                     taskReportedOutcome = { status, detail: event.data };
+                } else if (status === "failed") {
+                    taskExecutionError = {
+                        code: String(event.data?.code || "WORKFLOW_FAILED"),
+                        message: String(event.data?.message || "Legal workflow failed validation"),
+                    };
+                    taskExecutionRetryable = event.data?.retryable !== false;
                 }
                 void this.workflowTaskService.recordEvent(workflowTask.id, "task_outcome", event.data || {}).catch(() => {});
             } else if (workflowTask && event.type === "runtime_audit") {
@@ -1146,8 +1165,12 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 }
             } else if (event.type === "done") {
                 if (shouldEmitStages && lastRunningProcessingStage) {
-                    emitProcessingStage(lastRunningProcessingStage, "done");
+                    emitProcessingStage(lastRunningProcessingStage, taskExecutionError ? "error" : "done");
                 }
+                // A durable task is not complete merely because the orchestrator closed
+                // one execution stream. The canonical done event is emitted below only
+                // after the Mongo-backed task status and final assistant message agree.
+                if (workflowTask) return;
             }
             writeToRawReply(event);
         };
@@ -2018,7 +2041,8 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 workflowTask.id,
                 workflowTask.executionId,
             );
-            if (finalMsgToSave && executionWritable) {
+            const completionPublishable = !workflowTask || shouldPublishWorkflowCompletion(taskExecutionError);
+            if (finalMsgToSave && executionWritable && completionPublishable) {
                 const streamInfo = this.activeStreams.get(threadId);
                 if (!streamInfo?.isCancelled && !streamInfo?.leaseLost) {
                     const processingEvents = bus.eventCache.filter(e => e.type === "processing_stage").map(e => e.data);
@@ -2046,7 +2070,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 persistedAssistantContent: finalMsgToSave || "",
             });
             
-            if (executionWritable) await this.storeService.appendUsage({
+            if (executionWritable && completionPublishable) await this.storeService.appendUsage({
                 id: `usage_${crypto.randomUUID().replace(/-/g, "")}`,
                 userId: user.id,
                 userLabel: user.displayName || user.id,
@@ -2069,7 +2093,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 } : {}),
             }).catch(() => {});
 
-            if (executionWritable && translationProviderUsage.callCount > 0) await this.storeService.appendUsage({
+            if (executionWritable && completionPublishable && translationProviderUsage.callCount > 0) await this.storeService.appendUsage({
                 id: `usage_${crypto.randomUUID().replace(/-/g, "")}`,
                 userId: user.id,
                 userLabel: user.displayName || user.id,
@@ -2093,7 +2117,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
             }).catch(() => {});
 
             // After successful generation, background extract long-term preferences
-            if (executionWritable) this.memoryService.extractUserPreferences(user.id, currentSessionId).catch(() => { });
+            if (executionWritable && completionPublishable) this.memoryService.extractUserPreferences(user.id, currentSessionId).catch(() => { });
 
         } catch (err: any) {
             emitProcessingStage(lastRunningProcessingStage ?? "business_processing", "error");
@@ -2120,7 +2144,6 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 type: "agent_status",
                 data: { agent: "system", status: "error", code, message, parseMode, retryable: taskExecutionRetryable },
             });
-            write({ type: "done", data: {} });
         } finally {
             await sessionTitleUpdatePromise;
             if (workflowTask && !taskPausedForTerminology) {
@@ -2136,6 +2159,9 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                         taskExecutionRetryable,
                         workflowTask.executionId,
                     ).catch(() => {});
+                    // Failed attempts may keep resumable checkpoints, but they must
+                    // never leave behind a user-visible assistant completion or usage row.
+                    await this.casesService.purgeWorkflowTaskOutputs(workflowTask.id).catch(() => {});
                 } else if (taskReportedOutcome) {
                     await this.workflowTaskService.complete(
                         workflowTask.id,
@@ -2148,6 +2174,28 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                         sessionId: currentSessionId,
                         caseId: workspaceCaseId,
                     }, workflowTask.executionId).catch(() => {});
+                }
+            }
+            if (workflowTask) {
+                const finalizedTask = await this.workflowTaskService.getOwned(workflowTask.id, user.id).catch(() => null);
+                if (finalizedTask) {
+                    writeToRawReply({ type: "task_snapshot", data: { task: finalizedTask } });
+                    if (finalizedTask.status === "retryable") {
+                        writeToRawReply({
+                            type: "task_retrying",
+                            data: {
+                                taskId: finalizedTask.id,
+                                status: finalizedTask.status,
+                                attempt: finalizedTask.attempt,
+                                maxAttempts: finalizedTask.maxAttempts,
+                                retryAfterMs: 1500,
+                            },
+                        });
+                    }
+                    writeToRawReply({
+                        type: "done",
+                        data: { taskId: finalizedTask.id, taskStatus: finalizedTask.status },
+                    });
                 }
             }
             if (sseHeartbeat) clearInterval(sseHeartbeat);

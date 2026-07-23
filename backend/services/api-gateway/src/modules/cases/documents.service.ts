@@ -3073,7 +3073,10 @@ export class DocumentsService {
 
         await this.store.documents.updateOne(
             { id: docId, lawyerId },
-            { $set: { workspaceCaseId: caseId } }
+            {
+                $set: { workspaceCaseId: caseId },
+                $unset: { autoArchiveStatus: "", autoArchiveReason: "" },
+            }
         );
         if (document.extractedMeta) {
             await this.applyExtractedMetaToCase(caseId, document.extractedMeta);
@@ -3091,13 +3094,42 @@ export class DocumentsService {
         return { linked: uniqueIds.length };
     }
 
+    async unlinkDocumentFromCase(caseId: string, lawyerId: string, docId: string) {
+        const document = await this.store.documents.findOne({ id: docId, lawyerId });
+        if (!document) throw new NotFoundException("Document not found");
+        const linkedCaseId = document.workspaceCaseId || document.caseId;
+        if (linkedCaseId !== caseId) throw new NotFoundException("Document is not linked to this case");
+
+        const unfiledCaseId = `unfiled_${lawyerId}`;
+        await this.store.documents.updateOne(
+            { id: docId, lawyerId },
+            {
+                $set: {
+                    caseId: unfiledCaseId,
+                    autoArchiveStatus: "unfiled",
+                    autoArchiveReason: "Removed from its case by the user; the file is still available in the file center.",
+                },
+                $unset: { workspaceCaseId: "" },
+            },
+        );
+        return { id: docId, caseId: unfiledCaseId, workspaceCaseId: null, status: "unfiled" };
+    }
+
     async deleteDocument(caseId: string, lawyerId: string, docId: string) {
-        const doc = await this.store.documents.findOne({ id: docId });
-        // Ensure ownership if not temp case
-        if (!caseId.startsWith("temp_") && doc?.lawyerId !== lawyerId) {
-            throw new Error("Unauthorized");
-        }
+        const doc = await this.store.documents.findOne({ id: docId, lawyerId });
         if (!doc) return { status: "deleted" };
+        const linkedCaseId = doc.workspaceCaseId || doc.caseId;
+        if (linkedCaseId !== caseId) throw new NotFoundException("Document is not linked to this case");
+
+        const sharedPhysicalFile = await this.store.documents.findOne({
+            id: { $ne: docId },
+            lawyerId,
+            $or: [
+                ...(doc.contentHash ? [{ contentHash: doc.contentHash }] : []),
+                ...(doc.registryId ? [{ registryId: doc.registryId }] : []),
+                { storagePath: doc.storagePath },
+            ],
+        });
 
         const QDRANT_URL = process.env.QDRANT_URL || "http://qdrant:6333";
 
@@ -3117,8 +3149,29 @@ export class DocumentsService {
             console.log(`[DocumentService] Deleting MongoDB opinions for Document ${docId}`);
             await this.store.oaOpinions.deleteMany({ documentId: docId });
 
-            console.log(`[DocumentService] Deleting MongoDB fileRegistry entries for Document ${docId}`);
-            await this.store.fileRegistry.deleteMany({ doc_id: docId });
+            if (sharedPhysicalFile) {
+                console.log(`[DocumentService] Repointing shared fileRegistry entries from ${docId} to ${sharedPhysicalFile.id}`);
+                await this.store.fileRegistry.updateMany(
+                    { doc_id: docId },
+                    {
+                        $set: {
+                            doc_id: sharedPhysicalFile.id,
+                            storage_path: sharedPhysicalFile.storagePath,
+                            original_filename: sharedPhysicalFile.filename,
+                            rag_namespace: sharedPhysicalFile.workspaceCaseId || sharedPhysicalFile.caseId,
+                            rag_status: sharedPhysicalFile.ragStatus || "not_indexed",
+                        },
+                    },
+                );
+            } else {
+                console.log(`[DocumentService] Deleting MongoDB fileRegistry entries for Document ${docId}`);
+                await this.store.fileRegistry.deleteMany({
+                    $or: [
+                        { doc_id: docId },
+                        ...(doc.registryId ? [{ raw_hash: doc.registryId }] : []),
+                    ],
+                });
+            }
 
             if (this.store.documentTextChunks) {
                 console.log(`[DocumentService] Deleting MongoDB text chunks for Document ${docId}`);
@@ -3129,7 +3182,7 @@ export class DocumentsService {
         }
 
         // 3. Delete physical files from disk (doc.storagePath and its cached text files)
-        if (doc.storagePath) {
+        if (doc.storagePath && !sharedPhysicalFile) {
             try {
                 console.log(`[DocumentService] Deleting storage file from disk: ${doc.storagePath}`);
                 await fs.unlink(doc.storagePath).catch(() => {});
@@ -3150,7 +3203,7 @@ export class DocumentsService {
         console.log(`[DocumentService] Deleting document metadata from MongoDB: ${docId}`);
         await this.store.documents.deleteOne({ id: docId });
 
-        return { status: "deleted" };
+        return { status: "deleted", physicalFileDeleted: !sharedPhysicalFile };
     }
 
     async updateDocumentStatus(caseId: string, lawyerId: string, docId: string, reviewStatus: string) {
