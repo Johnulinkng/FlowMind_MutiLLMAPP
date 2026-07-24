@@ -3,7 +3,7 @@ import { Body, Controller, Get, OnApplicationBootstrap, OnModuleDestroy, Post, P
 import * as crypto from "node:crypto";
 import * as path from "node:path";
 import { EventEmitter } from "node:events";
-import type { TranslationSourceExtractionAudit } from "@flowmind/contracts";
+import { applyJsonPatch, type JsonPatchOperation, type TranslationSourceExtractionAudit } from "@flowmind/contracts";
 
 import { AuthService } from "../auth/auth.service";
 import { CasesService } from "../cases/cases.service";
@@ -211,8 +211,23 @@ export function buildTerminalTaskReplayEvents(
     const canvasIntent = intentLine?.slice("__INTENT__:".length).trim();
     if (canvasIntent) events.push({ type: "canvas_intent", data: { intent: canvasIntent } });
 
+    const checkpointPaths = new Set(checkpoints.map(checkpoint => checkpoint.path));
     for (const checkpoint of checkpoints) {
         if (!isCanvasPersistedVfsPath(checkpoint.path)) continue;
+        // Structured translations already contain source text in segments.json
+        // and target text in draft_segments.json. Replaying their duplicate flat
+        // text files can add megabytes and blocks the browser before Canvas opens.
+        const directory = checkpoint.path.includes("/")
+            ? checkpoint.path.slice(0, checkpoint.path.lastIndexOf("/") + 1)
+            : "";
+        if (
+            checkpoint.path === `${directory}source.txt`
+            && checkpointPaths.has(`${directory}segments.json`)
+        ) continue;
+        if (
+            checkpoint.path === `${directory}draft.txt`
+            && checkpointPaths.has(`${directory}draft_segments.json`)
+        ) continue;
         events.push({
             type: "vfs_update",
             data: { path: checkpoint.path, content: checkpoint.content },
@@ -845,6 +860,10 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
         const finalVfsFiles: Record<string, string> = {};
         const workflowPersistencePromises: Array<Promise<unknown>> = [];
         const checkpointPersistenceChains = new Map<string, Promise<unknown>>();
+        const pendingPatchedCheckpoints = new Map<string, string>();
+        const patchCheckpointTimers = new Map<string, NodeJS.Timeout>();
+        const patchCheckpointLastSavedAt = new Map<string, number>();
+        const vfsRevisions = new Map<string, number>();
         const persistWorkflowMutation = (promise: Promise<unknown>) => {
             workflowPersistencePromises.push(promise.catch(() => undefined));
         };
@@ -863,6 +882,28 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
             checkpointPersistenceChains.set(path, next);
             persistWorkflowMutation(next);
         };
+        const flushPatchedCheckpoint = (path: string) => {
+            const content = pendingPatchedCheckpoints.get(path);
+            if (content === undefined) return;
+            pendingPatchedCheckpoints.delete(path);
+            const timer = patchCheckpointTimers.get(path);
+            if (timer) clearTimeout(timer);
+            patchCheckpointTimers.delete(path);
+            patchCheckpointLastSavedAt.set(path, Date.now());
+            persistWorkflowCheckpoint(path, content);
+        };
+        const schedulePatchedCheckpoint = (path: string, content: string) => {
+            pendingPatchedCheckpoints.set(path, content);
+            if (patchCheckpointTimers.has(path)) return;
+            const elapsed = Date.now() - (patchCheckpointLastSavedAt.get(path) || 0);
+            const delayMs = Math.max(0, 3_000 - elapsed);
+            const timer = setTimeout(() => flushPatchedCheckpoint(path), delayMs);
+            timer.unref?.();
+            patchCheckpointTimers.set(path, timer);
+        };
+        const flushAllPatchedCheckpoints = () => {
+            for (const path of pendingPatchedCheckpoints.keys()) flushPatchedCheckpoint(path);
+        };
         let generatedDraft = false;
         let requestCanvasCasePromotion: () => void = () => {};
 
@@ -878,6 +919,13 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                     const content = typeof event.data?.content === "string" ? event.data.content : "";
                     if (path && isCanvasPersistedVfsPath(path)) {
                         finalVfsFiles[path] = content;
+                        if (Number.isInteger(event.data?.revision)) {
+                            vfsRevisions.set(path, Number(event.data.revision));
+                        }
+                        pendingPatchedCheckpoints.delete(path);
+                        const timer = patchCheckpointTimers.get(path);
+                        if (timer) clearTimeout(timer);
+                        patchCheckpointTimers.delete(path);
                         persistWorkflowCheckpoint(path, content);
                     }
                     if (ARTIFACT_VFS_PATHS.has(path)) {
@@ -887,6 +935,25 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                             finalDraftBuffer = content;
                         }
                     }
+                } else if (event.type === "vfs_patch") {
+                    const path = String(event.data?.path || "");
+                    const baseRevision = Number(event.data?.baseRevision);
+                    const revision = Number(event.data?.revision);
+                    const operations = Array.isArray(event.data?.operations)
+                        ? event.data.operations as JsonPatchOperation[]
+                        : [];
+                    const currentRevision = vfsRevisions.get(path) ?? 0;
+                    if (!path || !isCanvasPersistedVfsPath(path) || currentRevision !== baseRevision) {
+                        throw new Error(`Rejected out-of-order VFS patch for ${path}: expected ${currentRevision}, got ${baseRevision}`);
+                    }
+                    const currentDocument = JSON.parse(finalVfsFiles[path] || "{}");
+                    const nextDocument = applyJsonPatch(currentDocument, operations);
+                    const content = JSON.stringify(nextDocument);
+                    finalVfsFiles[path] = content;
+                    vfsRevisions.set(path, revision);
+                    schedulePatchedCheckpoint(path, content);
+                    generatedDraft = true;
+                    requestCanvasCasePromotion();
                 } else if (event.type === "content_chunk") {
                     generatedDraft = true;
                     requestCanvasCasePromotion();
@@ -2198,6 +2265,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
         } finally {
             await sessionTitleUpdatePromise;
             if (workflowTask && !taskPausedForTerminology) {
+                flushAllPatchedCheckpoints();
                 await Promise.allSettled(workflowPersistencePromises);
                 const cancelled = Boolean(this.activeStreams.get(threadId)?.isCancelled);
                 if (cancelled) {

@@ -33,7 +33,11 @@ export const translate_document: Tool = {
 
 
 
-        const source = await waitForSourceText();
+        // The caller already owns the exact extracted text. Passing it directly
+        // avoids an 8-second cross-container VFS polling race; polling remains a
+        // compatibility fallback for older callers.
+        const directSource = typeof args.__sourceText === "string" ? args.__sourceText : "";
+        const source = directSource.trim() ? directSource : await waitForSourceText();
         if (!source || source.trim().length === 0) {
             bus?.emit_translation_failed(`source.txt wait timeout (${SOURCE_WAIT_TIMEOUT_MS}ms)`, []);
             return { error: `source.txt wait timeout (${SOURCE_WAIT_TIMEOUT_MS}ms). Cannot start segmented translation pipeline.` };

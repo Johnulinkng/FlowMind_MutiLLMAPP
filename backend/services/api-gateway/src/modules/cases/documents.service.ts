@@ -79,7 +79,7 @@ function hasMeaningfulExtractedText(text: string): boolean {
 const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
 const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
 const CASES_COLLECTION = "cases_collection";
-const EXACT_TEXT_STRUCTURE_VERSION = "office-native-body-v9";
+const EXACT_TEXT_STRUCTURE_VERSION = "pdf-hybrid-native-ocr-v10";
 export const OFFICE_TRANSLATION_STYLE_MAP = [
     "p[style-name='Spec Title'] => h1:fresh",
     "p[style-name='Spec Heading'] => h2:fresh",
@@ -1819,8 +1819,13 @@ export class DocumentsService {
             const failures: OfficeGraphicOcrFailure[] = [];
             const completedInputIds: string[] = [];
             const textDetectedInputIds: string[] = [];
+            const nativeTextInputIds: string[] = [];
+            const ocrInputIds: string[] = [];
+            const inputDurationMs: Record<string, number> = {};
             const settledInputIds = new Set<string>();
             let nextIndex = 0;
+            let completedPageCount = 0;
+            let lastReportedPageCount = 0;
             let circuitBreakerReason = "";
             let circuitBreakerPrimaryStatus: number | undefined;
             let circuitBreakerFallbackStatus: number | undefined;
@@ -1839,13 +1844,35 @@ export class DocumentsService {
                     const pageNo = currentIndex + 1;
                     const inputId = `page-${pageNo}`;
                     const pagePdf = pagePdfs[currentIndex]!;
+                    const pageStartedAt = Date.now();
                     try {
-                        const pageText = await retryWithBackoff(async () => {
-                            return await this.extractTextWithOcrFallback(pagePdf, path.basename(pagePdf), undefined, {
-                                cancellationCheck: async () => this.isCancellationRequested(docId, parseMode),
-                                includePageMarkers: false,
-                            });
-                        }, 2, 1500);
+                        let pageText = "";
+                        try {
+                            const nativeText = await this.runCommandOutput(
+                                "pdftotext",
+                                ["-layout", pagePdf, "-"],
+                                `PDF native text extraction page ${pageNo}`,
+                            );
+                            const quality = assessCatalogSourceQuality(nativeText);
+                            if (quality.publishable && quality.visibleCharacterCount >= 80) {
+                                pageText = nativeText;
+                                nativeTextInputIds.push(inputId);
+                            }
+                        } catch (nativeError: any) {
+                            console.warn(
+                                `[DocumentService] Native PDF extraction unavailable docId=${docId} `
+                                + `page=${pageNo}: ${nativeError?.message || nativeError}`,
+                            );
+                        }
+                        if (!pageText) {
+                            ocrInputIds.push(inputId);
+                            pageText = await retryWithBackoff(async () => {
+                                return await this.extractTextWithOcrFallback(pagePdf, path.basename(pagePdf), undefined, {
+                                    cancellationCheck: async () => this.isCancellationRequested(docId, parseMode),
+                                    includePageMarkers: false,
+                                });
+                            }, 2, 1500);
+                        }
                         const normalized = pageText.trim();
                         pageTexts[currentIndex] = `${PAGE_SEPARATOR_PREFIX}:${pageNo}§§>\n${normalized}`;
                         completedInputIds.push(inputId);
@@ -1868,6 +1895,29 @@ export class DocumentsService {
                                 + `fallbackStatus=${circuitBreakerFallbackStatus ?? "unknown"}`
                             );
                         }
+                    } finally {
+                        inputDurationMs[inputId] = Date.now() - pageStartedAt;
+                        completedPageCount += 1;
+                        const reportEvery = Math.max(1, Math.ceil(pagePdfs.length / 20));
+                        if (
+                            completedPageCount === pagePdfs.length
+                            || completedPageCount - lastReportedPageCount >= reportEvery
+                        ) {
+                            lastReportedPageCount = completedPageCount;
+                            await this.setProcessingProgress(
+                                docId,
+                                "text_extracting",
+                                `正在精确解析 ${completedPageCount}/${pagePdfs.length} 页`,
+                                18 + (completedPageCount / pagePdfs.length) * 37,
+                                completedPageCount,
+                                pagePdfs.length,
+                            ).catch(() => undefined);
+                        }
+                        console.log(
+                            `[DocumentPDF] page_complete docId=${docId} page=${pageNo}/${pagePdfs.length} `
+                            + `strategy=${nativeTextInputIds.includes(inputId) ? "native" : "ocr"} `
+                            + `elapsedMs=${inputDurationMs[inputId]}`,
+                        );
                     }
                 }
             });
@@ -1886,8 +1936,9 @@ export class DocumentsService {
             }
 
             console.log(
-                `[DocumentService] Exact paged OCR finished docId=${docId} provider=${getDocumentOcrProvider()} `
+                `[DocumentService] Exact hybrid PDF extraction finished docId=${docId} provider=${getDocumentOcrProvider()} `
                 + `totalPages=${pagePdfs.length} completedPages=${completedInputIds.length} failedPages=${failures.length} `
+                + `nativePages=${nativeTextInputIds.length} ocrPages=${ocrInputIds.length} `
                 + `failedInputIds=${failures.map(failure => failure.objectId).join(",") || "none"} `
                 + `circuitBreaker=${circuitBreakerReason ? "open" : "closed"} elapsedMs=${Date.now() - startedAt}`
             );
@@ -1917,10 +1968,15 @@ export class DocumentsService {
                 docId,
                 filename,
                 parseMode: "exact",
-                strategy: "pdf_paged_ocr",
+                strategy: "pdf_hybrid_native_ocr",
                 status: failures.length > 0 ? "failed" : "passed",
                 inputObjectCount: pagePdfs.length,
                 eligibleInputCount: pagePdfs.length,
+                ocrRequestCount: ocrInputIds.length,
+                nativeTextInputIds: [...nativeTextInputIds].sort(),
+                ocrInputIds: [...ocrInputIds].sort(),
+                inputDurationMs,
+                elapsedMs: Date.now() - startedAt,
                 completedInputIds: [...completedInputIds].sort(),
                 textDetectedInputIds: [...textDetectedInputIds].sort(),
                 skippedByPolicyInputIds: [],

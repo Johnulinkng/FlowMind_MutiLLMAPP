@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import type { TranslationProgressEvent, TranslationReconciliationReport, TranslationSegmentEvent, TranslationSegmentMeta } from "@flowmind/contracts";
+import type { JsonPatchOperation, TranslationProgressEvent, TranslationReconciliationReport, TranslationSegmentEvent, TranslationSegmentMeta } from "@flowmind/contracts";
 
 /**
  * AgentBus - per-session event bus for streaming agent events to SSE clients.
@@ -31,6 +31,13 @@ export class AgentBus extends EventEmitter {
         this.emit("event", {
             type: "vfs_update",
             data: { path, content, ...metadata, ts: Date.now() },
+        });
+    }
+
+    emit_vfs_patch(path: string, baseRevision: number, revision: number, operations: JsonPatchOperation[]) {
+        this.emit("event", {
+            type: "vfs_patch",
+            data: { path, baseRevision, revision, operations, ts: Date.now() },
         });
     }
 

@@ -4,6 +4,7 @@ import { useCallback, useRef, useState } from "react";
 import { OA_OPTIONS_BLOCK_REGEX, OA_OPTIONS_MARKER_REGEX, parseOaOptionsJson } from "@/lib/oa-options";
 import { withAppBasePath } from "@/lib/app-paths";
 import type { CanvasParagraphRevisionEvent } from "@/lib/canvas-revision";
+import { applyJsonPatch, type JsonPatchOperation } from "@flowmind/contracts";
 
 export interface TranslationSegmentMeta {
     id: string;
@@ -89,6 +90,7 @@ export interface AgentStreamState {
     statusEvents: AgentStatusEvent[];
     toolEvents: ToolEvent[];
     vfsFiles: Record<string, string>;     // path -> content
+    vfsRevisions: Record<string, number>;
     draftChunks: string[];
     draft: string;                         // full draft assembled from chunks
     replyChunks: string[];
@@ -123,6 +125,7 @@ export const INITIAL_STATE: AgentStreamState = {
     statusEvents: [],
     toolEvents: [],
     vfsFiles: {},
+    vfsRevisions: {},
     draftChunks: [],
     draft: "",
     replyChunks: [],
@@ -773,10 +776,54 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
             return {
                 ...prev,
                 vfsFiles: { ...prev.vfsFiles, [path]: content },
+                vfsRevisions: Number.isInteger(event.data?.revision)
+                    ? { ...prev.vfsRevisions, [path]: Number(event.data.revision) }
+                    : prev.vfsRevisions,
                 segments,
                 draftSegments,
                 translationProgress,
             };
+        }
+        case "vfs_patch": {
+            const path = String(event.data?.path || "");
+            const baseRevision = Number(event.data?.baseRevision);
+            const revision = Number(event.data?.revision);
+            const operations = Array.isArray(event.data?.operations)
+                ? event.data.operations as JsonPatchOperation[]
+                : [];
+            if (path !== "draft_segments.json" || (prev.vfsRevisions[path] ?? 0) !== baseRevision) {
+                return prev;
+            }
+            try {
+                const rawDraftSegments = Object.fromEntries(
+                    Object.entries(prev.draftSegments).map(([id, value]) => [id, {
+                        target: value.target,
+                        status: "translated",
+                        batchId: value.batchId,
+                    }]),
+                );
+                const patched = applyJsonPatch(rawDraftSegments, operations) as Record<string, any>;
+                const segmentMeta = new Map(prev.segments.map(segment => [segment.id, segment]));
+                const draftSegments = Object.fromEntries(Object.entries(patched).flatMap(([id, value]) => {
+                    const target = typeof value?.target === "string" ? value.target : "";
+                    if (!target) return [];
+                    return [[id, {
+                        id,
+                        order: segmentMeta.get(id)?.order ?? Number.MAX_SAFE_INTEGER,
+                        target,
+                        batchId: String(value?.batchId || "patch"),
+                    } satisfies TranslationSegmentEvent]];
+                }));
+                return {
+                    ...prev,
+                    draftSegments,
+                    vfsRevisions: { ...prev.vfsRevisions, [path]: revision },
+                };
+            } catch {
+                // A later authoritative vfs_update or reconnect checkpoint will
+                // repair the state; never apply a patch without its exact base.
+                return prev;
+            }
         }
         case "canvas_intent": {
             if (!prev.hasStructuredProcessingStage) {

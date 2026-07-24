@@ -1,4 +1,5 @@
 import type {
+    JsonPatchOperation,
     TranslationReconciliationReport,
     TranslationSegment,
     TranslationSegmentMeta,
@@ -1678,9 +1679,10 @@ export async function runSegmentedTranslation(
     }));
     bus?.emit_segment_parsed(segments.length, meta);
     bus?.emit_vfs(checkpointPaths.segments, JSON.stringify(meta, null, 2));
-    if (Object.keys(draftSegments).length > 0) {
-        bus?.emit_vfs(checkpointPaths.draftSegments, JSON.stringify(draftSegments, null, 2));
-    }
+    // Establish one authoritative base document. Subsequent batches only send
+    // RFC 6902 operations; the completed tool still publishes a final snapshot.
+    bus?.emit_vfs(checkpointPaths.draftSegments, JSON.stringify(draftSegments), { revision: 0 });
+    let draftSegmentsRevision = 0;
 
     let done = Object.keys(draftSegments).length;
     if (done > 0) {
@@ -1694,6 +1696,7 @@ export async function runSegmentedTranslation(
     const runBatch = async (batch: TranslationBatch) => {
         throwIfExecutionCancelled(threadId);
         const results = await translateBatch(batch, segmentMap, targetLanguage, glossary, stylePreferences, threadId);
+        const patchOperations: JsonPatchOperation[] = [];
         for (const segmentId of batch.segmentIds) {
             const target = (results[segmentId] ?? "").trim();
             if (!target) {
@@ -1707,6 +1710,11 @@ export async function runSegmentedTranslation(
                 batchId: batch.batchId,
                 updatedAt: new Date().toISOString(),
             };
+            patchOperations.push({
+                op: "add",
+                path: `/${segmentId.replaceAll("~", "~0").replaceAll("/", "~1")}`,
+                value: draftSegments[segmentId],
+            });
             outputOccurrences.push(segmentId);
             const seg = segmentMap.get(segmentId);
             if (seg) {
@@ -1724,14 +1732,16 @@ export async function runSegmentedTranslation(
                 percent: translationProgressPercent(done, segments.length),
             });
         }
-        bus?.emit_vfs(checkpointPaths.draftSegments, JSON.stringify(draftSegments, null, 2));
-        const partialDraft = segments
-            .slice()
-            .sort((left, right) => left.order - right.order)
-            .map(segment => draftSegments[segment.id]?.target || "")
-            .filter(Boolean)
-            .join("\n\n");
-        bus?.emit_vfs(checkpointPaths.draft, partialDraft);
+        if (patchOperations.length > 0) {
+            const baseRevision = draftSegmentsRevision;
+            draftSegmentsRevision += 1;
+            bus?.emit_vfs_patch(
+                checkpointPaths.draftSegments,
+                baseRevision,
+                draftSegmentsRevision,
+                patchOperations,
+            );
+        }
     };
 
     try {

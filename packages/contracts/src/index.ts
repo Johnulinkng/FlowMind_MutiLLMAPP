@@ -242,6 +242,58 @@ export interface TranslationSegmentEvent {
   batchId: string;
 }
 
+export type JsonPatchOperation =
+  | { op: "add" | "replace"; path: string; value: unknown }
+  | { op: "remove"; path: string };
+
+export interface VfsPatchEvent {
+  path: string;
+  baseRevision: number;
+  revision: number;
+  operations: JsonPatchOperation[];
+}
+
+function decodeJsonPointerToken(token: string): string {
+  return token.replaceAll("~1", "/").replaceAll("~0", "~");
+}
+
+export function encodeJsonPointerToken(token: string): string {
+  return token.replaceAll("~", "~0").replaceAll("/", "~1");
+}
+
+export function applyJsonPatch<T>(document: T, operations: JsonPatchOperation[]): T {
+  const root = structuredClone(document) as any;
+  for (const operation of operations) {
+    if (!operation.path.startsWith("/")) {
+      throw new Error(`Invalid JSON Patch path: ${operation.path}`);
+    }
+    const tokens = operation.path.slice(1).split("/").map(decodeJsonPointerToken);
+    if (tokens.length === 0) throw new Error("Root JSON Patch operations are not supported");
+    let parent = root;
+    for (const token of tokens.slice(0, -1)) {
+      if (parent === null || typeof parent !== "object" || !(token in parent)) {
+        throw new Error(`JSON Patch parent does not exist: ${operation.path}`);
+      }
+      parent = parent[token];
+    }
+    const key = tokens[tokens.length - 1]!;
+    if (parent === null || typeof parent !== "object") {
+      throw new Error(`JSON Patch parent is not an object: ${operation.path}`);
+    }
+    if (operation.op === "remove") {
+      if (Array.isArray(parent)) parent.splice(Number(key), 1);
+      else delete parent[key];
+    } else if (Array.isArray(parent)) {
+      if (key === "-") parent.push(structuredClone(operation.value));
+      else if (operation.op === "add") parent.splice(Number(key), 0, structuredClone(operation.value));
+      else parent[Number(key)] = structuredClone(operation.value);
+    } else {
+      parent[key] = structuredClone(operation.value);
+    }
+  }
+  return root as T;
+}
+
 export interface TranslationProgressEvent {
   done: number;
   total: number;
@@ -268,6 +320,13 @@ export interface TranslationSourceExtractionAudit {
   ocrInputBytes?: number;
   /** Eligible objects that reused an already-started OCR result for identical content. */
   deduplicatedInputCount?: number;
+  /** Page/object IDs satisfied by deterministic native text extraction. */
+  nativeTextInputIds?: string[];
+  /** Page/object IDs that required the OCR provider chain. */
+  ocrInputIds?: string[];
+  /** End-to-end extraction time per page/object, in milliseconds. */
+  inputDurationMs?: Record<string, number>;
+  elapsedMs?: number;
   completedInputIds: string[];
   textDetectedInputIds: string[];
   skippedByPolicyInputIds: string[];

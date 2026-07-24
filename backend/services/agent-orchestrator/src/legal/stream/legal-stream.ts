@@ -890,6 +890,7 @@ async function runTranslationFastPath(
             __translationCheckpointPrefix: checkpointPrefix,
             __currentUserQuery: userQuery,
             __isFastPath: true,
+            __sourceText: source.text,
         });
         const latencyMs = Date.now() - startedAt;
 

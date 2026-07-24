@@ -422,6 +422,126 @@ function countReadableChars(text: string): number {
     return cjkCount + latinCount;
 }
 
+function MeasuredVirtualRow({
+    top,
+    width,
+    onHeight,
+    children,
+}: {
+    top: number;
+    width: string;
+    onHeight: (height: number) => void;
+    children: ReactNode;
+}) {
+    const rowRef = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        const element = rowRef.current;
+        if (!element) return;
+        const publish = () => onHeight(Math.max(72, Math.ceil(element.getBoundingClientRect().height)));
+        publish();
+        const observer = new ResizeObserver(publish);
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, [onHeight]);
+    return (
+        <div ref={rowRef} style={{ position: "absolute", top, left: 0, width }}>
+            {children}
+        </div>
+    );
+}
+
+function VirtualizedTranslationCanvas({
+    count,
+    mode,
+    renderSource,
+    renderTarget,
+}: {
+    count: number;
+    mode: "compare" | "source" | "target";
+    renderSource: (index: number) => ReactNode;
+    renderTarget: (index: number) => ReactNode;
+}) {
+    const viewportRef = useRef<HTMLDivElement>(null);
+    const heightsRef = useRef(new Map<number, number>());
+    const [layoutVersion, setLayoutVersion] = useState(0);
+    const [viewport, setViewport] = useState({ top: 0, height: 720 });
+    const estimatedHeight = 150;
+    const offsets = useMemo(() => {
+        const next = new Array<number>(count + 1);
+        next[0] = 0;
+        for (let index = 0; index < count; index += 1) {
+            next[index + 1] = next[index]! + (heightsRef.current.get(index) || estimatedHeight);
+        }
+        return next;
+    }, [count, layoutVersion]);
+    const overscan = 900;
+    let start = 0;
+    while (start < count && offsets[start + 1]! < viewport.top - overscan) start += 1;
+    let end = start;
+    while (end < count && offsets[end]! < viewport.top + viewport.height + overscan) end += 1;
+    const indices = Array.from({ length: Math.max(0, end - start) }, (_, offset) => start + offset);
+
+    useEffect(() => {
+        const element = viewportRef.current;
+        if (!element) return;
+        const update = () => setViewport({ top: element.scrollTop, height: element.clientHeight || 720 });
+        update();
+        const observer = new ResizeObserver(update);
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, []);
+
+    return (
+        <div
+            ref={viewportRef}
+            onScroll={(event) => setViewport({
+                top: event.currentTarget.scrollTop,
+                height: event.currentTarget.clientHeight || 720,
+            })}
+            style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden" }}
+            data-virtualized-segments={count}
+        >
+            <div
+                className="translation-pane-heading"
+                style={{
+                    position: "sticky",
+                    top: 0,
+                    zIndex: 4,
+                    display: "grid",
+                    gridTemplateColumns: mode === "compare" ? "minmax(0, 1fr) minmax(0, 1fr)" : "minmax(0, 1fr)",
+                    background: "var(--paper)",
+                }}
+            >
+                {mode !== "target" && <span style={{ textAlign: "center" }}>原文 Source</span>}
+                {mode !== "source" && <span style={{ textAlign: "center" }}>译文 Translation</span>}
+            </div>
+            <div style={{ position: "relative", height: offsets[count] || 0 }}>
+                {indices.map(index => (
+                    <MeasuredVirtualRow
+                        key={index}
+                        top={offsets[index] || 0}
+                        width="100%"
+                        onHeight={(height) => {
+                            if (heightsRef.current.get(index) === height) return;
+                            heightsRef.current.set(index, height);
+                            setLayoutVersion(version => version + 1);
+                        }}
+                    >
+                        <div style={{
+                            display: "grid",
+                            gridTemplateColumns: mode === "compare" ? "minmax(0, 1fr) minmax(0, 1fr)" : "minmax(0, 1fr)",
+                            alignItems: "stretch",
+                        }}>
+                            {mode !== "target" && <div style={{ minWidth: 0, borderRight: mode === "compare" ? "1px solid var(--paper-border)" : undefined }}>{renderSource(index)}</div>}
+                            {mode !== "source" && <div style={{ minWidth: 0 }}>{renderTarget(index)}</div>}
+                        </div>
+                    </MeasuredVirtualRow>
+                ))}
+            </div>
+        </div>
+    );
+}
+
 export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose, vfsFiles, onDiscuss, paragraphRevision, onDismissParagraphRevision, saveStatus = "idle", onCanvasDraftChange, onTranslationDraftChange, onSelectTranslationDoc }: ArtifactsPanelProps) {
     const MAX_TRANSLATION_EDIT_HEIGHT = 320;
     const [activeTab, setActiveTab] = useState<"document" | "sources">("document");
@@ -761,6 +881,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
 
     const renderSourceAsFullMarkdown = isTranslation && !segmentedMode && sourceParagraphs.length === 0 && hasStructuralMarkdown(sourceFullMarkdown);
     const renderTargetAsFullMarkdown = isTranslation && !segmentedMode && displayParagraphs.length === 0 && editingParagraph === null && hasStructuralMarkdown(translationFullMarkdown);
+    const useVirtualizedTranslation = segmentedMode && orderedSegments.length >= 200;
 
     useEffect(() => {
         const activeDoc = readActiveTranslationDoc();
@@ -2068,7 +2189,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
     const estimatedHeight = draft && isGenerating ? getHeight("draft") : undefined;
 
     useEffect(() => {
-        if (translationViewMode !== "compare" || renderSourceAsFullMarkdown || renderTargetAsFullMarkdown) {
+        if (useVirtualizedTranslation || translationViewMode !== "compare" || renderSourceAsFullMarkdown || renderTargetAsFullMarkdown) {
             return;
         }
 
@@ -2161,7 +2282,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                 targetOuter.style.removeProperty("min-height");
             });
         };
-    }, [displayParagraphs.length, documentKey, isContentReady, isExpanded, renderSourceAsFullMarkdown, renderTargetAsFullMarkdown, sourceParagraphs.length, translationViewMode]);
+    }, [displayParagraphs.length, documentKey, isContentReady, isExpanded, renderSourceAsFullMarkdown, renderTargetAsFullMarkdown, sourceParagraphs.length, translationViewMode, useVirtualizedTranslation]);
 
     const uploadedSourceContent = sourceDocText || vfsFiles?.["source.txt"] || "";
     const referenceContent = (isTranslation || isOaDrafting)
@@ -2816,6 +2937,105 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
         const translatedRenderBlocks = buildRenderBlocks(displayParagraphs, displayBreaks);
         const showSourcePane = translationViewMode !== "target";
         const showTargetPane = translationViewMode !== "source";
+        if (useVirtualizedTranslation) {
+            return (
+                <div className={`translation-canvas view-${translationViewMode}${isExpanded ? " expanded" : ""}`} style={{ display: "flex", flex: 1, minHeight: 0, overflow: "hidden" }}>
+                    <VirtualizedTranslationCanvas
+                        count={orderedSegments.length}
+                        mode={translationViewMode}
+                        renderSource={(idx) => {
+                            const segment = orderedSegments[idx];
+                            const para = sourceParagraphs[idx] ?? segment?.source ?? "";
+                            const startsPage = segment?.pageNumber && (idx === 0 || orderedSegments[idx - 1]?.pageNumber !== segment.pageNumber);
+                            return (
+                                <div
+                                    data-para-idx={idx}
+                                    onClick={() => focusSourceParagraph(idx)}
+                                    className={[
+                                        "translation-source-block",
+                                        layoutStyles.block,
+                                        segment ? `segment-${segment.type}` : "",
+                                        segment?.headingLevel ? `heading-level-${segment.headingLevel}` : "",
+                                        activeSourceIndex === idx ? "active" : "",
+                                    ].filter(Boolean).join(" ")}
+                                    style={{ minHeight: "100%" }}
+                                >
+                                    {startsPage ? <div style={{ fontSize: 11, color: "var(--paper-ink-muted)", marginBottom: 6 }}>第 {segment.pageNumber} 页</div> : null}
+                                    <div>{renderTerminologyMarkdown(stripPageBreakMarkers(para), "source")}</div>
+                                </div>
+                            );
+                        }}
+                        renderTarget={(idx) => {
+                            const segment = orderedSegments[idx];
+                            const para = displayParagraphs[idx] ?? "";
+                            const sourceContext = sourceParagraphs[idx] ?? segment?.source ?? "";
+                            const isActiveTranslation = activeTransIndex === idx;
+                            const paragraphContext: CanvasParagraphContext = {
+                                mode: "translation",
+                                documentId: readActiveTranslationDoc()?.draftPath || documentKey || "translation:draft",
+                                documentTitle: translationActiveDocTitle || "译文",
+                                paragraphIndex: idx,
+                                paragraphText: para,
+                                sourceText: sourceContext,
+                            };
+                            const hasRevision = paragraphRevision?.context.mode === "translation"
+                                && paragraphRevision.context.documentId === paragraphContext.documentId
+                                && paragraphRevision.context.paragraphIndex === idx;
+                            return (
+                                <div
+                                    data-trans-idx={idx}
+                                    className={[
+                                        "translation-paragraph-block",
+                                        layoutStyles.block,
+                                        isActiveTranslation ? "active" : "",
+                                        editingParagraph === idx ? "editing" : "",
+                                        editedParaIndices.has(idx) ? "edited" : "",
+                                        segment ? `segment-${segment.type}` : "",
+                                    ].filter(Boolean).join(" ")}
+                                    style={{ minHeight: "100%" }}
+                                    onClick={(event) => {
+                                        if (isInteractiveParagraphTarget(event.target)) {
+                                            focusTranslationParagraph(idx);
+                                        } else if (isActiveTranslation && editingParagraph !== idx && !hasRevision) {
+                                            startParagraphEdit(idx, para);
+                                        } else {
+                                            focusTranslationParagraph(idx);
+                                        }
+                                    }}
+                                >
+                                    {hasRevision ? renderCanvasParagraphRevision() : editingParagraph === idx ? (
+                                        <TiptapEditor
+                                            initialContent={editingParagraphText}
+                                            onChange={(markdown) => setEditingParagraphText(markdown)}
+                                            onBlur={() => finishParagraphEdit(idx, editingParagraphText)}
+                                            terms={[]}
+                                            onHoverTerm={() => {}}
+                                        />
+                                    ) : para ? (
+                                        <div className={editorStyles.blockContentReadonly} style={{ cursor: "text" }}>
+                                            {renderTextWithPropagatedEdits(stripPageBreakMarkers(para), idx, sourceContext)}
+                                        </div>
+                                    ) : (
+                                        <div style={{ color: "var(--paper-ink-muted)", fontSize: 12 }}>等待该段译文…</div>
+                                    )}
+                                    {renderTermSuggestion(idx)}
+                                    {isActiveTranslation && editingParagraph !== idx && !hasRevision && (
+                                        <div className="para-action-bar" onClick={(event) => event.stopPropagation()}>
+                                            <button className="para-action-btn" type="button" onClick={() => onDiscuss?.(paragraphContext)}>
+                                                <Sparkles size={13} /> 询问 AI
+                                            </button>
+                                            <button className="para-action-btn" type="button" onClick={() => startParagraphEdit(idx, para)}>
+                                                <Pencil size={13} /> 编辑
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        }}
+                    />
+                </div>
+            );
+        }
         return (
             <div className={`translation-canvas view-${translationViewMode}${isExpanded ? " expanded" : ""}`} style={{ display: "flex", flexDirection: "row", flex: 1, overflow: "hidden", minHeight: 0 }}>
                 {showSourcePane && (

@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@chenglou/pretext": "file:../pretext",
+    "@flowmind/contracts": "file:../../packages/contracts",
     "@tiptap/core": "^3.27.1",
     "@tiptap/extension-underline": "^3.27.1",
     "@tiptap/markdown": "^3.27.1",

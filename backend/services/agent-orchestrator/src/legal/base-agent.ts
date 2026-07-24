@@ -391,20 +391,21 @@ export class DeepAgent {
                     const toolFnName = tc.function.name?.includes("write_file") ? "write_file" : tc.function.name;
                     const toolFn = toolMap.get(toolFnName);
                     let toolResult: any;
+                    let translationSourceText = "";
 
                     // Mark translation mode when translate_document tool is invoked
                     // and eagerly fetch + emit source document text so the left
                     // comparison pane populates before streaming begins.
                     if (toolFnName === "translate_document") {
                         isTranslationMode = true;
-                        const sourceText = await fetchExactSourceTextFromDocs(opts.promptContext);
-                        if (sourceText.length === 0) {
+                        translationSourceText = await fetchExactSourceTextFromDocs(opts.promptContext);
+                        if (translationSourceText.length === 0) {
                             console.log("[BaseAgent] No attachmentDocIds source text available for translation");
-                        } else if (looksLikePromptContamination(sourceText)) {
+                        } else if (looksLikePromptContamination(translationSourceText)) {
                             throw new Error("Source document text rejected due to prompt contamination markers");
                         } else {
-                            globalVFS.write("source.txt", sourceText);
-                            console.log(`[BaseAgent] Emitted source.txt from attachmentDocIds (${sourceText.length} chars)`);
+                            globalVFS.write("source.txt", translationSourceText);
+                            console.log(`[BaseAgent] Emitted source.txt from attachmentDocIds (${translationSourceText.length} chars)`);
                         }
                     }
 
@@ -477,6 +478,7 @@ export class DeepAgent {
                             if (opts.promptContext?.attachmentDocIds) args.__attachmentDocIds = opts.promptContext.attachmentDocIds;
                             if (opts.promptContext?.geminiFileRefs) args.__geminiFileRefs = opts.promptContext.geminiFileRefs;
                             if (opts.promptContext?.translationTerminology) args.__translationTerminology = opts.promptContext.translationTerminology;
+                            if (toolFnName === "translate_document" && translationSourceText) args.__sourceText = translationSourceText;
                             if (opts.promptContext?.userPreferences) args.__translationStylePreferences = opts.promptContext.userPreferences;
                             if (docBlocks.length > 0) args.__documentContext = docBlocks.join("\n\n");
                             if (opts.promptContext?.structuredHistory) args.__structuredHistory = opts.promptContext.structuredHistory;
@@ -611,6 +613,11 @@ export class DeepAgent {
                     }
 
                     bus?.emit_tool(toolFnName, toolResult.error ? "error" : "success", undefined, latencyMs);
+
+                    if (toolFnName === "translate_document" && toolResult?.error) {
+                        bus?.emit_status("translator", "error", String(toolResult.error), { retryable: true });
+                        throw new Error(String(toolResult.error));
+                    }
 
                     if (toolFnName === "draft_oa_reply" && toolResult?.error) {
                         bus?.emit_status("drafter", "error", "OA 正式起草没有完成，我已经停止自动重试，避免反复回到策略选择。请稍后重试或让我继续排查后台阶段错误。");

@@ -50,6 +50,20 @@ test("large or multi-document translations do not block on terminology preflight
   assert.equal(shouldRunTerminologyPreflight(2, 8_000), false);
 });
 
+test("structured terminal translation replay omits duplicate flat source and draft files", () => {
+  const task = { id: "task_structured", status: "success" } as StoredWorkflowTask;
+  const checkpoints = [
+    { path: "source.txt", content: "duplicated source" },
+    { path: "segments.json", content: "[{\"id\":\"seg_1\",\"source\":\"source\"}]" },
+    { path: "draft.txt", content: "duplicated target" },
+    { path: "draft_segments.json", content: "{\"seg_1\":{\"target\":\"target\"}}" },
+  ] as StoredWorkflowTaskCheckpoint[];
+  const replayedPaths = buildTerminalTaskReplayEvents(task, null, checkpoints)
+    .filter(event => event.type === "vfs_update")
+    .map(event => event.data.path);
+  assert.deepEqual(replayedPaths, ["segments.json", "draft_segments.json"]);
+});
+
 test("failed workflow attempts never publish or replay a completed assistant answer", () => {
   assert.equal(shouldPublishWorkflowCompletion(null), true);
   assert.equal(shouldPublishWorkflowCompletion({ code: "SEGMENT_MISMATCH", message: "3 segments missing" }), false);

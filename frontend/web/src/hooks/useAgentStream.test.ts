@@ -3,6 +3,42 @@ import { test } from "node:test";
 
 import { applyEvent, INITIAL_STATE } from "./useAgentStream";
 
+test("RFC 6902 VFS deltas update large translation state only from the matching revision", () => {
+  const parsed = applyEvent({
+    ...INITIAL_STATE,
+    segments: [
+      { id: "seg_1", order: 0, type: "paragraph", source: "one" },
+      { id: "seg_2", order: 1, type: "paragraph", source: "two" },
+    ],
+  }, {
+    type: "vfs_update",
+    data: { path: "draft_segments.json", content: "{}", revision: 0 },
+  });
+  const patched = applyEvent(parsed, {
+    type: "vfs_patch",
+    data: {
+      path: "draft_segments.json",
+      baseRevision: 0,
+      revision: 1,
+      operations: [{ op: "add", path: "/seg_1", value: { target: "ONE", batchId: "batch_1" } }],
+    },
+  });
+  assert.equal(patched.draftSegments.seg_1?.target, "ONE");
+  assert.equal(patched.vfsRevisions["draft_segments.json"], 1);
+
+  const outOfOrder = applyEvent(patched, {
+    type: "vfs_patch",
+    data: {
+      path: "draft_segments.json",
+      baseRevision: 0,
+      revision: 2,
+      operations: [{ op: "add", path: "/seg_2", value: { target: "TWO", batchId: "batch_2" } }],
+    },
+  });
+  assert.equal(outOfOrder, patched);
+  assert.equal(outOfOrder.draftSegments.seg_2, undefined);
+});
+
 test("retryable task snapshots preserve canvas checkpoints and return to a working state", () => {
   const previous = {
     ...INITIAL_STATE,

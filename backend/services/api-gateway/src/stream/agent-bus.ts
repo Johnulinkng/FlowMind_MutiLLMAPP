@@ -25,7 +25,7 @@ export class AgentBus extends EventEmitter {
         // zero and can resend hundreds of megabytes of obsolete VFS snapshots.
         // The latest draft_segments.json plus translation_progress is the
         // authoritative compact recovery state.
-        if (event.type === "segment_translated" || event.type === "translation_prompt_audit") return;
+        if (event.type === "segment_translated" || event.type === "translation_prompt_audit" || event.type === "vfs_patch") return;
 
         const replacementKey = (() => {
             if (event.type === "vfs_update") return `vfs:${String(event.data?.path || "")}`;
