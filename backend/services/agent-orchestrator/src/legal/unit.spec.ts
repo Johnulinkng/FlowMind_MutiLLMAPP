@@ -61,6 +61,7 @@ test("Segmented translation: segmentation and batching", async (t) => {
         buildBatches,
         buildTranslationBatchMessages,
         estimateTranslationOutputTokens,
+        isLanguageNeutralIdentifierText,
         reconcileTranslationSegments,
         scopeSelectionPayload,
         translationProgressPercent,
@@ -107,6 +108,14 @@ test("Segmented translation: segmentation and batching", async (t) => {
         assert.strictEqual(segments[0]?.id, "seg_0001");
         assert.strictEqual(segments[0]?.source, "Title");
         assert.strictEqual(segments[0]?.headingLevel, 1);
+    });
+
+    await t.test("accepts language-neutral patent identifiers as faithful pass-through text", () => {
+        assert.equal(isLanguageNeutralIdentifierText("102013204510.7 2013.03.15 DE"), true);
+        assert.equal(isLanguageNeutralIdentifierText("H02J 7/00 (2006.01)"), true);
+        assert.equal(isLanguageNeutralIdentifierText("CN 104052102 A"), true);
+        assert.equal(isLanguageNeutralIdentifierText("BATTERY MODULE 2013"), false);
+        assert.equal(isLanguageNeutralIdentifierText("蓄电池模块 2013"), false);
     });
 
     await t.test("keeps heading semantics as metadata without leaking markdown markers into translation text", () => {

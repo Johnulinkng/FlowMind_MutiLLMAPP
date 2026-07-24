@@ -965,12 +965,31 @@ function comparableText(text: string): string {
         .toLowerCase();
 }
 
+export function isLanguageNeutralIdentifierText(text: string): boolean {
+    const value = String(text || "").trim();
+    if (!value || !/\d/.test(value)) return false;
+    if (/[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(value)) return false;
+    if (/[a-z]/.test(value)) return false;
+
+    const uppercaseTokens = value.match(/[A-Z]+/g) ?? [];
+    if (uppercaseTokens.some(token => token.length > 4)) return false;
+
+    const digitCount = (value.match(/\d/g) ?? []).length;
+    const letterCount = (value.match(/[A-Z]/g) ?? []).length;
+    return letterCount === 0 || (uppercaseTokens.length > 0 && digitCount >= letterCount);
+}
+
 function looksCopiedFromSource(source: string, target: string, targetLanguage: SupportedTranslationLanguage): boolean {
     if (source.includes("PAGE_OCR_FAILED") || source.includes("[PAGE OCR FAILED]")) return false;
 
     if (source.trim().startsWith("```") || source.trim().startsWith("~~~")) {
         return false;
     }
+
+    // Patent numbers, priority data and IPC codes are language-neutral. A
+    // faithful translation must preserve them verbatim rather than retrying
+    // until the model invents a textual difference.
+    if (isLanguageNeutralIdentifierText(source)) return false;
 
     const sourceLanguage = detectTextLanguage(source);
     if (sourceLanguage === targetLanguage) return false;

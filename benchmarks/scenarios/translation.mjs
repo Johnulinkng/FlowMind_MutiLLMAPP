@@ -38,7 +38,8 @@ const translationScenario = {
           checks: {
             hasAssistantReply: payload.messages.assistantContent.trim().length > 0,
             hasDraftEvent: (payload.stream.eventTypeCount.draft_snapshot || 0) > 0
-              || (payload.stream.eventTypeCount.content_chunk || 0) > 0,
+              || (payload.stream.eventTypeCount.content_chunk || 0) > 0
+              || (payload.stream.eventTypeCount.vfs_patch || 0) > 0,
             segmentReconciliationPassed: payload.canvasAudit?.reconciliation?.status === "passed",
             segmentSetsMatch: Boolean(payload.canvasAudit)
               && payload.canvasAudit.missingOutputSegmentIds.length === 0
