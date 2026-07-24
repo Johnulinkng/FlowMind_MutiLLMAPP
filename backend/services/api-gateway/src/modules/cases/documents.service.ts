@@ -91,7 +91,7 @@ export function shouldUseScannedPdfBatch(
 const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
 const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
 const CASES_COLLECTION = "cases_collection";
-const EXACT_TEXT_STRUCTURE_VERSION = "pdf-adaptive-batch-ocr-v11";
+const EXACT_TEXT_STRUCTURE_VERSION = "pdf-adaptive-batch-recovery-v12";
 export const OFFICE_TRANSLATION_STYLE_MAP = [
     "p[style-name='Spec Title'] => h1:fresh",
     "p[style-name='Spec Heading'] => h2:fresh",
@@ -1835,6 +1835,7 @@ export class DocumentsService {
         const completedInputIds: string[] = [];
         const textDetectedInputIds: string[] = [];
         const failures: OfficeGraphicOcrFailure[] = [];
+        const recoveryPageIndexes = new Set<number>();
         const inputDurationMs: Record<string, number> = {};
         const batches: number[][] = [];
         for (let index = 0; index < pagePdfs.length; index += EXACT_PDF_OCR_BATCH_SIZE) {
@@ -1887,8 +1888,7 @@ export class DocumentsService {
                         const inputId = `page-${pageIndex + 1}`;
                         const text = String(results[inputId] || "").trim();
                         if (!hasMeaningfulExtractedText(text)) {
-                            failures.push({ objectId: inputId, reason: "Batch OCR returned empty text" });
-                            pageTexts[pageIndex] = `${PAGE_SEPARATOR_PREFIX}:${pageIndex + 1}§§>\n${EXACT_PAGE_FAILED_PLACEHOLDER}`;
+                            recoveryPageIndexes.add(pageIndex);
                             continue;
                         }
                         pageTexts[pageIndex] = `${PAGE_SEPARATOR_PREFIX}:${pageIndex + 1}§§>\n${text}`;
@@ -1897,9 +1897,7 @@ export class DocumentsService {
                     }
                 } catch (error: any) {
                     for (const pageIndex of pageIndexes) {
-                        const inputId = `page-${pageIndex + 1}`;
-                        failures.push({ objectId: inputId, reason: String(error?.message || error).slice(0, 1_000) });
-                        pageTexts[pageIndex] = `${PAGE_SEPARATOR_PREFIX}:${pageIndex + 1}§§>\n${EXACT_PAGE_FAILED_PLACEHOLDER}`;
+                        recoveryPageIndexes.add(pageIndex);
                     }
                 } finally {
                     const batchDurationMs = Date.now() - batchStartedAt;
@@ -1923,6 +1921,67 @@ export class DocumentsService {
             }
         });
         await Promise.all(workers);
+
+        const recoveryIndexes = [...recoveryPageIndexes].sort((a, b) => a - b);
+        if (recoveryIndexes.length > 0) {
+            console.warn(
+                `[DocumentPDF] batch_recovery_start docId=${docId} `
+                + `pages=${recoveryIndexes.map(index => index + 1).join(",")}`,
+            );
+            let nextRecoveryIndex = 0;
+            const recoveryWorkers = Array.from(
+                { length: Math.min(2, recoveryIndexes.length) },
+                async () => {
+                    while (true) {
+                        await this.throwIfCancelled(docId, parseMode);
+                        const queueIndex = nextRecoveryIndex;
+                        nextRecoveryIndex += 1;
+                        if (queueIndex >= recoveryIndexes.length) return;
+                        const pageIndex = recoveryIndexes[queueIndex]!;
+                        const inputId = `page-${pageIndex + 1}`;
+                        const recoveryStartedAt = Date.now();
+                        try {
+                            const text = await retryWithBackoff(async () => {
+                                ocrRequestCount += 1;
+                                return this.extractTextWithOcrFallback(
+                                    pagePdfs[pageIndex]!,
+                                    path.basename(pagePdfs[pageIndex]!),
+                                    resolvedPrompt,
+                                    {
+                                        cancellationCheck: async () => this.isCancellationRequested(docId, parseMode),
+                                        includePageMarkers: false,
+                                    },
+                                );
+                            }, 2, 1500);
+                            const normalized = text.trim();
+                            if (!hasMeaningfulExtractedText(normalized)) {
+                                throw new Error("Single-page recovery OCR returned empty text");
+                            }
+                            pageTexts[pageIndex] = `${PAGE_SEPARATOR_PREFIX}:${pageIndex + 1}§§>\n${normalized}`;
+                            completedInputIds.push(inputId);
+                            textDetectedInputIds.push(inputId);
+                        } catch (error: any) {
+                            failures.push({
+                                objectId: inputId,
+                                reason: String(error?.message || error).slice(0, 1_000),
+                            });
+                            pageTexts[pageIndex] = `${PAGE_SEPARATOR_PREFIX}:${pageIndex + 1}§§>\n${EXACT_PAGE_FAILED_PLACEHOLDER}`;
+                        } finally {
+                            inputDurationMs[inputId] = (inputDurationMs[inputId] || 0) + (Date.now() - recoveryStartedAt);
+                            await this.setProcessingProgress(
+                                docId,
+                                "text_extracting",
+                                `正在补充 OCR ${queueIndex + 1}/${recoveryIndexes.length} 页`,
+                                55,
+                                queueIndex + 1,
+                                recoveryIndexes.length,
+                            ).catch(() => undefined);
+                        }
+                    }
+                },
+            );
+            await Promise.all(recoveryWorkers);
+        }
 
         const joinedText = pageTexts.join("\n\n");
         const extractionAudit: TranslationSourceExtractionAudit = {
