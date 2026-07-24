@@ -47,10 +47,13 @@ async function main() {
     process.env.FLOWMIND_TEST_PASSWORD ||
     deployEnv.FLOWMIND_BOOTSTRAP_ADMIN_PASSWORD ||
     "";
+  const cookieFile = args["cookie-file"]
+    ? path.resolve(args["cookie-file"])
+    : "";
 
-  if (!identifier || !password) {
+  if (!cookieFile && (!identifier || !password)) {
     throw new Error(
-      "Missing login credentials. Set --identifier/--password or FLOWMIND_BENCH_IDENTIFIER/FLOWMIND_BENCH_PASSWORD."
+      "Missing authentication. Set --cookie-file or provide --identifier/--password."
     );
   }
 
@@ -111,7 +114,12 @@ async function main() {
       password,
       streamTimeoutMs,
     });
-    await client.login();
+    if (cookieFile) {
+      await client.loadCookieFile(cookieFile);
+      await client.requestJson("/api/session", { method: "GET" });
+    } else {
+      await client.login();
+    }
 
     for (const scenario of scenarioModules) {
       const scenarioStart = Date.now();
@@ -218,6 +226,29 @@ class FlowMindBenchmarkClient {
     this.password = password;
     this.streamTimeoutMs = streamTimeoutMs;
     this.cookieJar = new Map();
+  }
+
+  async loadCookieFile(cookieFile) {
+    const raw = await fsp.readFile(cookieFile, "utf8");
+    for (const rawLine of raw.split("\n")) {
+      let line = rawLine.trim();
+      if (!line) continue;
+      if (line.startsWith("#HttpOnly_")) line = line.slice("#HttpOnly_".length);
+      else if (line.startsWith("#")) continue;
+      const fields = line.split("\t");
+      if (fields.length >= 7) {
+        const name = fields[fields.length - 2]?.trim();
+        const value = fields[fields.length - 1]?.trim();
+        if (name && value) this.cookieJar.set(name, value);
+        continue;
+      }
+      const pair = line.split(";", 1)[0] || "";
+      const separator = pair.indexOf("=");
+      if (separator > 0) {
+        this.cookieJar.set(pair.slice(0, separator).trim(), pair.slice(separator + 1).trim());
+      }
+    }
+    if (this.cookieJar.size === 0) throw new Error(`No cookies found in ${cookieFile}`);
   }
 
   async login() {
@@ -500,6 +531,7 @@ function printUsage() {
     "  --api-base-url URL           API base url. Default: http://127.0.0.1:4300",
     "  --identifier EMAIL_OR_PHONE  Login identifier",
     "  --password PASSWORD          Login password",
+    "  --cookie-file PATH          Netscape/Set-Cookie file for an existing test session",
     "  --attachments PATHS         Required. Comma-separated attachment file paths",
     "  --fresh-extraction          Force a new exact OCR/extraction before the scenario",
     "  --output PATH                Output json path",

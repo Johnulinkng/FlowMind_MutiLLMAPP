@@ -974,7 +974,11 @@ export class DocumentsService {
 
     private async setCatalogFailed(docId: string, reason: string): Promise<void> {
         await this.store.documents.updateOne(
-            { id: docId },
+            {
+                id: docId,
+                catalogStatus: { $ne: "completed" },
+                "extractedMeta.sourceScope": { $ne: "full" },
+            },
             {
                 $set: {
                     catalogStatus: "failed",
@@ -983,7 +987,6 @@ export class DocumentsService {
                 },
             }
         );
-        await this.setProcessingProgress(docId, "failed", "轻量目录提取失败", 100);
     }
 
     async queueDocumentCatalog(docId: string, force = false): Promise<void> {
@@ -2924,30 +2927,24 @@ export class DocumentsService {
                 return nativeText;
             }
 
-            const pagePaths: string[] = [];
-            for (const [start, end, label] of selectedRanges) {
-                const pattern = path.join(tempDir, `${label}-%d.pdf`);
-                await this.runCommand(
-                    "pdfseparate",
-                    ["-f", String(start), "-l", String(end), pdfPath, pattern],
-                    "PDF catalog page selection"
-                );
-                const prefix = `${label}-`;
-                const entries = (await fs.readdir(tempDir))
-                    .filter(name => name.startsWith(prefix) && name.endsWith(".pdf"))
-                    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-                pagePaths.push(...entries.map(name => path.join(tempDir, name)));
-            }
-            const ocrParts = await Promise.all(pagePaths.map(async (pagePath, index) => {
-                const pageText = await this.extractTextWithOcrFallback(
-                    pagePath,
-                    `${filename}-catalog-${index + 1}.pdf`,
-                    undefined,
-                    { includePageMarkers: false },
-                );
-                return `[catalog page ${index + 1}]\n${pageText.trim()}`;
-            }));
-            return ocrParts.join("\n\n");
+            // A catalog is only a quick preview. OCRing first 3 + last pages in
+            // parallel competed with exact/full OCR and could occupy the provider
+            // for several minutes. One cover page is sufficient for best-effort
+            // metadata; exact extraction later upgrades the catalog from full text.
+            const coverPattern = path.join(tempDir, "cover-%d.pdf");
+            await this.runCommand(
+                "pdfseparate",
+                ["-f", "1", "-l", "1", pdfPath, coverPattern],
+                "PDF catalog cover-page selection"
+            );
+            const coverPage = path.join(tempDir, "cover-1.pdf");
+            const coverText = await this.extractTextWithOcrFallback(
+                coverPage,
+                `${filename}-catalog-cover.pdf`,
+                undefined,
+                { includePageMarkers: false },
+            );
+            return `[catalog cover page]\n${coverText.trim()}`;
         } finally {
             await fs.rm(tempDir, { recursive: true, force: true });
         }
@@ -3351,7 +3348,9 @@ export class DocumentsService {
             };
         }
 
-        if (options?.allowCatalogPreview) {
+        // Exact/full callers must never inherit catalog preview state. Catalog OCR is
+        // best-effort background work and its timeout must not mask exact extraction.
+        if (parseMode === "default" && options?.allowCatalogPreview) {
             const catalogText = await this.readArchivedText(doc.id, "catalog");
             if (hasMeaningfulExtractedText(catalogText)) {
                 return {

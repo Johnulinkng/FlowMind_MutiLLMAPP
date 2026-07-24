@@ -335,7 +335,7 @@ export class CasesController {
         const payload = await this.documentsService.getDocumentTextPayload(
             docId,
             parseMode === "exact" ? "exact" : "default",
-            { allowCatalogPreview: true }
+            { allowCatalogPreview: parseMode !== "exact" }
         );
         if (!payload.ready) reply.status(202);
         return payload;

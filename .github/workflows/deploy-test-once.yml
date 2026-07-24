@@ -53,7 +53,7 @@ jobs:
             docker compose up -d agent-orchestrator
             sleep 30
 
-            echo "Building and starting api-gateway"
+            echo "Building and starting api-gateway with isolated catalog/exact status handling"
             docker compose build api-gateway
             docker compose up -d api-gateway
             sleep 30
