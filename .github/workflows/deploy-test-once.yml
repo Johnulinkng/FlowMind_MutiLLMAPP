@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - name: Pull dev and rebuild test services serially
+      - name: Recover test services and rebuild serially
         uses: appleboy/ssh-action@master
         with:
           host: 47.237.195.61
@@ -24,16 +24,42 @@ jobs:
             git fetch origin dev
             git pull --ff-only origin dev
             cd deploy
-            docker compose down
+
+            restore_services() {
+              status=$?
+              if [ "$status" -ne 0 ]; then
+                echo "Deployment failed; restoring runnable services from available images"
+                docker compose up -d mongodb redis qdrant litellm agent-orchestrator api-gateway web flowmind-landing caddy || true
+              fi
+              exit "$status"
+            }
+            trap restore_services EXIT
+
+            echo "Restoring the test site before any build"
+            docker compose up -d mongodb redis qdrant litellm agent-orchestrator api-gateway web flowmind-landing caddy
+            sleep 30
             docker system prune -f
-            docker compose up -d mongodb redis qdrant litellm
-            docker compose up -d --build web
+
+            echo "Stopping only the three services being rebuilt"
+            docker compose stop web agent-orchestrator api-gateway
+
+            echo "Building and starting web"
+            docker compose build web
+            docker compose up -d web
             sleep 30
-            docker compose up -d --build agent-orchestrator
+
+            echo "Building and starting agent-orchestrator"
+            docker compose build agent-orchestrator
+            docker compose up -d agent-orchestrator
             sleep 30
-            docker compose up -d --build api-gateway
+
+            echo "Building and starting api-gateway"
+            docker compose build api-gateway
+            docker compose up -d api-gateway
             sleep 30
+
             docker compose up -d flowmind-landing caddy
             sleep 30
             docker compose ps
             curl -sf --max-time 20 http://localhost:4300/api/health
+            trap - EXIT
