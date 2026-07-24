@@ -31,6 +31,8 @@ const DOCUMENT_READY_TIMEOUT_MS = 1_800_000;
 const DOCUMENT_READY_POLL_MS = 1_000;
 const PAGE_SEPARATOR_PREFIX = "<§§FM_PAGE";
 const EXACT_PAGED_OCR_CONCURRENCY = Number(process.env.EXACT_PAGED_OCR_CONCURRENCY || 8);
+const EXACT_PDF_OCR_BATCH_SIZE = Math.min(4, Math.max(2, Number(process.env.EXACT_PDF_OCR_BATCH_SIZE || 3)));
+const EXACT_SCAN_BATCH_THRESHOLD = Math.min(1, Math.max(0.5, Number(process.env.EXACT_SCAN_BATCH_THRESHOLD || 0.8)));
 const EXACT_PAGE_FAILED_PLACEHOLDER = "[PAGE_OCR_FAILED]";
 const WORKSPACE_DOCUMENT_LIST_LIMIT = 500;
 const CATALOG_HEAD_CHARS = 30_000;
@@ -76,10 +78,20 @@ function hasMeaningfulExtractedText(text: string): boolean {
     return normalized.length > 0;
 }
 
+export function shouldUseScannedPdfBatch(
+    nativeTextPageCount: number,
+    totalPageCount: number,
+    threshold = EXACT_SCAN_BATCH_THRESHOLD,
+): boolean {
+    if (totalPageCount < 1) return false;
+    const boundedNativeCount = Math.max(0, Math.min(totalPageCount, nativeTextPageCount));
+    return (totalPageCount - boundedNativeCount) / totalPageCount >= threshold;
+}
+
 const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
 const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
 const CASES_COLLECTION = "cases_collection";
-const EXACT_TEXT_STRUCTURE_VERSION = "pdf-hybrid-native-ocr-v10";
+const EXACT_TEXT_STRUCTURE_VERSION = "pdf-adaptive-batch-ocr-v11";
 export const OFFICE_TRANSLATION_STYLE_MAP = [
     "p[style-name='Spec Title'] => h1:fresh",
     "p[style-name='Spec Heading'] => h2:fresh",
@@ -1807,6 +1819,145 @@ export class DocumentsService {
         return pageFiles;
     }
 
+    private async extractScannedPdfInBatches(
+        docId: string,
+        filename: string,
+        pagePdfs: string[],
+        parseMode: ParseMode,
+        startedAt: number,
+    ): Promise<string | null> {
+        const resolvedPrompt = await this.getDocumentOcrPrompt();
+        // During a rolling deploy an older orchestrator can briefly lack the
+        // centralized prompt endpoint. Keep the established per-page path usable.
+        if (!resolvedPrompt) return null;
+
+        const pageTexts: string[] = new Array(pagePdfs.length);
+        const completedInputIds: string[] = [];
+        const textDetectedInputIds: string[] = [];
+        const failures: OfficeGraphicOcrFailure[] = [];
+        const inputDurationMs: Record<string, number> = {};
+        const batches: number[][] = [];
+        for (let index = 0; index < pagePdfs.length; index += EXACT_PDF_OCR_BATCH_SIZE) {
+            batches.push(
+                Array.from(
+                    { length: Math.min(EXACT_PDF_OCR_BATCH_SIZE, pagePdfs.length - index) },
+                    (_, offset) => index + offset,
+                ),
+            );
+        }
+
+        const pageSizes = await Promise.all(pagePdfs.map(async pagePdf => (await fs.stat(pagePdf)).size));
+        let nextBatchIndex = 0;
+        let completedPageCount = 0;
+        let ocrRequestCount = 0;
+        const batchConcurrency = Math.max(
+            1,
+            Math.min(batches.length, Math.ceil(EXACT_PAGED_OCR_CONCURRENCY / EXACT_PDF_OCR_BATCH_SIZE)),
+        );
+        await this.setProcessingProgress(
+            docId,
+            "text_extracting",
+            `检测到扫描型 PDF，正在批量 OCR 0/${pagePdfs.length} 页`,
+            18,
+            0,
+            pagePdfs.length,
+        );
+
+        const workers = Array.from({ length: batchConcurrency }, async () => {
+            while (true) {
+                await this.throwIfCancelled(docId, parseMode);
+                const batchIndex = nextBatchIndex;
+                nextBatchIndex += 1;
+                if (batchIndex >= batches.length) return;
+                const pageIndexes = batches[batchIndex]!;
+                const batchStartedAt = Date.now();
+                const inputs = pageIndexes.map(pageIndex => ({
+                    id: `page-${pageIndex + 1}`,
+                    localPath: pagePdfs[pageIndex]!,
+                    filename: path.basename(pagePdfs[pageIndex]!),
+                }));
+                try {
+                    const results = await retryWithBackoff(async () => {
+                        ocrRequestCount += 1;
+                        return extractTextWithDocumentOcrBatch(inputs, resolvedPrompt, {
+                            cancellationCheck: async () => this.isCancellationRequested(docId, parseMode),
+                        });
+                    }, 2, 1500);
+                    for (const pageIndex of pageIndexes) {
+                        const inputId = `page-${pageIndex + 1}`;
+                        const text = String(results[inputId] || "").trim();
+                        if (!hasMeaningfulExtractedText(text)) {
+                            failures.push({ objectId: inputId, reason: "Batch OCR returned empty text" });
+                            pageTexts[pageIndex] = `${PAGE_SEPARATOR_PREFIX}:${pageIndex + 1}§§>\n${EXACT_PAGE_FAILED_PLACEHOLDER}`;
+                            continue;
+                        }
+                        pageTexts[pageIndex] = `${PAGE_SEPARATOR_PREFIX}:${pageIndex + 1}§§>\n${text}`;
+                        completedInputIds.push(inputId);
+                        textDetectedInputIds.push(inputId);
+                    }
+                } catch (error: any) {
+                    for (const pageIndex of pageIndexes) {
+                        const inputId = `page-${pageIndex + 1}`;
+                        failures.push({ objectId: inputId, reason: String(error?.message || error).slice(0, 1_000) });
+                        pageTexts[pageIndex] = `${PAGE_SEPARATOR_PREFIX}:${pageIndex + 1}§§>\n${EXACT_PAGE_FAILED_PLACEHOLDER}`;
+                    }
+                } finally {
+                    const batchDurationMs = Date.now() - batchStartedAt;
+                    for (const pageIndex of pageIndexes) {
+                        inputDurationMs[`page-${pageIndex + 1}`] = batchDurationMs;
+                    }
+                    completedPageCount += pageIndexes.length;
+                    await this.setProcessingProgress(
+                        docId,
+                        "text_extracting",
+                        `正在批量 OCR ${completedPageCount}/${pagePdfs.length} 页`,
+                        18 + (completedPageCount / pagePdfs.length) * 37,
+                        completedPageCount,
+                        pagePdfs.length,
+                    ).catch(() => undefined);
+                    console.log(
+                        `[DocumentPDF] batch_complete docId=${docId} batch=${batchIndex + 1}/${batches.length} `
+                        + `pages=${pageIndexes.map(index => index + 1).join(",")} elapsedMs=${batchDurationMs}`,
+                    );
+                }
+            }
+        });
+        await Promise.all(workers);
+
+        const joinedText = pageTexts.join("\n\n");
+        const extractionAudit: TranslationSourceExtractionAudit = {
+            version: 1,
+            docId,
+            filename,
+            parseMode: "exact",
+            strategy: "pdf_scanned_batch_ocr",
+            status: failures.length > 0 ? "failed" : "passed",
+            inputObjectCount: pagePdfs.length,
+            eligibleInputCount: pagePdfs.length,
+            ocrRequestCount,
+            ocrInputBytes: pageSizes.reduce((sum, size) => sum + size, 0),
+            nativeTextInputIds: [],
+            ocrInputIds: pagePdfs.map((_, index) => `page-${index + 1}`),
+            inputDurationMs,
+            elapsedMs: Date.now() - startedAt,
+            completedInputIds: [...completedInputIds].sort(),
+            textDetectedInputIds: [...textDetectedInputIds].sort(),
+            skippedByPolicyInputIds: [],
+            failedInputIds: failures.map(failure => failure.objectId).sort(),
+            failures: failures.map(failure => ({ inputId: failure.objectId, reason: failure.reason })),
+            circuitBreakerOpened: false,
+            retryable: true,
+            sourceCharacterCount: joinedText.length,
+            checkedAt: new Date().toISOString(),
+        };
+        await this.setExactExtractionAudit(docId, extractionAudit).catch((auditError: any) => {
+            console.warn(`[DocumentService] Failed to persist scanned PDF audit for ${docId}: ${auditError?.message || auditError}`);
+        });
+        if (failures.length > 0) throw new PagedOcrIncompleteError(extractionAudit);
+        if (!hasMeaningfulExtractedText(joinedText)) throw new Error("Scanned PDF batch OCR returned no meaningful text");
+        return joinedText;
+    }
+
     private async extractPdfByPagedOcr(
         docId: string,
         pdfPath: string,
@@ -1817,6 +1968,41 @@ export class DocumentsService {
         try {
             const pagePrefix = path.join(tempDir, "page");
             const pagePdfs = await this.splitPdfToPagePdfs(pdfPath, pagePrefix);
+            const startedAt = Date.now();
+            const nativePreflightTexts = await Promise.all(pagePdfs.map(async (pagePdf, index) => {
+                try {
+                    const nativeText = await this.runCommandOutput(
+                        "pdftotext",
+                        ["-layout", pagePdf, "-"],
+                        `PDF native text preflight page ${index + 1}`,
+                    );
+                    const quality = assessCatalogSourceQuality(nativeText);
+                    return quality.publishable && quality.visibleCharacterCount >= 80 ? nativeText : "";
+                } catch (nativeError: any) {
+                    console.warn(
+                        `[DocumentService] Native PDF preflight unavailable docId=${docId} `
+                        + `page=${index + 1}: ${nativeError?.message || nativeError}`,
+                    );
+                    return "";
+                }
+            }));
+            const scanOnlyPageCount = nativePreflightTexts.filter(text => !text).length;
+            const scanOnlyRatio = scanOnlyPageCount / Math.max(1, pagePdfs.length);
+            console.log(
+                `[DocumentPDF] preflight docId=${docId} pages=${pagePdfs.length} `
+                + `nativePages=${pagePdfs.length - scanOnlyPageCount} scanOnlyPages=${scanOnlyPageCount} `
+                + `scanOnlyRatio=${scanOnlyRatio.toFixed(3)}`,
+            );
+            if (shouldUseScannedPdfBatch(pagePdfs.length - scanOnlyPageCount, pagePdfs.length)) {
+                const batchedText = await this.extractScannedPdfInBatches(
+                    docId,
+                    filename,
+                    pagePdfs,
+                    parseMode,
+                    startedAt,
+                );
+                if (batchedText) return batchedText;
+            }
 
             const pageTexts: string[] = new Array(pagePdfs.length);
             const failures: OfficeGraphicOcrFailure[] = [];
@@ -1832,7 +2018,6 @@ export class DocumentsService {
             let circuitBreakerReason = "";
             let circuitBreakerPrimaryStatus: number | undefined;
             let circuitBreakerFallbackStatus: number | undefined;
-            const startedAt = Date.now();
             const workerCount = Math.max(1, Math.min(EXACT_PAGED_OCR_CONCURRENCY, pagePdfs.length));
             const workers = Array.from({ length: workerCount }, async () => {
                 while (true) {
@@ -1849,24 +2034,8 @@ export class DocumentsService {
                     const pagePdf = pagePdfs[currentIndex]!;
                     const pageStartedAt = Date.now();
                     try {
-                        let pageText = "";
-                        try {
-                            const nativeText = await this.runCommandOutput(
-                                "pdftotext",
-                                ["-layout", pagePdf, "-"],
-                                `PDF native text extraction page ${pageNo}`,
-                            );
-                            const quality = assessCatalogSourceQuality(nativeText);
-                            if (quality.publishable && quality.visibleCharacterCount >= 80) {
-                                pageText = nativeText;
-                                nativeTextInputIds.push(inputId);
-                            }
-                        } catch (nativeError: any) {
-                            console.warn(
-                                `[DocumentService] Native PDF extraction unavailable docId=${docId} `
-                                + `page=${pageNo}: ${nativeError?.message || nativeError}`,
-                            );
-                        }
+                        let pageText = nativePreflightTexts[currentIndex] || "";
+                        if (pageText) nativeTextInputIds.push(inputId);
                         if (!pageText) {
                             ocrInputIds.push(inputId);
                             pageText = await retryWithBackoff(async () => {

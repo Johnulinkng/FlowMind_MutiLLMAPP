@@ -46,7 +46,7 @@ jobs:
 
             echo "Stopping only the API Gateway changed by this patch"
             docker compose stop api-gateway
-            echo "Building and starting api-gateway with isolated catalog/exact status handling"
+            echo "Building and starting api-gateway with adaptive scan-heavy PDF batching"
             docker compose build api-gateway
             docker compose up -d api-gateway
             sleep 30

@@ -1,7 +1,14 @@
 import * as assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { DocumentsService } from "./documents.service";
+import { DocumentsService, shouldUseScannedPdfBatch } from "./documents.service";
+
+test("scan-heavy PDFs use batched OCR while mixed PDFs keep the hybrid path", () => {
+    assert.equal(shouldUseScannedPdfBatch(0, 31, 0.8), true);
+    assert.equal(shouldUseScannedPdfBatch(6, 31, 0.8), true);
+    assert.equal(shouldUseScannedPdfBatch(7, 31, 0.8), false);
+    assert.equal(shouldUseScannedPdfBatch(10, 10, 0.8), false);
+});
 
 test("exact text polling ignores a failed catalog preview and reports exact processing", async () => {
     let queuedMode = "";
