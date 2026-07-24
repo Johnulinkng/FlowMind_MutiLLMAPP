@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Recover test services and rebuild workbench history path
+      - name: Recover rebooted test services and rebuild workbench history path
         uses: appleboy/ssh-action@master
         with:
           host: 47.237.195.61
