@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Recover test services and rebuild API Gateway
+      - name: Recover test services and rebuild workbench history path
         uses: appleboy/ssh-action@master
         with:
           host: 47.237.195.61
@@ -44,9 +44,14 @@ jobs:
             sleep 30
             docker system prune -f
 
-            echo "Stopping only the API Gateway changed by this patch"
+            echo "Stopping and rebuilding the web container"
+            docker compose stop web
+            docker compose build web
+            docker compose up -d web
+            sleep 30
+
+            echo "Stopping and rebuilding the API Gateway"
             docker compose stop api-gateway
-            echo "Building and starting api-gateway with batch OCR single-page recovery"
             docker compose build api-gateway
             docker compose up -d api-gateway
             sleep 30
