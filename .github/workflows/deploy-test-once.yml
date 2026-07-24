@@ -12,39 +12,32 @@ concurrency:
 
 jobs:
   deploy:
-    runs-on: [self-hosted, windows, flowmind-test]
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: dev
-
       - name: Pull dev and rebuild test services serially
-        shell: pwsh
-        env:
-          FLOWMIND_TEST_SSH_KEY_PATH: ${{ secrets.FLOWMIND_TEST_SSH_KEY_PATH }}
-        run: |
-          if (-not $env:FLOWMIND_TEST_SSH_KEY_PATH) {
-            throw "FLOWMIND_TEST_SSH_KEY_PATH is not configured"
-          }
-          $remote = @'
-          set -e
-          cd /root/FlowMind
-          git fetch origin dev
-          git pull --ff-only origin dev
-          cd deploy
-          docker compose down
-          docker system prune -f
-          docker compose up -d mongodb redis qdrant litellm
-          docker compose up -d --build web
-          sleep 30
-          docker compose up -d --build agent-orchestrator
-          sleep 30
-          docker compose up -d --build api-gateway
-          sleep 30
-          docker compose up -d flowmind-landing caddy
-          sleep 30
-          docker compose ps
-          curl -sf --max-time 20 http://localhost:4300/api/health
-          '@
-          $remote | ssh -i $env:FLOWMIND_TEST_SSH_KEY_PATH -o BatchMode=yes -o StrictHostKeyChecking=accept-new root@47.237.195.61 "bash -s"
+        uses: appleboy/ssh-action@master
+        with:
+          host: 47.237.195.61
+          username: root
+          key: ${{ secrets.ALIYUN_SSH_KEY }}
+          command_timeout: 55m
+          script: |
+            set -e
+            cd /root/FlowMind
+            git fetch origin dev
+            git pull --ff-only origin dev
+            cd deploy
+            docker compose down
+            docker system prune -f
+            docker compose up -d mongodb redis qdrant litellm
+            docker compose up -d --build web
+            sleep 30
+            docker compose up -d --build agent-orchestrator
+            sleep 30
+            docker compose up -d --build api-gateway
+            sleep 30
+            docker compose up -d flowmind-landing caddy
+            sleep 30
+            docker compose ps
+            curl -sf --max-time 20 http://localhost:4300/api/health
