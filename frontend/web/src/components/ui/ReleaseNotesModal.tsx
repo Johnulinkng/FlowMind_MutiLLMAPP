@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, Sparkles, Wrench, X } from "lucide-react";
 
-export const CURRENT_VERSION = "v2.0.1";
+export const CURRENT_VERSION = "v2.0.2";
 
 export const RELEASE_NOTES = [
     {
@@ -28,8 +28,8 @@ export const RELEASE_NOTES = [
     },
     {
         type: "fix",
-        title: "小问题修复",
-        description: "修复了一些小的问题。"
+        title: "长文档与登录体验修复",
+        description: "优化长文档翻译的加载与恢复流程，并修复刷新后登录状态异常的问题。"
     }
 ] as const;
 
