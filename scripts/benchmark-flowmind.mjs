@@ -396,11 +396,22 @@ class FlowMindBenchmarkClient {
   }
 
   async requestJson(pathname, options = {}) {
-    const response = await fetch(`${this.apiBaseUrl}${pathname}`, {
-      method: options.method || "GET",
-      headers: this.buildHeaders(options.body !== undefined),
-      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-    });
+    let response;
+    try {
+      response = await fetch(`${this.apiBaseUrl}${pathname}`, {
+        method: options.method || "GET",
+        headers: this.buildHeaders(options.body !== undefined),
+        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      });
+    } catch (error) {
+      const cause = error instanceof Error && error.cause
+        ? `; cause=${error.cause instanceof Error ? error.cause.message : String(error.cause)}`
+        : "";
+      throw new Error(
+        `${options.method || "GET"} ${pathname} fetch failed: `
+        + `${error instanceof Error ? error.message : String(error)}${cause}`
+      );
+    }
 
     this.captureCookies(response.headers);
     const raw = await response.text();

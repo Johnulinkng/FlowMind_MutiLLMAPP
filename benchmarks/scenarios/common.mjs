@@ -76,15 +76,36 @@ export async function runDocumentScenario({
   const files = readScenarioFiles(rootDir, relativeFiles);
   const uploadedDocuments = [];
   for (const filePath of files) {
+    console.log(`[Benchmark:${scenarioId}] uploading ${path.basename(filePath)}`);
     const uploaded = await client.uploadDocument(caseId, filePath);
+    console.log(`[Benchmark:${scenarioId}] uploaded ${path.basename(filePath)} as ${uploaded.id}`);
     let exactExtractionMs = null;
     let exactPayload = null;
     if (forceExactExtraction) {
       const extractionStartedAt = Date.now();
+      console.log(`[Benchmark:${scenarioId}] requesting fresh exact extraction for ${uploaded.id}`);
       await client.rebuildExactDocument(uploaded.id);
       const deadline = Date.now() + timeoutMs;
+      let lastProgressLogAt = 0;
+      let consecutivePollFailures = 0;
       while (Date.now() < deadline) {
-        exactPayload = await client.fetchDocumentText(uploaded.id, "exact");
+        try {
+          exactPayload = await client.fetchDocumentText(uploaded.id, "exact");
+          consecutivePollFailures = 0;
+        } catch (error) {
+          consecutivePollFailures += 1;
+          console.warn(
+            `[Benchmark:${scenarioId}] exact poll failed attempt=${consecutivePollFailures}: `
+            + `${error instanceof Error ? error.message : String(error)}`
+          );
+          if (consecutivePollFailures >= 5) {
+            throw new Error(
+              `[exact-poll] ${error instanceof Error ? error.message : String(error)}`
+            );
+          }
+          await new Promise(resolve => setTimeout(resolve, 2_000));
+          continue;
+        }
         if (
           exactPayload?.ready
           && exactPayload.partial === false
@@ -92,6 +113,13 @@ export async function runDocumentScenario({
           && typeof exactPayload.text === "string"
           && exactPayload.text.trim()
         ) break;
+        if (Date.now() - lastProgressLogAt >= 30_000) {
+          lastProgressLogAt = Date.now();
+          console.log(
+            `[Benchmark:${scenarioId}] exact extraction pending elapsedMs=${Date.now() - extractionStartedAt} `
+            + `status=${exactPayload?.parseStatus || "unknown"} scope=${exactPayload?.sourceScope || "unknown"}`
+          );
+        }
         await new Promise(resolve => setTimeout(resolve, 2_000));
       }
       if (
@@ -104,6 +132,10 @@ export async function runDocumentScenario({
         throw new Error(`Fresh exact extraction timed out for ${path.basename(filePath)}`);
       }
       exactExtractionMs = Date.now() - extractionStartedAt;
+      console.log(
+        `[Benchmark:${scenarioId}] exact extraction completed elapsedMs=${exactExtractionMs} `
+        + `chars=${exactPayload.text.length}`
+      );
     }
     uploadedDocuments.push({
       id: uploaded.id,
@@ -117,11 +149,16 @@ export async function runDocumentScenario({
   }
 
   const query = buildAttachmentQuery(prompt, caseId, uploadedDocuments);
+  console.log(`[Benchmark:${scenarioId}] opening legal SSE stream`);
   const streamResult = await client.runLegalStream({
     query,
     caseId,
     timeoutMs,
   });
+  console.log(
+    `[Benchmark:${scenarioId}] legal SSE completed events=${streamResult.events.length} `
+    + `done=${streamResult.ok}`
+  );
   if (!streamResult.sessionId) {
     throw new Error(`Scenario "${scenarioName}" did not return sessionId.`);
   }

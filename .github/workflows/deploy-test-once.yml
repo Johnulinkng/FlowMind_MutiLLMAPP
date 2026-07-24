@@ -10,8 +10,12 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: write
     steps:
-      - name: Recover test services and rebuild serially
+      - uses: actions/checkout@v4
+
+      - name: Recover test services and rebuild API Gateway
         uses: appleboy/ssh-action@master
         with:
           host: 47.237.195.61
@@ -40,19 +44,8 @@ jobs:
             sleep 30
             docker system prune -f
 
-            echo "Stopping only the three services being rebuilt"
-            docker compose stop web agent-orchestrator api-gateway
-
-            echo "Building and starting web"
-            docker compose build web
-            docker compose up -d web
-            sleep 30
-
-            echo "Building and starting agent-orchestrator"
-            docker compose build agent-orchestrator
-            docker compose up -d agent-orchestrator
-            sleep 30
-
+            echo "Stopping only the API Gateway changed by this patch"
+            docker compose stop api-gateway
             echo "Building and starting api-gateway with isolated catalog/exact status handling"
             docker compose build api-gateway
             docker compose up -d api-gateway
@@ -63,3 +56,15 @@ jobs:
             docker compose ps
             curl -sf --max-time 20 http://localhost:4300/api/health
             trap - EXIT
+
+      - name: Publish successful deployment marker
+        if: success()
+        run: |
+          git tag "test-deploy-${GITHUB_SHA}-success"
+          git push origin "test-deploy-${GITHUB_SHA}-success"
+
+      - name: Publish failed deployment marker
+        if: failure()
+        run: |
+          git tag "test-deploy-${GITHUB_SHA}-failed"
+          git push origin "test-deploy-${GITHUB_SHA}-failed"
