@@ -102,6 +102,72 @@ function readArtifactEnvelope(
     };
 }
 
+export function compactCanvasMessageForHistory(content: string, payloadId: string): string {
+    const normalized = String(content || "").replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+    const marker = "__DRAFT_READY__";
+    const markerIndex = normalized.indexOf(marker);
+    if (markerIndex < 0 || !payloadId) return normalized;
+
+    const reply = normalized.slice(0, markerIndex).trimEnd();
+    const lines = normalized.slice(markerIndex).split("\n");
+    const metadata: string[] = [];
+    for (const line of lines.slice(1)) {
+        if (line.startsWith("__DOC_ID__:") || line.startsWith("__INTENT__:")) {
+            metadata.push(line.trim());
+            continue;
+        }
+        if (line.startsWith("__VFS_FILES__:") || line.startsWith("__VFS_REF__:")) {
+            continue;
+        }
+        break;
+    }
+    metadata.push(`__VFS_REF__:${payloadId}`);
+    const canvasMarker = `${marker}\n${metadata.join("\n")}`;
+    return `${reply ? `${reply}\n\n` : ""}${canvasMarker}`.trim();
+}
+
+export function compactCanvasPayloadFilesForTransport(files: Record<string, string>): Record<string, string> {
+    const result = { ...files };
+    const hasSourceSegments = (raw: string | undefined) => {
+        try {
+            const parsed = JSON.parse(raw || "null");
+            return Array.isArray(parsed) && parsed.length > 0;
+        } catch {
+            return false;
+        }
+    };
+    const hasDraftSegments = (raw: string | undefined) => {
+        try {
+            const parsed = JSON.parse(raw || "null");
+            return Boolean(parsed && typeof parsed === "object" && !Array.isArray(parsed)
+                && Object.keys(parsed).some(key => key !== "__qaStatus"));
+        } catch {
+            return false;
+        }
+    };
+
+    if (hasSourceSegments(result["segments.json"]) && hasDraftSegments(result["draft_segments.json"])) {
+        delete result["source.txt"];
+        delete result["draft.txt"];
+    }
+
+    try {
+        const manifest = JSON.parse(result["translation_manifest.json"] || "{}");
+        const documents = Array.isArray(manifest?.documents) ? manifest.documents : [];
+        for (const document of documents) {
+            const sourcePath = typeof document?.sourcePath === "string" ? document.sourcePath.trim() : "";
+            const draftPath = typeof document?.draftPath === "string" ? document.draftPath.trim() : "";
+            const segmentsPath = typeof document?.segmentsPath === "string" ? document.segmentsPath.trim() : "";
+            const draftSegmentsPath = typeof document?.draftSegmentsPath === "string" ? document.draftSegmentsPath.trim() : "";
+            if (sourcePath && segmentsPath && hasSourceSegments(result[segmentsPath])) delete result[sourcePath];
+            if (draftPath && draftSegmentsPath && hasDraftSegments(result[draftSegmentsPath])) delete result[draftPath];
+        }
+    } catch {
+        // A legacy or malformed optional manifest should not block Canvas recovery.
+    }
+    return result;
+}
+
 function isInternalCanvasArtifact(artifact: { id: string; kind: string }): boolean {
     const internalTypes = new Set(["strategy_memo", "quality_memo", "oa_compliance"]);
     return internalTypes.has(artifact.id.toLowerCase()) || internalTypes.has(artifact.kind.toLowerCase());
@@ -301,7 +367,9 @@ export class CasesService {
         const inlineIndex = lines.findIndex(line => line.startsWith("__VFS_FILES__:"));
         if (inlineIndex < 0) {
             const existingRef = this.readCanvasPayloadRef(content);
-            return { content, ...(existingRef ? { canvasPayloadId: existingRef } : {}) };
+            return existingRef
+                ? { content: compactCanvasMessageForHistory(content, existingRef), canvasPayloadId: existingRef }
+                : { content };
         }
 
         const encoded = lines[inlineIndex]!.slice("__VFS_FILES__:".length).trim();
@@ -317,7 +385,10 @@ export class CasesService {
             { upsert: true },
         );
         lines[inlineIndex] = `__VFS_REF__:${payloadId}`;
-        return { content: lines.join("\n"), canvasPayloadId: payloadId };
+        return {
+            content: compactCanvasMessageForHistory(lines.join("\n"), payloadId),
+            canvasPayloadId: payloadId,
+        };
     }
 
     async getCanvasFilesForMessage(message: Pick<StoredMessage, "id" | "sessionId" | "content">): Promise<Record<string, string>> {
@@ -333,7 +404,7 @@ export class CasesService {
     async getCanvasPayload(sessionId: string, messageId: string): Promise<{ files: Record<string, string> }> {
         const message = await this.store.messages.findOne({ id: messageId, sessionId, role: "assistant" });
         if (!message) throw new NotFoundException("Canvas message not found");
-        return { files: await this.getCanvasFilesForMessage(message) };
+        return { files: compactCanvasPayloadFilesForTransport(await this.getCanvasFilesForMessage(message)) };
     }
 
     private async indexCanvasMessage(message: StoredMessage): Promise<void> {
@@ -618,14 +689,6 @@ export class CasesService {
         }
 
         const nextVfs = { ...existingVfs, ...(patch.vfsFiles ?? {}) };
-        const primaryDraft = String(
-            patch.draft ??
-            nextVfs["draft.txt"] ??
-            nextVfs["opinion_response.txt"] ??
-            nextVfs["claims_amendment.txt"] ??
-            nextVfs["canvas_artifacts.json"] ??
-            ""
-        ).trim();
         const intent = String(patch.intent || currentIntent || "document_drafting").trim();
         const metaLines = [
             ...(docIdLine ? [docIdLine] : []),
@@ -634,7 +697,7 @@ export class CasesService {
         ];
 
         return {
-            content: `${before ? `${before}\n\n` : ""}${marker}\n${metaLines.join("\n")}${primaryDraft ? `\n\n${primaryDraft}` : ""}`.trim(),
+            content: `${before ? `${before}\n\n` : ""}${marker}\n${metaLines.join("\n")}`.trim(),
             files: nextVfs,
         };
     }
@@ -953,7 +1016,7 @@ export class CasesService {
         // the workflow write lease and cancellation path; history must therefore stay complete.
         const messages = await this.store.messages.find({ sessionId }).sort({ createdAt: 1 }).toArray();
         for (const message of messages) {
-            if (message.role !== "assistant" || !message.content.includes("__VFS_FILES__:")) continue;
+            if (message.role !== "assistant" || !message.content.includes("__DRAFT_READY__")) continue;
             const detached = await this.detachCanvasPayload(message.id, sessionId, message.content);
             if (!detached.canvasPayloadId || detached.content === message.content) continue;
             await this.store.messages.updateOne(

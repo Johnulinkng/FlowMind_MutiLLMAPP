@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 
 import { useI18n } from "@/components/providers/i18n-provider";
 import { normalizeNextRouterPath } from "@/lib/app-paths";
+import { isCompleteWorkbenchSessionUser } from "@/lib/session-profile";
 
 import { Eye, EyeOff } from "lucide-react";
 
@@ -151,7 +152,7 @@ export default function LoginPage() {
         return res.json().catch(() => null);
       })
       .then((data) => {
-        if (!cancelled && data?.user) {
+        if (!cancelled && isCompleteWorkbenchSessionUser(data?.user)) {
           router.replace(resolveNextPath());
         }
       })

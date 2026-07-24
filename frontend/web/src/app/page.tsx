@@ -17,6 +17,7 @@ import {
 } from "@/lib/canvas-artifacts";
 import { stripPageBreakMarkers } from "@/lib/page-breaks";
 import { normalizeNextRouterPath } from "@/lib/app-paths";
+import { isCompleteWorkbenchSessionUser } from "@/lib/session-profile";
 import { boundDocumentPreview } from "@/lib/document-preview";
 import { reconcileSessionActivity } from "@/lib/session-activity";
 import { activeCanvasAfterSubmission, resolveCanvasPresentation } from "@/lib/canvas-presentation";
@@ -439,18 +440,25 @@ function createLazyCanvasContent(params: {
   fallbackDraft: string;
   docId: string | null;
 }): CanvasContent {
-  const title = params.intent === "translation"
-    ? getTranslationArtifactMetadata(decodeCanvasFiles(params.encodedVfs)).title
-    : undefined;
   return {
     intent: params.intent,
-    title: title || canvasTitleForIntent(params.intent),
+    title: canvasTitleForIntent(params.intent),
     draft: "",
     sourceDocText: params.docId ? `__LAZY_DOC__:${params.docId}` : "",
     lazyVfsEncoded: params.encodedVfs,
     lazyFallbackDraft: params.fallbackDraft,
     lazyDocId: params.docId,
   };
+}
+
+function yieldToMainThread(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof window === "undefined") {
+      resolve();
+      return;
+    }
+    window.setTimeout(resolve, 0);
+  });
 }
 
 function createRemoteCanvasContent(params: {
@@ -2368,8 +2376,8 @@ export default function WorkbenchPage() {
   const [isCaseDataLoading, setIsCaseDataLoading] = useState(false);
   const [flowLauncherMode, setFlowLauncherMode] = useState<FlowLauncherMode | null>(null);
   const [canvasSaveStatus, setCanvasSaveStatus] = useState<CanvasSaveStatus>("idle");
-  const [userName, setUserName] = useState("User");
-  const [userRole, setUserRole] = useState<string>("user");
+  const [userName, setUserName] = useState("");
+  const [userRole, setUserRole] = useState<string>("");
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [canvasDismissed, setCanvasDismissed] = useState(false);
@@ -2470,11 +2478,20 @@ export default function WorkbenchPage() {
     setActiveSourceDocument(null);
   }, []);
 
-  const redirectToLogin = useCallback(() => {
+  const redirectToLogin = useCallback(async () => {
     const next = typeof window !== "undefined"
       ? normalizeNextRouterPath(`${window.location.pathname}${window.location.search}`)
       : "/";
-    router.push(`/login?next=${encodeURIComponent(next)}`);
+    try {
+      await fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "include",
+        cache: "no-store",
+      });
+    } catch {
+      // The login page remains reachable even if best-effort cookie cleanup fails.
+    }
+    router.replace(`/login?next=${encodeURIComponent(next)}`);
   }, [router]);
 
   const handleLogout = async () => {
@@ -2587,38 +2604,41 @@ export default function WorkbenchPage() {
     }
   }, []);
 
-  // Pre-load all initial data (auth verification, cases, sessions, documents) in parallel
-  // to avoid serial fetch round-trips that delay initial rendering after login.
+  // Verify the signed session before any protected request or workbench render.
+  // Cookie presence alone does not prove that its JWT or backing user is valid.
   useEffect(() => {
     let active = true;
-    void preloadTerminology().catch(() => {});
-
-    const authPromise = fetch("/api/session", { credentials: "include" })
-      .then(async (res) => {
-        if (!res.ok) throw new Error("unauthorized");
-        const data = await res.json();
-        if (!data?.user) throw new Error("unauthorized");
-        return data.user;
-      });
-
-    const dataPromise = Promise.all([
-      refreshSessions(false),
-      fetch("/api/v1/cases", { credentials: "include" }).then((res) => res.ok ? res.json() as Promise<Case[]> : null),
-      refreshWorkspaceDocuments({ showLoading: true }),
-    ]);
 
     void (async () => {
       try {
-        const [user, [_, casesData]] = await Promise.all([authPromise, dataPromise]);
+        const authResponse = await fetch("/api/session", {
+          credentials: "include",
+          cache: "no-store",
+        });
+        const authPayload = authResponse.ok
+          ? await authResponse.json().catch(() => null) as { user?: unknown } | null
+          : null;
+        if (!isCompleteWorkbenchSessionUser(authPayload?.user)) {
+          throw new Error("unauthorized");
+        }
         if (!active) return;
-        if (user.displayName) setUserName(user.displayName);
-        if (user.role) setUserRole(user.role);
-        if (casesData) setCases(casesData);
+        setUserName(authPayload.user.displayName);
+        setUserRole(authPayload.user.role);
         setAuthReady(true);
+
+        void preloadTerminology().catch(() => {});
+        const [_, casesData] = await Promise.all([
+          refreshSessions(false),
+          fetch("/api/v1/cases", { credentials: "include" })
+            .then((res) => res.ok ? res.json() as Promise<Case[]> : null),
+          refreshWorkspaceDocuments({ showLoading: true }),
+        ]);
+        if (!active) return;
+        if (casesData) setCases(casesData);
       } catch (err) {
         if (!active) return;
         if (err instanceof Error && err.message === "unauthorized") {
-          redirectToLogin();
+          await redirectToLogin();
         }
       } finally {
         if (active) {
@@ -2841,6 +2861,7 @@ export default function WorkbenchPage() {
         const data: SessionMessagePayload[] = await res.json();
         const hydratedMessages: ChatMsg[] = [];
         for (let i = 0; i < data.length; i++) {
+          if (i > 0 && i % 20 === 0) await yieldToMainThread();
           const m = data[i]!;
           let text = m.content;
           let messageAttachments = normalizeStoredAttachments(m.attachments);
@@ -3018,7 +3039,7 @@ export default function WorkbenchPage() {
         } else {
           setChatMessages(hydratedMessages);
           setActiveCanvasMsgId(null);
-          setCanvasDismissed(!hydratedMessages.some((message) => Boolean(message.canvasContent)));
+          setCanvasDismissed(true);
         }
       }
     } catch {
@@ -3401,7 +3422,6 @@ export default function WorkbenchPage() {
     void (async () => {
       if (session.id === activeSessionId && session.caseId === activeCaseId) {
         setShellView("case");
-        setCanvasDismissed(false);
         return;
       }
       if (session.caseId) {
@@ -3937,6 +3957,15 @@ export default function WorkbenchPage() {
     }
     return null;
   };
+
+  if (!authReady) {
+    return (
+      <main className="fm-auth-gate" aria-live="polite" aria-busy="true">
+        <Loader2 size={24} aria-hidden="true" />
+        <span>正在验证登录状态…</span>
+      </main>
+    );
+  }
 
   return (
     <div className="fm-app">
