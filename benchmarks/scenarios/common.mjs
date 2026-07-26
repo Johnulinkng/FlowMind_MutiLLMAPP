@@ -15,6 +15,25 @@ export function getLastAssistantMessage(messages) {
   return null;
 }
 
+function summarizeExactLayout(layout) {
+  const pages = Array.isArray(layout?.pages) ? layout.pages : [];
+  const blocks = pages.flatMap(page => Array.isArray(page?.blocks) ? page.blocks : []);
+  return {
+    source: typeof layout?.source === "string" ? layout.source : null,
+    pageCount: pages.length,
+    blockCount: blocks.length,
+    translatableBlockCount: blocks.filter(block => block?.translate === true).length,
+    preservedVisualBlockCount: blocks.filter(block => (
+      ["barcode", "figure", "formula"].includes(String(block?.kind || ""))
+    )).length,
+    rotatedBlockCount: blocks.filter(block => Number(block?.rotation || 0) !== 0).length,
+    boldBlockCount: blocks.filter(block => block?.style?.bold === true).length,
+    titleOrHeadingBlockCount: blocks.filter(block => (
+      ["title", "heading"].includes(String(block?.kind || ""))
+    )).length,
+  };
+}
+
 function buildCanvasAudit(files) {
   const parseJson = (name, fallback) => {
     try {
@@ -26,6 +45,9 @@ function buildCanvasAudit(files) {
   const segments = parseJson("segments.json", []);
   const drafts = parseJson("draft_segments.json", {});
   const reconciliation = parseJson("translation_reconciliation.json", null);
+  const layout = parseJson("translation_layout.json", null);
+  const layoutPages = Array.isArray(layout?.pages) ? layout.pages : [];
+  const layoutBlocks = layoutPages.flatMap(page => Array.isArray(page?.blocks) ? page.blocks : []);
   const sourceIds = Array.isArray(segments) ? segments.map(segment => String(segment?.id || "")).filter(Boolean) : [];
   const outputIds = Object.entries(drafts && typeof drafts === "object" ? drafts : {})
     .filter(([, value]) => typeof value?.target === "string" && value.target.trim().length > 0)
@@ -54,6 +76,20 @@ function buildCanvasAudit(files) {
     sourceBoldSegmentIds,
     outputBoldSegmentIds,
     reconciliation,
+    layout: {
+      present: layoutPages.length > 0,
+      pageCount: layoutPages.length,
+      blockCount: layoutBlocks.length,
+      translatedBlockCount: layoutBlocks.filter(block => Boolean(block?.segmentId)).length,
+      preservedVisualBlockCount: layoutBlocks.filter(block => (
+        ["barcode", "figure", "formula"].includes(String(block?.kind || ""))
+      )).length,
+      rotatedBlockCount: layoutBlocks.filter(block => Number(block?.rotation || 0) !== 0).length,
+      boldBlockCount: layoutBlocks.filter(block => block?.style?.bold === true).length,
+      titleOrHeadingBlockCount: layoutBlocks.filter(block => (
+        ["title", "heading"].includes(String(block?.kind || ""))
+      )).length,
+    },
   };
 }
 
@@ -145,6 +181,7 @@ export async function runDocumentScenario({
       localPath: filePath,
       exactExtractionMs,
       exactExtractionAudit: exactPayload?.extractionAudit || null,
+      exactLayout: summarizeExactLayout(exactPayload?.layout),
     });
   }
 
