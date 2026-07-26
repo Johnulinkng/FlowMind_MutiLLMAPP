@@ -66,6 +66,7 @@ jobs:
           $data.canvasAudit.layout | ConvertTo-Json -Depth 5
 
       - name: Publish success marker
+        if: success()
         shell: bash
         run: |
           marker="translation-layout-smoke-${GITHUB_SHA}-success"
@@ -78,3 +79,11 @@ jobs:
           name: translation-layout-smoke-report
           path: benchmarks/results/translation-layout-smoke.json
           if-no-files-found: error
+
+      - name: Publish failure marker
+        if: failure()
+        shell: bash
+        run: |
+          marker="translation-layout-smoke-${GITHUB_SHA}-failure"
+          git tag -f "$marker" "$GITHUB_SHA"
+          git push origin "refs/tags/$marker"
