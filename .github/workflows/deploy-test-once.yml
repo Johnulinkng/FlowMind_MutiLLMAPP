@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Recover test services after the second reboot and rebuild workbench
+      - name: Deploy scanned-PDF layout translation to the test stack
         uses: appleboy/ssh-action@master
         with:
           host: 47.237.195.61
@@ -39,31 +39,26 @@ jobs:
             }
             trap restore_services EXIT
 
-            echo "Restoring the test site before any build"
-            docker compose up -d mongodb redis qdrant litellm agent-orchestrator api-gateway web flowmind-landing caddy
-            sleep 30
             docker system prune -f
-
             export COMPOSE_PARALLEL_LIMIT=1
-            echo "Releasing runtime memory before the web build"
-            docker compose stop web
-            docker compose stop api-gateway
-            docker compose stop agent-orchestrator
-            docker compose stop litellm
+            docker compose down
 
             echo "Building and starting the web container"
             docker compose build web
-            docker compose up -d --no-deps web
-            sleep 30
+
+            echo "Building the Agent Orchestrator"
+            docker compose build agent-orchestrator
 
             echo "Building the API Gateway"
             docker compose build api-gateway
 
-            docker compose up -d litellm
+            docker compose up -d mongodb redis qdrant litellm
             sleep 30
             docker compose up -d agent-orchestrator
             sleep 30
             docker compose up -d --no-deps api-gateway
+            sleep 30
+            docker compose up -d --no-deps web
             sleep 30
             docker compose up -d flowmind-landing caddy
             sleep 30
