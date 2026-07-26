@@ -35,20 +35,23 @@ jobs:
           node-version: 22
 
       - name: Run fresh exact OCR and translation
-        shell: pwsh
+        shell: bash
         env:
           FLOWMIND_BENCH_IDENTIFIER: ${{ secrets.FLOWMIND_TEST_IDENTIFIER }}
           FLOWMIND_BENCH_PASSWORD: ${{ secrets.FLOWMIND_TEST_PASSWORD }}
         run: |
-          New-Item -ItemType Directory -Force -Path "benchmarks/results" | Out-Null
-          node scripts/benchmark-flowmind.mjs `
-            --no-docker-up `
-            --scenarios translation `
-            --api-base-url https://test.flowmind.love `
-            --attachments "${{ inputs.fixture_path || 'benchmarks/fixtures/scanned-patent/S003_US20040267698A1.pdf' }}" `
-            --output benchmarks/results/translation-layout-smoke.json `
-            --stream-timeout-ms 3600000 `
-            --fresh-extraction
+          mkdir -p benchmarks/results
+          set +e
+          node scripts/benchmark-flowmind.mjs \
+            --no-docker-up \
+            --scenarios translation \
+            --api-base-url https://test.flowmind.love \
+            --attachments "${{ inputs.fixture_path || 'benchmarks/fixtures/scanned-patent/S003_US20040267698A1.pdf' }}" \
+            --output benchmarks/results/translation-layout-smoke.json \
+            --stream-timeout-ms 3600000 \
+            --fresh-extraction 2>&1 | tee benchmarks/results/translation-layout-smoke.log
+          status=${PIPESTATUS[0]}
+          exit "$status"
 
       - name: Verify layout artifact and reconciliation
         shell: pwsh
@@ -85,5 +88,9 @@ jobs:
         shell: bash
         run: |
           marker="translation-layout-smoke-${GITHUB_SHA}-failure"
-          git tag -f "$marker" "$GITHUB_SHA"
-          git push origin "refs/tags/$marker"
+          details="$(tail -c 12000 benchmarks/results/translation-layout-smoke.log 2>/dev/null || true)"
+          if [ -z "$details" ]; then
+            details="Workflow failed before the translation benchmark produced a log."
+          fi
+          git tag -fa "$marker" "$GITHUB_SHA" -m "$details"
+          git push --force origin "refs/tags/$marker"
