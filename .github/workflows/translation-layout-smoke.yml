@@ -1,5 +1,8 @@
 name: Translation layout smoke
 
+permissions:
+  contents: write
+
 on:
   push:
     branches: [dev]
@@ -61,6 +64,13 @@ jobs:
           if ($data.canvasAudit.layout.translatedBlockCount -lt 1) { throw "No translated layout blocks were linked" }
           if ($data.uploadedDocuments[0].exactLayout.pageCount -lt 1) { throw "Exact OCR layout is missing" }
           $data.canvasAudit.layout | ConvertTo-Json -Depth 5
+
+      - name: Publish success marker
+        shell: bash
+        run: |
+          marker="translation-layout-smoke-${GITHUB_SHA}-success"
+          git tag -f "$marker" "$GITHUB_SHA"
+          git push origin "refs/tags/$marker"
 
       - uses: actions/upload-artifact@v4
         if: always()
