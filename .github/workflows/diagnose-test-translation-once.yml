@@ -1,0 +1,41 @@
+name: Diagnose test translation once
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - .github/workflows/diagnose-test-translation-once.yml
+
+permissions:
+  contents: write
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read test translation logs
+        shell: bash
+        env:
+          SSH_KEY: ${{ secrets.ALIYUN_SSH_KEY }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/flowmind-test
+          chmod 600 ~/.ssh/flowmind-test
+          set +e
+          ssh -i ~/.ssh/flowmind-test \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=accept-new \
+            -o ConnectTimeout=20 \
+            root@47.237.195.61 \
+            'cd /root/FlowMind/deploy && docker compose ps && docker compose logs --since=30m --tail=500 api-gateway agent-orchestrator' \
+            > diagnostic.log 2>&1
+          status=$?
+          details="$(tail -c 24000 diagnostic.log)"
+          marker="test-translation-diagnostic-${GITHUB_SHA}"
+          git tag -a "$marker" "$GITHUB_SHA" -m "ssh_status=$status
+          $details"
+          git push origin "refs/tags/$marker"
+          exit "$status"
