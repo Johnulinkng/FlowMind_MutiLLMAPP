@@ -14,7 +14,7 @@ on:
       fixture_path:
         description: Repository-relative scanned PDF fixture
         required: true
-        default: benchmarks/fixtures/scanned-patent/S003_US20040267698A1.pdf
+        default: benchmarks/fixtures/scanned-patent/S003_US20040267698A1-pages-1-3.pdf
         type: string
 
 concurrency:
@@ -46,7 +46,7 @@ jobs:
             --no-docker-up \
             --scenarios translation \
             --api-base-url https://test.flowmind.love \
-            --attachments "${{ inputs.fixture_path || 'benchmarks/fixtures/scanned-patent/S003_US20040267698A1.pdf' }}" \
+            --attachments "${{ inputs.fixture_path || 'benchmarks/fixtures/scanned-patent/S003_US20040267698A1-pages-1-3.pdf' }}" \
             --output benchmarks/results/translation-layout-smoke.json \
             --stream-timeout-ms 3600000 \
             --fresh-extraction 2>&1 | tee benchmarks/results/translation-layout-smoke.log
@@ -62,10 +62,14 @@ jobs:
           $data = $scenario.data
           if ($data.canvasAudit.reconciliation.status -ne "passed") { throw "Segment reconciliation failed" }
           if (-not $data.canvasAudit.layout.present) { throw "translation_layout.json is missing" }
-          if ($data.canvasAudit.layout.pageCount -lt 1) { throw "No layout pages were emitted" }
+          if ($data.canvasAudit.layout.pageCount -ne 3) { throw "Expected three layout pages" }
           if ($data.canvasAudit.layout.blockCount -lt 1) { throw "No layout blocks were emitted" }
           if ($data.canvasAudit.layout.translatedBlockCount -lt 1) { throw "No translated layout blocks were linked" }
-          if ($data.uploadedDocuments[0].exactLayout.pageCount -lt 1) { throw "Exact OCR layout is missing" }
+          if ($data.uploadedDocuments[0].exactLayout.pageCount -ne 3) { throw "Exact OCR layout is incomplete" }
+          if ($data.uploadedDocuments[0].exactLayout.preservedVisualBlockCount -lt 1) { throw "No figure, formula, or barcode block was preserved" }
+          if ($data.uploadedDocuments[0].exactLayout.rotatedBlockCount -lt 1) { throw "No rotated text block was detected" }
+          if ($data.uploadedDocuments[0].exactLayout.boldBlockCount -lt 1) { throw "No bold block was detected" }
+          if ($data.uploadedDocuments[0].exactLayout.titleOrHeadingBlockCount -lt 1) { throw "No title or heading block was detected" }
           $data.canvasAudit.layout | ConvertTo-Json -Depth 5
 
       - name: Publish success marker
