@@ -8,19 +8,19 @@ on:
       - benchmarks/scenarios/common.mjs
   workflow_dispatch:
     inputs:
-      fixture_filename:
-        description: Filename of the local scanned PDF fixture on the Windows runner
+      fixture_path:
+        description: Repository-relative scanned PDF fixture
         required: true
-        default: S003_US20040267698A1.pdf
+        default: benchmarks/fixtures/scanned-patent/S003_US20040267698A1.pdf
         type: string
 
 concurrency:
   group: flowmind-test-translation-layout-smoke
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   smoke:
-    runs-on: [self-hosted, windows, flowmind-test]
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -30,19 +30,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-
-      - name: Locate scanned PDF fixture
-        id: fixture
-        shell: pwsh
-        env:
-          FIXTURE_FILENAME: ${{ inputs.fixture_filename || 'S003_US20040267698A1.pdf' }}
-        run: |
-          $fixture = Get-ChildItem -LiteralPath "C:\Users" -Recurse -File -Filter $env:FIXTURE_FILENAME -ErrorAction SilentlyContinue |
-            Select-Object -First 1
-          if (-not $fixture) {
-            throw "Fixture not found: $env:FIXTURE_FILENAME"
-          }
-          "path=$($fixture.FullName)" >> $env:GITHUB_OUTPUT
 
       - name: Run fresh exact OCR and translation
         shell: pwsh
@@ -55,7 +42,7 @@ jobs:
             --no-docker-up `
             --scenarios translation `
             --api-base-url https://test.flowmind.love `
-            --attachments "${{ steps.fixture.outputs.path }}" `
+            --attachments "${{ inputs.fixture_path || 'benchmarks/fixtures/scanned-patent/S003_US20040267698A1.pdf' }}" `
             --output benchmarks/results/translation-layout-smoke.json `
             --stream-timeout-ms 3600000 `
             --fresh-extraction
