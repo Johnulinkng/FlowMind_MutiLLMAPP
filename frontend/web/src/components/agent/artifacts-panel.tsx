@@ -16,7 +16,9 @@ import type { CanvasParagraphContext, PendingCanvasParagraphRevision } from "@/l
 import { BookOpen, Check, ChevronDown, ChevronUp, Download, EyeOff, FileText, Loader2, Pencil, Sparkles, Star, X } from "lucide-react";
 import { usePaneScrollSync } from "@/hooks/usePaneScrollSync";
 import { updateTerminologyTerms, useTerminologyStore } from "@/lib/terminology-store";
+import type { TranslationLayoutDocument } from "@flowmind/contracts";
 import TiptapEditor from "../editor/TiptapEditor";
+import { TranslationLayoutView } from "./translation-layout-view";
 import editorStyles from "../editor/editor.module.css";
 import layoutStyles from "./artifacts-panel.module.css";
 
@@ -545,7 +547,7 @@ function VirtualizedTranslationCanvas({
 export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose, vfsFiles, onDiscuss, paragraphRevision, onDismissParagraphRevision, saveStatus = "idle", onCanvasDraftChange, onTranslationDraftChange, onSelectTranslationDoc }: ArtifactsPanelProps) {
     const MAX_TRANSLATION_EDIT_HEIGHT = 320;
     const [activeTab, setActiveTab] = useState<"document" | "sources">("document");
-    const [translationViewMode, setTranslationViewMode] = useState<"compare" | "source" | "target">("compare");
+    const [translationViewMode, setTranslationViewMode] = useState<"layout" | "compare" | "source" | "target">("compare");
     const [copied, setCopied] = useState(false);
     const [isExpanded, setIsExpanded] = useState(false);
     const previewRef = useRef<HTMLDivElement>(null);
@@ -736,6 +738,15 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
         if (normalized.includes("opinion")) setOaActiveDoc("opinion");
     }, [canvasArtifacts, requestedArtifactId]);
     const vfsSourceSegments = useMemo(() => parseSourceSegmentsFromVfs(vfsFiles?.["segments.json"]), [vfsFiles]);
+    const translationLayout = useMemo<TranslationLayoutDocument | null>(() => {
+        try {
+            const parsed = JSON.parse(vfsFiles?.["translation_layout.json"] || "null");
+            if (parsed?.version !== 1 || !parsed?.docId || !Array.isArray(parsed?.pages) || parsed.pages.length === 0) return null;
+            return parsed as TranslationLayoutDocument;
+        } catch {
+            return null;
+        }
+    }, [vfsFiles]);
     const effectiveSegments = useMemo(() => {
         if (segments && segments.length > 0) return segments;
         return vfsSourceSegments;
@@ -759,6 +770,17 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
     );
     const orderedSegments = normalizedTranslationCheckpoint.sourceSegments;
     const effectiveDraftSegments = normalizedTranslationCheckpoint.draftSegments as DraftSegments | undefined;
+    const canRenderTranslationLayout = Boolean(translationLayout?.docId && effectiveDraftSegments);
+    const autoSelectedLayoutRef = useRef("");
+    useEffect(() => {
+        const layoutKey = translationLayout ? `${translationLayout.docId}:${translationLayout.pages.length}` : "";
+        if (canRenderTranslationLayout && layoutKey && autoSelectedLayoutRef.current !== layoutKey) {
+            autoSelectedLayoutRef.current = layoutKey;
+            setTranslationViewMode("layout");
+        } else if (!canRenderTranslationLayout && translationViewMode === "layout") {
+            setTranslationViewMode("compare");
+        }
+    }, [canRenderTranslationLayout, translationLayout, translationViewMode]);
     const qaStats = useMemo(() => {
         let autoFixes = 0;
         let reviewIssues = 0;
@@ -2933,6 +2955,9 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
     }
 
     function renderTranslationView() {
+        if (translationViewMode === "layout" && translationLayout && effectiveDraftSegments) {
+            return <TranslationLayoutView layout={translationLayout} draftSegments={effectiveDraftSegments} />;
+        }
         const sourceRenderBlocks = buildRenderBlocks(sourceParagraphs, sourceBreaks);
         const translatedRenderBlocks = buildRenderBlocks(displayParagraphs, displayBreaks);
         const showSourcePane = translationViewMode !== "target";
@@ -2942,7 +2967,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                 <div className={`translation-canvas view-${translationViewMode}${isExpanded ? " expanded" : ""}`} style={{ display: "flex", flex: 1, minHeight: 0, overflow: "hidden" }}>
                     <VirtualizedTranslationCanvas
                         count={orderedSegments.length}
-                        mode={translationViewMode}
+                        mode={translationViewMode as "compare" | "source" | "target"}
                         renderSource={(idx) => {
                             const segment = orderedSegments[idx];
                             const para = sourceParagraphs[idx] ?? segment?.source ?? "";
@@ -3447,6 +3472,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                 {isTranslation ? (
                     <div className="artifacts-tabs translation-view-tabs" role="tablist" aria-label="翻译视图">
                         {([
+                            ...(canRenderTranslationLayout ? ([["layout", "版式还原"]] as const) : []),
                             ["compare", "原译对照"],
                             ["source", "原文"],
                             ["target", "译文"],

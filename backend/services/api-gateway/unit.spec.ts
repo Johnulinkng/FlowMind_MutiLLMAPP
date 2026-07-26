@@ -1435,6 +1435,59 @@ test("GeminiFile: batch OCR sends independent images once and maps every object 
     }
 });
 
+test("GeminiFile: layout OCR preserves coordinates, style, rotation, and non-translatable regions", async (t) => {
+    const geminiModule = await import("./src/modules/cases/gemini-file");
+    const originalEnv = {
+        GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+        GEMINI_BASE_URL: process.env.GEMINI_BASE_URL,
+        GEMINI_FILE_MODEL: process.env.GEMINI_FILE_MODEL,
+    };
+    const originalFetch = globalThis.fetch;
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "gemini-layout-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+    const restoreEnv = (key: string, value: string | undefined) => {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+    };
+
+    try {
+        process.env.GEMINI_API_KEY = "nova_test_key";
+        process.env.GEMINI_BASE_URL = "https://us.novaiapi.com";
+        process.env.GEMINI_FILE_MODEL = "gemini-test-model";
+        const imagePath = path.join(tmpDir, "page.png");
+        await fs.writeFile(imagePath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x01]));
+        globalThis.fetch = (async () => new Response(JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify({
+                pages: [{
+                    id: "page-1",
+                    blocks: [
+                        { kind: "title", text: "PATENT APPLICATION", box2d: [30, 60, 100, 700], rotation: 0, readingOrder: 0, translate: true, style: { bold: true, fontScale: "xl", align: "left" } },
+                        { kind: "figure_text", text: "START", box2d: [700, 300, 760, 520], rotation: 90, readingOrder: 1, translate: true },
+                        { kind: "formula", text: "x = y + 1", box2d: [800, 100, 850, 400], rotation: 0, readingOrder: 2, translate: true },
+                    ],
+                }],
+            }) }] } }],
+            usageMetadata: { promptTokenCount: 50, candidatesTokenCount: 30, totalTokenCount: 80 },
+        }), { status: 200 })) as any;
+
+        const result = await geminiModule.extractLayoutWithGeminiBatch(
+            [{ id: "page-1", localPath: imagePath, filename: "page.png" }],
+            "Return visual layout JSON",
+        );
+        const page = result["page-1"]!;
+        assert.strictEqual(page.pageNumber, 1);
+        assert.deepStrictEqual(page.blocks[0]?.box2d, [30, 60, 100, 700]);
+        assert.strictEqual(page.blocks[0]?.style?.bold, true);
+        assert.strictEqual(page.blocks[1]?.rotation, 90);
+        assert.strictEqual(page.blocks[2]?.translate, false);
+    } finally {
+        globalThis.fetch = originalFetch;
+        restoreEnv("GEMINI_API_KEY", originalEnv.GEMINI_API_KEY);
+        restoreEnv("GEMINI_BASE_URL", originalEnv.GEMINI_BASE_URL);
+        restoreEnv("GEMINI_FILE_MODEL", originalEnv.GEMINI_FILE_MODEL);
+    }
+});
+
 test("GeminiFile: file upload availability follows inline transport config", async () => {
     const geminiModule = await import("./src/modules/cases/gemini-file");
     const originalTransport = process.env.GEMINI_FILE_TRANSPORT;

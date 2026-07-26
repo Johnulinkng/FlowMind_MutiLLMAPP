@@ -353,6 +353,24 @@ export class CasesController {
         return this.sendDocumentRaw(document, reply, request.headers.range);
     }
 
+    @Get("documents/:docId/pages/:pageNumber/image")
+    async getOwnedDocumentPageImage(
+        @Req() request: FastifyRequest,
+        @Param("docId") docId: string,
+        @Param("pageNumber") pageNumber: string,
+        @Res() reply: FastifyReply,
+    ) {
+        const user = await this.authService.requireAuth(request);
+        const document = await this.documentsService.getDocumentRecord(docId);
+        if (document.lawyerId !== user.id) throw new ForbiddenException("Document access denied");
+        const imagePath = await this.documentsService.renderDocumentPageImage(docId, Number(pageNumber));
+        const { createReadStream } = await import("fs");
+        return reply
+            .header("Content-Type", "image/png")
+            .header("Cache-Control", "private, max-age=86400")
+            .send(createReadStream(imagePath));
+    }
+
     @Post("documents/:docId/catalog")
     async rebuildOwnedDocumentCatalog(
         @Req() request: FastifyRequest,

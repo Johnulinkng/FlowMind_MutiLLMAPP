@@ -20,18 +20,28 @@ import { forwardRef, Inject } from "@nestjs/common";
 import { XMLParser } from "fast-xml-parser";
 import { DocumentProcessor } from "./document.processor";
 import { shouldQueueEmbeddingForUpload, type UploadIntent } from "./document-indexing-decision";
-import { extractTextWithDocumentOcr, extractTextWithDocumentOcrBatch, getDocumentOcrProvider } from "./ocr-provider";
+import {
+    extractLayoutWithDocumentOcrBatch,
+    extractTextWithDocumentOcr,
+    extractTextWithDocumentOcrBatch,
+    getDocumentOcrProvider,
+} from "./ocr-provider";
 import { ParserRouter, type ParseStrategy } from "./parser-router";
 import type { ParseErrorByMode, ParseMode, ParseStatus, ParseStatusByMode } from "./parse-mode";
 import { globalSubprocessLimiter } from "../../common/subprocess-limiter";
 import { preferWorkspaceDocument } from "./document-catalog-quality";
-import type { TranslationSourceExtractionAudit } from "@flowmind/contracts";
+import type {
+    TranslationLayoutDocument,
+    TranslationLayoutPage,
+    TranslationSourceExtractionAudit,
+} from "@flowmind/contracts";
 import { assessCatalogSourceQuality } from "./catalog-source-quality";
 const DOCUMENT_READY_TIMEOUT_MS = 1_800_000;
 const DOCUMENT_READY_POLL_MS = 1_000;
 const PAGE_SEPARATOR_PREFIX = "<§§FM_PAGE";
 const EXACT_PAGED_OCR_CONCURRENCY = Number(process.env.EXACT_PAGED_OCR_CONCURRENCY || 8);
 const EXACT_PDF_OCR_BATCH_SIZE = Math.min(4, Math.max(2, Number(process.env.EXACT_PDF_OCR_BATCH_SIZE || 3)));
+const EXACT_LAYOUT_OCR_BATCH_SIZE = Math.min(3, Math.max(1, Number(process.env.EXACT_LAYOUT_OCR_BATCH_SIZE || 2)));
 const EXACT_SCAN_BATCH_THRESHOLD = Math.min(1, Math.max(0.5, Number(process.env.EXACT_SCAN_BATCH_THRESHOLD || 0.8)));
 const EXACT_PAGE_FAILED_PLACEHOLDER = "[PAGE_OCR_FAILED]";
 const WORKSPACE_DOCUMENT_LIST_LIMIT = 500;
@@ -91,7 +101,7 @@ export function shouldUseScannedPdfBatch(
 const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
 const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
 const CASES_COLLECTION = "cases_collection";
-const EXACT_TEXT_STRUCTURE_VERSION = "pdf-adaptive-batch-recovery-v12";
+const EXACT_TEXT_STRUCTURE_VERSION = "pdf-layout-blocks-v13";
 export const OFFICE_TRANSLATION_STYLE_MAP = [
     "p[style-name='Spec Title'] => h1:fresh",
     "p[style-name='Spec Heading'] => h2:fresh",
@@ -102,6 +112,19 @@ export const OFFICE_TRANSLATION_STYLE_MAP = [
 function errorHttpStatus(error: any): number | undefined {
     const status = Number(error?.status ?? error?.statusCode);
     return Number.isInteger(status) && status >= 100 && status <= 599 ? status : undefined;
+}
+
+function layoutPageToText(page: TranslationLayoutPage): string {
+    return page.blocks
+        .filter(block => block.text.trim() && block.kind !== "figure" && block.kind !== "barcode")
+        .slice()
+        .sort((left, right) => left.readingOrder - right.readingOrder)
+        .map(block => {
+            if (block.kind === "title") return `# ${block.text.trim()}`;
+            if (block.kind === "heading") return `## ${block.text.trim()}`;
+            return block.text.trim();
+        })
+        .join("\n\n");
 }
 
 function errorTransportCode(error: any): string | undefined {
@@ -402,7 +425,9 @@ export class DocumentsService {
     private readonly catalogExtractions = new Map<string, Promise<void>>();
     private contentIdentityBackfill?: Promise<void>;
     private documentOcrPrompt?: Promise<string>;
+    private documentLayoutOcrPrompt?: Promise<string>;
     private readonly exactCacheMigrations = new Map<string, Promise<void>>();
+    private readonly pageImageRenders = new Map<string, Promise<string>>();
 
     constructor(
         private readonly store: StoreService,
@@ -705,6 +730,24 @@ export class DocumentsService {
         return parseMode === "exact" ? `${storagePath}.exact.txt` : `${storagePath}.txt`;
     }
 
+    private getLayoutCachePath(storagePath: string): string {
+        return `${storagePath}.exact.layout.json`;
+    }
+
+    private async readLayoutCache(storagePath: string): Promise<TranslationLayoutDocument | undefined> {
+        try {
+            const parsed = JSON.parse(await fs.readFile(this.getLayoutCachePath(storagePath), "utf-8"));
+            if (parsed?.version !== 1 || !Array.isArray(parsed?.pages) || parsed.pages.length === 0) return undefined;
+            return parsed as TranslationLayoutDocument;
+        } catch {
+            return undefined;
+        }
+    }
+
+    private async writeLayoutCache(storagePath: string, layout: TranslationLayoutDocument): Promise<void> {
+        await fs.writeFile(this.getLayoutCachePath(storagePath), JSON.stringify(layout), "utf-8");
+    }
+
     private async readArchivedText(docId: string, parseMode: ParseMode | "catalog"): Promise<string> {
         if (!this.store.documentTextChunks) return "";
         const chunks = await this.store.documentTextChunks
@@ -911,6 +954,7 @@ export class DocumentsService {
             if (!latest || latest.parseVersionByMode?.exact === EXACT_TEXT_STRUCTURE_VERSION) return;
             const cachePath = this.getTextCachePath(latest.storagePath, "exact");
             await fs.rm(cachePath, { force: true });
+            await fs.rm(this.getLayoutCachePath(latest.storagePath), { force: true });
             const sharedFilter = latest.contentHash
                 ? { lawyerId: latest.lawyerId, contentHash: latest.contentHash, storagePath: latest.storagePath }
                 : { id: latest.id };
@@ -1421,6 +1465,7 @@ export class DocumentsService {
         await this.documentProcessor.removeQueuedJob(docId, "exact").catch(() => undefined);
         await this.documentProcessor.clearCancellation(docId, "exact").catch(() => undefined);
         await fs.rm(this.getTextCachePath(doc.storagePath, "exact"), { force: true });
+        await fs.rm(this.getLayoutCachePath(doc.storagePath), { force: true });
         const sharedFilter = doc.contentHash
             ? { lawyerId: doc.lawyerId, contentHash: doc.contentHash, storagePath: doc.storagePath }
             : { id: doc.id };
@@ -1825,23 +1870,27 @@ export class DocumentsService {
         pagePdfs: string[],
         parseMode: ParseMode,
         startedAt: number,
-    ): Promise<string | null> {
+    ): Promise<{ text: string; layout: TranslationLayoutDocument } | null> {
         const resolvedPrompt = await this.getDocumentOcrPrompt();
         // During a rolling deploy an older orchestrator can briefly lack the
         // centralized prompt endpoint. Keep the established per-page path usable.
         if (!resolvedPrompt) return null;
+        const layoutPrompt = await this.getDocumentLayoutOcrPrompt();
+        const useStructuredLayout = Boolean(layoutPrompt && getDocumentOcrProvider() === "gemini");
 
         const pageTexts: string[] = new Array(pagePdfs.length);
+        const layoutPages: Array<TranslationLayoutPage | undefined> = new Array(pagePdfs.length);
         const completedInputIds: string[] = [];
         const textDetectedInputIds: string[] = [];
         const failures: OfficeGraphicOcrFailure[] = [];
         const recoveryPageIndexes = new Set<number>();
         const inputDurationMs: Record<string, number> = {};
         const batches: number[][] = [];
-        for (let index = 0; index < pagePdfs.length; index += EXACT_PDF_OCR_BATCH_SIZE) {
+        const activeBatchSize = useStructuredLayout ? EXACT_LAYOUT_OCR_BATCH_SIZE : EXACT_PDF_OCR_BATCH_SIZE;
+        for (let index = 0; index < pagePdfs.length; index += activeBatchSize) {
             batches.push(
                 Array.from(
-                    { length: Math.min(EXACT_PDF_OCR_BATCH_SIZE, pagePdfs.length - index) },
+                    { length: Math.min(activeBatchSize, pagePdfs.length - index) },
                     (_, offset) => index + offset,
                 ),
             );
@@ -1853,7 +1902,7 @@ export class DocumentsService {
         let ocrRequestCount = 0;
         const batchConcurrency = Math.max(
             1,
-            Math.min(batches.length, Math.ceil(EXACT_PAGED_OCR_CONCURRENCY / EXACT_PDF_OCR_BATCH_SIZE)),
+            Math.min(batches.length, Math.ceil(EXACT_PAGED_OCR_CONCURRENCY / activeBatchSize)),
         );
         await this.setProcessingProgress(
             docId,
@@ -1878,8 +1927,20 @@ export class DocumentsService {
                     filename: path.basename(pagePdfs[pageIndex]!),
                 }));
                 try {
-                    const results = await retryWithBackoff(async () => {
+                    const results = await retryWithBackoff(async (): Promise<Record<string, string>> => {
                         ocrRequestCount += 1;
+                        if (useStructuredLayout && layoutPrompt) {
+                            const structured = await extractLayoutWithDocumentOcrBatch(inputs, layoutPrompt, {
+                                cancellationCheck: async () => this.isCancellationRequested(docId, parseMode),
+                            });
+                            if (structured) {
+                                return Object.fromEntries(Object.entries(structured).map(([id, page]) => {
+                                    const pageIndex = Number(id.slice(id.lastIndexOf("-") + 1)) - 1;
+                                    if (pageIndex >= 0 && pageIndex < layoutPages.length) layoutPages[pageIndex] = page;
+                                    return [id, layoutPageToText(page)];
+                                }));
+                            }
+                        }
                         return extractTextWithDocumentOcrBatch(inputs, resolvedPrompt, {
                             cancellationCheck: async () => this.isCancellationRequested(docId, parseMode),
                         });
@@ -2014,7 +2075,19 @@ export class DocumentsService {
         });
         if (failures.length > 0) throw new PagedOcrIncompleteError(extractionAudit);
         if (!hasMeaningfulExtractedText(joinedText)) throw new Error("Scanned PDF batch OCR returned no meaningful text");
-        return joinedText;
+        const layout: TranslationLayoutDocument = {
+            version: 1,
+            docId,
+            filename,
+            source: useStructuredLayout ? "gemini_layout" : "fallback",
+            pages: layoutPages.map((page, index) => page || {
+                pageNumber: index + 1,
+                width: 1000,
+                height: 1000,
+                blocks: [],
+            }),
+        };
+        return { text: joinedText, layout };
     }
 
     private async extractPdfByPagedOcr(
@@ -2022,6 +2095,7 @@ export class DocumentsService {
         pdfPath: string,
         parseMode: ParseMode,
         filename = path.basename(pdfPath),
+        layoutStoragePath = pdfPath,
     ): Promise<string> {
         const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), `flowmind-pdf-pages-${docId}-`));
         try {
@@ -2053,14 +2127,17 @@ export class DocumentsService {
                 + `scanOnlyRatio=${scanOnlyRatio.toFixed(3)}`,
             );
             if (shouldUseScannedPdfBatch(pagePdfs.length - scanOnlyPageCount, pagePdfs.length)) {
-                const batchedText = await this.extractScannedPdfInBatches(
+                const batchedResult = await this.extractScannedPdfInBatches(
                     docId,
                     filename,
                     pagePdfs,
                     parseMode,
                     startedAt,
                 );
-                if (batchedText) return batchedText;
+                if (batchedResult) {
+                    await this.writeLayoutCache(layoutStoragePath, batchedResult.layout);
+                    return batchedResult.text;
+                }
             }
 
             const pageTexts: string[] = new Array(pagePdfs.length);
@@ -2332,7 +2409,7 @@ export class DocumentsService {
             const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), `flowmind-office-${docId}-`));
             try {
                 const pdfPath = await this.convertOfficeToPdf(filePath, tempDir);
-                const ocrText = await this.extractPdfByPagedOcr(docId, pdfPath, parseMode, filename);
+                const ocrText = await this.extractPdfByPagedOcr(docId, pdfPath, parseMode, filename, filePath);
                 if (path.extname(filename).toLowerCase() === ".docx" && this.isLikelyTofuCorruption(ocrText)) {
                     console.warn(`[DocumentService] OCR output for ${filename} appears corrupted (tofu blocks). Falling back to mammoth text.`);
                     const fallbackText = await this.extractDocxRawText(filePath, filename);
@@ -2871,6 +2948,20 @@ export class DocumentsService {
         }
     }
 
+    private async getDocumentLayoutOcrPrompt(): Promise<string | undefined> {
+        if (typeof this.agentClientService.getDocumentLayoutOcrPrompt !== "function") return undefined;
+        if (!this.documentLayoutOcrPrompt) {
+            this.documentLayoutOcrPrompt = this.agentClientService.getDocumentLayoutOcrPrompt();
+        }
+        try {
+            return await this.documentLayoutOcrPrompt;
+        } catch (error) {
+            this.documentLayoutOcrPrompt = undefined;
+            console.warn(`[DocumentService] Layout OCR prompt unavailable; using text OCR: ${(error as Error)?.message || error}`);
+            return undefined;
+        }
+    }
+
     private verifiedCaseValue(
         meta: StoredDocumentExtractedMeta,
         name: keyof StoredDocumentExtractedMeta["caseFields"]
@@ -3129,6 +3220,52 @@ export class DocumentsService {
         const count = Number(pageLine?.slice(pageLine.indexOf(":") + 1).trim());
         if (!Number.isFinite(count) || count < 1) throw new Error("PDF page count is unavailable");
         return Math.floor(count);
+    }
+
+    async renderDocumentPageImage(docId: string, pageNumber: number): Promise<string> {
+        const doc = await this.store.documents.findOne({ id: docId });
+        if (!doc) throw new NotFoundException("Document not found");
+        if (path.extname(doc.filename).toLowerCase() !== ".pdf") {
+            throw new HttpException("Page image rendering is only available for PDF documents", HttpStatus.BAD_REQUEST);
+        }
+        if (!Number.isInteger(pageNumber) || pageNumber < 1) {
+            throw new HttpException("PDF page number is out of range", HttpStatus.BAD_REQUEST);
+        }
+
+        const pageDir = `${doc.storagePath}.pages`;
+        const outputPath = path.join(pageDir, `page-${String(pageNumber).padStart(4, "0")}.png`);
+        try {
+            await fs.access(outputPath);
+            return outputPath;
+        } catch {
+            // Render below.
+        }
+
+        const renderKey = `${doc.storagePath}:${pageNumber}`;
+        let render = this.pageImageRenders.get(renderKey);
+        if (!render) {
+            render = (async () => {
+                const totalPages = await this.getPdfPageCount(doc.storagePath);
+                if (pageNumber > totalPages) {
+                    throw new HttpException("PDF page number is out of range", HttpStatus.BAD_REQUEST);
+                }
+                await fs.mkdir(pageDir, { recursive: true });
+                const outputPrefix = path.join(pageDir, `page-${String(pageNumber).padStart(4, "0")}`);
+                await this.runCommand(
+                    "pdftoppm",
+                    ["-f", String(pageNumber), "-l", String(pageNumber), "-singlefile", "-png", "-r", "144", doc.storagePath, outputPrefix],
+                    `PDF page image render ${pageNumber}`,
+                );
+                await fs.access(outputPath);
+                return outputPath;
+            })();
+            this.pageImageRenders.set(renderKey, render);
+        }
+        try {
+            return await render;
+        } finally {
+            this.pageImageRenders.delete(renderKey);
+        }
     }
 
     private async extractPdfCatalogText(pdfPath: string, filename: string): Promise<string> {
@@ -3475,6 +3612,9 @@ export class DocumentsService {
                 const exactTextPath = `${doc.storagePath}.exact.txt`;
                 console.log(`[DocumentService] Deleting exact text cache: ${exactTextPath}`);
                 await fs.unlink(exactTextPath).catch(() => {});
+
+                await fs.rm(this.getLayoutCachePath(doc.storagePath), { force: true });
+                await fs.rm(`${doc.storagePath}.pages`, { recursive: true, force: true });
             } catch (err) {
                 console.error(`[DocumentService] Error deleting storage files for Document ${docId}:`, err);
             }
@@ -3555,12 +3695,15 @@ export class DocumentsService {
         parseMode: ParseMode;
         sourceParseMode: ParseMode;
         extractionAudit?: TranslationSourceExtractionAudit;
+        layout?: TranslationLayoutDocument;
     }> {
         const doc = await this.store.documents.findOne({ id: docId });
         if (!doc) throw new NotFoundException("Document not found");
 
         const { text, sourceParseMode } = await this.readBestAvailableText(doc, parseMode);
         if (text) {
+            const cachedLayout = sourceParseMode === "exact" ? await this.readLayoutCache(doc.storagePath) : undefined;
+            const layout = cachedLayout ? { ...cachedLayout, docId: doc.id, filename: doc.filename } : undefined;
             return {
                 filename: doc.filename,
                 text,
@@ -3573,6 +3716,7 @@ export class DocumentsService {
                 ...(sourceParseMode === "exact" && doc.extractionAuditByMode?.exact
                     ? { extractionAudit: doc.extractionAuditByMode.exact }
                     : {}),
+                ...(layout ? { layout } : {}),
             };
         }
 

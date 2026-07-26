@@ -5,6 +5,14 @@ import { execFile } from "node:child_process";
 import * as os from "node:os";
 import * as path from "path";
 import { promisify } from "node:util";
+import type {
+    TranslationLayoutBlock,
+    TranslationLayoutBlockKind,
+    TranslationLayoutFontScale,
+    TranslationLayoutPage,
+    TranslationLayoutRotation,
+    TranslationLayoutTextAlign,
+} from "@flowmind/contracts";
 import { DocumentProcessingCancelledError } from "./ark-file";
 import { globalSubprocessLimiter } from "../../common/subprocess-limiter";
 
@@ -297,6 +305,14 @@ export type GeminiBatchOcrInput = {
     filename: string;
 };
 
+type GeminiInlineBatchResponse = {
+    rawText: string;
+    inputBytes: number;
+    model: string;
+    usage: Record<string, unknown>;
+    elapsedMs: number;
+};
+
 function parseBatchOcrResponse(rawText: string, expectedIds: string[]): Record<string, string> {
     let text = rawText.trim();
     if (text.startsWith("```")) {
@@ -311,13 +327,11 @@ function parseBatchOcrResponse(rawText: string, expectedIds: string[]): Record<s
     return Object.fromEntries(expectedIds.map(id => [id, typeof items[id] === "string" ? items[id]!.trim() : ""]));
 }
 
-/** Sends a small group of independent graphic objects in one Gemini request. */
-export async function extractTextWithGeminiBatch(
+async function runGeminiInlineBatch(
     inputs: GeminiBatchOcrInput[],
-    prompt: string,
+    instructionLines: string[],
     options?: { cancellationCheck?: GeminiCancellationCheck },
-): Promise<Record<string, string>> {
-    if (inputs.length === 0) return {};
+): Promise<GeminiInlineBatchResponse> {
     const totalStartMs = Date.now();
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) throw new Error("[GeminiFile] GEMINI_API_KEY not configured");
@@ -335,12 +349,7 @@ export async function extractTextWithGeminiBatch(
     const url = `${getGeminiBaseUrl()}/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
     try {
         const parts: any[] = [{
-            text: [
-                prompt,
-                `You are receiving ${inputs.length} independent graphic objects. Transcribe each object independently.`,
-                `Return JSON only: {"items":{${inputs.map(input => `"${input.id}":"exact transcription or empty string"`).join(",")}}}.`,
-                "Do not merge text between objects and do not omit any requested id.",
-            ].join("\n"),
+            text: instructionLines.join("\n"),
         }];
         for (const item of inlineInputs) {
             parts.push({ text: `[OBJECT ${item.input.id}]` });
@@ -374,19 +383,162 @@ export async function extractTextWithGeminiBatch(
             throw error;
         }
         const payload = JSON.parse(raw);
-        const result = parseBatchOcrResponse(extractTextFromGenerateContent(payload), inputs.map(input => input.id));
-        const usage = payload?.usageMetadata || {};
-        console.log(
-            `[GeminiFile] Batch inline extracted objects=${inputs.length} nonEmpty=${Object.values(result).filter(Boolean).length} `
-            + `model=${model} inputBytes=${inputBytes} promptTokens=${Number(usage.promptTokenCount || 0)} `
-            + `candidateTokens=${Number(usage.candidatesTokenCount || 0)} thoughtsTokens=${Number(usage.thoughtsTokenCount || 0)} `
-            + `totalTokens=${Number(usage.totalTokenCount || 0)} totalMs=${Date.now() - totalStartMs}`
-        );
-        return result;
+        return {
+            rawText: extractTextFromGenerateContent(payload),
+            inputBytes,
+            model,
+            usage: payload?.usageMetadata || {},
+            elapsedMs: Date.now() - totalStartMs,
+        };
     } finally {
         clearTimeout(timeout);
         await Promise.all(inlineInputs.map(item => item.inline.cleanup()));
     }
+}
+
+/** Sends a small group of independent graphic objects in one Gemini request. */
+export async function extractTextWithGeminiBatch(
+    inputs: GeminiBatchOcrInput[],
+    prompt: string,
+    options?: { cancellationCheck?: GeminiCancellationCheck },
+): Promise<Record<string, string>> {
+    if (inputs.length === 0) return {};
+    const response = await runGeminiInlineBatch(inputs, [
+        prompt,
+        `You are receiving ${inputs.length} independent graphic objects. Transcribe each object independently.`,
+        `Return JSON only: {"items":{${inputs.map(input => `"${input.id}":"exact transcription or empty string"`).join(",")}}}.`,
+        "Do not merge text between objects and do not omit any requested id.",
+    ], options);
+    const result = parseBatchOcrResponse(response.rawText, inputs.map(input => input.id));
+    console.log(
+        `[GeminiFile] Batch inline extracted objects=${inputs.length} nonEmpty=${Object.values(result).filter(Boolean).length} `
+        + `model=${response.model} inputBytes=${response.inputBytes} promptTokens=${Number(response.usage.promptTokenCount || 0)} `
+        + `candidateTokens=${Number(response.usage.candidatesTokenCount || 0)} thoughtsTokens=${Number(response.usage.thoughtsTokenCount || 0)} `
+        + `totalTokens=${Number(response.usage.totalTokenCount || 0)} totalMs=${response.elapsedMs}`
+    );
+    return result;
+}
+
+const LAYOUT_BLOCK_KINDS = new Set<TranslationLayoutBlockKind>([
+    "title",
+    "heading",
+    "paragraph",
+    "list",
+    "table",
+    "figure_text",
+    "formula",
+    "figure",
+    "barcode",
+    "header",
+    "footer",
+    "other",
+]);
+const LAYOUT_FONT_SCALES = new Set<TranslationLayoutFontScale>(["xs", "sm", "md", "lg", "xl"]);
+const LAYOUT_TEXT_ALIGNS = new Set<TranslationLayoutTextAlign>(["left", "center", "right"]);
+const LAYOUT_ROTATIONS = new Set<TranslationLayoutRotation>([0, 90, 180, 270]);
+
+function clampLayoutCoordinate(value: unknown): number {
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) return 0;
+    return Math.max(0, Math.min(1000, Math.round(parsed)));
+}
+
+function normalizeLayoutBlock(raw: any, inputId: string, index: number): TranslationLayoutBlock | null {
+    const rawBox = Array.isArray(raw?.box2d) ? raw.box2d : Array.isArray(raw?.box_2d) ? raw.box_2d : [];
+    if (rawBox.length !== 4) return null;
+    const box2d = rawBox.map(clampLayoutCoordinate) as [number, number, number, number];
+    if (box2d[2] <= box2d[0] || box2d[3] <= box2d[1]) return null;
+
+    const kind = LAYOUT_BLOCK_KINDS.has(raw?.kind) ? raw.kind as TranslationLayoutBlockKind : "other";
+    const rotationValue = Number(raw?.rotation);
+    const rotation = LAYOUT_ROTATIONS.has(rotationValue as TranslationLayoutRotation)
+        ? rotationValue as TranslationLayoutRotation
+        : 0;
+    const fontScale = LAYOUT_FONT_SCALES.has(raw?.style?.fontScale)
+        ? raw.style.fontScale as TranslationLayoutFontScale
+        : undefined;
+    const align = LAYOUT_TEXT_ALIGNS.has(raw?.style?.align)
+        ? raw.style.align as TranslationLayoutTextAlign
+        : undefined;
+    const text = typeof raw?.text === "string" ? raw.text.trim() : "";
+    const nonTranslatableKind = kind === "figure"
+        || kind === "barcode"
+        || kind === "formula"
+        || kind === "header"
+        || kind === "footer";
+
+    return {
+        id: `${inputId}-block-${String(index + 1).padStart(3, "0")}`,
+        kind,
+        text,
+        box2d,
+        rotation,
+        readingOrder: Number.isFinite(Number(raw?.readingOrder)) ? Number(raw.readingOrder) : index,
+        translate: typeof raw?.translate === "boolean" ? raw.translate && !nonTranslatableKind : !nonTranslatableKind && Boolean(text),
+        style: {
+            ...(typeof raw?.style?.bold === "boolean" ? { bold: raw.style.bold } : {}),
+            ...(typeof raw?.style?.italic === "boolean" ? { italic: raw.style.italic } : {}),
+            ...(fontScale ? { fontScale } : {}),
+            ...(align ? { align } : {}),
+        },
+    };
+}
+
+function parseLayoutBatchOcrResponse(rawText: string, expectedIds: string[]): Record<string, TranslationLayoutPage> {
+    let text = rawText.trim();
+    if (text.startsWith("```")) {
+        const firstNewline = text.indexOf("\n");
+        const closingFence = text.lastIndexOf("```");
+        if (firstNewline >= 0 && closingFence > firstNewline) text = text.slice(firstNewline + 1, closingFence).trim();
+    }
+    const parsed = JSON.parse(text);
+    const pages = Array.isArray(parsed?.pages) ? parsed.pages : [];
+    const pagesById = new Map<string, any>();
+    for (const page of pages) {
+        const id = typeof page?.id === "string" ? page.id.trim() : "";
+        if (id && !pagesById.has(id)) pagesById.set(id, page);
+    }
+
+    return Object.fromEntries(expectedIds.map((id, expectedIndex) => {
+        const rawPage = pagesById.get(id);
+        if (!rawPage) throw new Error(`[GeminiFile] Layout OCR response omitted ${id}`);
+        const blocks = Array.isArray(rawPage.blocks)
+            ? rawPage.blocks
+                .map((block: any, index: number) => normalizeLayoutBlock(block, id, index))
+                .filter((block: TranslationLayoutBlock | null): block is TranslationLayoutBlock => Boolean(block))
+                .sort((left: TranslationLayoutBlock, right: TranslationLayoutBlock) => left.readingOrder - right.readingOrder)
+            : [];
+        if (blocks.length === 0) throw new Error(`[GeminiFile] Layout OCR response contained no blocks for ${id}`);
+        const pageNumberMatch = id.match(/(\d+)$/);
+        const pageNumber = pageNumberMatch ? Number(pageNumberMatch[1]) : expectedIndex + 1;
+        return [id, {
+            pageNumber,
+            width: 1000,
+            height: 1000,
+            blocks,
+        } satisfies TranslationLayoutPage];
+    }));
+}
+
+export async function extractLayoutWithGeminiBatch(
+    inputs: GeminiBatchOcrInput[],
+    prompt: string,
+    options?: { cancellationCheck?: GeminiCancellationCheck },
+): Promise<Record<string, TranslationLayoutPage>> {
+    if (inputs.length === 0) return {};
+    const response = await runGeminiInlineBatch(inputs, [
+        prompt,
+        `You are receiving ${inputs.length} independent scanned pages with ids: ${inputs.map(input => input.id).join(", ")}.`,
+        "Analyze every page independently and return each supplied id exactly once. Do not copy a block from one page into another.",
+    ], options);
+    const result = parseLayoutBatchOcrResponse(response.rawText, inputs.map(input => input.id));
+    console.log(
+        `[GeminiFile] Layout batch extracted pages=${inputs.length} blocks=${Object.values(result).reduce((sum, page) => sum + page.blocks.length, 0)} `
+        + `model=${response.model} inputBytes=${response.inputBytes} promptTokens=${Number(response.usage.promptTokenCount || 0)} `
+        + `candidateTokens=${Number(response.usage.candidatesTokenCount || 0)} thoughtsTokens=${Number(response.usage.thoughtsTokenCount || 0)} `
+        + `totalTokens=${Number(response.usage.totalTokenCount || 0)} totalMs=${response.elapsedMs}`
+    );
+    return result;
 }
 
 export function buildGeminiOcrGenerationConfig() {

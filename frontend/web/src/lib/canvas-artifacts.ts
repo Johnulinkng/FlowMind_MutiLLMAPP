@@ -22,6 +22,7 @@ export interface TranslationCanvasDocument {
   segmentsPath?: string;
   draftSegmentsPath?: string;
   translationEditsPath?: string;
+  layoutPath?: string;
 }
 
 export interface TranslationManifestPayload {
@@ -50,6 +51,7 @@ export function parseTranslationManifest(raw: string | null | undefined): Transl
             segmentsPath: typeof doc?.segmentsPath === "string" ? doc.segmentsPath.trim() : undefined,
             draftSegmentsPath: typeof doc?.draftSegmentsPath === "string" ? doc.draftSegmentsPath.trim() : undefined,
             translationEditsPath: typeof doc?.translationEditsPath === "string" ? doc.translationEditsPath.trim() : undefined,
+            layoutPath: typeof doc?.layoutPath === "string" ? doc.layoutPath.trim() : undefined,
           }))
           .filter((doc: TranslationCanvasDocument) => doc.id && doc.sourcePath && doc.draftPath)
       : [];
@@ -126,6 +128,7 @@ export function buildTranslationDocumentVfs(
   const draftSegments = document.draftSegmentsPath ? files[document.draftSegmentsPath] : undefined;
   const segments = document.segmentsPath ? files[document.segmentsPath] : undefined;
   const edits = document.translationEditsPath ? files[document.translationEditsPath] : undefined;
+  const layout = document.layoutPath ? files[document.layoutPath] : undefined;
   return {
     ...files,
     "draft.txt": draft,
@@ -133,6 +136,7 @@ export function buildTranslationDocumentVfs(
     ...(draftSegments ? { "draft_segments.json": draftSegments } : {}),
     ...(segments ? { "segments.json": segments } : {}),
     ...(edits ? { "translation_edits.json": edits } : {}),
+    ...(layout ? { "translation_layout.json": layout } : {}),
     "translation_active_doc.json": JSON.stringify(document),
   };
 }

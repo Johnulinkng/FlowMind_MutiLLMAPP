@@ -1,6 +1,8 @@
 import type {
     JsonPatchOperation,
     TranslationReconciliationReport,
+    TranslationLayoutBlockKind,
+    TranslationLayoutDocument,
     TranslationSegment,
     TranslationSegmentMeta,
     TranslationSourceExtractionAudit,
@@ -25,6 +27,7 @@ export interface SegmentedTranslationResult {
     draftSegments: Record<string, DraftSegmentValue>;
     draft: string;
     reconciliation: TranslationReconciliationReport;
+    layoutDocument?: TranslationLayoutDocument;
 }
 
 export type { TranslationReconciliationReport } from "@flowmind/contracts";
@@ -36,11 +39,13 @@ export interface SegmentedTranslationOptions {
     stylePreferences?: string;
     resumeDraftSegments?: Record<string, DraftSegmentValue | Record<string, unknown>>;
     sourceExtractionAudits?: TranslationSourceExtractionAudit[];
+    layoutDocument?: TranslationLayoutDocument;
     checkpointPaths?: {
         segments: string;
         draftSegments: string;
         draft: string;
         reconciliation: string;
+        layout?: string;
     };
 }
 
@@ -651,6 +656,49 @@ export function buildSegments(sourceText: string): TranslationSegment[] {
     return mergeWrappedParagraphContinuations(
         mergeWrappedListContinuations(splitParagraphsBeforeNestedLists(segments))
     );
+}
+
+function segmentTypeForLayoutKind(kind: TranslationLayoutBlockKind): TranslationSegment["type"] {
+    if (kind === "title" || kind === "heading") return "heading";
+    if (kind === "list") return "list_item";
+    if (kind === "table") return "table_row";
+    return "paragraph";
+}
+
+export function buildSegmentsFromLayout(
+    document: TranslationLayoutDocument,
+): { segments: TranslationSegment[]; layoutDocument: TranslationLayoutDocument } {
+    const segments: TranslationSegment[] = [];
+    const pages = document.pages
+        .slice()
+        .sort((left, right) => left.pageNumber - right.pageNumber)
+        .map(page => ({
+            ...page,
+            blocks: page.blocks
+                .slice()
+                .sort((left, right) => left.readingOrder - right.readingOrder)
+                .map(block => {
+                    if (!block.translate || !block.text.trim()) return { ...block, segmentId: undefined };
+                    const type = segmentTypeForLayoutKind(block.kind);
+                    const segment = createSegment(block.text, segments.length, type, {
+                        pageNumber: page.pageNumber,
+                        ...(type === "heading" ? { headingLevel: block.kind === "title" ? 1 : 2 } : {}),
+                        ...(type === "list_item" ? { listKind: "unordered" as const } : {}),
+                        ...(type === "table_row" ? { tableRowIndex: block.readingOrder } : {}),
+                        layoutBlockId: block.id,
+                        layoutKind: block.kind,
+                        box2d: block.box2d,
+                        rotation: block.rotation,
+                        layoutStyle: block.style,
+                    });
+                    segments.push(segment);
+                    return { ...block, segmentId: segment.id };
+                }),
+        }));
+    return {
+        segments,
+        layoutDocument: { ...document, pages },
+    };
 }
 
 function truncateForSummary(text: string, max = 72): string {
@@ -1597,7 +1645,10 @@ export async function runSegmentedTranslation(
     options: SegmentedTranslationOptions = {}
 ): Promise<SegmentedTranslationResult> {
     const bus = getBus(threadId);
-    const sourceSegments = buildSegments(sourceText);
+    const layoutBuild = options.layoutDocument?.pages?.length
+        ? buildSegmentsFromLayout(options.layoutDocument)
+        : undefined;
+    const sourceSegments = layoutBuild?.segments.length ? layoutBuild.segments : buildSegments(sourceText);
     const segments = await selectSegmentsForTranslation(sourceSegments, options.scopeInstruction);
     const selectedSourceText = segments.map((segment) => segment.source).join("\n\n");
     let targetLanguage = options.targetLanguage ? normalizeTargetLanguage(options.targetLanguage) : undefined;
@@ -1636,6 +1687,7 @@ export async function runSegmentedTranslation(
         draftSegments: "draft_segments.json",
         draft: "draft.txt",
         reconciliation: "translation_reconciliation.json",
+        layout: "translation_layout.json",
     };
 
     const emitReconciliation = (
@@ -1695,9 +1747,17 @@ export async function runSegmentedTranslation(
         headingLevel: s.headingLevel,
         listKind: s.listKind,
         tableRowIndex: s.tableRowIndex,
+        layoutBlockId: s.layoutBlockId,
+        layoutKind: s.layoutKind,
+        box2d: s.box2d,
+        rotation: s.rotation,
+        layoutStyle: s.layoutStyle,
     }));
     bus?.emit_segment_parsed(segments.length, meta);
     bus?.emit_vfs(checkpointPaths.segments, JSON.stringify(meta, null, 2));
+    if (layoutBuild?.layoutDocument && checkpointPaths.layout) {
+        bus?.emit_vfs(checkpointPaths.layout, JSON.stringify(layoutBuild.layoutDocument, null, 2));
+    }
     // Establish one authoritative base document. Subsequent batches only send
     // RFC 6902 operations; the completed tool still publishes a final snapshot.
     bus?.emit_vfs(checkpointPaths.draftSegments, JSON.stringify(draftSegments), { revision: 0 });
@@ -1797,5 +1857,6 @@ export async function runSegmentedTranslation(
         draftSegments,
         draft: orderedDraft,
         reconciliation,
+        ...(layoutBuild?.layoutDocument ? { layoutDocument: layoutBuild.layoutDocument } : {}),
     };
 }

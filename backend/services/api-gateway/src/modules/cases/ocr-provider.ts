@@ -1,6 +1,7 @@
 import { env } from "../../common/env";
 import * as arkFile from "./ark-file";
 import * as geminiFile from "./gemini-file";
+import type { TranslationLayoutPage } from "@flowmind/contracts";
 
 export type DocumentOcrProvider = "gemini" | "ark";
 
@@ -52,4 +53,13 @@ export async function extractTextWithDocumentOcrBatch(
         await arkFile.extractTextWithArk(input.localPath, input.filename, prompt, options),
     ] as const));
     return Object.fromEntries(entries);
+}
+
+export async function extractLayoutWithDocumentOcrBatch(
+    inputs: DocumentBatchOcrInput[],
+    prompt: string,
+    options?: { cancellationCheck?: DocumentOcrCancellationCheck },
+): Promise<Record<string, TranslationLayoutPage> | null> {
+    if (getDocumentOcrProvider() !== "gemini") return null;
+    return geminiFile.extractLayoutWithGeminiBatch(inputs, prompt, options);
 }

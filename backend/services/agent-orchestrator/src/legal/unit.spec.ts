@@ -58,6 +58,7 @@ test("VirtualFileSystem: read/write/list", async (t) => {
 test("Segmented translation: segmentation and batching", async (t) => {
     const {
         buildSegments,
+        buildSegmentsFromLayout,
         buildBatches,
         buildTranslationBatchMessages,
         estimateTranslationOutputTokens,
@@ -66,6 +67,39 @@ test("Segmented translation: segmentation and batching", async (t) => {
         scopeSelectionPayload,
         translationProgressPercent,
     } = await import("./tasks/segmented-translation");
+
+    await t.test("maps visual layout blocks to stable translation segments without flattening columns", () => {
+        const result = buildSegmentsFromLayout({
+            version: 1,
+            docId: "doc-layout",
+            filename: "patent.pdf",
+            source: "gemini_layout",
+            pages: [{
+                pageNumber: 1,
+                width: 1000,
+                height: 1000,
+                blocks: [
+                    { id: "title", kind: "title", text: "PATENT APPLICATION", box2d: [40, 80, 110, 700], rotation: 0, readingOrder: 0, translate: true, style: { bold: true, fontScale: "xl" } },
+                    { id: "left", kind: "paragraph", text: "Left column.", box2d: [160, 70, 420, 470], rotation: 0, readingOrder: 1, translate: true },
+                    { id: "right", kind: "paragraph", text: "Right column.", box2d: [160, 530, 420, 930], rotation: 0, readingOrder: 2, translate: true },
+                    { id: "barcode", kind: "barcode", text: "", box2d: [10, 700, 50, 950], rotation: 0, readingOrder: 3, translate: false },
+                ],
+            }],
+        });
+
+        assert.deepStrictEqual(result.segments.map(segment => segment.source), [
+            "PATENT APPLICATION",
+            "Left column.",
+            "Right column.",
+        ]);
+        assert.deepStrictEqual(result.segments.map(segment => segment.box2d), [
+            [40, 80, 110, 700],
+            [160, 70, 420, 470],
+            [160, 530, 420, 930],
+        ]);
+        assert.strictEqual(result.layoutDocument.pages[0]?.blocks[3]?.segmentId, undefined);
+        assert.strictEqual(result.layoutDocument.pages[0]?.blocks[1]?.segmentId, "seg_0002");
+    });
 
     await t.test("preserves code blocks containing double newlines as a single segment", () => {
         const input = [

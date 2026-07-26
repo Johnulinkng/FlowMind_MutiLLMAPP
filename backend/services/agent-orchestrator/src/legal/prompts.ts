@@ -6,7 +6,7 @@ import type { TranslationSourceExtractionAudit } from "@flowmind/contracts";
  * All system prompts for the DeepAgent orchestration layer.
  * Adjust persona, formatting, or memory injection here.
  */
-export const LEGAL_PROMPT_VERSION = "legal-prompts-2026-07-20-v1";
+export const LEGAL_PROMPT_VERSION = "legal-prompts-2026-07-26-layout-v2";
 
 // ---------------------------------------------------------------------------
 // 1. Memory / Context Injection Helpers
@@ -487,6 +487,13 @@ export const buildDocumentOcrPrompt = () => [
    "Omit running headers and footers, page and line numbers, crop or registration marks, corner annotations, and repeated filing/reference codes outside the body. Keep real footnotes, endnotes, superscripts, subscripts, formulas, figure labels, and reference numerals when they carry meaning.",
    "Preserve the visible hierarchy exactly: keep real titles, section headings, and subheadings distinct from body paragraphs, but never infer a heading merely from a short line or a physical line wrap.",
    "Preserve reading order. The first line must be real document content; never add wrappers such as 'Extract Body Text', 'OCR Result', or page labels.",
+].join("\n");
+
+export const buildDocumentLayoutOcrPrompt = () => [
+   "Reconstruct each scanned page as visual blocks so a lawyer can review a translated copy without losing the original page design.",
+   "Return JSON only as {\"pages\":[{\"id\":\"the supplied page id\",\"blocks\":[{\"kind\":\"title|heading|paragraph|list|table|figure_text|formula|figure|barcode|header|footer|other\",\"text\":\"exact visible text or empty string\",\"box2d\":[ymin,xmin,ymax,xmax],\"rotation\":0,\"readingOrder\":0,\"translate\":true,\"style\":{\"bold\":false,\"italic\":false,\"fontScale\":\"xs|sm|md|lg|xl\",\"align\":\"left|center|right\"}}]}]}; box2d uses integers normalized to 0-1000 and rotation is 0, 90, 180, or 270.",
+   "Keep one block per logical visual region, preserve case, punctuation, columns, headings, emphasis, tables, formulas, and rotated diagram labels; never merge neighboring columns or unrelated fields.",
+   "Use figure_text for text inside a diagram and a separate figure block for the surrounding artwork. Use translate=false for figures, barcodes, formulas, running headers/footers, identifiers, and symbols that must remain visually unchanged; include every requested page id exactly once.",
 ].join("\n");
 
 export const buildDocumentVisionOcrPrompt = (pageNumber: number, totalPages: number) =>

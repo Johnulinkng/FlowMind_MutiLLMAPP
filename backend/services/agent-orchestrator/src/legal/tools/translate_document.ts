@@ -1,4 +1,4 @@
-import type { TranslationSegmentMeta } from "@flowmind/contracts";
+import type { TranslationLayoutDocument, TranslationSegmentMeta } from "@flowmind/contracts";
 import { Tool } from "./index";
 import { getBus } from "../stream/agent-bus";
 import { globalVFS } from "../middleware/filesystem";
@@ -58,12 +58,14 @@ export const translate_document: Tool = {
                 draftSegments: `${checkpointPrefix}/draft_segments.json`,
                 draft: `${checkpointPrefix}/draft.txt`,
                 reconciliation: `${checkpointPrefix}/translation_reconciliation.json`,
+                layout: `${checkpointPrefix}/translation_layout.json`,
             }
             : {
                 segments: "segments.json",
                 draftSegments: "draft_segments.json",
                 draft: "draft.txt",
                 reconciliation: "translation_reconciliation.json",
+                layout: "translation_layout.json",
             };
         let resumeDraftSegments: Record<string, any> = {};
         try {
@@ -105,6 +107,7 @@ export const translate_document: Tool = {
                 ? args.__translationSourceExtractionAudits
                 : [],
             checkpointPaths,
+            layoutDocument: args.__translationSourceLayout as TranslationLayoutDocument | undefined,
         });
         const selectedSource = result.segments
             .slice()
@@ -119,9 +122,15 @@ export const translate_document: Tool = {
         globalVFS.write("draft_segments.json", JSON.stringify(result.draftSegments, null, 2));
         globalVFS.write("draft.txt", result.draft);
         globalVFS.write("translation_reconciliation.json", JSON.stringify(result.reconciliation, null, 2));
+        if (result.layoutDocument) {
+            globalVFS.write("translation_layout.json", JSON.stringify(result.layoutDocument, null, 2));
+        }
         bus?.emit_vfs("draft_segments.json", JSON.stringify(result.draftSegments, null, 2));
         bus?.emit_vfs("draft.txt", result.draft);
         bus?.emit_vfs("translation_reconciliation.json", JSON.stringify(result.reconciliation, null, 2));
+        if (result.layoutDocument) {
+            bus?.emit_vfs("translation_layout.json", JSON.stringify(result.layoutDocument, null, 2));
+        }
         if (checkpointPrefix) {
             globalVFS.write(checkpointPaths.draftSegments, JSON.stringify(result.draftSegments, null, 2));
             globalVFS.write(checkpointPaths.draft, result.draft);
@@ -129,6 +138,10 @@ export const translate_document: Tool = {
             bus?.emit_vfs(checkpointPaths.draftSegments, JSON.stringify(result.draftSegments, null, 2));
             bus?.emit_vfs(checkpointPaths.draft, result.draft);
             bus?.emit_vfs(checkpointPaths.reconciliation, JSON.stringify(result.reconciliation, null, 2));
+            if (result.layoutDocument && checkpointPaths.layout) {
+                globalVFS.write(checkpointPaths.layout, JSON.stringify(result.layoutDocument, null, 2));
+                bus?.emit_vfs(checkpointPaths.layout, JSON.stringify(result.layoutDocument, null, 2));
+            }
         }
 
         const meta: TranslationSegmentMeta[] = result.segments.map((s) => ({
@@ -140,6 +153,11 @@ export const translate_document: Tool = {
             headingLevel: s.headingLevel,
             listKind: s.listKind,
             tableRowIndex: s.tableRowIndex,
+            layoutBlockId: s.layoutBlockId,
+            layoutKind: s.layoutKind,
+            box2d: s.box2d,
+            rotation: s.rotation,
+            layoutStyle: s.layoutStyle,
         }));
         globalVFS.write("segments.json", JSON.stringify(meta, null, 2));
         bus?.emit_vfs("segments.json", JSON.stringify(meta, null, 2));

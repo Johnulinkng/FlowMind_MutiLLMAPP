@@ -213,6 +213,60 @@ export interface AgentPlan {
 
 export type TranslationSegmentType = "heading" | "paragraph" | "list_item" | "table_row";
 
+export type TranslationLayoutBlockKind =
+  | "title"
+  | "heading"
+  | "paragraph"
+  | "list"
+  | "table"
+  | "figure_text"
+  | "formula"
+  | "figure"
+  | "barcode"
+  | "header"
+  | "footer"
+  | "other";
+
+export type TranslationLayoutFontScale = "xs" | "sm" | "md" | "lg" | "xl";
+export type TranslationLayoutTextAlign = "left" | "center" | "right";
+export type TranslationLayoutRotation = 0 | 90 | 180 | 270;
+export type TranslationLayoutBox = [number, number, number, number];
+
+export interface TranslationLayoutStyle {
+  bold?: boolean;
+  italic?: boolean;
+  fontScale?: TranslationLayoutFontScale;
+  align?: TranslationLayoutTextAlign;
+}
+
+export interface TranslationLayoutBlock {
+  id: string;
+  kind: TranslationLayoutBlockKind;
+  text: string;
+  /** [ymin, xmin, ymax, xmax], normalized to the 0-1000 page coordinate space. */
+  box2d: TranslationLayoutBox;
+  rotation: TranslationLayoutRotation;
+  readingOrder: number;
+  translate: boolean;
+  style?: TranslationLayoutStyle;
+  segmentId?: string;
+}
+
+export interface TranslationLayoutPage {
+  pageNumber: number;
+  width: 1000;
+  height: 1000;
+  blocks: TranslationLayoutBlock[];
+}
+
+export interface TranslationLayoutDocument {
+  version: 1;
+  docId?: string;
+  filename?: string;
+  source: "gemini_layout" | "fallback";
+  pages: TranslationLayoutPage[];
+}
+
 export interface TranslationSegment {
   id: string;
   order: number;
@@ -222,6 +276,11 @@ export interface TranslationSegment {
   headingLevel?: number;
   listKind?: "ordered" | "unordered" | "chinese_ordered";
   tableRowIndex?: number;
+  layoutBlockId?: string;
+  layoutKind?: TranslationLayoutBlockKind;
+  box2d?: TranslationLayoutBox;
+  rotation?: TranslationLayoutRotation;
+  layoutStyle?: TranslationLayoutStyle;
 }
 
 export interface TranslationSegmentMeta {
@@ -233,6 +292,11 @@ export interface TranslationSegmentMeta {
   headingLevel?: number;
   listKind?: "ordered" | "unordered" | "chinese_ordered";
   tableRowIndex?: number;
+  layoutBlockId?: string;
+  layoutKind?: TranslationLayoutBlockKind;
+  box2d?: TranslationLayoutBox;
+  rotation?: TranslationLayoutRotation;
+  layoutStyle?: TranslationLayoutStyle;
 }
 
 export interface TranslationSegmentEvent {

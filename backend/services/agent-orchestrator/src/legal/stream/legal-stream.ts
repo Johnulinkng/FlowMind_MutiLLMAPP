@@ -8,6 +8,7 @@ import { chatCompletion, chatCompletionStream } from "../llm/client";
 import { triggerTranslationQA } from "../tasks/translation-qa";
 import { buildTranslationCompletionReport, deriveTranslationDocumentTitle, type TranslationCompletionReport } from "../tasks/translation-report";
 import { finishExecution, isExecutionCancelled, throwIfExecutionCancelled } from "./cancellation";
+import type { TranslationLayoutDocument } from "@flowmind/contracts";
 
 // Tools
 import { search_laws, search_cases, search_patents, write_file, write_canvas_artifacts, read_file, write_todos, translate_document, draft_oa_reply, fetch_prior_art, propose_oa_strategies, read_document_section, read_canvas_draft } from "../tools";
@@ -24,6 +25,7 @@ type TranslationSource = {
     docId?: string;
     parseMode?: "default" | "exact";
     targetLanguage?: TranslationTargetLanguage;
+    layout?: TranslationLayoutDocument;
 };
 
 import { parseJsonObject } from "../utils/json";
@@ -151,6 +153,9 @@ export async function fetchDocumentSource(
                     text,
                     docId,
                     parseMode: data?.sourceParseMode === "default" || data?.sourceParseMode === "exact" ? data.sourceParseMode : parseMode,
+                    ...(data?.layout?.version === 1 && Array.isArray(data.layout.pages)
+                        ? { layout: data.layout as TranslationLayoutDocument }
+                        : {}),
                 };
             }
         } else {
@@ -860,7 +865,13 @@ async function runTranslationFastPath(
     bus.emit_canvas_intent("translation");
     bus.emit_status("translator", "start", sources.length > 1 ? `Translating ${sources.length} files...` : "Translating document...");
 
-    const translatedDocs: Array<TranslationSource & { draft: string; draftSegmentsJson: string; segmentsJson: string; reconciliationJson: string }> = [];
+    const translatedDocs: Array<TranslationSource & {
+        draft: string;
+        draftSegmentsJson: string;
+        segmentsJson: string;
+        reconciliationJson: string;
+        layoutJson?: string;
+    }> = [];
     let translationQaStatus: "success" | "degraded" | "review_required" = "success";
 
     let overallTargetLanguage = normalizeTargetLanguage(promptContext?.translationTargetLanguage) || sources[0]?.targetLanguage;
@@ -891,6 +902,7 @@ async function runTranslationFastPath(
             __currentUserQuery: userQuery,
             __isFastPath: true,
             __sourceText: source.text,
+            __translationSourceLayout: source.layout,
         });
         const latencyMs = Date.now() - startedAt;
 
@@ -905,6 +917,7 @@ async function runTranslationFastPath(
             draftSegmentsJson: globalVFS.read("draft_segments.json") || "{}",
             segmentsJson: globalVFS.read("segments.json") || "[]",
             reconciliationJson: globalVFS.read("translation_reconciliation.json") || JSON.stringify(result?.reconciliation || {}),
+            layoutJson: globalVFS.read("translation_layout.json") || undefined,
         });
         bus.emit_tool("translate_document", "success", source.title, latencyMs);
     }
@@ -922,18 +935,21 @@ async function runTranslationFastPath(
                 const draftSegmentsPath = `${basePath}/draft_segments.json`;
                 const reconciliationPath = `${basePath}/translation_reconciliation.json`;
                 const translationEditsPath = `${basePath}/translation_edits.json`;
+                const layoutPath = `${basePath}/translation_layout.json`;
                 globalVFS.write(sourcePath, doc.text);
                 globalVFS.write(draftPath, doc.draft);
                 globalVFS.write(segmentsPath, doc.segmentsJson);
                 globalVFS.write(draftSegmentsPath, doc.draftSegmentsJson);
                 globalVFS.write(reconciliationPath, doc.reconciliationJson);
                 globalVFS.write(translationEditsPath, "{}");
+                if (doc.layoutJson) globalVFS.write(layoutPath, doc.layoutJson);
                 bus.emit_vfs(sourcePath, doc.text);
                 bus.emit_vfs(draftPath, doc.draft);
                 bus.emit_vfs(segmentsPath, doc.segmentsJson);
                 bus.emit_vfs(draftSegmentsPath, doc.draftSegmentsJson);
                 bus.emit_vfs(reconciliationPath, doc.reconciliationJson);
                 bus.emit_vfs(translationEditsPath, "{}");
+                if (doc.layoutJson) bus.emit_vfs(layoutPath, doc.layoutJson);
                 return {
                     id,
                     title: doc.title,
@@ -944,6 +960,7 @@ async function runTranslationFastPath(
                     draftSegmentsPath,
                     reconciliationPath,
                     translationEditsPath,
+                    ...(doc.layoutJson ? { layoutPath } : {}),
                 };
             }),
         };
