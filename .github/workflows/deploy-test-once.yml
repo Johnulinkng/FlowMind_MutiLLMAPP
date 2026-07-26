@@ -6,74 +6,128 @@ on:
     paths:
       - .github/workflows/deploy-test-once.yml
 
+permissions:
+  contents: write
+
 jobs:
-  deploy:
+  web:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
-
-      - name: Deploy scanned-PDF layout translation to the test stack
+      - name: Build and restart test web
         uses: appleboy/ssh-action@master
         with:
           host: 47.237.195.61
           username: root
           key: ${{ secrets.ALIYUN_SSH_KEY }}
-          command_timeout: 55m
+          command_timeout: 50m
           script: |
             set -e
             cd /root/FlowMind
             git fetch origin dev
             git pull --ff-only origin dev
             cd deploy
-
-            restore_services() {
+            export COMPOSE_PARALLEL_LIMIT=1
+            docker system prune -f
+            restore_web() {
               status=$?
-              if [ "$status" -ne 0 ]; then
-                echo "Deployment failed; restoring runnable services from available images"
-                docker compose up -d mongodb redis qdrant litellm agent-orchestrator api-gateway web flowmind-landing caddy || true
-              fi
+              if [ "$status" -ne 0 ]; then docker compose up -d --no-deps web caddy || true; fi
               exit "$status"
             }
-            trap restore_services EXIT
-
-            docker system prune -f
-            export COMPOSE_PARALLEL_LIMIT=1
-            docker compose down
-
-            echo "Building and starting the web container"
+            trap restore_web EXIT
+            docker compose stop web
             docker compose build web
-
-            echo "Building the Agent Orchestrator"
-            docker compose build agent-orchestrator
-
-            echo "Building the API Gateway"
-            docker compose build api-gateway
-
-            docker compose up -d mongodb redis qdrant litellm
+            docker compose up -d --no-deps web
+            docker compose up -d caddy
             sleep 30
+            docker compose ps web caddy
+            trap - EXIT
+
+  agent:
+    needs: web
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and restart test agent
+        uses: appleboy/ssh-action@master
+        with:
+          host: 47.237.195.61
+          username: root
+          key: ${{ secrets.ALIYUN_SSH_KEY }}
+          command_timeout: 50m
+          script: |
+            set -e
+            cd /root/FlowMind
+            git fetch origin dev
+            git pull --ff-only origin dev
+            cd deploy
+            export COMPOSE_PARALLEL_LIMIT=1
+            restore_agent() {
+              status=$?
+              if [ "$status" -ne 0 ]; then docker compose up -d agent-orchestrator || true; fi
+              exit "$status"
+            }
+            trap restore_agent EXIT
+            docker compose stop agent-orchestrator
+            docker compose build agent-orchestrator
             docker compose up -d agent-orchestrator
             sleep 30
+            docker compose ps agent-orchestrator
+            trap - EXIT
+
+  api:
+    needs: agent
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and restart test API
+        uses: appleboy/ssh-action@master
+        with:
+          host: 47.237.195.61
+          username: root
+          key: ${{ secrets.ALIYUN_SSH_KEY }}
+          command_timeout: 50m
+          script: |
+            set -e
+            cd /root/FlowMind
+            git fetch origin dev
+            git pull --ff-only origin dev
+            cd deploy
+            export COMPOSE_PARALLEL_LIMIT=1
+            restore_api() {
+              status=$?
+              if [ "$status" -ne 0 ]; then docker compose up -d api-gateway litellm caddy || true; fi
+              exit "$status"
+            }
+            trap restore_api EXIT
+            docker compose stop api-gateway
+            docker compose build api-gateway
+            docker compose up -d litellm
+            sleep 30
             docker compose up -d --no-deps api-gateway
+            docker compose up -d caddy
             sleep 30
-            docker compose up -d --no-deps web
-            sleep 30
-            docker compose up -d flowmind-landing caddy
-            sleep 30
-            docker compose ps
+            docker compose ps api-gateway agent-orchestrator litellm web caddy
             curl -sf --max-time 20 http://localhost:4300/api/health
             trap - EXIT
 
-      - name: Publish successful deployment marker
-        if: success()
+  marker:
+    if: always()
+    needs: [web, agent, api]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish deployment marker
         run: |
-          git tag "test-deploy-${GITHUB_SHA}-success"
-          git push origin "test-deploy-${GITHUB_SHA}-success"
-
-      - name: Publish failed deployment marker
-        if: failure()
-        run: |
-          git tag "test-deploy-${GITHUB_SHA}-failed"
-          git push origin "test-deploy-${GITHUB_SHA}-failed"
+          if [ "${{ needs.web.result }}" = "success" ] \
+            && [ "${{ needs.agent.result }}" = "success" ] \
+            && [ "${{ needs.api.result }}" = "success" ]; then
+            suffix=success
+          else
+            suffix=failed
+          fi
+          git tag "test-deploy-${GITHUB_SHA}-${suffix}"
+          git push origin "test-deploy-${GITHUB_SHA}-${suffix}"
