@@ -1,5 +1,5 @@
 name: Deploy test once
-# trigger: deploy Gemini layout schema compatibility fix
+# trigger: persist translated PDF layout snapshots
 
 on:
   push:
