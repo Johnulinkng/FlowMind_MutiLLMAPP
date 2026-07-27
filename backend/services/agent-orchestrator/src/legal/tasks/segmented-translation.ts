@@ -1017,14 +1017,27 @@ export function isLanguageNeutralIdentifierText(text: string): boolean {
     const value = String(text || "").trim();
     if (!value || !/\d/.test(value)) return false;
     if (/[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(value)) return false;
-    if (/[a-z]/.test(value)) return false;
 
-    const uppercaseTokens = value.match(/[A-Z]+/g) ?? [];
-    if (uppercaseTokens.some(token => token.length > 4)) return false;
+    const tokens = value.match(/[A-Za-z0-9]+/g) ?? [];
+    if (tokens.length === 0) return false;
 
-    const digitCount = (value.match(/\d/g) ?? []).length;
-    const letterCount = (value.match(/[A-Z]/g) ?? []).length;
-    return letterCount === 0 || (uppercaseTokens.length > 0 && digitCount >= letterCount);
+    // Diagram labels and media/file identifiers often contain OCR-confused
+    // letters (for example C0001A04.MXF or "Ed="). They are still
+    // language-neutral when every longer token carries a numeric identifier
+    // and the remaining alphabetic labels are short technical abbreviations.
+    const hasNaturalLanguageWord = tokens.some(token => {
+        if (/\d/.test(token)) return false;
+        const letters = token.replace(/[^A-Za-z]/g, "");
+        if (letters.length >= 4) return true;
+        if (/[a-z]/.test(letters) && letters.length >= 3) return true;
+        return false;
+    });
+    if (hasNaturalLanguageWord) return false;
+
+    const hasLowercaseOcrFragments = tokens.some(token => /[a-z]/.test(token));
+    if (hasLowercaseOcrFragments && !/[=._/\\-]/.test(value)) return false;
+
+    return tokens.some(token => /\d/.test(token));
 }
 
 function looksCopiedFromSource(source: string, target: string, targetLanguage: SupportedTranslationLanguage): boolean {
@@ -1052,6 +1065,47 @@ function looksCopiedFromSource(source: string, target: string, targetLanguage: S
     if (sourceText.length < 16 || targetText.length < 16) return false;
 
     return sourceText === targetText;
+}
+
+export function initializeTranslationDraftSegments(
+    segments: TranslationSegment[],
+    resumeDraftSegments: Record<string, DraftSegmentValue | Record<string, unknown>>,
+    targetLanguage: SupportedTranslationLanguage,
+): {
+    draftSegments: Record<string, DraftSegmentValue>;
+    outputOccurrences: string[];
+    passThroughSegmentIds: string[];
+} {
+    const draftSegments: Record<string, DraftSegmentValue> = {};
+    const outputOccurrences: string[] = [];
+    const passThroughSegmentIds: string[] = [];
+
+    for (const segment of segments) {
+        const candidate = resumeDraftSegments[segment.id] as any;
+        const target = typeof candidate?.target === "string" ? candidate.target.trim() : "";
+        if (target && !looksCopiedFromSource(segment.source, target, targetLanguage)) {
+            draftSegments[segment.id] = {
+                target,
+                status: "translated",
+                batchId: String(candidate?.batchId || "resumed"),
+                updatedAt: String(candidate?.updatedAt || new Date().toISOString()),
+            };
+            outputOccurrences.push(segment.id);
+            continue;
+        }
+
+        if (!isLanguageNeutralIdentifierText(segment.source)) continue;
+        draftSegments[segment.id] = {
+            target: segment.source,
+            status: "translated",
+            batchId: "language_neutral_passthrough",
+            updatedAt: new Date().toISOString(),
+        };
+        outputOccurrences.push(segment.id);
+        passThroughSegmentIds.push(segment.id);
+    }
+
+    return { draftSegments, outputOccurrences, passThroughSegmentIds };
 }
 
 export function shouldDeferUnchangedTranslation(
@@ -1691,21 +1745,17 @@ export async function runSegmentedTranslation(
     const batches = buildBatches(segments);
     const plannedSegmentIds = batches.flatMap(batch => batch.segmentIds);
     const segmentMap = new Map(segments.map((s) => [s.id, s]));
-    const draftSegments: Record<string, DraftSegmentValue> = {};
-    const outputOccurrences: string[] = [];
     const resumeDraftSegments = options.resumeDraftSegments || {};
-    for (const segment of segments) {
-        const candidate = resumeDraftSegments[segment.id] as any;
-        const target = typeof candidate?.target === "string" ? candidate.target.trim() : "";
-        if (!target) continue;
-        if (looksCopiedFromSource(segment.source, target, targetLanguage)) continue;
-        draftSegments[segment.id] = {
-            target,
-            status: "translated",
-            batchId: String(candidate?.batchId || "resumed"),
-            updatedAt: String(candidate?.updatedAt || new Date().toISOString()),
-        };
-        outputOccurrences.push(segment.id);
+    const {
+        draftSegments,
+        outputOccurrences,
+        passThroughSegmentIds,
+    } = initializeTranslationDraftSegments(segments, resumeDraftSegments, targetLanguage);
+    if (passThroughSegmentIds.length > 0) {
+        console.log(
+            `[SegmentedTranslation] Preserved ${passThroughSegmentIds.length} language-neutral diagram/file identifiers `
+            + `without provider translation: ${passThroughSegmentIds.join(", ")}`,
+        );
     }
     const pendingBatches = batches
         .map(batch => ({

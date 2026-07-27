@@ -62,6 +62,7 @@ test("Segmented translation: segmentation and batching", async (t) => {
         buildBatches,
         buildTranslationBatchMessages,
         estimateTranslationOutputTokens,
+        initializeTranslationDraftSegments,
         isLanguageNeutralIdentifierText,
         reconcileTranslationSegments,
         shouldDeferUnchangedTranslation,
@@ -149,8 +150,32 @@ test("Segmented translation: segmentation and batching", async (t) => {
         assert.equal(isLanguageNeutralIdentifierText("102013204510.7 2013.03.15 DE"), true);
         assert.equal(isLanguageNeutralIdentifierText("H02J 7/00 (2006.01)"), true);
         assert.equal(isLanguageNeutralIdentifierText("CN 104052102 A"), true);
+        assert.equal(isLanguageNeutralIdentifierText("- Ed= -COOO1 AO1. MXF 154 = COOOAO2. MXF 155 E. COOO1 AO3. MXF"), true);
+        assert.equal(isLanguageNeutralIdentifierText("145 EOOO2 171 - N- EOOO2EO"), true);
+        assert.equal(isLanguageNeutralIdentifierText("- Ed=- EO002PO1. SM 174-d= E0002101. PPF"), true);
         assert.equal(isLanguageNeutralIdentifierText("BATTERY MODULE 2013"), false);
         assert.equal(isLanguageNeutralIdentifierText("蓄电池模块 2013"), false);
+        assert.equal(isLanguageNeutralIdentifierText("The system stores metadata in 2004."), false);
+        assert.equal(isLanguageNeutralIdentifierText("Fig. 2 shows the processing flow"), false);
+    });
+
+    await t.test("pre-seeds diagram/file identifiers so omitted provider rows cannot break reconciliation", () => {
+        const sources = [
+            "- Ed= -COOO1 AO1. MXF 154 = COOOAO2. MXF 155 E. COOO1 AO3. MXF",
+            "145 EOOO2 171 - N- EOOO2EO",
+            "- Ed=- EO002PO1. SM 174-d= E0002101. PPF",
+        ];
+        const segments = sources.map((source, index) => ({
+            id: `seg_${String(index + 1).padStart(4, "0")}`,
+            order: index,
+            type: "paragraph" as const,
+            source,
+        }));
+        const seeded = initializeTranslationDraftSegments(segments, {}, "zh");
+
+        assert.equal(Object.keys(seeded.draftSegments).length, 3);
+        assert.deepEqual(seeded.passThroughSegmentIds, ["seg_0001", "seg_0002", "seg_0003"]);
+        assert.equal(seeded.draftSegments.seg_0001?.target, sources[0]);
     });
 
     await t.test("defers unchanged prose until exhaustive recovery but keeps the final one-to-one mapping", () => {
