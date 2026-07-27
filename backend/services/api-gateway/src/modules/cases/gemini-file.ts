@@ -63,8 +63,8 @@ function getInlineTimeoutMs(): number {
 }
 
 function getInlineMaxOutputTokens(): number {
-    const parsed = Number(process.env.GEMINI_INLINE_MAX_OUTPUT_TOKENS || 8192);
-    return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 8192;
+    const parsed = Number(process.env.GEMINI_INLINE_MAX_OUTPUT_TOKENS || 16384);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 16384;
 }
 
 function getGeminiFileModel(): string {
@@ -310,6 +310,7 @@ type GeminiInlineBatchResponse = {
     inputBytes: number;
     model: string;
     usage: Record<string, unknown>;
+    finishReason: string;
     elapsedMs: number;
 };
 
@@ -330,7 +331,10 @@ function parseBatchOcrResponse(rawText: string, expectedIds: string[]): Record<s
 async function runGeminiInlineBatch(
     inputs: GeminiBatchOcrInput[],
     instructionLines: string[],
-    options?: { cancellationCheck?: GeminiCancellationCheck },
+    options?: {
+        cancellationCheck?: GeminiCancellationCheck;
+        responseSchema?: Record<string, unknown>;
+    },
 ): Promise<GeminiInlineBatchResponse> {
     const totalStartMs = Date.now();
     const apiKey = process.env.GEMINI_API_KEY;
@@ -366,6 +370,7 @@ async function runGeminiInlineBatch(
                     generationConfig: {
                         ...buildGeminiOcrGenerationConfig(),
                         responseMimeType: "application/json",
+                        ...(options?.responseSchema ? { responseSchema: options.responseSchema } : {}),
                     },
                 }),
                 signal: controller.signal,
@@ -383,11 +388,20 @@ async function runGeminiInlineBatch(
             throw error;
         }
         const payload = JSON.parse(raw);
+        const finishReason = String(payload?.candidates?.[0]?.finishReason || "");
+        if (finishReason && finishReason !== "STOP") {
+            const error = new Error(
+                `[GeminiFile] Batch inline generation ended with finishReason=${finishReason}`,
+            );
+            Object.assign(error, { finishReason });
+            throw error;
+        }
         return {
             rawText: extractTextFromGenerateContent(payload),
             inputBytes,
             model,
             usage: payload?.usageMetadata || {},
+            finishReason,
             elapsedMs: Date.now() - totalStartMs,
         };
     } finally {
@@ -436,6 +450,75 @@ const LAYOUT_BLOCK_KINDS = new Set<TranslationLayoutBlockKind>([
 const LAYOUT_FONT_SCALES = new Set<TranslationLayoutFontScale>(["xs", "sm", "md", "lg", "xl"]);
 const LAYOUT_TEXT_ALIGNS = new Set<TranslationLayoutTextAlign>(["left", "center", "right"]);
 const LAYOUT_ROTATIONS = new Set<TranslationLayoutRotation>([0, 90, 180, 270]);
+
+function buildLayoutResponseSchema(pageCount: number): Record<string, unknown> {
+    return {
+        type: "OBJECT",
+        required: ["pages"],
+        properties: {
+            pages: {
+                type: "ARRAY",
+                minItems: pageCount,
+                maxItems: pageCount,
+                items: {
+                    type: "OBJECT",
+                    required: ["id", "blocks"],
+                    properties: {
+                        id: { type: "STRING" },
+                        blocks: {
+                            type: "ARRAY",
+                            items: {
+                                type: "OBJECT",
+                                required: [
+                                    "kind",
+                                    "text",
+                                    "box2d",
+                                    "rotation",
+                                    "readingOrder",
+                                    "translate",
+                                ],
+                                properties: {
+                                    kind: {
+                                        type: "STRING",
+                                        enum: [...LAYOUT_BLOCK_KINDS],
+                                    },
+                                    text: { type: "STRING" },
+                                    box2d: {
+                                        type: "ARRAY",
+                                        minItems: 4,
+                                        maxItems: 4,
+                                        items: { type: "INTEGER" },
+                                    },
+                                    rotation: {
+                                        type: "INTEGER",
+                                        enum: [...LAYOUT_ROTATIONS],
+                                    },
+                                    readingOrder: { type: "INTEGER" },
+                                    translate: { type: "BOOLEAN" },
+                                    style: {
+                                        type: "OBJECT",
+                                        properties: {
+                                            bold: { type: "BOOLEAN" },
+                                            italic: { type: "BOOLEAN" },
+                                            fontScale: {
+                                                type: "STRING",
+                                                enum: [...LAYOUT_FONT_SCALES],
+                                            },
+                                            align: {
+                                                type: "STRING",
+                                                enum: [...LAYOUT_TEXT_ALIGNS],
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    };
+}
 
 function clampLayoutCoordinate(value: unknown): number {
     const parsed = Number(value);
@@ -530,13 +613,17 @@ export async function extractLayoutWithGeminiBatch(
         prompt,
         `You are receiving ${inputs.length} independent scanned pages with ids: ${inputs.map(input => input.id).join(", ")}.`,
         "Analyze every page independently and return each supplied id exactly once. Do not copy a block from one page into another.",
-    ], options);
+    ], {
+        ...options,
+        responseSchema: buildLayoutResponseSchema(inputs.length),
+    });
     const result = parseLayoutBatchOcrResponse(response.rawText, inputs.map(input => input.id));
     console.log(
         `[GeminiFile] Layout batch extracted pages=${inputs.length} blocks=${Object.values(result).reduce((sum, page) => sum + page.blocks.length, 0)} `
         + `model=${response.model} inputBytes=${response.inputBytes} promptTokens=${Number(response.usage.promptTokenCount || 0)} `
         + `candidateTokens=${Number(response.usage.candidatesTokenCount || 0)} thoughtsTokens=${Number(response.usage.thoughtsTokenCount || 0)} `
-        + `totalTokens=${Number(response.usage.totalTokenCount || 0)} totalMs=${response.elapsedMs}`
+        + `totalTokens=${Number(response.usage.totalTokenCount || 0)} finishReason=${response.finishReason || "unknown"} `
+        + `totalMs=${response.elapsedMs}`
     );
     return result;
 }

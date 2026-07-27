@@ -43,6 +43,11 @@ const EXACT_PAGED_OCR_CONCURRENCY = Number(process.env.EXACT_PAGED_OCR_CONCURREN
 const EXACT_PDF_OCR_BATCH_SIZE = Math.min(4, Math.max(2, Number(process.env.EXACT_PDF_OCR_BATCH_SIZE || 3)));
 const EXACT_LAYOUT_OCR_BATCH_SIZE = Math.min(3, Math.max(1, Number(process.env.EXACT_LAYOUT_OCR_BATCH_SIZE || 1)));
 const EXACT_LAYOUT_OCR_CONCURRENCY = Math.min(4, Math.max(1, Number(process.env.EXACT_LAYOUT_OCR_CONCURRENCY || 4)));
+const EXACT_LAYOUT_OCR_RETRIES = Math.min(6, Math.max(2, Number(process.env.EXACT_LAYOUT_OCR_RETRIES || 4)));
+const EXACT_LAYOUT_OCR_RECOVERY_RETRIES = Math.min(
+    6,
+    Math.max(2, Number(process.env.EXACT_LAYOUT_OCR_RECOVERY_RETRIES || 4)),
+);
 const EXACT_SCAN_BATCH_THRESHOLD = Math.min(1, Math.max(0.5, Number(process.env.EXACT_SCAN_BATCH_THRESHOLD || 0.8)));
 const EXACT_PAGE_FAILED_PLACEHOLDER = "[PAGE_OCR_FAILED]";
 const WORKSPACE_DOCUMENT_LIST_LIMIT = 500;
@@ -116,6 +121,8 @@ export async function extractCompletePdfLayoutPages(
         seedPages?: Array<TranslationLayoutPage | undefined>;
         batchSize?: number;
         concurrency?: number;
+        retries?: number;
+        recoveryRetries?: number;
         cancellationCheck?: () => Promise<boolean>;
         extractBatch?: PdfLayoutBatchExtractor;
         onProgress?: (completed: number, total: number) => Promise<void> | void;
@@ -180,7 +187,7 @@ export async function extractCompletePdfLayoutPages(
                     });
                     if (!result) throw new Error("Structured layout OCR provider is unavailable");
                     return result;
-                }, 2, 1500);
+                }, options?.retries || EXACT_LAYOUT_OCR_RETRIES, 1500);
                 for (const pageIndex of pageIndexes) {
                     const inputId = `page-${pageIndex + 1}`;
                     const page = extracted[inputId];
@@ -240,7 +247,7 @@ export async function extractCompletePdfLayoutPages(
                         });
                         if (!result) throw new Error("Structured layout OCR provider is unavailable");
                         return result;
-                    }, 2, 1500);
+                    }, options?.recoveryRetries || EXACT_LAYOUT_OCR_RECOVERY_RETRIES, 1500);
                     const page = extracted[inputId];
                     if (!page || page.blocks.length === 0) {
                         throw new Error("Single-page layout recovery returned no blocks");
@@ -2257,7 +2264,7 @@ export class DocumentsService {
                         return extractTextWithDocumentOcrBatch(inputs, resolvedPrompt, {
                             cancellationCheck: async () => this.isCancellationRequested(docId, parseMode),
                         });
-                    }, 2, 1500);
+                    }, useStructuredLayout ? EXACT_LAYOUT_OCR_RETRIES : 2, 1500);
                     for (const pageIndex of pageIndexes) {
                         const inputId = `page-${pageIndex + 1}`;
                         const text = String(results[inputId] || "").trim();
