@@ -80,6 +80,34 @@ test("interactive translation layout uses flowing widths and bounded gaps", () =
   assert.equal("heightPercent" in page.targetBlocks[0]!, false);
 });
 
+test("prose blocks expand to a readable width instead of preserving a narrow OCR column", () => {
+  const narrowLayout: TranslationLayoutDocument = {
+    ...layout,
+    pages: [{
+      pageNumber: 1,
+      width: 1000,
+      height: 1000,
+      blocks: [{
+        id: "narrow-paragraph",
+        kind: "paragraph",
+        text: "long source paragraph",
+        box2d: [200, 360, 500, 640],
+        rotation: 0,
+        readingOrder: 0,
+        translate: true,
+        segmentId: "seg_narrow",
+      }],
+    }],
+  };
+
+  const block = buildInteractiveTranslationLayout(narrowLayout, {
+    seg_narrow: 0,
+  })[0]!.targetBlocks[0]!;
+
+  assert.equal(block.leftPercent, 10);
+  assert.equal(block.widthPercent, 84);
+});
+
 test("interactive translation layout ignores blocks without a translated segment", () => {
   const page = buildInteractiveTranslationLayout(layout, {
     seg_0001: 0,

@@ -40,7 +40,7 @@ export function TranslationLayoutView({
         const isVisible = targetRect.top >= viewportRect.top + 52
             && targetRect.bottom <= viewportRect.bottom - 24;
         if (!isVisible) {
-            target.scrollIntoView({ block: "center", behavior: "smooth" });
+            target.scrollIntoView({ block: "start", behavior: "smooth" });
         }
     }, [activeTargetIndex]);
 

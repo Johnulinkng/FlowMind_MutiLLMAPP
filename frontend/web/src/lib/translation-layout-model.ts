@@ -21,14 +21,40 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+function usesReadableFlowWidth(block: TranslationLayoutBlock): boolean {
+  switch (block.kind) {
+    case "title":
+    case "heading":
+    case "paragraph":
+    case "list":
+    case "table":
+    case "header":
+    case "footer":
+    case "other":
+      return true;
+    case "figure_text":
+    case "formula":
+    case "figure":
+    case "barcode":
+      return false;
+  }
+}
+
 function placementForBlock(
   block: TranslationLayoutBlock,
   previousBottom: number,
 ): Pick<InteractiveTranslationLayoutBlock, "leftPercent" | "widthPercent" | "gapPercent"> {
   const [yMin, xMin, yMax, xMax] = block.box2d;
-  const leftPercent = clamp(xMin / 10, 0, 72);
-  const availableWidth = Math.max(12, 100 - leftPercent);
-  const widthPercent = clamp((xMax - xMin) / 10, 12, availableWidth);
+  const rawLeftPercent = xMin / 10;
+  const rawWidthPercent = (xMax - xMin) / 10;
+  const leftPercent = usesReadableFlowWidth(block)
+    ? clamp(rawLeftPercent, 4, 10)
+    : clamp(rawLeftPercent, 0, 72);
+  const availableWidth = Math.max(12, 96 - leftPercent);
+  const minimumWidth = usesReadableFlowWidth(block)
+    ? Math.min(84, availableWidth)
+    : 12;
+  const widthPercent = clamp(rawWidthPercent, minimumWidth, availableWidth);
   const rawGap = Math.max(0, yMin - previousBottom) / 10;
 
   return {
