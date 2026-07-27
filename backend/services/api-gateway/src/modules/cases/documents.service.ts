@@ -41,7 +41,8 @@ const DOCUMENT_READY_POLL_MS = 1_000;
 const PAGE_SEPARATOR_PREFIX = "<§§FM_PAGE";
 const EXACT_PAGED_OCR_CONCURRENCY = Number(process.env.EXACT_PAGED_OCR_CONCURRENCY || 8);
 const EXACT_PDF_OCR_BATCH_SIZE = Math.min(4, Math.max(2, Number(process.env.EXACT_PDF_OCR_BATCH_SIZE || 3)));
-const EXACT_LAYOUT_OCR_BATCH_SIZE = Math.min(3, Math.max(1, Number(process.env.EXACT_LAYOUT_OCR_BATCH_SIZE || 2)));
+const EXACT_LAYOUT_OCR_BATCH_SIZE = Math.min(3, Math.max(1, Number(process.env.EXACT_LAYOUT_OCR_BATCH_SIZE || 1)));
+const EXACT_LAYOUT_OCR_CONCURRENCY = Math.min(4, Math.max(1, Number(process.env.EXACT_LAYOUT_OCR_CONCURRENCY || 4)));
 const EXACT_SCAN_BATCH_THRESHOLD = Math.min(1, Math.max(0.5, Number(process.env.EXACT_SCAN_BATCH_THRESHOLD || 0.8)));
 const EXACT_PAGE_FAILED_PLACEHOLDER = "[PAGE_OCR_FAILED]";
 const WORKSPACE_DOCUMENT_LIST_LIMIT = 500;
@@ -156,7 +157,7 @@ export async function extractCompletePdfLayoutPages(
         1,
         Math.min(
             batches.length,
-            options?.concurrency || Math.ceil(EXACT_PAGED_OCR_CONCURRENCY / batchSize),
+            options?.concurrency || EXACT_LAYOUT_OCR_CONCURRENCY,
         ),
     );
     const workers = Array.from({ length: workerCount }, async () => {
@@ -2208,7 +2209,12 @@ export class DocumentsService {
         let layoutOcrRequestCount = 0;
         const batchConcurrency = Math.max(
             1,
-            Math.min(batches.length, Math.ceil(EXACT_PAGED_OCR_CONCURRENCY / activeBatchSize)),
+            Math.min(
+                batches.length,
+                useStructuredLayout
+                    ? EXACT_LAYOUT_OCR_CONCURRENCY
+                    : Math.ceil(EXACT_PAGED_OCR_CONCURRENCY / activeBatchSize),
+            ),
         );
         await this.setProcessingProgress(
             docId,
