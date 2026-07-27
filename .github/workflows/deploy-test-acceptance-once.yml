@@ -1,0 +1,12 @@
+name: Test acceptance trigger
+
+on:
+  workflow_dispatch:
+
+# Touch this file to run the full scanned patent acceptance without restarting services.
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Acceptance is driven by deploy-test-once.yml."
