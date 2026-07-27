@@ -4,3 +4,9 @@ on:
   workflow_dispatch:
 
 # Touch this file to run the existing staged test deployment in agent-only mode.
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Agent-only test deployment is driven by deploy-test-once.yml."
