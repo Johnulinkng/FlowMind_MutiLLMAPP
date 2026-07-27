@@ -48,7 +48,12 @@ jobs:
           git fetch origin dev
           git pull --ff-only origin dev
           mkdir -p benchmarks/results
-          node scripts/benchmark-flowmind.mjs \
+          docker run --rm \
+            --network host \
+            -v /root/FlowMind:/app \
+            -w /app \
+            node:22-bookworm-slim \
+            node scripts/benchmark-flowmind.mjs \
             --no-docker-up \
             --scenarios translation \
             --api-base-url https://test.flowmind.love \
