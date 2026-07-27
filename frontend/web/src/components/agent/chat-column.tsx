@@ -10,6 +10,7 @@ import { preprocessMarkdownMath } from "@/lib/format";
 import { buildCanvasParagraphRevisionQuery, type CanvasParagraphContext } from "@/lib/canvas-revision";
 import { boundDocumentPreview, DOCUMENT_PREVIEW_CHAR_LIMIT } from "@/lib/document-preview";
 import { shouldShowDetailedTrace } from "@/lib/execution-trace";
+import { resolveRequestAttachmentUris, type ChatContextDocument } from "@/lib/chat-attachments";
 import type { ChatMsg } from "./chat-types";
 import { MarkdownCodeBlock } from "./markdown-code";
 import traceStyles from "./chat-trace.module.css";
@@ -133,6 +134,7 @@ interface ChatColumnProps {
   hasDraft: boolean;
   activeConvId: string | null;
   activeCaseId: string | null;
+  contextDocument?: ChatContextDocument | null;
   messages: ChatMsg[];
   setMessages: React.Dispatch<React.SetStateAction<ChatMsg[]>>;
   onSubmit: (query: string, caseId?: string, canvasContext?: CanvasParagraphContext) => void;
@@ -371,7 +373,7 @@ function findSelectedOaOptionIdInMessages(messages: ChatMsg[], question: string,
   return null;
 }
 
-export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, processingEvents = [], isStreaming, agentStatus, draft, directReply, visibleReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onDocumentsChanged, onAbort, activeConvId, activeCaseId, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, oaOptionsLoading, currentStage, sessionLoading, canvasParagraphContext, onClearCanvasParagraphContext, terminologyPreflight: persistedTerminologyPreflight, onConfirmTerminology, taskStatus, text }: ChatColumnProps) {
+export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, processingEvents = [], isStreaming, agentStatus, draft, directReply, visibleReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onDocumentsChanged, onAbort, activeConvId, activeCaseId, contextDocument, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, oaOptionsLoading, currentStage, sessionLoading, canvasParagraphContext, onClearCanvasParagraphContext, terminologyPreflight: persistedTerminologyPreflight, onConfirmTerminology, taskStatus, text }: ChatColumnProps) {
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
@@ -725,11 +727,18 @@ export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, pr
     if (!input.trim() && files.length === 0 && uploadedFiles.length === 0) return;
     if (uploadedFiles.some((f) => !f.uri && !f.error)) return;
 
+    const uploadedUrls = uploadedFiles.map(f => f.uri).filter(Boolean) as string[];
+    const requestAttachmentUris = resolveRequestAttachmentUris(uploadedUrls, contextDocument);
+    const requestFilenames = uploadedFiles.length > 0
+      ? uploadedFiles.map((f) => f.file.name)
+      : contextDocument && requestAttachmentUris.length > 0
+        ? [contextDocument.filename]
+        : undefined;
     const userMsg: ChatMsg = {
       id: `user_${Date.now()}`,
       role: "user",
       text: input.trim() || text.filesAttached,
-      files: uploadedFiles.length > 0 ? uploadedFiles.map((f) => f.file.name) : undefined,
+      files: requestFilenames,
       metadata: canvasParagraphContext ? { canvasContext: canvasParagraphContext } : undefined,
     };
     setMessages((prev) => [...prev, userMsg]);
@@ -741,19 +750,16 @@ export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, pr
 
     let queryWithContext = query || text.filesAttached;
     let usedCaseId: string | undefined;
-    const uploadedUrls = uploadedFiles.map(f => f.uri).filter(Boolean) as string[];
-    if (uploadedFiles.length > 0) {
-      if (uploadedUrls.length > 0) {
-          queryWithContext = `${query || text.filesAttached}\n\n${text.attachedDocuments}\n${uploadedUrls.join("\n")}`;
-          usedCaseId = caseIdFromStorageUri(uploadedUrls[0]);
-          setMessages(prev => prev.map(m => m.id === userMsg.id ? { ...m, storageUris: uploadedUrls } : m));
-      }
+    if (requestAttachmentUris.length > 0) {
+      queryWithContext = `${query || text.filesAttached}\n\n${text.attachedDocuments}\n${requestAttachmentUris.join("\n")}`;
+      usedCaseId = caseIdFromStorageUri(requestAttachmentUris[0]);
+      setMessages(prev => prev.map(m => m.id === userMsg.id ? { ...m, storageUris: requestAttachmentUris } : m));
     }
 
     const submittedCanvasContext = query ? canvasParagraphContext || undefined : undefined;
     if (submittedCanvasContext) {
-      const attachmentContext = uploadedUrls.length > 0
-        ? `${text.attachedDocuments}\n${uploadedUrls.join("\n")}`
+      const attachmentContext = requestAttachmentUris.length > 0
+        ? `${text.attachedDocuments}\n${requestAttachmentUris.join("\n")}`
         : "";
       queryWithContext = buildCanvasParagraphRevisionQuery(submittedCanvasContext, query, attachmentContext);
     }

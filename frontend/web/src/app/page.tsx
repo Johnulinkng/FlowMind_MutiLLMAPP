@@ -4114,6 +4114,11 @@ export default function WorkbenchPage() {
                 hasDraft={hasCanvasAvailable}
                 activeConvId={activeSessionId}
                 activeCaseId={activeCaseId}
+                contextDocument={activeSourceDocument ? {
+                  caseId: documentWorkspaceCaseId(activeSourceDocument),
+                  docId: activeSourceDocument.id,
+                  filename: activeSourceDocument.filename,
+                } : null}
                 messages={chatMessages}
                 setMessages={setChatMessages}
                 onSubmit={(query, caseId, revisionContext) => handleSubmit(query, caseId, false, revisionContext)}
