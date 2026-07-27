@@ -7,9 +7,10 @@ on:
     branches: [dev]
     paths:
       - .github/workflows/diagnose-test-translation-once.yml
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   diagnose:
@@ -26,18 +27,58 @@ jobs:
           install -d -m 700 ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/flowmind-test
           chmod 600 ~/.ssh/flowmind-test
-          set +e
           ssh -i ~/.ssh/flowmind-test \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=accept-new \
             -o ConnectTimeout=20 \
-            root@47.237.195.61 \
-            'cd /root/FlowMind/deploy && docker compose ps && docker compose logs --since=30m --tail=500 api-gateway agent-orchestrator' \
-            > diagnostic.log 2>&1
-          status=$?
-          details="$(tail -c 24000 diagnostic.log)"
-          marker="test-translation-diagnostic-${GITHUB_SHA}"
-          git tag -a "$marker" "$GITHUB_SHA" -m "ssh_status=$status
-          $details"
-          git push origin "refs/tags/$marker"
-          exit "$status"
+            root@47.237.195.61 'bash -se' <<'REMOTE'
+          set -euo pipefail
+          cd /root/FlowMind/deploy
+          docker compose ps
+          docker compose logs --since=20m --tail=700 api-gateway agent-orchestrator \
+            | grep -Ei 'TranslationHeartbeat|WorkflowHeartbeat|segment|batch|retry|attempt|429|rate|timeout|reconcil' \
+            | tail -n 350 || true
+          docker compose exec -T api-gateway node - <<'NODE'
+          const { MongoClient } = require("mongodb");
+          (async () => {
+            const client = new MongoClient(process.env.MONGODB_URI);
+            await client.connect();
+            const db = client.db(process.env.MONGODB_DB_NAME);
+            const tasks = await db.collection("workflow_tasks")
+              .find(
+                {
+                  $or: [
+                    { intent: "translation" },
+                    { "stages.translation": { $exists: true } }
+                  ]
+                },
+                {
+                  projection: {
+                    _id: 0,
+                    id: 1,
+                    status: 1,
+                    currentStage: 1,
+                    attempt: 1,
+                    maxAttempts: 1,
+                    createdAt: 1,
+                    updatedAt: 1,
+                    leaseUntil: 1,
+                    "stages.ocr": 1,
+                    "stages.translation": 1,
+                    "stages.qa": 1,
+                    error: 1
+                  }
+                }
+              )
+              .sort({ createdAt: -1 })
+              .limit(3)
+              .toArray();
+            console.log("LATEST_TRANSLATION_TASKS");
+            console.log(JSON.stringify(tasks, null, 2));
+            await client.close();
+          })().catch(error => {
+            console.error(error);
+            process.exit(1);
+          });
+          NODE
+          REMOTE
