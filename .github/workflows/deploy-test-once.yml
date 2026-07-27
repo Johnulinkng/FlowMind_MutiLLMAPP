@@ -8,13 +8,14 @@ on:
       - .github/workflows/deploy-test-web-once.yml
       - .github/workflows/deploy-test-agent-once.yml
       - .github/workflows/deploy-test-acceptance-once.yml
+      - .github/workflows/deploy-test-diagnostic-once.yml
 
 permissions:
   contents: write
 
 jobs:
   web:
-    if: ${{ !contains(github.event.head_commit.modified, '.github/workflows/deploy-test-agent-once.yml') && !contains(github.event.head_commit.added, '.github/workflows/deploy-test-agent-once.yml') && !contains(github.event.head_commit.modified, '.github/workflows/deploy-test-acceptance-once.yml') && !contains(github.event.head_commit.added, '.github/workflows/deploy-test-acceptance-once.yml') }}
+    if: ${{ !contains(github.event.head_commit.modified, '.github/workflows/deploy-test-agent-once.yml') && !contains(github.event.head_commit.added, '.github/workflows/deploy-test-agent-once.yml') && !contains(github.event.head_commit.modified, '.github/workflows/deploy-test-acceptance-once.yml') && !contains(github.event.head_commit.added, '.github/workflows/deploy-test-acceptance-once.yml') && !contains(github.event.head_commit.modified, '.github/workflows/deploy-test-diagnostic-once.yml') && !contains(github.event.head_commit.added, '.github/workflows/deploy-test-diagnostic-once.yml') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -49,7 +50,7 @@ jobs:
             trap - EXIT
 
   agent:
-    if: ${{ always() && !contains(github.event.head_commit.modified, '.github/workflows/deploy-test-web-once.yml') && !contains(github.event.head_commit.added, '.github/workflows/deploy-test-web-once.yml') && !contains(github.event.head_commit.modified, '.github/workflows/deploy-test-acceptance-once.yml') && !contains(github.event.head_commit.added, '.github/workflows/deploy-test-acceptance-once.yml') && (contains(github.event.head_commit.modified, '.github/workflows/deploy-test-agent-once.yml') || contains(github.event.head_commit.added, '.github/workflows/deploy-test-agent-once.yml') || needs.web.result == 'success') }}
+    if: ${{ always() && !contains(github.event.head_commit.modified, '.github/workflows/deploy-test-web-once.yml') && !contains(github.event.head_commit.added, '.github/workflows/deploy-test-web-once.yml') && !contains(github.event.head_commit.modified, '.github/workflows/deploy-test-acceptance-once.yml') && !contains(github.event.head_commit.added, '.github/workflows/deploy-test-acceptance-once.yml') && !contains(github.event.head_commit.modified, '.github/workflows/deploy-test-diagnostic-once.yml') && !contains(github.event.head_commit.added, '.github/workflows/deploy-test-diagnostic-once.yml') && (contains(github.event.head_commit.modified, '.github/workflows/deploy-test-agent-once.yml') || contains(github.event.head_commit.added, '.github/workflows/deploy-test-agent-once.yml') || needs.web.result == 'success') }}
     needs: web
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -83,7 +84,7 @@ jobs:
             trap - EXIT
 
   api:
-    if: ${{ always() && needs.agent.result == 'success' && !contains(github.event.head_commit.modified, '.github/workflows/deploy-test-agent-once.yml') && !contains(github.event.head_commit.added, '.github/workflows/deploy-test-agent-once.yml') && !contains(github.event.head_commit.modified, '.github/workflows/deploy-test-acceptance-once.yml') && !contains(github.event.head_commit.added, '.github/workflows/deploy-test-acceptance-once.yml') }}
+    if: ${{ always() && needs.agent.result == 'success' && !contains(github.event.head_commit.modified, '.github/workflows/deploy-test-agent-once.yml') && !contains(github.event.head_commit.added, '.github/workflows/deploy-test-agent-once.yml') && !contains(github.event.head_commit.modified, '.github/workflows/deploy-test-acceptance-once.yml') && !contains(github.event.head_commit.added, '.github/workflows/deploy-test-acceptance-once.yml') && !contains(github.event.head_commit.modified, '.github/workflows/deploy-test-diagnostic-once.yml') && !contains(github.event.head_commit.added, '.github/workflows/deploy-test-diagnostic-once.yml') }}
     needs: agent
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -121,7 +122,7 @@ jobs:
             trap - EXIT
 
   marker:
-    if: ${{ always() && !contains(github.event.head_commit.modified, '.github/workflows/deploy-test-acceptance-once.yml') && !contains(github.event.head_commit.added, '.github/workflows/deploy-test-acceptance-once.yml') }}
+    if: ${{ always() && !contains(github.event.head_commit.modified, '.github/workflows/deploy-test-acceptance-once.yml') && !contains(github.event.head_commit.added, '.github/workflows/deploy-test-acceptance-once.yml') && !contains(github.event.head_commit.modified, '.github/workflows/deploy-test-diagnostic-once.yml') && !contains(github.event.head_commit.added, '.github/workflows/deploy-test-diagnostic-once.yml') }}
     needs: [web, agent, api]
     runs-on: ubuntu-latest
     steps:
@@ -234,3 +235,34 @@ jobs:
           name: full-translation-layout-acceptance
           path: benchmarks/results/full-translation-layout-acceptance.*
           if-no-files-found: error
+
+  live-diagnostic:
+    if: ${{ contains(github.event.head_commit.modified, '.github/workflows/deploy-test-diagnostic-once.yml') || contains(github.event.head_commit.added, '.github/workflows/deploy-test-diagnostic-once.yml') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read live test translation logs
+        shell: bash
+        env:
+          SSH_KEY: ${{ secrets.ALIYUN_SSH_KEY }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/flowmind-test
+          chmod 600 ~/.ssh/flowmind-test
+          set +e
+          ssh -i ~/.ssh/flowmind-test \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=accept-new \
+            -o ConnectTimeout=20 \
+            root@47.237.195.61 \
+            'cd /root/FlowMind/deploy && docker compose ps && docker compose logs --since=45m --tail=900 api-gateway agent-orchestrator' \
+            > diagnostic.log 2>&1
+          status=$?
+          details="$(tail -c 30000 diagnostic.log)"
+          marker="full-translation-diagnostic-${GITHUB_SHA}"
+          git tag -fa "$marker" "$GITHUB_SHA" -m "ssh_status=$status
+          $details"
+          git push --force origin "refs/tags/$marker"
+          exit "$status"

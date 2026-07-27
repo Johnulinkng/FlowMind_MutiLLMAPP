@@ -1,0 +1,12 @@
+name: Test diagnostic trigger
+
+on:
+  workflow_dispatch:
+
+# Touch this file to read live test logs without restarting services.
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Diagnostics are driven by deploy-test-once.yml."
