@@ -1,5 +1,5 @@
 name: Deploy test once
-# trigger: deploy translation identifier and heartbeat fixes
+# trigger: deploy hybrid PDF structured layout v14
 
 on:
   push:
