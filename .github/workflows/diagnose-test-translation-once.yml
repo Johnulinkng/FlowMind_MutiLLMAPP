@@ -1,5 +1,7 @@
 name: Diagnose test translation once
 
+# Triggered while the full 26-page scanned patent acceptance is running.
+
 on:
   push:
     branches: [dev]
