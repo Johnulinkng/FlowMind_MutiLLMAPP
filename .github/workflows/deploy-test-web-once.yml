@@ -1,0 +1,60 @@
+name: Deploy test web once
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - .github/workflows/deploy-test-web-once.yml
+
+permissions:
+  contents: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and restart test web
+        uses: appleboy/ssh-action@master
+        with:
+          host: 47.237.195.61
+          username: root
+          key: ${{ secrets.ALIYUN_SSH_KEY }}
+          command_timeout: 50m
+          script: |
+            set -e
+            cd /root/FlowMind
+            git fetch origin dev
+            git pull --ff-only origin dev
+            cd deploy
+            export COMPOSE_PARALLEL_LIMIT=1
+            restore_web() {
+              status=$?
+              if [ "$status" -ne 0 ]; then docker compose up -d --no-deps web caddy || true; fi
+              exit "$status"
+            }
+            trap restore_web EXIT
+            docker system prune -f
+            docker compose stop web
+            docker compose build web
+            docker compose up -d --no-deps web
+            docker compose up -d caddy
+            sleep 30
+            docker compose ps web caddy
+            curl -sf --max-time 20 http://localhost:4300/api/health
+            trap - EXIT
+
+      - name: Publish deployment marker
+        if: always()
+        shell: bash
+        run: |
+          if [ "${{ job.status }}" = "success" ]; then
+            suffix=success
+          else
+            suffix=failed
+          fi
+          marker="test-web-deploy-${GITHUB_SHA}-${suffix}"
+          git tag "$marker" "$GITHUB_SHA"
+          git push origin "refs/tags/$marker"
