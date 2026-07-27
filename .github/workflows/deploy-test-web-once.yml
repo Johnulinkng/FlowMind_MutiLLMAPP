@@ -1,5 +1,5 @@
 name: Deploy test web once
-# This path also activates the staged deploy workflow's web-only branch.
+# This path also activates the staged deploy workflow's web-only branch (storage-owner fix).
 
 on:
   workflow_dispatch:

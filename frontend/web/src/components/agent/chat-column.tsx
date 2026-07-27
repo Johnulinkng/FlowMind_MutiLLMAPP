@@ -10,7 +10,7 @@ import { preprocessMarkdownMath } from "@/lib/format";
 import { buildCanvasParagraphRevisionQuery, type CanvasParagraphContext } from "@/lib/canvas-revision";
 import { boundDocumentPreview, DOCUMENT_PREVIEW_CHAR_LIMIT } from "@/lib/document-preview";
 import { shouldShowDetailedTrace } from "@/lib/execution-trace";
-import { resolveRequestAttachmentUris, type ChatContextDocument } from "@/lib/chat-attachments";
+import { resolveRequestAttachmentUris, resolveRequestWorkspaceCaseId, type ChatContextDocument } from "@/lib/chat-attachments";
 import type { ChatMsg } from "./chat-types";
 import { MarkdownCodeBlock } from "./markdown-code";
 import traceStyles from "./chat-trace.module.css";
@@ -209,10 +209,6 @@ function buildOaOptionSubmitPrompt(question: string, option: OaOptionItem): stri
     "",
     option.prompt,
   ].join("\n");
-}
-
-function caseIdFromStorageUri(uri: string | undefined): string | undefined {
-  return storageDocumentRefFromUri(uri)?.caseId;
 }
 
 function storageDocumentRefFromUri(uri: string | undefined): { caseId: string; docId: string } | null {
@@ -752,7 +748,7 @@ export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, pr
     let usedCaseId: string | undefined;
     if (requestAttachmentUris.length > 0) {
       queryWithContext = `${query || text.filesAttached}\n\n${text.attachedDocuments}\n${requestAttachmentUris.join("\n")}`;
-      usedCaseId = caseIdFromStorageUri(requestAttachmentUris[0]);
+      usedCaseId = resolveRequestWorkspaceCaseId(uploadedUrls, activeCaseId, contextDocument);
       setMessages(prev => prev.map(m => m.id === userMsg.id ? { ...m, storageUris: requestAttachmentUris } : m));
     }
 

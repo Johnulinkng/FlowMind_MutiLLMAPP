@@ -4115,7 +4115,7 @@ export default function WorkbenchPage() {
                 activeConvId={activeSessionId}
                 activeCaseId={activeCaseId}
                 contextDocument={activeSourceDocument ? {
-                  caseId: documentWorkspaceCaseId(activeSourceDocument),
+                  caseId: activeSourceDocument.caseId,
                   docId: activeSourceDocument.id,
                   filename: activeSourceDocument.filename,
                 } : null}
