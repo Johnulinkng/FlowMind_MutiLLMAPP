@@ -44,6 +44,35 @@ test("terminal stage writes remain accepted without the stale-running guard", as
   assert.equal((updateFilter as any).$or, undefined);
 });
 
+test("running stage heartbeat preserves the original stage start time", async () => {
+  let updateDocument: Record<string, any> | null = null;
+  const startedAt = "2026-07-21T00:00:00.000Z";
+  const store: any = {
+    workflowTasks: {
+      findOne: async () => ({
+        attempt: 2,
+        stages: {
+          translation: { status: "running", attempt: 2, startedAt },
+        },
+      }),
+      updateOne: async (_filter: Record<string, unknown>, update: Record<string, any>) => {
+        updateDocument = update;
+        return { modifiedCount: 0 };
+      },
+    },
+  };
+  const service = new WorkflowTaskService(store);
+
+  await service.updateStage("task_1", "translation", "running", { done: 20, total: 187 });
+
+  assert.ok(updateDocument);
+  const stage = (updateDocument as any).$set["stages.translation"];
+  assert.equal(stage.startedAt, startedAt);
+  assert.equal(stage.attempt, 2);
+  assert.equal(typeof stage.heartbeatAt, "string");
+  assert.deepEqual(stage.detail, { done: 20, total: 187 });
+});
+
 test("cancelling a task closes every running child stage", async () => {
   const task: any = {
     id: "task_cancel",

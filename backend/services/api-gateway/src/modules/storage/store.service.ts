@@ -145,6 +145,7 @@ export interface StoredWorkflowTaskStage {
   status: WorkflowStageStatus;
   attempt: number;
   startedAt?: string;
+  heartbeatAt?: string;
   finishedAt?: string;
   detail?: Record<string, unknown>;
   error?: { code: string; message: string };

@@ -1136,6 +1136,13 @@ export class DocumentsService {
             pollMs?: number;
             cancelOnTimeout?: boolean;
             indexForRag?: boolean;
+            onProgress?: (progress: {
+                stage?: StoredDocument["processingStage"];
+                label?: string;
+                percent?: number;
+                current?: number;
+                total?: number;
+            }) => void | Promise<void>;
         }
     ): Promise<{ filename: string; text: string }> {
         const parseMode = options?.parseMode ?? "default";
@@ -1176,7 +1183,8 @@ export class DocumentsService {
             parseMode,
             maxWaitMs: options?.maxWaitMs,
             pollMs: options?.pollMs,
-            cancelOnTimeout: options?.cancelOnTimeout
+            cancelOnTimeout: options?.cancelOnTimeout,
+            onProgress: options?.onProgress,
         });
     }
 
@@ -1231,17 +1239,44 @@ export class DocumentsService {
 
     async waitUntilDocumentReady(
         docId: string,
-        options?: { parseMode?: ParseMode; maxWaitMs?: number; pollMs?: number; cancelOnTimeout?: boolean }
+        options?: {
+            parseMode?: ParseMode;
+            maxWaitMs?: number;
+            pollMs?: number;
+            cancelOnTimeout?: boolean;
+            onProgress?: (progress: {
+                stage?: StoredDocument["processingStage"];
+                label?: string;
+                percent?: number;
+                current?: number;
+                total?: number;
+            }) => void | Promise<void>;
+        }
     ): Promise<{ filename: string; text: string }> {
         const parseMode = options?.parseMode ?? "default";
         const maxWaitMs = options?.maxWaitMs ?? DOCUMENT_READY_TIMEOUT_MS;
         const pollMs = options?.pollMs ?? DOCUMENT_READY_POLL_MS;
         const deadline = Date.now() + maxWaitMs;
         const waitSeconds = Math.max(1, Math.ceil(maxWaitMs / 1000));
+        let lastProgressSignature = "";
 
         while (Date.now() < deadline) {
             const doc = await this.store.documents.findOne({ id: docId });
             if (!doc) throw new NotFoundException("Document not found");
+
+            const progress = doc.processingProgress;
+            const progressSnapshot = {
+                stage: doc.processingStage,
+                label: progress?.label,
+                percent: progress?.percent,
+                current: progress?.current,
+                total: progress?.total,
+            };
+            const progressSignature = JSON.stringify(progressSnapshot);
+            if (options?.onProgress && progressSignature !== lastProgressSignature) {
+                lastProgressSignature = progressSignature;
+                await options.onProgress(progressSnapshot);
+            }
 
             const { text } = await this.readBestAvailableText(doc, parseMode);
             if (text) {

@@ -1795,12 +1795,21 @@ export async function runSegmentedTranslation(
     let draftSegmentsRevision = 0;
 
     let done = Object.keys(draftSegments).length;
+    const progressLogEvery = Math.max(1, Number(process.env.TRANSLATION_PROGRESS_LOG_EVERY || 10));
+    const logTranslationHeartbeat = (completed: number) => {
+        if (completed !== segments.length && completed % progressLogEvery !== 0) return;
+        console.log(
+            `[TranslationHeartbeat] stage=translate done=${completed} total=${segments.length} `
+            + `percent=${translationProgressPercent(completed, segments.length)}`,
+        );
+    };
     if (done > 0) {
         bus?.emit_translation_progress({
             done,
             total: segments.length,
             percent: translationProgressPercent(done, segments.length),
         });
+        logTranslationHeartbeat(done);
     }
     const failedIds = new Set<string>();
     const commitBatchResults = (batch: TranslationBatch, results: Record<string, string>) => {
@@ -1840,6 +1849,7 @@ export async function runSegmentedTranslation(
                 total: segments.length,
                 percent: translationProgressPercent(done, segments.length),
             });
+            logTranslationHeartbeat(done);
         }
         if (patchOperations.length > 0) {
             const baseRevision = draftSegmentsRevision;

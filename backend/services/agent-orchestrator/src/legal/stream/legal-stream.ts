@@ -976,8 +976,15 @@ async function runTranslationFastPath(
         bus.emit_vfs("draft.txt", combinedDraft);
         bus.emit_vfs("translation_edits.json", "{}");
         bus.emit_draft_snapshot(combinedDraft);
-        // QA Agent is disabled to save time for user (saves 1~2 mins per run)
+        // QA is intentionally disabled for this path. Persist an explicit skipped
+        // stage so operators never mistake "no QA events" for a stalled QA run.
         translationQaStatus = "success";
+        bus.emit_workflow_stage("qa", "success", {
+            skipped: true,
+            reason: "disabled_for_translation_fast_path",
+            done: 0,
+            total: 0,
+        });
         bus.emit_task_outcome(translationQaStatus, {
             workflow: "translation",
             qaStatus: translationQaStatus,
@@ -994,8 +1001,15 @@ async function runTranslationFastPath(
 
     globalVFS.write("translation_edits.json", "{}");
     bus.emit_vfs("translation_edits.json", "{}");
-    // QA Agent is disabled to save time for user (saves 1~2 mins per run)
+    // QA is intentionally disabled for this path. Persist an explicit skipped
+    // stage so operators never mistake "no QA events" for a stalled QA run.
     translationQaStatus = "success";
+    bus.emit_workflow_stage("qa", "success", {
+        skipped: true,
+        reason: "disabled_for_translation_fast_path",
+        done: 0,
+        total: 0,
+    });
     bus.emit_task_outcome(translationQaStatus, {
         workflow: "translation",
         qaStatus: translationQaStatus,

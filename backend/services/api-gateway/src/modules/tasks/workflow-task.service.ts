@@ -334,11 +334,27 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
     executionId?: string,
   ) {
     const now = new Date().toISOString();
-    const task = await this.store.workflowTasks.findOne({ id: taskId }, { projection: { attempt: 1 } });
+    const task = await this.store.workflowTasks.findOne(
+      { id: taskId },
+      { projection: { attempt: 1, [`stages.${stage}`]: 1 } },
+    );
+    const attempt = task?.attempt || 1;
+    const existingStage = task?.stages?.[stage];
     const value = {
       status,
-      attempt: task?.attempt || 1,
-      ...(status === "running" ? { startedAt: now } : { finishedAt: now }),
+      attempt,
+      ...(status === "running"
+        ? {
+            startedAt: existingStage?.attempt === attempt && existingStage.startedAt
+              ? existingStage.startedAt
+              : now,
+            heartbeatAt: now,
+          }
+        : {
+            ...(existingStage?.startedAt ? { startedAt: existingStage.startedAt } : {}),
+            heartbeatAt: now,
+            finishedAt: now,
+          }),
       ...(detail ? { detail } : {}),
       ...(error ? { error } : {}),
     };
@@ -352,7 +368,7 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
               $or: [
                 { [`stages.${stage}.status`]: { $exists: false } },
                 { [`stages.${stage}.status`]: { $nin: TERMINAL_STAGE_STATUSES } },
-                { [`stages.${stage}.attempt`]: { $lt: task?.attempt || 1 } },
+                { [`stages.${stage}.attempt`]: { $lt: attempt } },
               ],
             }
           : {}),

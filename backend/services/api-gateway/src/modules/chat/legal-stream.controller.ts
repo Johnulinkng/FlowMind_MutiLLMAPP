@@ -1158,6 +1158,49 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 ));
             }
         };
+        const emitWorkflowHeartbeat = async (
+            stage: string,
+            detail: Record<string, unknown>,
+        ) => {
+            if (!workflowTask || this.activeStreams.get(threadId)?.isCancelled) return;
+            const done = Number(detail.done);
+            const total = Number(detail.total);
+            const percent = Number(detail.percent);
+            console.log(
+                `[WorkflowHeartbeat] taskId=${workflowTask.id} stage=${stage} `
+                + `done=${Number.isFinite(done) ? done : "n/a"} total=${Number.isFinite(total) ? total : "n/a"} `
+                + `percent=${Number.isFinite(percent) ? percent : "n/a"}`,
+            );
+            write({
+                type: "processing_stage",
+                data: { stage, status: "running", ...detail, ts: Date.now() },
+            });
+            await this.workflowTaskService.updateStage(
+                workflowTask.id,
+                stage,
+                "running",
+                detail,
+                undefined,
+                workflowTask.executionId,
+            ).catch(() => undefined);
+        };
+        const documentProgressHeartbeat = (docId: string) => async (progress: {
+            stage?: string;
+            label?: string;
+            percent?: number;
+            current?: number;
+            total?: number;
+        }) => {
+            if (!isTranslationIntent) return;
+            await emitWorkflowHeartbeat("ocr", {
+                docId,
+                sourceStage: progress.stage || "text_extracting",
+                label: progress.label || "OCR",
+                ...(typeof progress.current === "number" ? { done: progress.current } : {}),
+                ...(typeof progress.total === "number" ? { total: progress.total } : {}),
+                ...(typeof progress.percent === "number" ? { percent: progress.percent } : {}),
+            });
+        };
 
         let lastPersistedTranslationPercent = -1;
         const translationProviderUsage = {
@@ -1587,7 +1630,8 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                             parseMode: sourceParseMode,
                             maxWaitMs: 1_800_000,
                             pollMs: 1_000,
-                            cancelOnTimeout: isTranslationIntent
+                            cancelOnTimeout: isTranslationIntent,
+                            onProgress: documentProgressHeartbeat(docId),
                         });
                         filename = result.filename;
                         text = result.text;
@@ -1671,7 +1715,8 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                                 parseMode: sourceParseMode,
                                 maxWaitMs: 1_800_000,
                                 pollMs: 1_000,
-                                cancelOnTimeout: isTranslationIntent
+                                cancelOnTimeout: isTranslationIntent,
+                                onProgress: documentProgressHeartbeat(docId),
                             });
                             filename = result.filename;
                             text = result.text;
