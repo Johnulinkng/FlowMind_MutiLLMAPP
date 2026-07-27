@@ -1,4 +1,5 @@
 name: Deploy test once
+# trigger: deploy translation identifier and heartbeat fixes
 
 on:
   push:
