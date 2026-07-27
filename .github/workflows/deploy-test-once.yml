@@ -1,5 +1,5 @@
 name: Deploy test once
-# trigger: deploy hybrid PDF structured layout v14
+# trigger: deploy Gemini layout schema compatibility fix
 
 on:
   push:

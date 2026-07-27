@@ -491,7 +491,8 @@ function buildLayoutResponseSchema(pageCount: number): Record<string, unknown> {
                                     },
                                     rotation: {
                                         type: "INTEGER",
-                                        enum: [...LAYOUT_ROTATIONS],
+                                        minimum: 0,
+                                        maximum: 270,
                                     },
                                     readingOrder: { type: "INTEGER" },
                                     translate: { type: "BOOLEAN" },
