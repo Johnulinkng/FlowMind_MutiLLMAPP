@@ -1,6 +1,10 @@
 name: Translation acceptance
 
 on:
+  push:
+    branches: [dev]
+    paths:
+      - .github/workflows/translation-acceptance.yml
   workflow_dispatch:
     inputs:
       translation_file:
@@ -27,12 +31,16 @@ on:
         default: false
         type: boolean
 
+permissions:
+  contents: write
+
 concurrency:
   group: flowmind-test-translation-acceptance
   cancel-in-progress: false
 
 jobs:
   acceptance:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: [self-hosted, windows, flowmind-test]
     timeout-minutes: 240
     steps:
@@ -75,3 +83,77 @@ jobs:
           name: translation-acceptance-reports
           path: benchmarks/results/acceptance-*
           if-no-files-found: error
+
+  layout-smoke:
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run fresh exact OCR and translation
+        shell: bash
+        env:
+          FLOWMIND_BENCH_IDENTIFIER: ${{ secrets.FLOWMIND_TEST_IDENTIFIER }}
+          FLOWMIND_BENCH_PASSWORD: ${{ secrets.FLOWMIND_TEST_PASSWORD }}
+        run: |
+          mkdir -p benchmarks/results
+          set +e
+          node scripts/benchmark-flowmind.mjs \
+            --no-docker-up \
+            --scenarios translation \
+            --api-base-url https://test.flowmind.love \
+            --attachments benchmarks/fixtures/scanned-patent/S003_US20040267698A1-pages-1-3.pdf \
+            --output benchmarks/results/translation-layout-smoke.json \
+            --stream-timeout-ms 3600000 \
+            --fresh-extraction 2>&1 | tee benchmarks/results/translation-layout-smoke.log
+          status=${PIPESTATUS[0]}
+          exit "$status"
+
+      - name: Verify layout artifact and reconciliation
+        shell: pwsh
+        run: |
+          $report = Get-Content -Raw "benchmarks/results/translation-layout-smoke.json" | ConvertFrom-Json
+          $scenario = $report.scenarios | Where-Object { $_.id -eq "translation" } | Select-Object -First 1
+          if (-not $scenario) { throw "Translation scenario missing" }
+          $data = $scenario.data
+          if ($data.canvasAudit.reconciliation.status -ne "passed") { throw "Segment reconciliation failed" }
+          if (-not $data.canvasAudit.layout.present) { throw "translation_layout.json is missing" }
+          if ($data.canvasAudit.layout.pageCount -ne 3) { throw "Expected three layout pages" }
+          if ($data.canvasAudit.layout.blockCount -lt 1) { throw "No layout blocks were emitted" }
+          if ($data.canvasAudit.layout.translatedBlockCount -lt 1) { throw "No translated layout blocks were linked" }
+          if ($data.uploadedDocuments[0].exactLayout.pageCount -ne 3) { throw "Exact OCR layout is incomplete" }
+          if ($data.uploadedDocuments[0].exactLayout.preservedVisualBlockCount -lt 1) { throw "No figure, formula, or barcode block was preserved" }
+          if ($data.uploadedDocuments[0].exactLayout.rotatedBlockCount -lt 1) { throw "No rotated text block was detected" }
+          if ($data.uploadedDocuments[0].exactLayout.boldBlockCount -lt 1) { throw "No bold block was detected" }
+          if ($data.uploadedDocuments[0].exactLayout.titleOrHeadingBlockCount -lt 1) { throw "No title or heading block was detected" }
+          $data.canvasAudit.layout | ConvertTo-Json -Depth 5
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: translation-layout-smoke-report
+          path: benchmarks/results/translation-layout-smoke.*
+          if-no-files-found: error
+
+      - name: Publish result marker
+        if: always()
+        shell: bash
+        run: |
+          if [ "${{ job.status }}" = "success" ]; then
+            suffix=success
+            details="Three-page scanned patent layout smoke passed."
+          else
+            suffix=failure
+            details="$(tail -c 12000 benchmarks/results/translation-layout-smoke.log 2>/dev/null || true)"
+            if [ -z "$details" ]; then details="Workflow failed before the benchmark produced a log."; fi
+          fi
+          marker="translation-layout-smoke-${GITHUB_SHA}-${suffix}"
+          git tag -a "$marker" "$GITHUB_SHA" -m "$details"
+          git push --force origin "refs/tags/$marker"
