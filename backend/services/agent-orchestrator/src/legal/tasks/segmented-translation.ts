@@ -1054,6 +1054,15 @@ function looksCopiedFromSource(source: string, target: string, targetLanguage: S
     return sourceText === targetText;
 }
 
+export function shouldDeferUnchangedTranslation(
+    source: string,
+    target: string,
+    targetLanguage: SupportedTranslationLanguage,
+    allowAfterExhaustiveRecovery = false,
+): boolean {
+    return !allowAfterExhaustiveRecovery && looksCopiedFromSource(source, target, targetLanguage);
+}
+
 function normalizeGlossaryEntry(entry: TranslationTerminologyEntry): TranslationTerminologyEntry | null {
     const terms = {
         zh: String(entry?.terms?.zh ?? entry?.zh ?? "").trim(),
@@ -1350,6 +1359,7 @@ async function translateBatchOnce(
     glossary: TranslationTerminologyEntry[] = [],
     stylePreferences = "",
     threadId?: string,
+    allowUnchangedAfterExhaustiveRecovery = false,
 ): Promise<Record<string, string>> {
     if (threadId) throwIfExecutionCancelled(threadId);
     const { messages, systemPrompt, glossarySelection } = buildTranslationBatchMessages(
@@ -1408,8 +1418,14 @@ async function translateBatchOnce(
             if (typeof target === "string") {
                 const originalSegment = batchSegments.find(s => s.id === segmentId);
                 let cleaned = originalSegment ? cleanTranslatedSegment(originalSegment.source, target) : cleanTranslationOutput(target);
-                if (originalSegment && looksCopiedFromSource(originalSegment.source, cleaned, targetLanguage)) {
-                    throw new Error(`Untranslated segment ${segmentId}: output still matches source language`);
+                if (originalSegment && shouldDeferUnchangedTranslation(
+                    originalSegment.source,
+                    cleaned,
+                    targetLanguage,
+                    allowUnchangedAfterExhaustiveRecovery,
+                )) {
+                    console.warn(`[translateBatchOnce] Deferring unchanged segment ${segmentId} for focused recovery.`);
+                    continue;
                 }
                 out[segmentId] = cleaned;
             }
@@ -1427,8 +1443,14 @@ async function translateBatchOnce(
         if (!row || typeof row.id !== "string" || typeof row.target !== "string") continue;
         const originalSegment = batchSegments.find(s => s.id === row.id);
         let cleaned = originalSegment ? cleanTranslatedSegment(originalSegment.source, row.target) : cleanTranslationOutput(row.target);
-        if (originalSegment && looksCopiedFromSource(originalSegment.source, cleaned, targetLanguage)) {
-            throw new Error(`Untranslated segment ${row.id}: output still matches source language`);
+        if (originalSegment && shouldDeferUnchangedTranslation(
+            originalSegment.source,
+            cleaned,
+            targetLanguage,
+            allowUnchangedAfterExhaustiveRecovery,
+        )) {
+            console.warn(`[translateBatchOnce] Deferring unchanged segment ${row.id} for focused recovery.`);
+            continue;
         }
         out[row.id] = cleaned;
     }
@@ -1450,7 +1472,8 @@ async function translateBatch(
     for (let attempt = 0; attempt <= TRANSLATE_BATCH_MAX_RETRIES; attempt++) {
         if (threadId) throwIfExecutionCancelled(threadId);
         try {
-            results = await translateBatchOnce(batch, batchSegments, targetLanguage, glossary, stylePreferences, threadId);
+            const attemptResults = await translateBatchOnce(batch, batchSegments, targetLanguage, glossary, stylePreferences, threadId);
+            results = { ...results, ...attemptResults };
             const missing = missingSegmentIds(batch, results);
             if (missing.length === 0) return results;
 
@@ -1510,7 +1533,15 @@ async function translateBatch(
                     nextSummaries: batch.contextWindow.nextSummaries,
                 }
             };
-            const singleResult = await translateBatchOnce(singleBatch, [seg], targetLanguage, glossary, stylePreferences, threadId);
+            const singleResult = await translateBatchOnce(
+                singleBatch,
+                [seg],
+                targetLanguage,
+                glossary,
+                stylePreferences,
+                threadId,
+                true,
+            );
             if (singleResult[segmentId]) {
                 results[segmentId] = singleResult[segmentId];
                 console.log(`[translateBatch] Successfully translated segment ${segmentId} individually.`);
@@ -1772,9 +1803,7 @@ export async function runSegmentedTranslation(
         });
     }
     const failedIds = new Set<string>();
-    const runBatch = async (batch: TranslationBatch) => {
-        throwIfExecutionCancelled(threadId);
-        const results = await translateBatch(batch, segmentMap, targetLanguage, glossary, stylePreferences, threadId);
+    const commitBatchResults = (batch: TranslationBatch, results: Record<string, string>) => {
         const patchOperations: JsonPatchOperation[] = [];
         for (const segmentId of batch.segmentIds) {
             const target = (results[segmentId] ?? "").trim();
@@ -1789,6 +1818,7 @@ export async function runSegmentedTranslation(
                 batchId: batch.batchId,
                 updatedAt: new Date().toISOString(),
             };
+            failedIds.delete(segmentId);
             patchOperations.push({
                 op: "add",
                 path: `/${segmentId.replaceAll("~", "~0").replaceAll("/", "~1")}`,
@@ -1822,6 +1852,11 @@ export async function runSegmentedTranslation(
             );
         }
     };
+    const runBatch = async (batch: TranslationBatch) => {
+        throwIfExecutionCancelled(threadId);
+        const results = await translateBatch(batch, segmentMap, targetLanguage, glossary, stylePreferences, threadId);
+        commitBatchResults(batch, results);
+    };
 
     try {
         await runWithConcurrency(
@@ -1839,6 +1874,48 @@ export async function runSegmentedTranslation(
         ]));
         bus?.emit_translation_failed(errorMessage, failedSegmentIds);
         throw err;
+    }
+
+    const finalMissingSegments = segments.filter(segment => !draftSegments[segment.id]);
+    if (finalMissingSegments.length > 0) {
+        console.warn(
+            `[SegmentedTranslation] Running final focused recovery for ${finalMissingSegments.length} segments: `
+            + finalMissingSegments.map(segment => segment.id).join(", ")
+        );
+        await runWithConcurrency(
+            finalMissingSegments,
+            async (segment) => {
+                throwIfExecutionCancelled(threadId);
+                const recoveryBatch: TranslationBatch = {
+                    batchId: `final_recovery_${segment.id}`,
+                    segmentIds: [segment.id],
+                    tokenEstimate: estimateTokens(segment.source) + 48,
+                    contextWindow: {
+                        sectionPath: [],
+                        prevSummaries: [],
+                        nextSummaries: [],
+                    },
+                };
+                try {
+                    const recovered = await translateBatchOnce(
+                        recoveryBatch,
+                        [segment],
+                        targetLanguage,
+                        glossary,
+                        stylePreferences,
+                        threadId,
+                        true,
+                    );
+                    commitBatchResults(recoveryBatch, recovered);
+                } catch (err: any) {
+                    console.error(
+                        `[SegmentedTranslation] Final focused recovery failed for ${segment.id}: ${err?.message || err}`
+                    );
+                    if (isNonRetryableLLMError(err)) throw err;
+                }
+            },
+            Math.min(2, DEFAULT_CONCURRENCY),
+        );
     }
 
     const reconciliation = emitReconciliation("passed");

@@ -64,6 +64,7 @@ test("Segmented translation: segmentation and batching", async (t) => {
         estimateTranslationOutputTokens,
         isLanguageNeutralIdentifierText,
         reconcileTranslationSegments,
+        shouldDeferUnchangedTranslation,
         scopeSelectionPayload,
         translationProgressPercent,
     } = await import("./tasks/segmented-translation");
@@ -150,6 +151,14 @@ test("Segmented translation: segmentation and batching", async (t) => {
         assert.equal(isLanguageNeutralIdentifierText("CN 104052102 A"), true);
         assert.equal(isLanguageNeutralIdentifierText("BATTERY MODULE 2013"), false);
         assert.equal(isLanguageNeutralIdentifierText("蓄电池模块 2013"), false);
+    });
+
+    await t.test("defers unchanged prose until exhaustive recovery but keeps the final one-to-one mapping", () => {
+        const source = "An information processing apparatus for reproducing metadata.";
+        assert.equal(shouldDeferUnchangedTranslation(source, source, "zh"), true);
+        assert.equal(shouldDeferUnchangedTranslation(source, source, "zh", true), false);
+        assert.equal(shouldDeferUnchangedTranslation("US 2004/0267698 A1", "US 2004/0267698 A1", "zh"), false);
+        assert.equal(shouldDeferUnchangedTranslation(source, "一种用于再现元数据的信息处理装置。", "zh"), false);
     });
 
     await t.test("keeps heading semantics as metadata without leaking markdown markers into translation text", () => {
