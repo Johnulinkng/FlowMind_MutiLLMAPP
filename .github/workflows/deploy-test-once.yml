@@ -5,6 +5,7 @@ on:
     branches: [dev]
     paths:
       - .github/workflows/deploy-test-once.yml
+      - .github/workflows/deploy-test-web-once.yml
 
 permissions:
   contents: write
@@ -45,6 +46,7 @@ jobs:
             trap - EXIT
 
   agent:
+    if: ${{ !contains(github.event.head_commit.modified, '.github/workflows/deploy-test-web-once.yml') && !contains(github.event.head_commit.added, '.github/workflows/deploy-test-web-once.yml') }}
     needs: web
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -78,6 +80,7 @@ jobs:
             trap - EXIT
 
   api:
+    if: ${{ always() && needs.agent.result != 'skipped' && needs.agent.result == 'success' }}
     needs: agent
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -123,8 +126,10 @@ jobs:
       - name: Publish deployment marker
         run: |
           if [ "${{ needs.web.result }}" = "success" ] \
-            && [ "${{ needs.agent.result }}" = "success" ] \
-            && [ "${{ needs.api.result }}" = "success" ]; then
+            && { \
+              { [ "${{ needs.agent.result }}" = "success" ] && [ "${{ needs.api.result }}" = "success" ]; } \
+              || { [ "${{ needs.agent.result }}" = "skipped" ] && [ "${{ needs.api.result }}" = "skipped" ]; }; \
+            }; then
             suffix=success
           else
             suffix=failed

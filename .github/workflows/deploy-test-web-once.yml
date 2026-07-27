@@ -1,10 +1,8 @@
 name: Deploy test web once
+# This path also activates the staged deploy workflow's web-only branch.
 
 on:
-  push:
-    branches: [dev]
-    paths:
-      - .github/workflows/deploy-test-web-once.yml
+  workflow_dispatch:
 
 permissions:
   contents: write
