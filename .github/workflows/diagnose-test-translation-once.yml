@@ -36,8 +36,8 @@ jobs:
           cd /root/FlowMind/deploy
           docker compose ps
           docker compose logs --since=20m --tail=700 api-gateway agent-orchestrator \
-            | grep -Ei 'TranslationHeartbeat|WorkflowHeartbeat|segment|batch|retry|attempt|429|rate|timeout|reconcil' \
-            | tail -n 350 || true
+            | grep -Ei 'DocumentLayout|DocumentPDF|GeminiFile|TranslationHeartbeat|WorkflowHeartbeat|segment|batch|retry|attempt|429|rate|timeout|reconcil' \
+            | tail -n 500 || true
           docker compose exec -T api-gateway node - <<'NODE'
           const { MongoClient } = require("mongodb");
           (async () => {
