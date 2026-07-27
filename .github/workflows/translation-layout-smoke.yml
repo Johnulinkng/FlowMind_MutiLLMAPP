@@ -86,8 +86,8 @@ jobs:
             -o BatchMode=yes \
             -o StrictHostKeyChecking=accept-new \
             -o ConnectTimeout=20 \
-            root@47.237.195.61:/root/FlowMind/benchmarks/results/translation-layout-smoke-translation.rendered.md \
-            benchmarks/results/translation-layout-smoke-translation.rendered.md || true
+            'root@47.237.195.61:/root/FlowMind/benchmarks/results/translation-layout-smoke-translation*.rendered.md' \
+            benchmarks/results/ || true
 
       - name: Verify layout artifact and reconciliation
         shell: pwsh
@@ -117,5 +117,5 @@ jobs:
           name: translation-layout-smoke-report
           path: |
             benchmarks/results/translation-layout-smoke.*
-            benchmarks/results/translation-layout-smoke-translation.rendered.md
+            benchmarks/results/translation-layout-smoke-translation*.rendered.md
           if-no-files-found: error

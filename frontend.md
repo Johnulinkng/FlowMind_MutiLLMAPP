@@ -374,7 +374,7 @@ type VfsUpdateEvent = {
 | `claims_amendment.txt` | OA canvas tab - 权利要求修改稿 |
 | `draft_segments.json` | Translation canvas - persisted segment alignment metadata |
 | `translation_manifest.json` | Multi-file translation manifest. Each document points to its own `translations/<docId>/...` source/draft paths. |
-| `translation_layout.json` | Page/block layout for scanned-PDF translations. Blocks reference stable translation segment IDs and retain coordinates, rotation, style, and non-text artwork boundaries. |
+| `translation_layout.json` | Page/block layout for scanned-PDF translations. Blocks reference stable translation segment IDs and retain coordinates, rotation, style, and non-text artwork boundaries. The gateway persists this file in the durable Canvas snapshot and workflow checkpoints so layout rendering survives stream completion, refresh, and task reattachment. |
 | `translation_report.json` | Bounded completion report for chat handoff: status, document/segment counts, section headings, and representative source-target excerpts. It is used instead of replaying the full canvas body into the completion reply. |
 | `translations/<docId>/draft.txt` | Named multi-file translation canvas content for one uploaded file |
 | `todos.txt` | Task progress indicator |
