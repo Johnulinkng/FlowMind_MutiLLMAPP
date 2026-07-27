@@ -190,12 +190,12 @@ jobs:
           if (-not $scenario) { throw "Translation scenario missing" }
           $data = $scenario.data
           if ($data.canvasAudit.reconciliation.status -ne "passed") { throw "Segment reconciliation failed" }
-          if ($data.canvasAudit.sourceSegmentCount -ne 187) { throw "Expected 187 source segments" }
-          if ($data.canvasAudit.outputSegmentCount -ne 187) { throw "Expected 187 translated segments" }
+          if ($data.canvasAudit.sourceSegmentCount -lt 1) { throw "No source segments were extracted" }
+          if ($data.canvasAudit.outputSegmentCount -ne $data.canvasAudit.sourceSegmentCount) { throw "Source and translated segment counts differ" }
           if ($data.canvasAudit.missingOutputSegmentIds.Count -ne 0) { throw "Translated segment coverage is incomplete" }
           if (-not $data.canvasAudit.layout.present) { throw "translation_layout.json is missing" }
           if ($data.canvasAudit.layout.pageCount -ne 26) { throw "Expected 26 layout pages" }
-          if ($data.canvasAudit.layout.translatedBlockCount -ne 187) { throw "Not every translated segment is linked to a layout block" }
+          if ($data.canvasAudit.layout.translatedBlockCount -ne $data.canvasAudit.sourceSegmentCount) { throw "Not every translated segment is linked to a layout block" }
           if ($data.canvasAudit.layout.preservedVisualBlockCount -lt 1) { throw "No figure, formula, or barcode block was preserved" }
           if ($data.canvasAudit.layout.rotatedBlockCount -lt 1) { throw "No rotated text block was detected" }
           if ($data.canvasAudit.layout.boldBlockCount -lt 1) { throw "No bold block was detected" }

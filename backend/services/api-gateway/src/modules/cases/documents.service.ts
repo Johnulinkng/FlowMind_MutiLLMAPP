@@ -98,10 +98,184 @@ export function shouldUseScannedPdfBatch(
     return (totalPageCount - boundedNativeCount) / totalPageCount >= threshold;
 }
 
+type PdfLayoutBatchExtractor = typeof extractLayoutWithDocumentOcrBatch;
+
+export interface CompletePdfLayoutPageExtraction {
+    pages: Array<TranslationLayoutPage | undefined>;
+    failures: OfficeGraphicOcrFailure[];
+    completedInputIds: string[];
+    requestCount: number;
+    inputDurationMs: Record<string, number>;
+}
+
+export async function extractCompletePdfLayoutPages(
+    pagePdfs: string[],
+    prompt: string,
+    options?: {
+        seedPages?: Array<TranslationLayoutPage | undefined>;
+        batchSize?: number;
+        concurrency?: number;
+        cancellationCheck?: () => Promise<boolean>;
+        extractBatch?: PdfLayoutBatchExtractor;
+        onProgress?: (completed: number, total: number) => Promise<void> | void;
+    },
+): Promise<CompletePdfLayoutPageExtraction> {
+    const pages: Array<TranslationLayoutPage | undefined> = Array.from(
+        { length: pagePdfs.length },
+        (_, index) => {
+            const seedPage = options?.seedPages?.[index];
+            return seedPage ? { ...seedPage, pageNumber: index + 1 } : undefined;
+        },
+    );
+    const pendingPageIndexes = pages
+        .map((page, index) => (!page || page.blocks.length === 0 ? index : -1))
+        .filter(index => index >= 0);
+    if (pendingPageIndexes.length === 0) {
+        return {
+            pages,
+            failures: [],
+            completedInputIds: pagePdfs.map((_, index) => `page-${index + 1}`),
+            requestCount: 0,
+            inputDurationMs: {},
+        };
+    }
+
+    const extractBatch = options?.extractBatch || extractLayoutWithDocumentOcrBatch;
+    const batchSize = Math.max(1, Math.min(3, options?.batchSize || EXACT_LAYOUT_OCR_BATCH_SIZE));
+    const batches: number[][] = [];
+    for (let index = 0; index < pendingPageIndexes.length; index += batchSize) {
+        batches.push(pendingPageIndexes.slice(index, index + batchSize));
+    }
+
+    const recoveryPageIndexes = new Set<number>();
+    const inputDurationMs: Record<string, number> = {};
+    let requestCount = 0;
+    let nextBatchIndex = 0;
+    let attemptedPageCount = 0;
+    const workerCount = Math.max(
+        1,
+        Math.min(
+            batches.length,
+            options?.concurrency || Math.ceil(EXACT_PAGED_OCR_CONCURRENCY / batchSize),
+        ),
+    );
+    const workers = Array.from({ length: workerCount }, async () => {
+        while (true) {
+            const batchIndex = nextBatchIndex;
+            nextBatchIndex += 1;
+            if (batchIndex >= batches.length) return;
+            const pageIndexes = batches[batchIndex]!;
+            const batchStartedAt = Date.now();
+            try {
+                const inputs = pageIndexes.map(pageIndex => ({
+                    id: `page-${pageIndex + 1}`,
+                    localPath: pagePdfs[pageIndex]!,
+                    filename: path.basename(pagePdfs[pageIndex]!),
+                }));
+                const extracted = await retryWithBackoff(async () => {
+                    requestCount += 1;
+                    const result = await extractBatch(inputs, prompt, {
+                        cancellationCheck: options?.cancellationCheck,
+                    });
+                    if (!result) throw new Error("Structured layout OCR provider is unavailable");
+                    return result;
+                }, 2, 1500);
+                for (const pageIndex of pageIndexes) {
+                    const inputId = `page-${pageIndex + 1}`;
+                    const page = extracted[inputId];
+                    if (!page || page.blocks.length === 0) {
+                        recoveryPageIndexes.add(pageIndex);
+                        continue;
+                    }
+                    pages[pageIndex] = { ...page, pageNumber: pageIndex + 1 };
+                }
+            } catch (error: any) {
+                if (error instanceof DocumentProcessingCancelledError || error?.message?.includes("cancelled")) {
+                    throw error;
+                }
+                for (const pageIndex of pageIndexes) recoveryPageIndexes.add(pageIndex);
+            } finally {
+                const batchDurationMs = Date.now() - batchStartedAt;
+                for (const pageIndex of pageIndexes) {
+                    const inputId = `page-${pageIndex + 1}`;
+                    inputDurationMs[inputId] = (inputDurationMs[inputId] || 0) + batchDurationMs;
+                }
+                attemptedPageCount += pageIndexes.length;
+                await options?.onProgress?.(attemptedPageCount, pendingPageIndexes.length);
+            }
+        }
+    });
+    await Promise.all(workers);
+
+    for (const pageIndex of pendingPageIndexes) {
+        if (!pages[pageIndex] || pages[pageIndex]!.blocks.length === 0) {
+            recoveryPageIndexes.add(pageIndex);
+        }
+    }
+
+    const failures: OfficeGraphicOcrFailure[] = [];
+    const recoveryIndexes = [...recoveryPageIndexes].sort((left, right) => left - right);
+    let nextRecoveryIndex = 0;
+    const recoveryWorkers = Array.from(
+        { length: Math.max(1, Math.min(2, recoveryIndexes.length)) },
+        async () => {
+            while (true) {
+                const queueIndex = nextRecoveryIndex;
+                nextRecoveryIndex += 1;
+                if (queueIndex >= recoveryIndexes.length) return;
+                const pageIndex = recoveryIndexes[queueIndex]!;
+                const inputId = `page-${pageIndex + 1}`;
+                const recoveryStartedAt = Date.now();
+                try {
+                    const input = {
+                        id: inputId,
+                        localPath: pagePdfs[pageIndex]!,
+                        filename: path.basename(pagePdfs[pageIndex]!),
+                    };
+                    const extracted = await retryWithBackoff(async () => {
+                        requestCount += 1;
+                        const result = await extractBatch([input], prompt, {
+                            cancellationCheck: options?.cancellationCheck,
+                        });
+                        if (!result) throw new Error("Structured layout OCR provider is unavailable");
+                        return result;
+                    }, 2, 1500);
+                    const page = extracted[inputId];
+                    if (!page || page.blocks.length === 0) {
+                        throw new Error("Single-page layout recovery returned no blocks");
+                    }
+                    pages[pageIndex] = { ...page, pageNumber: pageIndex + 1 };
+                } catch (error: any) {
+                    if (error instanceof DocumentProcessingCancelledError || error?.message?.includes("cancelled")) {
+                        throw error;
+                    }
+                    failures.push({
+                        objectId: inputId,
+                        reason: `layout OCR: ${String(error?.message || error).slice(0, 980)}`,
+                    });
+                } finally {
+                    inputDurationMs[inputId] = (inputDurationMs[inputId] || 0) + (Date.now() - recoveryStartedAt);
+                }
+            }
+        },
+    );
+    await Promise.all(recoveryWorkers);
+
+    return {
+        pages,
+        failures,
+        completedInputIds: pages
+            .map((page, index) => (page && page.blocks.length > 0 ? `page-${index + 1}` : ""))
+            .filter(Boolean),
+        requestCount,
+        inputDurationMs,
+    };
+}
+
 const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
 const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
 const CASES_COLLECTION = "cases_collection";
-const EXACT_TEXT_STRUCTURE_VERSION = "pdf-layout-blocks-v13";
+const EXACT_TEXT_STRUCTURE_VERSION = "pdf-layout-blocks-v14";
 export const OFFICE_TRANSLATION_STYLE_MAP = [
     "p[style-name='Spec Title'] => h1:fresh",
     "p[style-name='Spec Heading'] => h2:fresh",
@@ -1899,13 +2073,109 @@ export class DocumentsService {
         return pageFiles;
     }
 
+    private async extractStructuredPdfLayout(
+        docId: string,
+        filename: string,
+        pagePdfs: string[],
+        parseMode: ParseMode,
+        seedPages: Array<TranslationLayoutPage | undefined> = [],
+        resolvedPrompt?: string,
+    ): Promise<{
+        layout?: TranslationLayoutDocument;
+        failures: OfficeGraphicOcrFailure[];
+        requestCount: number;
+        completedInputIds: string[];
+        inputDurationMs: Record<string, number>;
+    }> {
+        const completeSeed = pagePdfs.length > 0
+            && pagePdfs.every((_, index) => Boolean(seedPages[index]?.blocks.length));
+        if (completeSeed) {
+            return {
+                layout: {
+                    version: 1,
+                    docId,
+                    filename,
+                    source: "gemini_layout",
+                    pages: seedPages.map((page, index) => ({ ...page!, pageNumber: index + 1 })),
+                },
+                failures: [],
+                requestCount: 0,
+                completedInputIds: pagePdfs.map((_, index) => `page-${index + 1}`),
+                inputDurationMs: {},
+            };
+        }
+
+        if (getDocumentOcrProvider() !== "gemini") {
+            console.warn(
+                `[DocumentLayout] Structured PDF layout unavailable docId=${docId} `
+                + `provider=${getDocumentOcrProvider()}`,
+            );
+            return {
+                failures: [],
+                requestCount: 0,
+                completedInputIds: [],
+                inputDurationMs: {},
+            };
+        }
+        const layoutPrompt = resolvedPrompt || await this.getDocumentLayoutOcrPrompt();
+        if (!layoutPrompt) {
+            console.warn(`[DocumentLayout] Structured PDF layout prompt unavailable docId=${docId}`);
+            return {
+                failures: [],
+                requestCount: 0,
+                completedInputIds: [],
+                inputDurationMs: {},
+            };
+        }
+
+        const result = await extractCompletePdfLayoutPages(pagePdfs, layoutPrompt, {
+            seedPages,
+            cancellationCheck: async () => this.isCancellationRequested(docId, parseMode),
+            onProgress: async (completed, total) => {
+                console.log(`[DocumentLayout] progress docId=${docId} completed=${completed}/${total}`);
+                await this.setProcessingProgress(
+                    docId,
+                    "text_extracting",
+                    `Preserving PDF page layout ${completed}/${total}`,
+                    55 + (completed / Math.max(1, total)) * 10,
+                    completed,
+                    total,
+                ).catch(() => undefined);
+            },
+        });
+        const complete = result.failures.length === 0
+            && result.pages.length === pagePdfs.length
+            && result.pages.every(page => Boolean(page?.blocks.length));
+        console.log(
+            `[DocumentLayout] complete docId=${docId} pages=${result.completedInputIds.length}/${pagePdfs.length} `
+            + `requests=${result.requestCount} failures=${result.failures.map(failure => failure.objectId).join(",") || "none"}`,
+        );
+        return {
+            ...(complete
+                ? {
+                    layout: {
+                        version: 1 as const,
+                        docId,
+                        filename,
+                        source: "gemini_layout" as const,
+                        pages: result.pages.map((page, index) => ({ ...page!, pageNumber: index + 1 })),
+                    },
+                }
+                : {}),
+            failures: result.failures,
+            requestCount: result.requestCount,
+            completedInputIds: result.completedInputIds,
+            inputDurationMs: result.inputDurationMs,
+        };
+    }
+
     private async extractScannedPdfInBatches(
         docId: string,
         filename: string,
         pagePdfs: string[],
         parseMode: ParseMode,
         startedAt: number,
-    ): Promise<{ text: string; layout: TranslationLayoutDocument } | null> {
+    ): Promise<{ text: string; layout?: TranslationLayoutDocument } | null> {
         const resolvedPrompt = await this.getDocumentOcrPrompt();
         // During a rolling deploy an older orchestrator can briefly lack the
         // centralized prompt endpoint. Keep the established per-page path usable.
@@ -1935,6 +2205,7 @@ export class DocumentsService {
         let nextBatchIndex = 0;
         let completedPageCount = 0;
         let ocrRequestCount = 0;
+        let layoutOcrRequestCount = 0;
         const batchConcurrency = Math.max(
             1,
             Math.min(batches.length, Math.ceil(EXACT_PAGED_OCR_CONCURRENCY / activeBatchSize)),
@@ -1965,6 +2236,7 @@ export class DocumentsService {
                     const results = await retryWithBackoff(async (): Promise<Record<string, string>> => {
                         ocrRequestCount += 1;
                         if (useStructuredLayout && layoutPrompt) {
+                            layoutOcrRequestCount += 1;
                             const structured = await extractLayoutWithDocumentOcrBatch(inputs, layoutPrompt, {
                                 cancellationCheck: async () => this.isCancellationRequested(docId, parseMode),
                             });
@@ -2080,6 +2352,19 @@ export class DocumentsService {
         }
 
         const joinedText = pageTexts.join("\n\n");
+        const layoutResult = await this.extractStructuredPdfLayout(
+            docId,
+            filename,
+            pagePdfs,
+            parseMode,
+            layoutPages,
+            layoutPrompt,
+        );
+        for (const layoutFailure of layoutResult.failures) {
+            if (!failures.some(failure => failure.objectId === layoutFailure.objectId)) {
+                failures.push(layoutFailure);
+            }
+        }
         const extractionAudit: TranslationSourceExtractionAudit = {
             version: 1,
             docId,
@@ -2093,6 +2378,9 @@ export class DocumentsService {
             ocrInputBytes: pageSizes.reduce((sum, size) => sum + size, 0),
             nativeTextInputIds: [],
             ocrInputIds: pagePdfs.map((_, index) => `page-${index + 1}`),
+            layoutOcrRequestCount: layoutOcrRequestCount + layoutResult.requestCount,
+            layoutInputIds: layoutResult.completedInputIds,
+            layoutInputDurationMs: layoutResult.inputDurationMs,
             inputDurationMs,
             elapsedMs: Date.now() - startedAt,
             completedInputIds: [...completedInputIds].sort(),
@@ -2110,19 +2398,10 @@ export class DocumentsService {
         });
         if (failures.length > 0) throw new PagedOcrIncompleteError(extractionAudit);
         if (!hasMeaningfulExtractedText(joinedText)) throw new Error("Scanned PDF batch OCR returned no meaningful text");
-        const layout: TranslationLayoutDocument = {
-            version: 1,
-            docId,
-            filename,
-            source: useStructuredLayout ? "gemini_layout" : "fallback",
-            pages: layoutPages.map((page, index) => page || {
-                pageNumber: index + 1,
-                width: 1000,
-                height: 1000,
-                blocks: [],
-            }),
+        return {
+            text: joinedText,
+            ...(layoutResult.layout ? { layout: layoutResult.layout } : {}),
         };
-        return { text: joinedText, layout };
     }
 
     private async extractPdfByPagedOcr(
@@ -2170,7 +2449,9 @@ export class DocumentsService {
                     startedAt,
                 );
                 if (batchedResult) {
-                    await this.writeLayoutCache(layoutStoragePath, batchedResult.layout);
+                    if (batchedResult.layout) {
+                        await this.writeLayoutCache(layoutStoragePath, batchedResult.layout);
+                    }
                     return batchedResult.text;
                 }
             }
@@ -2306,6 +2587,21 @@ export class DocumentsService {
                 "$1$2$4\n\n<§§FM_PAGE:$3§§>\n"
             );
 
+            const layoutResult = await this.extractStructuredPdfLayout(
+                docId,
+                filename,
+                pagePdfs,
+                parseMode,
+            );
+            for (const layoutFailure of layoutResult.failures) {
+                if (!failures.some(failure => failure.objectId === layoutFailure.objectId)) {
+                    failures.push(layoutFailure);
+                }
+            }
+            if (layoutResult.layout) {
+                await this.writeLayoutCache(layoutStoragePath, layoutResult.layout);
+            }
+
             const extractionAudit: TranslationSourceExtractionAudit = {
                 version: 1,
                 docId,
@@ -2318,6 +2614,9 @@ export class DocumentsService {
                 ocrRequestCount: ocrInputIds.length,
                 nativeTextInputIds: [...nativeTextInputIds].sort(),
                 ocrInputIds: [...ocrInputIds].sort(),
+                layoutOcrRequestCount: layoutResult.requestCount,
+                layoutInputIds: layoutResult.completedInputIds,
+                layoutInputDurationMs: layoutResult.inputDurationMs,
                 inputDurationMs,
                 elapsedMs: Date.now() - startedAt,
                 completedInputIds: [...completedInputIds].sort(),

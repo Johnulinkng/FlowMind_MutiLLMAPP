@@ -388,6 +388,12 @@ export interface TranslationSourceExtractionAudit {
   nativeTextInputIds?: string[];
   /** Page/object IDs that required the OCR provider chain. */
   ocrInputIds?: string[];
+  /** Provider requests used to preserve page geometry and visual regions. */
+  layoutOcrRequestCount?: number;
+  /** PDF page IDs submitted for structured layout extraction. */
+  layoutInputIds?: string[];
+  /** End-to-end structured layout extraction time per PDF page, in milliseconds. */
+  layoutInputDurationMs?: Record<string, number>;
   /** End-to-end extraction time per page/object, in milliseconds. */
   inputDurationMs?: Record<string, number>;
   elapsedMs?: number;

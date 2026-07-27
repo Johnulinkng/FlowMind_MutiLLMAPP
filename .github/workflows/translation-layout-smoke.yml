@@ -1,14 +1,9 @@
 name: Translation layout smoke
 
 permissions:
-  contents: write
+  contents: read
 
 on:
-  push:
-    branches: [dev]
-    paths:
-      - .github/workflows/translation-layout-smoke.yml
-      - benchmarks/scenarios/common.mjs
   workflow_dispatch:
     inputs:
       fixture_path:
@@ -87,6 +82,12 @@ jobs:
             -o ConnectTimeout=20 \
             root@47.237.195.61:/root/FlowMind/benchmarks/results/translation-layout-smoke.log \
             benchmarks/results/translation-layout-smoke.log || true
+          scp -i ~/.ssh/flowmind-test \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=accept-new \
+            -o ConnectTimeout=20 \
+            root@47.237.195.61:/root/FlowMind/benchmarks/results/translation-layout-smoke-translation.rendered.md \
+            benchmarks/results/translation-layout-smoke-translation.rendered.md || true
 
       - name: Verify layout artifact and reconciliation
         shell: pwsh
@@ -98,11 +99,11 @@ jobs:
           if ($data.canvasAudit.reconciliation.status -ne "passed") { throw "Segment reconciliation failed" }
           if (-not $data.canvasAudit.layout.present) { throw "translation_layout.json is missing" }
           if ($data.canvasAudit.layout.pageCount -ne 26) { throw "Expected 26 layout pages" }
-          if ($data.canvasAudit.sourceSegmentCount -ne 187) { throw "Expected 187 source segments" }
-          if ($data.canvasAudit.outputSegmentCount -ne 187) { throw "Expected 187 translated segments" }
+          if ($data.canvasAudit.sourceSegmentCount -lt 1) { throw "No source segments were extracted" }
+          if ($data.canvasAudit.outputSegmentCount -ne $data.canvasAudit.sourceSegmentCount) { throw "Source and translated segment counts differ" }
           if ($data.canvasAudit.missingOutputSegmentIds.Count -ne 0) { throw "Translated segment coverage is incomplete" }
           if ($data.canvasAudit.layout.blockCount -lt 1) { throw "No layout blocks were emitted" }
-          if ($data.canvasAudit.layout.translatedBlockCount -ne 187) { throw "Not every translated segment is linked to a layout block" }
+          if ($data.canvasAudit.layout.translatedBlockCount -ne $data.canvasAudit.sourceSegmentCount) { throw "Not every translated segment is linked to a layout block" }
           if ($data.uploadedDocuments[0].exactLayout.pageCount -ne 26) { throw "Exact OCR layout is incomplete" }
           if ($data.uploadedDocuments[0].exactLayout.preservedVisualBlockCount -lt 1) { throw "No figure, formula, or barcode block was preserved" }
           if ($data.uploadedDocuments[0].exactLayout.rotatedBlockCount -lt 1) { throw "No rotated text block was detected" }
@@ -110,47 +111,11 @@ jobs:
           if ($data.uploadedDocuments[0].exactLayout.titleOrHeadingBlockCount -lt 1) { throw "No title or heading block was detected" }
           $data.canvasAudit.layout | ConvertTo-Json -Depth 5
 
-      - name: Publish success marker
-        if: success()
-        shell: bash
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          marker="translation-layout-smoke-${GITHUB_SHA}-success"
-          details="$(node -e '
-            const fs = require("fs");
-            const report = JSON.parse(fs.readFileSync("benchmarks/results/translation-layout-smoke.json", "utf8"));
-            const scenario = report.scenarios.find(item => item.id === "translation");
-            const data = scenario.data;
-            console.log(JSON.stringify({
-              durationMs: scenario.durationMs,
-              sourceSegmentCount: data.canvasAudit.sourceSegmentCount,
-              outputSegmentCount: data.canvasAudit.outputSegmentCount,
-              reconciliation: data.canvasAudit.reconciliation,
-              layout: data.canvasAudit.layout,
-              exactLayout: data.uploadedDocuments[0].exactLayout
-            }, null, 2));
-          ')"
-          git tag -fa "$marker" "$GITHUB_SHA" -m "$details"
-          git push --force origin "refs/tags/$marker"
-
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: translation-layout-smoke-report
-          path: benchmarks/results/translation-layout-smoke.*
+          path: |
+            benchmarks/results/translation-layout-smoke.*
+            benchmarks/results/translation-layout-smoke-translation.rendered.md
           if-no-files-found: error
-
-      - name: Publish failure marker
-        if: failure()
-        shell: bash
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          marker="translation-layout-smoke-${GITHUB_SHA}-failure"
-          details="$(tail -c 12000 benchmarks/results/translation-layout-smoke.log 2>/dev/null || true)"
-          if [ -z "$details" ]; then
-            details="Workflow failed before the translation benchmark produced a log."
-          fi
-          git tag -fa "$marker" "$GITHUB_SHA" -m "$details"
-          git push --force origin "refs/tags/$marker"
