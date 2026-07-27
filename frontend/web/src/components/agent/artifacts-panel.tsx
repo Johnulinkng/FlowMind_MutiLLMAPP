@@ -770,7 +770,11 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
     );
     const orderedSegments = normalizedTranslationCheckpoint.sourceSegments;
     const effectiveDraftSegments = normalizedTranslationCheckpoint.draftSegments as DraftSegments | undefined;
-    const canRenderTranslationLayout = Boolean(translationLayout?.docId && effectiveDraftSegments);
+    const layoutSegmentIndexById = useMemo(
+        () => Object.fromEntries(orderedSegments.map((segment, index) => [segment.id, index])),
+        [orderedSegments],
+    );
+    const canRenderTranslationLayout = Boolean(translationLayout?.docId && orderedSegments.length > 0);
     const autoSelectedLayoutRef = useRef("");
     useEffect(() => {
         const layoutKey = translationLayout ? `${translationLayout.docId}:${translationLayout.pages.length}` : "";
@@ -1605,7 +1609,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
 
     function focusSourceParagraph(idx: number) {
         setActiveSourceIndex(idx);
-        const mappedTransIdx = srcToTransMap[idx] ?? -1;
+        const mappedTransIdx = segmentedMode ? idx : (srcToTransMap[idx] ?? -1);
         setActiveTransIndex(mappedTransIdx >= 0 ? mappedTransIdx : null);
         // The clicked source block is already visible. Move only its peer pane,
         // and keep scrolling local to the two panes (never the outer canvas).
@@ -1614,7 +1618,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
 
     function focusTranslationParagraph(idx: number) {
         setActiveTransIndex(idx);
-        const mappedSourceIdx = transToSrcMap[idx] ?? -1;
+        const mappedSourceIdx = segmentedMode ? idx : (transToSrcMap[idx] ?? -1);
         setActiveSourceIndex(mappedSourceIdx >= 0 ? mappedSourceIdx : null);
         requestAnimationFrame(() => alignPeerToIndex("right", idx));
     }
@@ -2954,9 +2958,176 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
         return renderParagraphWithDiffs(text, activeCandidates);
     }
 
+    function renderInteractiveTranslationParagraph(
+        idx: number,
+        para: string,
+        options: { minHeight?: string } = {},
+    ): ReactNode {
+        const sourceContext = sourceParagraphs[transToSrcMap[idx] ?? idx] ?? sourceParagraphs[idx] ?? "";
+        const isActiveTranslation = activeTransIndex === idx;
+        const isEditedTranslation = editedParaIndices.has(idx);
+        const hasSavedTerm = savedTermParaIndices.has(idx);
+        const segment = orderedSegments[idx];
+        const draftSeg = segment ? effectiveDraftSegments?.[segment.id] : undefined;
+        const isAutoFixed = Boolean(draftSeg?.changes?.length);
+        const isRequiresReview = Boolean(draftSeg?.reviewIssues?.length);
+        const paragraphContext: CanvasParagraphContext = {
+            mode: "translation",
+            documentId: readActiveTranslationDoc()?.draftPath || documentKey || "translation:draft",
+            documentTitle: translationActiveDocTitle || "译文",
+            paragraphIndex: idx,
+            paragraphText: displayParagraphs[idx] ?? para,
+            sourceText: sourceContext,
+        };
+        const hasRevision = paragraphRevision?.context.mode === "translation"
+            && paragraphRevision.context.documentId === paragraphContext.documentId
+            && paragraphRevision.context.paragraphIndex === idx;
+
+        const activate = () => {
+            if (isActiveTranslation && editingParagraph !== idx && !hasRevision) {
+                startParagraphEdit(idx, displayParagraphs[idx] ?? para);
+            } else {
+                focusTranslationParagraph(idx);
+            }
+        };
+
+        return (
+            <div
+                key={`trans-para-${idx}`}
+                className={[
+                    "translation-paragraph-block",
+                    layoutStyles.block,
+                    isGenerating ? "stream-para-fade" : "",
+                    isActiveTranslation ? "active" : "",
+                    editingParagraph === idx ? "editing" : "",
+                    isEditedTranslation ? "edited" : "",
+                    hasSavedTerm ? "saved-term" : "",
+                    isAutoFixed ? "auto-fixed" : "",
+                    isRequiresReview ? "requires-review" : "",
+                    segment ? `segment-${segment.type}` : "",
+                    segment?.headingLevel ? `heading-level-${segment.headingLevel}` : "",
+                ].filter(Boolean).join(" ")}
+                data-trans-idx={idx}
+                role="group"
+                aria-label={`译文段落 ${idx + 1}`}
+                tabIndex={editingParagraph === idx ? undefined : 0}
+                style={options.minHeight ? { minHeight: options.minHeight } : undefined}
+                onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget) return;
+                    if (event.key !== "Enter" && event.key !== " ") return;
+                    event.preventDefault();
+                    activate();
+                }}
+                onClick={(event) => {
+                    if (isInteractiveParagraphTarget(event.target)) {
+                        focusTranslationParagraph(idx);
+                        return;
+                    }
+                    activate();
+                }}
+            >
+                <div data-segment-measure>
+                    {hasRevision ? renderCanvasParagraphRevision() : editingParagraph === idx ? (
+                        <>
+                            <TiptapEditor
+                                initialContent={editingParagraphText}
+                                onChange={(markdown) => setEditingParagraphText(markdown)}
+                                onBlur={() => finishParagraphEdit(idx, editingParagraphText)}
+                                terms={[]}
+                                onHoverTerm={() => {}}
+                            />
+                            <div className="translation-edit-hint" aria-hidden="true">
+                                <span>正在编辑</span>
+                                <em>失焦保存 · Esc 退出</em>
+                            </div>
+                        </>
+                    ) : para ? (
+                        <div className={editorStyles.blockContentReadonly} style={{ cursor: "text" }}>
+                            {isEditedTranslation && termSuggestions[idx]?.diffs && !hasSavedTerm
+                                ? renderParagraphWithDiffs(stripPageBreakMarkers(para), termSuggestions[idx]!.diffs)
+                                : renderTextWithPropagatedEdits(stripPageBreakMarkers(para), idx, sourceContext)}
+                        </div>
+                    ) : (
+                        <div style={{ color: "var(--paper-ink-muted)", fontSize: 12 }}>等待该段译文…</div>
+                    )}
+                    {renderTermSuggestion(idx)}
+                    {editingParagraph !== idx && (
+                        <>
+                            {draftSeg?.changes && draftSeg.changes.length > 0 && (
+                                <div style={{
+                                    fontSize: "11px",
+                                    color: "#059669",
+                                    backgroundColor: "rgba(16, 185, 129, 0.08)",
+                                    border: "1px solid rgba(16, 185, 129, 0.2)",
+                                    borderRadius: "4px",
+                                    padding: "6px 10px",
+                                    marginTop: "8px",
+                                    display: "flex",
+                                    flexDirection: "column",
+                                    gap: "4px",
+                                    textAlign: "left",
+                                }}>
+                                    <div style={{ fontWeight: 600 }}>✓ 质检已自动修正：</div>
+                                    {draftSeg.changes.map((change, changeIndex) => (
+                                        <div key={changeIndex} style={{ paddingLeft: "8px", borderLeft: "2px solid rgba(16, 185, 129, 0.3)" }}>
+                                            <span style={{ textDecoration: "line-through", color: "#ef4444", marginRight: "6px" }}>{change.before}</span>
+                                            <span style={{ fontWeight: 500, color: "#10b981" }}>{change.after}</span>
+                                            <span style={{ opacity: 0.7, marginLeft: "8px" }}>({change.reason})</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                            {draftSeg?.reviewIssues && draftSeg.reviewIssues.length > 0 && (
+                                <div style={{
+                                    fontSize: "11px",
+                                    color: "#d97706",
+                                    backgroundColor: "rgba(245, 158, 11, 0.08)",
+                                    border: "1px solid rgba(245, 158, 11, 0.2)",
+                                    borderRadius: "4px",
+                                    padding: "6px 10px",
+                                    marginTop: "8px",
+                                    display: "flex",
+                                    flexDirection: "column",
+                                    gap: "4px",
+                                    textAlign: "left",
+                                }}>
+                                    <div style={{ fontWeight: 600 }}>⚠ 质检待确认问题：</div>
+                                    {draftSeg.reviewIssues.map((issue, issueIndex) => (
+                                        <div key={issueIndex} style={{ paddingLeft: "8px", borderLeft: "2px solid rgba(245, 158, 11, 0.3)" }}>
+                                            <span>{issue.message}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </>
+                    )}
+                </div>
+                {isActiveTranslation && editingParagraph !== idx && !hasRevision && (
+                    <div className="para-action-bar" onClick={(event) => event.stopPropagation()}>
+                        <button className="para-action-btn" type="button" onClick={() => onDiscuss?.(paragraphContext)} title="在右侧输入要求后让 AI 调整这段译文">
+                            <Sparkles size={13} /> 询问 AI
+                        </button>
+                        <button className="para-action-btn" type="button" onClick={() => startParagraphEdit(idx, displayParagraphs[idx] ?? para)} title="直接编辑这段译文">
+                            <Pencil size={13} /> 编辑
+                        </button>
+                    </div>
+                )}
+            </div>
+        );
+    }
+
     function renderTranslationView() {
-        if (translationViewMode === "layout" && translationLayout && effectiveDraftSegments) {
-            return <TranslationLayoutView layout={translationLayout} draftSegments={effectiveDraftSegments} />;
+        if (translationViewMode === "layout" && translationLayout && canRenderTranslationLayout) {
+            return (
+                <TranslationLayoutView
+                    layout={translationLayout}
+                    segmentIndexById={layoutSegmentIndexById}
+                    activeSourceIndex={activeSourceIndex}
+                    activeTargetIndex={activeTransIndex}
+                    onSelectSourceBlock={focusSourceParagraph}
+                    renderTargetBlock={(idx) => renderInteractiveTranslationParagraph(idx, displayParagraphs[idx] ?? "")}
+                />
+            );
         }
         const sourceRenderBlocks = buildRenderBlocks(sourceParagraphs, sourceBreaks);
         const translatedRenderBlocks = buildRenderBlocks(displayParagraphs, displayBreaks);
@@ -2990,73 +3161,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                                 </div>
                             );
                         }}
-                        renderTarget={(idx) => {
-                            const segment = orderedSegments[idx];
-                            const para = displayParagraphs[idx] ?? "";
-                            const sourceContext = sourceParagraphs[idx] ?? segment?.source ?? "";
-                            const isActiveTranslation = activeTransIndex === idx;
-                            const paragraphContext: CanvasParagraphContext = {
-                                mode: "translation",
-                                documentId: readActiveTranslationDoc()?.draftPath || documentKey || "translation:draft",
-                                documentTitle: translationActiveDocTitle || "译文",
-                                paragraphIndex: idx,
-                                paragraphText: para,
-                                sourceText: sourceContext,
-                            };
-                            const hasRevision = paragraphRevision?.context.mode === "translation"
-                                && paragraphRevision.context.documentId === paragraphContext.documentId
-                                && paragraphRevision.context.paragraphIndex === idx;
-                            return (
-                                <div
-                                    data-trans-idx={idx}
-                                    className={[
-                                        "translation-paragraph-block",
-                                        layoutStyles.block,
-                                        isActiveTranslation ? "active" : "",
-                                        editingParagraph === idx ? "editing" : "",
-                                        editedParaIndices.has(idx) ? "edited" : "",
-                                        segment ? `segment-${segment.type}` : "",
-                                    ].filter(Boolean).join(" ")}
-                                    style={{ minHeight: "100%" }}
-                                    onClick={(event) => {
-                                        if (isInteractiveParagraphTarget(event.target)) {
-                                            focusTranslationParagraph(idx);
-                                        } else if (isActiveTranslation && editingParagraph !== idx && !hasRevision) {
-                                            startParagraphEdit(idx, para);
-                                        } else {
-                                            focusTranslationParagraph(idx);
-                                        }
-                                    }}
-                                >
-                                    {hasRevision ? renderCanvasParagraphRevision() : editingParagraph === idx ? (
-                                        <TiptapEditor
-                                            initialContent={editingParagraphText}
-                                            onChange={(markdown) => setEditingParagraphText(markdown)}
-                                            onBlur={() => finishParagraphEdit(idx, editingParagraphText)}
-                                            terms={[]}
-                                            onHoverTerm={() => {}}
-                                        />
-                                    ) : para ? (
-                                        <div className={editorStyles.blockContentReadonly} style={{ cursor: "text" }}>
-                                            {renderTextWithPropagatedEdits(stripPageBreakMarkers(para), idx, sourceContext)}
-                                        </div>
-                                    ) : (
-                                        <div style={{ color: "var(--paper-ink-muted)", fontSize: 12 }}>等待该段译文…</div>
-                                    )}
-                                    {renderTermSuggestion(idx)}
-                                    {isActiveTranslation && editingParagraph !== idx && !hasRevision && (
-                                        <div className="para-action-bar" onClick={(event) => event.stopPropagation()}>
-                                            <button className="para-action-btn" type="button" onClick={() => onDiscuss?.(paragraphContext)}>
-                                                <Sparkles size={13} /> 询问 AI
-                                            </button>
-                                            <button className="para-action-btn" type="button" onClick={() => startParagraphEdit(idx, para)}>
-                                                <Pencil size={13} /> 编辑
-                                            </button>
-                                        </div>
-                                    )}
-                                </div>
-                            );
-                        }}
+                        renderTarget={(idx) => renderInteractiveTranslationParagraph(idx, displayParagraphs[idx] ?? "", { minHeight: "100%" })}
                     />
                 </div>
             );
@@ -3240,140 +3345,8 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                                     if (block.kind === "page_break") {
                                         return <PageBreakCard key={`trans-break-${blockIndex}-${block.position}`} pageNumber={block.pageNumber} />;
                                     }
-                                    const para = block.text;
-                                    const idx = block.paragraphIndex;
-                                    const sourceContext = sourceParagraphs[transToSrcMap[idx] ?? idx] ?? sourceParagraphs[idx] ?? "";
-                                    const isActiveTranslation = activeTransIndex === idx;
-                                    const isEditedTranslation = editedParaIndices.has(idx);
-                                    const hasSavedTerm = savedTermParaIndices.has(idx);
-                                    const segment = orderedSegments[idx];
-                                    const draftSeg = segment ? effectiveDraftSegments?.[segment.id] : undefined;
-                                     const isAutoFixed = draftSeg?.changes && draftSeg.changes.length > 0;
-                                     const isRequiresReview = draftSeg?.reviewIssues && draftSeg.reviewIssues.length > 0;
-                                     const paragraphContext: CanvasParagraphContext = {
-                                         mode: "translation",
-                                         documentId: readActiveTranslationDoc()?.draftPath || documentKey || "translation:draft",
-                                         documentTitle: translationActiveDocTitle || "译文",
-                                         paragraphIndex: idx,
-                                         paragraphText: displayParagraphs[idx] ?? para,
-                                         sourceText: sourceContext,
-                                     };
-                                     const hasRevision = paragraphRevision?.context.mode === "translation" && paragraphRevision.context.documentId === paragraphContext.documentId && paragraphRevision.context.paragraphIndex === idx;
-                                    return (
-                                    <div 
-                                        key={`trans-para-${idx}`}
-                                        className={[
-                                            "translation-paragraph-block",
-                                            layoutStyles.block,
-                                            isGenerating ? "stream-para-fade" : "",
-                        isActiveTranslation ? "active" : "",
-                                            editingParagraph === idx ? "editing" : "",
-                                            isEditedTranslation ? "edited" : "",
-                                            hasSavedTerm ? "saved-term" : "",
-                                             isAutoFixed ? "auto-fixed" : "",
-                                             isRequiresReview ? "requires-review" : "",
-                                             segment ? `segment-${segment.type}` : "",
-                                             segment?.headingLevel ? `heading-level-${segment.headingLevel}` : ""
-                                        ].filter(Boolean).join(" ")}
-                                        data-trans-idx={idx}
-                                        onClick={(event) => {
-                                             if (isInteractiveParagraphTarget(event.target)) {
-                                                 focusTranslationParagraph(idx);
-                                                 return;
-                                             }
-                                             if (isActiveTranslation && editingParagraph !== idx && !hasRevision) {
-                                                 startParagraphEdit(idx, displayParagraphs[idx] ?? para);
-                                             } else {
-                                                 focusTranslationParagraph(idx);
-                                             }
-                                         }}
-                                     >
-                                         <div data-segment-measure>
-                                             {hasRevision ? renderCanvasParagraphRevision() : editingParagraph === idx ? (
-                                                <>
-                                                    <TiptapEditor
-                                                        initialContent={editingParagraphText}
-                                                        onChange={(markdown) => setEditingParagraphText(markdown)}
-                                                        onBlur={() => finishParagraphEdit(idx, editingParagraphText)}
-                                                        terms={[]}
-                                                        onHoverTerm={() => {}}
-                                                    />
-                                                    <div className="translation-edit-hint" aria-hidden="true">
-                                                        <span>正在编辑</span>
-                                                        <em>失焦保存 · Esc 退出</em>
-                                                    </div>
-                                                </>
-                                             ) : (
-                                                <div className={editorStyles.blockContentReadonly} style={{ cursor: "text" }}>
-                                                    {editedParaIndices.has(idx) && termSuggestions[idx]?.diffs && !savedTermParaIndices.has(idx)
-                                                        ? renderParagraphWithDiffs(stripPageBreakMarkers(para), termSuggestions[idx]!.diffs)
-                                                        : renderTextWithPropagatedEdits(stripPageBreakMarkers(para), idx, sourceContext)}
-                                                </div>
-                                             )}
-                                             {renderTermSuggestion(idx)}
-                                            {editingParagraph !== idx && (
-                                            <>
-                                                {draftSeg?.changes && draftSeg.changes.length > 0 && (
-                                                    <div style={{
-                                                        fontSize: "11px",
-                                                        color: "#059669",
-                                                        backgroundColor: "rgba(16, 185, 129, 0.08)",
-                                                        border: "1px solid rgba(16, 185, 129, 0.2)",
-                                                        borderRadius: "4px",
-                                                        padding: "6px 10px",
-                                                        marginTop: "8px",
-                                                        display: "flex",
-                                                        flexDirection: "column",
-                                                        gap: "4px",
-                                                        textAlign: "left"
-                                                    }}>
-                                                        <div style={{ fontWeight: 600 }}>✓ 质检已自动修正：</div>
-                                                        {draftSeg.changes.map((change, cIdx) => (
-                                                            <div key={cIdx} style={{ paddingLeft: "8px", borderLeft: "2px solid rgba(16, 185, 129, 0.3)" }}>
-                                                                <span style={{ textDecoration: "line-through", color: "#ef4444", marginRight: "6px" }}>{change.before}</span>
-                                                                <span style={{ fontWeight: 500, color: "#10b981" }}>{change.after}</span>
-                                                                <span style={{ opacity: 0.7, marginLeft: "8px" }}>({change.reason})</span>
-                                                            </div>
-                                                        ))}
-                                                    </div>
-                                                )}
-                                                {draftSeg?.reviewIssues && draftSeg.reviewIssues.length > 0 && (
-                                                    <div style={{
-                                                        fontSize: "11px",
-                                                        color: "#d97706",
-                                                        backgroundColor: "rgba(245, 158, 11, 0.08)",
-                                                        border: "1px solid rgba(245, 158, 11, 0.2)",
-                                                        borderRadius: "4px",
-                                                        padding: "6px 10px",
-                                                        marginTop: "8px",
-                                                        display: "flex",
-                                                        flexDirection: "column",
-                                                        gap: "4px",
-                                                        textAlign: "left"
-                                                    }}>
-                                                        <div style={{ fontWeight: 600 }}>⚠ 质检待确认问题：</div>
-                                                        {draftSeg.reviewIssues.map((issue, iIdx) => (
-                                                            <div key={iIdx} style={{ paddingLeft: "8px", borderLeft: "2px solid rgba(245, 158, 11, 0.3)" }}>
-                                                                <span>{issue.message}</span>
-                                                            </div>
-                                                        ))}
-                                                    </div>
-                                                )}
-                                            </>
-                                            )}
-                                         </div>
-                                         {isActiveTranslation && editingParagraph !== idx && !hasRevision && (
-                                             <div className="para-action-bar" onClick={(event) => event.stopPropagation()}>
-                                                 <button className="para-action-btn" type="button" onClick={() => onDiscuss?.(paragraphContext)} title="在右侧输入要求后让 AI 调整这段译文">
-                                                     <Sparkles size={13} /> 询问 AI
-                                                 </button>
-                                                 <button className="para-action-btn" type="button" onClick={() => startParagraphEdit(idx, displayParagraphs[idx] ?? para)} title="直接编辑这段译文">
-                                                     <Pencil size={13} /> 编辑
-                                                 </button>
-                                             </div>
-                                         )}
-                                    </div>
-                                )})}
+                                    return renderInteractiveTranslationParagraph(block.paragraphIndex, block.text);
+                                })}
                             </div>
                         </div>
                     ) : (
