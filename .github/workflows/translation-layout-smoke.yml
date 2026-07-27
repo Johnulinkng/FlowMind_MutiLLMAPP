@@ -14,7 +14,7 @@ on:
       fixture_path:
         description: Repository-relative scanned PDF fixture
         required: true
-        default: benchmarks/fixtures/scanned-patent/S003_US20040267698A1-pages-1-3.pdf
+        default: benchmarks/fixtures/scanned-patent/S003_US20040267698A1.pdf
         type: string
 
 concurrency:
@@ -46,7 +46,7 @@ jobs:
             --no-docker-up \
             --scenarios translation \
             --api-base-url https://test.flowmind.love \
-            --attachments "${{ inputs.fixture_path || 'benchmarks/fixtures/scanned-patent/S003_US20040267698A1-pages-1-3.pdf' }}" \
+            --attachments "${{ inputs.fixture_path || 'benchmarks/fixtures/scanned-patent/S003_US20040267698A1.pdf' }}" \
             --output benchmarks/results/translation-layout-smoke.json \
             --stream-timeout-ms 3600000 \
             --fresh-extraction 2>&1 | tee benchmarks/results/translation-layout-smoke.log
@@ -62,10 +62,13 @@ jobs:
           $data = $scenario.data
           if ($data.canvasAudit.reconciliation.status -ne "passed") { throw "Segment reconciliation failed" }
           if (-not $data.canvasAudit.layout.present) { throw "translation_layout.json is missing" }
-          if ($data.canvasAudit.layout.pageCount -ne 3) { throw "Expected three layout pages" }
+          if ($data.canvasAudit.layout.pageCount -ne 26) { throw "Expected 26 layout pages" }
+          if ($data.canvasAudit.sourceSegmentCount -ne 187) { throw "Expected 187 source segments" }
+          if ($data.canvasAudit.outputSegmentCount -ne 187) { throw "Expected 187 translated segments" }
+          if ($data.canvasAudit.missingOutputSegmentIds.Count -ne 0) { throw "Translated segment coverage is incomplete" }
           if ($data.canvasAudit.layout.blockCount -lt 1) { throw "No layout blocks were emitted" }
-          if ($data.canvasAudit.layout.translatedBlockCount -lt 1) { throw "No translated layout blocks were linked" }
-          if ($data.uploadedDocuments[0].exactLayout.pageCount -ne 3) { throw "Exact OCR layout is incomplete" }
+          if ($data.canvasAudit.layout.translatedBlockCount -ne 187) { throw "Not every translated segment is linked to a layout block" }
+          if ($data.uploadedDocuments[0].exactLayout.pageCount -ne 26) { throw "Exact OCR layout is incomplete" }
           if ($data.uploadedDocuments[0].exactLayout.preservedVisualBlockCount -lt 1) { throw "No figure, formula, or barcode block was preserved" }
           if ($data.uploadedDocuments[0].exactLayout.rotatedBlockCount -lt 1) { throw "No rotated text block was detected" }
           if ($data.uploadedDocuments[0].exactLayout.boldBlockCount -lt 1) { throw "No bold block was detected" }
@@ -77,8 +80,22 @@ jobs:
         shell: bash
         run: |
           marker="translation-layout-smoke-${GITHUB_SHA}-success"
-          git tag -f "$marker" "$GITHUB_SHA"
-          git push origin "refs/tags/$marker"
+          details="$(node -e '
+            const fs = require("fs");
+            const report = JSON.parse(fs.readFileSync("benchmarks/results/translation-layout-smoke.json", "utf8"));
+            const scenario = report.scenarios.find(item => item.id === "translation");
+            const data = scenario.data;
+            console.log(JSON.stringify({
+              durationMs: scenario.durationMs,
+              sourceSegmentCount: data.canvasAudit.sourceSegmentCount,
+              outputSegmentCount: data.canvasAudit.outputSegmentCount,
+              reconciliation: data.canvasAudit.reconciliation,
+              layout: data.canvasAudit.layout,
+              exactLayout: data.uploadedDocuments[0].exactLayout
+            }, null, 2));
+          ')"
+          git tag -fa "$marker" "$GITHUB_SHA" -m "$details"
+          git push --force origin "refs/tags/$marker"
 
       - uses: actions/upload-artifact@v4
         if: always()
