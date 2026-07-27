@@ -30,18 +30,24 @@ jobs:
         with:
           ref: dev
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
       - name: Run fresh exact OCR and translation
         shell: bash
         env:
-          FLOWMIND_BENCH_IDENTIFIER: ${{ secrets.FLOWMIND_TEST_IDENTIFIER }}
-          FLOWMIND_BENCH_PASSWORD: ${{ secrets.FLOWMIND_TEST_PASSWORD }}
+          SSH_KEY: ${{ secrets.ALIYUN_SSH_KEY }}
         run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/flowmind-test
+          chmod 600 ~/.ssh/flowmind-test
+          ssh -i ~/.ssh/flowmind-test \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=accept-new \
+            -o ConnectTimeout=20 \
+            root@47.237.195.61 'bash -se' <<'REMOTE'
+          set -euo pipefail
+          cd /root/FlowMind
+          git fetch origin dev
+          git pull --ff-only origin dev
           mkdir -p benchmarks/results
-          set +e
           node scripts/benchmark-flowmind.mjs \
             --no-docker-up \
             --scenarios translation \
@@ -50,8 +56,32 @@ jobs:
             --output benchmarks/results/translation-layout-smoke.json \
             --stream-timeout-ms 3600000 \
             --fresh-extraction 2>&1 | tee benchmarks/results/translation-layout-smoke.log
-          status=${PIPESTATUS[0]}
-          exit "$status"
+          REMOTE
+
+      - name: Fetch acceptance evidence
+        if: always()
+        shell: bash
+        env:
+          SSH_KEY: ${{ secrets.ALIYUN_SSH_KEY }}
+        run: |
+          install -d -m 700 ~/.ssh
+          if [ ! -s ~/.ssh/flowmind-test ]; then
+            printf '%s\n' "$SSH_KEY" > ~/.ssh/flowmind-test
+            chmod 600 ~/.ssh/flowmind-test
+          fi
+          mkdir -p benchmarks/results
+          scp -i ~/.ssh/flowmind-test \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=accept-new \
+            -o ConnectTimeout=20 \
+            root@47.237.195.61:/root/FlowMind/benchmarks/results/translation-layout-smoke.json \
+            benchmarks/results/translation-layout-smoke.json || true
+          scp -i ~/.ssh/flowmind-test \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=accept-new \
+            -o ConnectTimeout=20 \
+            root@47.237.195.61:/root/FlowMind/benchmarks/results/translation-layout-smoke.log \
+            benchmarks/results/translation-layout-smoke.log || true
 
       - name: Verify layout artifact and reconciliation
         shell: pwsh
@@ -79,6 +109,8 @@ jobs:
         if: success()
         shell: bash
         run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           marker="translation-layout-smoke-${GITHUB_SHA}-success"
           details="$(node -e '
             const fs = require("fs");
@@ -101,13 +133,15 @@ jobs:
         if: always()
         with:
           name: translation-layout-smoke-report
-          path: benchmarks/results/translation-layout-smoke.json
+          path: benchmarks/results/translation-layout-smoke.*
           if-no-files-found: error
 
       - name: Publish failure marker
         if: failure()
         shell: bash
         run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           marker="translation-layout-smoke-${GITHUB_SHA}-failure"
           details="$(tail -c 12000 benchmarks/results/translation-layout-smoke.log 2>/dev/null || true)"
           if [ -z "$details" ]; then
