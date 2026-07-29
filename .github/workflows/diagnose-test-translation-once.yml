@@ -36,23 +36,31 @@ jobs:
           cd /root/FlowMind/deploy
           docker compose ps
           printf '%s\n' 'RUNTIME_TUNING'
-          docker compose exec -T agent-orchestrator sh -c '
-            printf "TRANSLATION_BATCH_CONCURRENCY=%s\n" "$TRANSLATION_BATCH_CONCURRENCY"
-          '
-          docker inspect flowmind-api-gateway | python3 -c '
+          docker inspect flowmind-agent-orchestrator flowmind-api-gateway | python3 -c '
           import json, sys
-          keys = [
-              "DOCUMENT_OCR_GLOBAL_CONCURRENCY",
-              "EXACT_LAYOUT_OCR_CONCURRENCY",
-              "EXACT_PAGED_OCR_CONCURRENCY",
-              "GEMINI_INLINE_TIMEOUT_MS",
-              "GEMINI_LAYOUT_TIMEOUT_MS",
-              "GEMINI_OCR_THINKING_BUDGET",
-          ]
-          values = dict(item.split("=", 1) for item in json.load(sys.stdin)[0]["Config"]["Env"] if "=" in item)
-          for key in keys:
-              value = values.get(key, "missing")
-              print(f"{key}={value}")
+          documents = json.load(sys.stdin)
+          values_by_name = {
+              item["Name"].removeprefix("/"): dict(
+                  entry.split("=", 1) for entry in item["Config"]["Env"] if "=" in entry
+              )
+              for item in documents
+          }
+          checks = {
+              "flowmind-agent-orchestrator": ["TRANSLATION_BATCH_CONCURRENCY"],
+              "flowmind-api-gateway": [
+                  "DOCUMENT_OCR_GLOBAL_CONCURRENCY",
+                  "EXACT_LAYOUT_OCR_CONCURRENCY",
+                  "EXACT_PAGED_OCR_CONCURRENCY",
+                  "GEMINI_INLINE_TIMEOUT_MS",
+                  "GEMINI_LAYOUT_TIMEOUT_MS",
+                  "GEMINI_OCR_THINKING_BUDGET",
+              ],
+          }
+          for name, keys in checks.items():
+              values = values_by_name.get(name, {})
+              for key in keys:
+                  value = values.get(key, "missing")
+                  print(f"{key}={value}")
           '
           docker compose logs --since=8h --tail=5000 api-gateway agent-orchestrator \
             | grep -Ei 'DocumentLayout|DocumentPDF|GeminiFile|TranslationHeartbeat|WorkflowHeartbeat|WorkflowTask|draft_oa_reply|translation|segment|batch|retry|attempt|429|rate|timeout|reconcil|elapsedMs|durationMs' \
