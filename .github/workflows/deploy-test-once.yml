@@ -1,5 +1,5 @@
 name: Deploy test once
-# trigger: preserve translated media blocks and prevent layout OCR relay overload
+# trigger: deploy translated media, relay guardrails, and structured-only scan recovery
 
 on:
   push:

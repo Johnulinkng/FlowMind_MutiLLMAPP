@@ -1488,6 +1488,87 @@ test("GeminiFile: layout OCR preserves coordinates, style, rotation, and non-tra
     }
 });
 
+test("scan-heavy PDF reuses structured layout without opening plain OCR recovery", async (t) => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+    const originalFetch = globalThis.fetch;
+    const originalProvider = process.env.DOCUMENT_OCR_PROVIDER;
+    const originalApiKey = process.env.GEMINI_API_KEY;
+    const originalBaseUrl = process.env.GEMINI_BASE_URL;
+    const originalModel = process.env.GEMINI_FILE_MODEL;
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "structured-layout-source-"));
+    const pagePaths = [
+        path.join(tmpDir, "page-1.pdf"),
+        path.join(tmpDir, "page-2.pdf"),
+    ];
+    await Promise.all(pagePaths.map((pagePath, index) => fs.writeFile(pagePath, `page-${index + 1}`)));
+    let plainOcrCalls = 0;
+    let extractionAudit: any = null;
+
+    t.after(async () => {
+        globalThis.fetch = originalFetch;
+        if (originalProvider === undefined) delete process.env.DOCUMENT_OCR_PROVIDER;
+        else process.env.DOCUMENT_OCR_PROVIDER = originalProvider;
+        if (originalApiKey === undefined) delete process.env.GEMINI_API_KEY;
+        else process.env.GEMINI_API_KEY = originalApiKey;
+        if (originalBaseUrl === undefined) delete process.env.GEMINI_BASE_URL;
+        else process.env.GEMINI_BASE_URL = originalBaseUrl;
+        if (originalModel === undefined) delete process.env.GEMINI_FILE_MODEL;
+        else process.env.GEMINI_FILE_MODEL = originalModel;
+        await fs.rm(tmpDir, { recursive: true, force: true });
+    });
+
+    process.env.DOCUMENT_OCR_PROVIDER = "gemini";
+    process.env.GEMINI_API_KEY = "layout_test_key";
+    process.env.GEMINI_BASE_URL = "https://layout.test";
+    process.env.GEMINI_FILE_MODEL = "gemini-test-model";
+    globalThis.fetch = (async (_url: any, init?: any) => {
+        const body = JSON.parse(String(init?.body || "{}"));
+        if (!body?.generationConfig?.responseSchema) {
+            plainOcrCalls += 1;
+            return new Response(JSON.stringify({
+                candidates: [{ content: { parts: [{ text: "unexpected plain OCR" }] } }],
+            }), { status: 200 });
+        }
+        const objectLabel = body.contents?.[0]?.parts
+            ?.map((part: any) => String(part?.text || ""))
+            .find((text: string) => text.startsWith("[OBJECT "));
+        const pageId = objectLabel?.slice(8, -1) || "page-1";
+        const blocks = pageId === "page-1"
+            ? [{ kind: "figure", text: "", box2d: [100, 100, 900, 900], rotation: 0, readingOrder: 0, translate: false }]
+            : [{ kind: "title", text: "PATENT TITLE", box2d: [50, 100, 120, 900], rotation: 0, readingOrder: 0, translate: true }];
+        return new Response(JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify({ pages: [{ id: pageId, blocks }] }) }] } }],
+            usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 10, totalTokenCount: 20 },
+        }), { status: 200 });
+    }) as any;
+
+    const service = new DocumentsService(
+        {} as any,
+        {} as any,
+        { isCancellationRequested: async () => false } as any,
+    );
+    (service as any).getDocumentOcrPrompt = async () => "Transcribe the page";
+    (service as any).getDocumentLayoutOcrPrompt = async () => "Return structured page layout";
+    (service as any).setProcessingProgress = async () => undefined;
+    (service as any).setExactExtractionAudit = async (_docId: string, audit: any) => {
+        extractionAudit = audit;
+    };
+
+    const result = await (service as any).extractScannedPdfInBatches(
+        "doc_layout_source",
+        "sample.pdf",
+        pagePaths,
+        "exact",
+        Date.now(),
+    );
+
+    assert.strictEqual(plainOcrCalls, 0);
+    assert.ok(result?.text.includes("PATENT TITLE"));
+    assert.strictEqual(result?.layout?.pages.length, 2);
+    assert.deepStrictEqual(extractionAudit?.completedInputIds, ["page-1", "page-2"]);
+    assert.strictEqual(extractionAudit?.status, "passed");
+});
+
 test("GeminiFile: file upload availability follows inline transport config", async () => {
     const geminiModule = await import("./src/modules/cases/gemini-file");
     const originalTransport = process.env.GEMINI_FILE_TRANSPORT;
@@ -1518,9 +1599,11 @@ test("GeminiFile: file upload availability follows inline transport config", asy
 test("Gemini OCR disables expensive thinking by default and keeps an explicit auto escape hatch", async () => {
     const {
         buildGeminiOcrGenerationConfig,
+        getGeminiInlineTimeoutMs,
         getGeminiLayoutTimeoutMs,
     } = await import("./src/modules/cases/gemini-file");
     const original = process.env.GEMINI_OCR_THINKING_BUDGET;
+    const originalInlineTimeout = process.env.GEMINI_INLINE_TIMEOUT_MS;
     const originalLayoutTimeout = process.env.GEMINI_LAYOUT_TIMEOUT_MS;
     try {
         delete process.env.GEMINI_OCR_THINKING_BUDGET;
@@ -1533,6 +1616,10 @@ test("Gemini OCR disables expensive thinking by default and keeps an explicit au
         assert.strictEqual("thinkingConfig" in buildGeminiOcrGenerationConfig(), false);
         process.env.GEMINI_OCR_THINKING_BUDGET = "not-a-number";
         assert.deepStrictEqual(buildGeminiOcrGenerationConfig().thinkingConfig, { thinkingBudget: 0 });
+        delete process.env.GEMINI_INLINE_TIMEOUT_MS;
+        assert.strictEqual(getGeminiInlineTimeoutMs(), 45_000);
+        process.env.GEMINI_INLINE_TIMEOUT_MS = "30000";
+        assert.strictEqual(getGeminiInlineTimeoutMs(), 30_000);
         delete process.env.GEMINI_LAYOUT_TIMEOUT_MS;
         assert.strictEqual(getGeminiLayoutTimeoutMs(), 60_000);
         process.env.GEMINI_LAYOUT_TIMEOUT_MS = "75000";
@@ -1540,6 +1627,8 @@ test("Gemini OCR disables expensive thinking by default and keeps an explicit au
     } finally {
         if (original === undefined) delete process.env.GEMINI_OCR_THINKING_BUDGET;
         else process.env.GEMINI_OCR_THINKING_BUDGET = original;
+        if (originalInlineTimeout === undefined) delete process.env.GEMINI_INLINE_TIMEOUT_MS;
+        else process.env.GEMINI_INLINE_TIMEOUT_MS = originalInlineTimeout;
         if (originalLayoutTimeout === undefined) delete process.env.GEMINI_LAYOUT_TIMEOUT_MS;
         else process.env.GEMINI_LAYOUT_TIMEOUT_MS = originalLayoutTimeout;
     }

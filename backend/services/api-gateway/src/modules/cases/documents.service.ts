@@ -2261,13 +2261,12 @@ export class DocumentsService {
                             const structured = await extractLayoutWithDocumentOcrBatch(inputs, layoutPrompt, {
                                 cancellationCheck: async () => this.isCancellationRequested(docId, parseMode),
                             });
-                            if (structured) {
-                                return Object.fromEntries(Object.entries(structured).map(([id, page]) => {
-                                    const pageIndex = Number(id.slice(id.lastIndexOf("-") + 1)) - 1;
-                                    if (pageIndex >= 0 && pageIndex < layoutPages.length) layoutPages[pageIndex] = page;
-                                    return [id, layoutPageToText(page)];
-                                }));
-                            }
+                            if (!structured) throw new Error("Structured layout OCR returned no pages");
+                            return Object.fromEntries(Object.entries(structured).map(([id, page]) => {
+                                const pageIndex = Number(id.slice(id.lastIndexOf("-") + 1)) - 1;
+                                if (pageIndex >= 0 && pageIndex < layoutPages.length) layoutPages[pageIndex] = page;
+                                return [id, layoutPageToText(page)];
+                            }));
                         }
                         return extractTextWithDocumentOcrBatch(inputs, resolvedPrompt, {
                             cancellationCheck: async () => this.isCancellationRequested(docId, parseMode),
@@ -2312,7 +2311,7 @@ export class DocumentsService {
         await Promise.all(workers);
 
         const recoveryIndexes = [...recoveryPageIndexes].sort((a, b) => a - b);
-        if (recoveryIndexes.length > 0) {
+        if (recoveryIndexes.length > 0 && !useStructuredLayout) {
             console.warn(
                 `[DocumentPDF] batch_recovery_start docId=${docId} `
                 + `pages=${recoveryIndexes.map(index => index + 1).join(",")}`,
@@ -2370,9 +2369,13 @@ export class DocumentsService {
                 },
             );
             await Promise.all(recoveryWorkers);
+        } else if (recoveryIndexes.length > 0) {
+            console.warn(
+                `[DocumentPDF] layout_recovery_delegated docId=${docId} `
+                + `pages=${recoveryIndexes.map(index => index + 1).join(",")}`,
+            );
         }
 
-        const joinedText = pageTexts.join("\n\n");
         const layoutResult = await this.extractStructuredPdfLayout(
             docId,
             filename,
@@ -2386,6 +2389,20 @@ export class DocumentsService {
                 failures.push(layoutFailure);
             }
         }
+        if (layoutResult.layout) {
+            for (const [pageIndex, page] of layoutResult.layout.pages.entries()) {
+                const inputId = `page-${pageIndex + 1}`;
+                if (!pageTexts[pageIndex]) {
+                    const text = layoutPageToText(page).trim();
+                    pageTexts[pageIndex] = `${PAGE_SEPARATOR_PREFIX}:${pageIndex + 1}§§>\n${text}`;
+                    if (!completedInputIds.includes(inputId)) completedInputIds.push(inputId);
+                    if (hasMeaningfulExtractedText(text) && !textDetectedInputIds.includes(inputId)) {
+                        textDetectedInputIds.push(inputId);
+                    }
+                }
+            }
+        }
+        const joinedText = pageTexts.join("\n\n");
         const extractionAudit: TranslationSourceExtractionAudit = {
             version: 1,
             docId,

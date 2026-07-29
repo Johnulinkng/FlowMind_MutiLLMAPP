@@ -57,9 +57,9 @@ function getGeminiHttpOptions() {
     return process.env.GEMINI_BASE_URL ? { baseUrl: getGeminiBaseUrl() } : undefined;
 }
 
-function getInlineTimeoutMs(): number {
-    const parsed = Number(process.env.GEMINI_INLINE_TIMEOUT_MS || 120_000);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : 120_000;
+export function getGeminiInlineTimeoutMs(): number {
+    const parsed = Number(process.env.GEMINI_INLINE_TIMEOUT_MS || 45_000);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 45_000;
 }
 
 export function getGeminiLayoutTimeoutMs(): number {
@@ -133,7 +133,7 @@ async function extractTextWithGeminiInline(
     try {
         await throwIfCancelled(options?.cancellationCheck);
         const controller = new AbortController();
-        const timeoutMs = getInlineTimeoutMs();
+        const timeoutMs = getGeminiInlineTimeoutMs();
         const timeout = setTimeout(() => controller.abort(), timeoutMs);
         const model = getGeminiFileModel();
         const url = `${getGeminiBaseUrl()}/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -353,7 +353,7 @@ async function runGeminiInlineBatch(
     })));
     const inputBytes = inlineInputs.reduce((sum, item) => sum + Buffer.byteLength(item.inline.data, "base64"), 0);
     const controller = new AbortController();
-    const timeoutMs = options?.timeoutMs || getInlineTimeoutMs();
+    const timeoutMs = options?.timeoutMs || getGeminiInlineTimeoutMs();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     const model = getGeminiFileModel();
     const url = `${getGeminiBaseUrl()}/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
