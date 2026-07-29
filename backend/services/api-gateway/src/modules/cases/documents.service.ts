@@ -46,7 +46,7 @@ import { buildTranslatedFigureOverlaySvg } from "./translated-layout-image";
 const DOCUMENT_READY_TIMEOUT_MS = 1_800_000;
 const DOCUMENT_READY_POLL_MS = 1_000;
 const PAGE_SEPARATOR_PREFIX = "<§§FM_PAGE";
-const EXACT_PAGED_OCR_CONCURRENCY = Number(process.env.EXACT_PAGED_OCR_CONCURRENCY || 8);
+const EXACT_PAGED_OCR_CONCURRENCY = Number(process.env.EXACT_PAGED_OCR_CONCURRENCY || 3);
 const EXACT_PDF_OCR_BATCH_SIZE = Math.min(4, Math.max(2, Number(process.env.EXACT_PDF_OCR_BATCH_SIZE || 3)));
 const EXACT_LAYOUT_OCR_BATCH_SIZE = Math.min(3, Math.max(1, Number(process.env.EXACT_LAYOUT_OCR_BATCH_SIZE || 1)));
 const EXACT_LAYOUT_OCR_CONCURRENCY = Math.min(3, Math.max(1, Number(process.env.EXACT_LAYOUT_OCR_CONCURRENCY || 3)));

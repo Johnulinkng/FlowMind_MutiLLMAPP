@@ -1,5 +1,5 @@
 name: Deploy test once
-# trigger: deploy translated media, relay guardrails, and structured-only scan recovery
+# trigger: deploy translated media and enforce test relay guardrails
 
 on:
   push:
@@ -34,6 +34,7 @@ jobs:
             git fetch origin dev
             git pull --ff-only origin dev
             cd deploy
+            bash ./sync-test-runtime-tuning.sh .env
             export COMPOSE_PARALLEL_LIMIT=1
             docker system prune -f
             restore_web() {
@@ -70,6 +71,7 @@ jobs:
             git fetch origin dev
             git pull --ff-only origin dev
             cd deploy
+            bash ./sync-test-runtime-tuning.sh .env
             export COMPOSE_PARALLEL_LIMIT=1
             restore_agent() {
               status=$?
@@ -104,6 +106,7 @@ jobs:
             git fetch origin dev
             git pull --ff-only origin dev
             cd deploy
+            bash ./sync-test-runtime-tuning.sh .env
             export COMPOSE_PARALLEL_LIMIT=1
             restore_api() {
               status=$?
