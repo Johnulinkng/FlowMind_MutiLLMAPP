@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 # Touch this file to run the existing staged test deployment in agent-only mode.
-# Triggered after sshd recovery on 2026-07-27.
+# Triggered after translation JSON-mode and reasoning controls on 2026-07-29.
 
 jobs:
   trigger:

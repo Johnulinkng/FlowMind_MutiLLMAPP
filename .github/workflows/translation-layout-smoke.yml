@@ -25,30 +25,18 @@ jobs:
         with:
           ref: dev
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       - name: Run fresh exact OCR and translation
         shell: bash
         env:
-          SSH_KEY: ${{ secrets.ALIYUN_SSH_KEY }}
+          FLOWMIND_BENCH_IDENTIFIER: ${{ secrets.FLOWMIND_TEST_IDENTIFIER }}
+          FLOWMIND_BENCH_PASSWORD: ${{ secrets.FLOWMIND_TEST_PASSWORD }}
         run: |
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/flowmind-test
-          chmod 600 ~/.ssh/flowmind-test
-          ssh -i ~/.ssh/flowmind-test \
-            -o BatchMode=yes \
-            -o StrictHostKeyChecking=accept-new \
-            -o ConnectTimeout=20 \
-            root@47.237.195.61 'bash -se' <<'REMOTE'
-          set -euo pipefail
-          cd /root/FlowMind
-          git fetch origin dev
-          git pull --ff-only origin dev
           mkdir -p benchmarks/results
-          docker run --rm \
-            --network host \
-            -v /root/FlowMind:/app \
-            -w /app \
-            node:22-bookworm-slim \
-            node scripts/benchmark-flowmind.mjs \
+          node scripts/benchmark-flowmind.mjs \
             --no-docker-up \
             --scenarios translation \
             --api-base-url https://test.flowmind.love \
@@ -56,38 +44,6 @@ jobs:
             --output benchmarks/results/translation-layout-smoke.json \
             --stream-timeout-ms 3600000 \
             --fresh-extraction 2>&1 | tee benchmarks/results/translation-layout-smoke.log
-          REMOTE
-
-      - name: Fetch acceptance evidence
-        if: always()
-        shell: bash
-        env:
-          SSH_KEY: ${{ secrets.ALIYUN_SSH_KEY }}
-        run: |
-          install -d -m 700 ~/.ssh
-          if [ ! -s ~/.ssh/flowmind-test ]; then
-            printf '%s\n' "$SSH_KEY" > ~/.ssh/flowmind-test
-            chmod 600 ~/.ssh/flowmind-test
-          fi
-          mkdir -p benchmarks/results
-          scp -i ~/.ssh/flowmind-test \
-            -o BatchMode=yes \
-            -o StrictHostKeyChecking=accept-new \
-            -o ConnectTimeout=20 \
-            root@47.237.195.61:/root/FlowMind/benchmarks/results/translation-layout-smoke.json \
-            benchmarks/results/translation-layout-smoke.json || true
-          scp -i ~/.ssh/flowmind-test \
-            -o BatchMode=yes \
-            -o StrictHostKeyChecking=accept-new \
-            -o ConnectTimeout=20 \
-            root@47.237.195.61:/root/FlowMind/benchmarks/results/translation-layout-smoke.log \
-            benchmarks/results/translation-layout-smoke.log || true
-          scp -i ~/.ssh/flowmind-test \
-            -o BatchMode=yes \
-            -o StrictHostKeyChecking=accept-new \
-            -o ConnectTimeout=20 \
-            'root@47.237.195.61:/root/FlowMind/benchmarks/results/translation-layout-smoke-translation*.rendered.md' \
-            benchmarks/results/ || true
 
       - name: Verify layout artifact and reconciliation
         shell: pwsh
