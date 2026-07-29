@@ -44,14 +44,19 @@ export function TranslationLayoutView({
         }
     }, [activeTargetIndex]);
 
+    const bindTargetRef = (segmentIndex: number, node: HTMLDivElement | null) => {
+        if (node) targetRefs.current.set(segmentIndex, node);
+        else targetRefs.current.delete(segmentIndex);
+    };
+
     return (
         <div ref={viewportRef} className={styles.viewport}>
             <div className={styles.notice}>
-                左侧保留原页，右侧按原文块结构完整显示译文。点击任一原文块会定位并标注对应译文；再次点击已选译文块即可编辑，术语修改仍沿用原有保存流程。
+                左侧保留原始页面，右侧按原文块结构完整显示译文。图形、公式和条码保持原图不变，图中文字的译文仍可逐块编辑并使用术语库保存。
             </div>
             <div className={styles.pageList}>
                 {pages.map(page => {
-                    const imageUrl = `/api/v1/documents/${encodeURIComponent(layout.docId || "")}/pages/${page.pageNumber}/image`;
+                    const pageImageUrl = `/api/v1/documents/${encodeURIComponent(layout.docId || "")}/pages/${page.pageNumber}/image`;
                     return (
                         <section key={page.pageNumber} className={styles.pagePair}>
                             <header className={styles.pageHeader}>
@@ -62,7 +67,7 @@ export function TranslationLayoutView({
                             <div className={styles.pageColumns}>
                                 <div className={`${styles.paper} ${styles.sourcePaper}`}>
                                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                                    <img src={imageUrl} alt={`原文第 ${page.pageNumber} 页`} />
+                                    <img src={pageImageUrl} alt={`原文第 ${page.pageNumber} 页`} />
                                     <div className={styles.sourceOverlay}>
                                         {page.sourceBlocks.map(({ block, segmentIndex }) => {
                                             const [yMin, xMin, yMax, xMax] = block.box2d;
@@ -90,24 +95,76 @@ export function TranslationLayoutView({
                                 <div className={`${styles.paper} ${styles.targetPaper}`}>
                                     <div className={styles.targetPageNumber}>第 {page.pageNumber} 页</div>
                                     <div className={styles.targetFlow}>
-                                        {page.targetBlocks.map(({ block, segmentIndex, leftPercent, widthPercent, gapPercent }) => (
-                                            <div
-                                                key={block.id}
-                                                ref={(node) => {
-                                                    if (node) targetRefs.current.set(segmentIndex, node);
-                                                    else targetRefs.current.delete(segmentIndex);
-                                                }}
-                                                className={`${styles.targetFlowBlock}${activeTargetIndex === segmentIndex ? ` ${styles.activeTarget}` : ""}`}
-                                                style={{
-                                                    marginTop: `${gapPercent}%`,
-                                                    marginLeft: `${leftPercent}%`,
-                                                    width: `${widthPercent}%`,
-                                                }}
-                                                data-layout-block-id={block.id}
-                                            >
-                                                {renderTargetBlock(segmentIndex)}
-                                            </div>
-                                        ))}
+                                        {page.targetItems.map(item => {
+                                            const itemStyle = {
+                                                marginTop: `${item.gapPercent}%`,
+                                                marginLeft: `${item.leftPercent}%`,
+                                                width: `${item.widthPercent}%`,
+                                            };
+                                            if (item.type === "text") {
+                                                return (
+                                                    <div
+                                                        key={item.block.id}
+                                                        ref={(node) => bindTargetRef(item.segmentIndex, node)}
+                                                        className={`${styles.targetFlowBlock}${activeTargetIndex === item.segmentIndex ? ` ${styles.activeTarget}` : ""}`}
+                                                        style={itemStyle}
+                                                        data-layout-block-id={item.block.id}
+                                                    >
+                                                        {renderTargetBlock(item.segmentIndex)}
+                                                    </div>
+                                                );
+                                            }
+
+                                            const mediaUrl = item.imageMode === "page"
+                                                ? pageImageUrl
+                                                : `/api/v1/documents/${encodeURIComponent(layout.docId || "")}/pages/${page.pageNumber}/blocks/${encodeURIComponent(item.block.id)}/image`;
+                                            return (
+                                                <figure
+                                                    key={item.block.id}
+                                                    className={styles.mediaBlock}
+                                                    style={itemStyle}
+                                                    data-layout-block-id={item.block.id}
+                                                >
+                                                    <button
+                                                        type="button"
+                                                        className={styles.mediaImageButton}
+                                                        aria-label={`定位第 ${page.pageNumber} 页图像对应译文`}
+                                                        onClick={() => {
+                                                            const related = item.relatedBlocks[0];
+                                                            if (related) onSelectSourceBlock(related.segmentIndex);
+                                                        }}
+                                                        disabled={item.relatedBlocks.length === 0}
+                                                    >
+                                                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                                                        <img
+                                                            src={mediaUrl}
+                                                            alt={`第 ${page.pageNumber} 页原图`}
+                                                            loading="lazy"
+                                                            onError={(event) => {
+                                                                if (event.currentTarget.dataset.fallbackApplied === "true") return;
+                                                                event.currentTarget.dataset.fallbackApplied = "true";
+                                                                event.currentTarget.src = pageImageUrl;
+                                                            }}
+                                                        />
+                                                    </button>
+                                                    {item.relatedBlocks.length > 0 && (
+                                                        <figcaption className={styles.mediaTranslations}>
+                                                            <div className={styles.mediaLabel}>图中文字译文</div>
+                                                            {item.relatedBlocks.map(({ block, segmentIndex }) => (
+                                                                <div
+                                                                    key={block.id}
+                                                                    ref={(node) => bindTargetRef(segmentIndex, node)}
+                                                                    className={`${styles.targetFlowBlock}${activeTargetIndex === segmentIndex ? ` ${styles.activeTarget}` : ""}`}
+                                                                    data-layout-block-id={block.id}
+                                                                >
+                                                                    {renderTargetBlock(segmentIndex)}
+                                                                </div>
+                                                            ))}
+                                                        </figcaption>
+                                                    )}
+                                                </figure>
+                                            );
+                                        })}
                                     </div>
                                 </div>
                             </div>

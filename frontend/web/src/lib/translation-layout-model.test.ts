@@ -25,7 +25,7 @@ const layout: TranslationLayoutDocument = {
           text: "second source block",
           box2d: [420, 160, 520, 860],
           rotation: 0,
-          readingOrder: 2,
+          readingOrder: 3,
           translate: true,
           segmentId: "seg_0002",
         },
@@ -37,6 +37,16 @@ const layout: TranslationLayoutDocument = {
           rotation: 0,
           readingOrder: 1,
           translate: false,
+        },
+        {
+          id: "figure-label",
+          kind: "figure_text",
+          text: "prior art",
+          box2d: [350, 380, 390, 620],
+          rotation: 0,
+          readingOrder: 2,
+          translate: true,
+          segmentId: "seg_figure",
         },
         {
           id: "first",
@@ -56,28 +66,52 @@ const layout: TranslationLayoutDocument = {
 test("interactive translation layout keeps stable segment mapping and page order", () => {
   const pages = buildInteractiveTranslationLayout(layout, {
     seg_0001: 0,
-    seg_0002: 1,
+    seg_figure: 1,
+    seg_0002: 2,
   });
 
   assert.deepEqual(pages.map((page) => page.pageNumber), [1, 2]);
   assert.deepEqual(
-    pages[0]?.targetBlocks.map((entry) => [entry.block.id, entry.segmentIndex]),
-    [["first", 0], ["later", 1]],
+    pages[0]?.sourceBlocks.map((entry) => [entry.block.id, entry.segmentIndex]),
+    [["first", 0], ["figure", 1], ["figure-label", 1], ["later", 2]],
   );
-  assert.equal(pages[0]?.sourceBlocks, pages[0]?.targetBlocks);
+  assert.deepEqual(
+    pages[0]?.targetItems.map((entry) => [entry.type, entry.block.id]),
+    [["text", "first"], ["media", "figure"], ["text", "later"]],
+  );
+});
+
+test("media blocks remain in reading order and own their editable figure text", () => {
+  const page = buildInteractiveTranslationLayout(layout, {
+    seg_0001: 0,
+    seg_figure: 1,
+    seg_0002: 2,
+  })[0]!;
+  const media = page.targetItems[1]!;
+
+  assert.equal(media.type, "media");
+  if (media.type !== "media") return;
+  assert.equal(media.imageMode, "block");
+  assert.deepEqual(
+    media.relatedBlocks.map(({ block, segmentIndex }) => [block.id, segmentIndex]),
+    [["figure-label", 1]],
+  );
 });
 
 test("interactive translation layout uses flowing widths and bounded gaps", () => {
   const page = buildInteractiveTranslationLayout(layout, {
     seg_0001: 0,
-    seg_0002: 1,
+    seg_figure: 1,
+    seg_0002: 2,
   })[0]!;
+  const first = page.targetItems[0]!;
+  const later = page.targetItems[2]!;
 
-  assert.equal(page.targetBlocks[0]?.leftPercent, 6);
-  assert.equal(page.targetBlocks[0]?.widthPercent, 88);
-  assert.equal(page.targetBlocks[0]?.gapPercent, 8);
-  assert.equal(page.targetBlocks[1]?.gapPercent, 8);
-  assert.equal("heightPercent" in page.targetBlocks[0]!, false);
+  assert.equal(first.leftPercent, 6);
+  assert.equal(first.widthPercent, 88);
+  assert.equal(first.gapPercent, 8);
+  assert.equal(later.gapPercent, 2);
+  assert.equal("heightPercent" in first, false);
 });
 
 test("prose blocks expand to a readable width instead of preserving a narrow OCR column", () => {
@@ -100,18 +134,51 @@ test("prose blocks expand to a readable width instead of preserving a narrow OCR
     }],
   };
 
-  const block = buildInteractiveTranslationLayout(narrowLayout, {
+  const item = buildInteractiveTranslationLayout(narrowLayout, {
     seg_narrow: 0,
-  })[0]!.targetBlocks[0]!;
+  })[0]!.targetItems[0]!;
 
-  assert.equal(block.leftPercent, 10);
-  assert.equal(block.widthPercent, 84);
+  assert.equal(item.leftPercent, 10);
+  assert.equal(item.widthPercent, 84);
 });
 
-test("interactive translation layout ignores blocks without a translated segment", () => {
+test("figure-text-only pages preserve the original page as a media fallback", () => {
+  const figureTextOnly: TranslationLayoutDocument = {
+    ...layout,
+    pages: [{
+      pageNumber: 3,
+      width: 1000,
+      height: 1000,
+      blocks: [{
+        id: "label-only",
+        kind: "figure_text",
+        text: "FIG. 3B",
+        box2d: [800, 400, 850, 600],
+        rotation: 0,
+        readingOrder: 0,
+        translate: true,
+        segmentId: "seg_label",
+      }],
+    }],
+  };
+  const page = buildInteractiveTranslationLayout(figureTextOnly, {
+    seg_label: 7,
+  })[0]!;
+  const media = page.targetItems[0]!;
+
+  assert.equal(media.type, "media");
+  if (media.type !== "media") return;
+  assert.equal(media.imageMode, "page");
+  assert.equal(media.relatedBlocks[0]?.segmentIndex, 7);
+});
+
+test("unmapped prose is omitted while preserved media remains visible", () => {
   const page = buildInteractiveTranslationLayout(layout, {
     seg_0001: 0,
   })[0]!;
 
-  assert.deepEqual(page.targetBlocks.map((entry) => entry.block.id), ["first"]);
+  assert.deepEqual(
+    page.targetItems.map((entry) => [entry.type, entry.block.id]),
+    [["text", "first"], ["media", "figure"]],
+  );
 });

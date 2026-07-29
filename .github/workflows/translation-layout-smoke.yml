@@ -109,6 +109,11 @@ jobs:
           if ($data.uploadedDocuments[0].exactLayout.rotatedBlockCount -lt 1) { throw "No rotated text block was detected" }
           if ($data.uploadedDocuments[0].exactLayout.boldBlockCount -lt 1) { throw "No bold block was detected" }
           if ($data.uploadedDocuments[0].exactLayout.titleOrHeadingBlockCount -lt 1) { throw "No title or heading block was detected" }
+          if (-not $data.canvasAudit.mediaDelivery.checked) { throw "Preserved media delivery was not checked" }
+          if (-not $data.canvasAudit.mediaDelivery.imageEndpointPng) { throw "Layout media endpoint did not return a PNG" }
+          if (-not $data.canvasAudit.mediaDelivery.docxSignature) { throw "Structured translation DOCX export is invalid" }
+          if (-not $data.canvasAudit.mediaDelivery.docxHasMediaEntry) { throw "Structured translation DOCX export has no embedded image" }
+          if (-not $data.canvasAudit.mediaDelivery.pdfSignature) { throw "Structured translation PDF export is invalid" }
           $data.canvasAudit.layout | ConvertTo-Json -Depth 5
 
       - uses: actions/upload-artifact@v4

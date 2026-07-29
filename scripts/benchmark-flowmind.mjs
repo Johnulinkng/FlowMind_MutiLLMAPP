@@ -424,6 +424,39 @@ class FlowMindBenchmarkClient {
     return json;
   }
 
+  async requestBuffer(pathname, options = {}) {
+    let response;
+    try {
+      response = await fetch(`${this.apiBaseUrl}${pathname}`, {
+        method: options.method || "GET",
+        headers: this.buildHeaders(options.body !== undefined),
+        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      });
+    } catch (error) {
+      const cause = error instanceof Error && error.cause
+        ? `; cause=${error.cause instanceof Error ? error.cause.message : String(error.cause)}`
+        : "";
+      throw new Error(
+        `${options.method || "GET"} ${pathname} fetch failed: `
+        + `${error instanceof Error ? error.message : String(error)}${cause}`
+      );
+    }
+
+    this.captureCookies(response.headers);
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (!response.ok) {
+      const raw = buffer.toString("utf8");
+      const json = raw ? safeJson(raw) : null;
+      const message =
+        (json && (json.error || json.message)) || `${response.status} ${response.statusText}`;
+      throw new Error(String(message));
+    }
+    return {
+      buffer,
+      contentType: response.headers.get("content-type") || "",
+    };
+  }
+
   buildHeaders(withJson = false) {
     const headers = new Headers();
     headers.set("Accept", "application/json");

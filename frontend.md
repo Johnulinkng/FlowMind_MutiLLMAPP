@@ -862,6 +862,11 @@ Authenticated source-file stream used by image preview and the explicit "open or
 ### GET /api/v1/documents/:docId/pages/:pageNumber/image
 Authenticated, ownership-checked PNG rendering of one PDF page. The translation canvas uses it as the immutable left-side source page in the layout review view. The right side reconstructs the translated document from the same stable layout-block-to-segment mapping in normal document flow, rather than painting translated text into fixed-height OCR boxes over the source image. This keeps every translated character visible while the original page continues to preserve pictures, barcodes, formulas, flowchart lines, and untranslated regions for reference.
 
+### GET /api/v1/documents/:docId/pages/:pageNumber/blocks/:blockId/image
+Authenticated, ownership-checked rendering for an immutable layout media block (`figure`, `formula`, or `barcode`). The gateway resolves the block and normalized crop box from the server-side exact-layout cache, renders the source PDF page, and returns a padded PNG crop; clients cannot supply an arbitrary crop rectangle. The translated page places this original image in document flow and groups its `figure_text` translation segments immediately below it. Those segments keep the existing click-to-locate, paragraph editing, terminology suggestion, and VFS save behavior. If OCR finds figure labels but misses the enclosing figure block, the canvas preserves the whole source page as a fallback instead of showing disconnected labels.
+
+Exact PDF OCR uses one process-wide FIFO provider budget (`DOCUMENT_OCR_GLOBAL_CONCURRENCY`, default `6`). Per-document workers still prepare pages concurrently, but simultaneous translation and OA tasks share this budget rather than each opening a full independent provider batch. Queue waits longer than one second are logged as `provider_slot_acquired` with wait time and queue depth for production diagnosis.
+
 ### POST /api/v1/documents/:docId/catalog
 Authenticated retry endpoint for a failed or legacy catalog extraction. It queues a forced lightweight extraction, including already-completed legacy records that need a catalog preview backfill, and returns `{ id, catalogStatus: "pending" }` without starting Qdrant embedding.
 
@@ -990,7 +995,15 @@ const response = await fetch(`/api/v1/cases/${caseId}/export/docx`, {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   credentials: "include",
-  body: JSON.stringify({ draftContent: exportContent })
+  body: JSON.stringify({
+    draftContent: exportContent,
+    ...(translationLayout?.docId ? {
+      translationLayoutDocId: translationLayout.docId,
+      translationTargets: Object.fromEntries(
+        orderedSegments.map((segment, index) => [segment.id, translatedParas[index] || ""])
+      )
+    } : {})
+  })
 });
 const blob = await response.blob();
 ```
@@ -1003,8 +1016,14 @@ Request body is identical to DOCX:
 ```typescript
 {
   "draftContent": string;
+  "translationLayoutDocId"?: string;
+  "translationTargets"?: Record<string, string>;
 }
 ```
+
+When the optional translation-layout fields are present, both DOCX and PDF rebuild the translated document from the server-owned layout cache: preserved media is embedded at its reading-order position and the latest edited target text is emitted by stable segment ID. This keeps pictures in exported files without flattening editable translations into a screenshot.
+
+The test translation benchmark must verify the complete delivery path when a layout contains preserved media: the block endpoint returns a valid PNG, DOCX has a ZIP signature plus a `word/media/` entry, and PDF has a valid PDF signature. Layout metadata alone is not sufficient acceptance evidence.
 
 ---
 

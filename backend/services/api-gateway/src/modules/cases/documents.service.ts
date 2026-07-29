@@ -5,6 +5,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
+import sharp = require("sharp");
 import {
     StoreService,
     type ExtractedCaseField,
@@ -610,6 +611,7 @@ export class DocumentsService {
     private documentLayoutOcrPrompt?: Promise<string>;
     private readonly exactCacheMigrations = new Map<string, Promise<void>>();
     private readonly pageImageRenders = new Map<string, Promise<string>>();
+    private readonly layoutBlockImageRenders = new Map<string, Promise<string>>();
 
     constructor(
         private readonly store: StoreService,
@@ -3612,6 +3614,91 @@ export class DocumentsService {
             return await render;
         } finally {
             this.pageImageRenders.delete(renderKey);
+        }
+    }
+
+    async getDocumentTranslationLayout(docId: string): Promise<TranslationLayoutDocument | undefined> {
+        const doc = await this.store.documents.findOne({ id: docId });
+        if (!doc) throw new NotFoundException("Document not found");
+        return this.readLayoutCache(doc.storagePath);
+    }
+
+    async renderDocumentLayoutBlockImage(
+        docId: string,
+        pageNumber: number,
+        blockId: string,
+    ): Promise<string> {
+        const doc = await this.store.documents.findOne({ id: docId });
+        if (!doc) throw new NotFoundException("Document not found");
+        const layout = await this.readLayoutCache(doc.storagePath);
+        const page = layout?.pages.find(candidate => candidate.pageNumber === pageNumber);
+        const block = page?.blocks.find(candidate => candidate.id === blockId);
+        if (!page || !block) {
+            throw new NotFoundException("Document layout block not found");
+        }
+        if (block.kind !== "figure" && block.kind !== "formula" && block.kind !== "barcode") {
+            throw new HttpException("Only preserved media blocks can be rendered", HttpStatus.BAD_REQUEST);
+        }
+
+        const pageImagePath = await this.renderDocumentPageImage(docId, pageNumber);
+        const cropSignature = crypto
+            .createHash("sha256")
+            .update(`${block.id}:${block.box2d.join(",")}`)
+            .digest("hex")
+            .slice(0, 16);
+        const blockDir = `${doc.storagePath}.pages.blocks`;
+        const outputPath = path.join(
+            blockDir,
+            `page-${String(pageNumber).padStart(4, "0")}-${cropSignature}.png`,
+        );
+        try {
+            await fs.access(outputPath);
+            return outputPath;
+        } catch {
+            // Crop below.
+        }
+
+        const renderKey = `${doc.storagePath}:${pageNumber}:${cropSignature}`;
+        let render = this.layoutBlockImageRenders.get(renderKey);
+        if (!render) {
+            render = (async () => {
+                const metadata = await sharp(pageImagePath).metadata();
+                const imageWidth = metadata.width;
+                const imageHeight = metadata.height;
+                if (!imageWidth || !imageHeight) {
+                    throw new Error("Rendered PDF page has no readable dimensions");
+                }
+
+                const [yMin, xMin, yMax, xMax] = block.box2d;
+                const paddingX = Math.max(4, Math.round(imageWidth * 0.008));
+                const paddingY = Math.max(4, Math.round(imageHeight * 0.008));
+                const left = Math.max(0, Math.floor((xMin / 1000) * imageWidth) - paddingX);
+                const top = Math.max(0, Math.floor((yMin / 1000) * imageHeight) - paddingY);
+                const right = Math.min(imageWidth, Math.ceil((xMax / 1000) * imageWidth) + paddingX);
+                const bottom = Math.min(imageHeight, Math.ceil((yMax / 1000) * imageHeight) + paddingY);
+                if (right <= left || bottom <= top) {
+                    throw new HttpException("Document layout block has an invalid crop box", HttpStatus.BAD_REQUEST);
+                }
+
+                await fs.mkdir(blockDir, { recursive: true });
+                await sharp(pageImagePath)
+                    .extract({
+                        left,
+                        top,
+                        width: right - left,
+                        height: bottom - top,
+                    })
+                    .png()
+                    .toFile(outputPath);
+                await fs.access(outputPath);
+                return outputPath;
+            })();
+            this.layoutBlockImageRenders.set(renderKey, render);
+        }
+        try {
+            return await render;
+        } finally {
+            this.layoutBlockImageRenders.delete(renderKey);
         }
     }
 

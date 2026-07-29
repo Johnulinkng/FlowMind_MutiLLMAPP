@@ -2,11 +2,37 @@ import { env } from "../../common/env";
 import * as arkFile from "./ark-file";
 import * as geminiFile from "./gemini-file";
 import type { TranslationLayoutPage } from "@flowmind/contracts";
+import { AsyncConcurrencyLimiter } from "../../common/async-concurrency-limiter";
 
 export type DocumentOcrProvider = "gemini" | "ark";
 
 export type DocumentOcrCancellationCheck = () => Promise<boolean>;
 export type DocumentBatchOcrInput = { id: string; localPath: string; filename: string };
+
+const DOCUMENT_OCR_GLOBAL_CONCURRENCY = Math.max(
+    1,
+    Number(process.env.DOCUMENT_OCR_GLOBAL_CONCURRENCY || 6),
+);
+const documentOcrLimiter = new AsyncConcurrencyLimiter(DOCUMENT_OCR_GLOBAL_CONCURRENCY);
+
+async function runGeminiOcr<T>(
+    label: string,
+    work: () => Promise<T>,
+    cancellationCheck?: DocumentOcrCancellationCheck,
+): Promise<T> {
+    return documentOcrLimiter.run(async () => {
+        if (await cancellationCheck?.()) {
+            throw new arkFile.DocumentProcessingCancelledError();
+        }
+        return work();
+    }, (waitMs, snapshot) => {
+        if (waitMs < 1_000) return;
+        console.log(
+            `[DocumentOCR] provider_slot_acquired label=${label} waitMs=${waitMs} `
+            + `active=${snapshot.active}/${snapshot.limit} queued=${snapshot.queued}`,
+        );
+    });
+}
 
 export function resolveDocumentOcrProvider(rawValue?: string | null): DocumentOcrProvider {
     const normalized = (rawValue || "").trim().toLowerCase();
@@ -35,9 +61,13 @@ export async function extractTextWithDocumentOcr(
         });
     }
 
-    return geminiFile.extractTextWithGemini(localPath, filename, prompt, {
-        cancellationCheck: options?.cancellationCheck,
-    });
+    return runGeminiOcr(
+        `text:${filename}`,
+        () => geminiFile.extractTextWithGemini(localPath, filename, prompt, {
+            cancellationCheck: options?.cancellationCheck,
+        }),
+        options?.cancellationCheck,
+    );
 }
 
 export async function extractTextWithDocumentOcrBatch(
@@ -46,7 +76,11 @@ export async function extractTextWithDocumentOcrBatch(
     options?: { cancellationCheck?: DocumentOcrCancellationCheck },
 ): Promise<Record<string, string>> {
     if (getDocumentOcrProvider() === "gemini") {
-        return geminiFile.extractTextWithGeminiBatch(inputs, prompt, options);
+        return runGeminiOcr(
+            `text_batch:${inputs.map(input => input.id).join(",")}`,
+            () => geminiFile.extractTextWithGeminiBatch(inputs, prompt, options),
+            options?.cancellationCheck,
+        );
     }
     const entries = await Promise.all(inputs.map(async input => [
         input.id,
@@ -61,5 +95,9 @@ export async function extractLayoutWithDocumentOcrBatch(
     options?: { cancellationCheck?: DocumentOcrCancellationCheck },
 ): Promise<Record<string, TranslationLayoutPage> | null> {
     if (getDocumentOcrProvider() !== "gemini") return null;
-    return geminiFile.extractLayoutWithGeminiBatch(inputs, prompt, options);
+    return runGeminiOcr(
+        `layout_batch:${inputs.map(input => input.id).join(",")}`,
+        () => geminiFile.extractLayoutWithGeminiBatch(inputs, prompt, options),
+        options?.cancellationCheck,
+    );
 }

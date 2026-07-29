@@ -7,7 +7,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import type { TranslationLayoutBlock } from "@flowmind/contracts";
 import { globalSubprocessLimiter } from "../../common/subprocess-limiter";
+import { DocumentsService } from "./documents.service";
 
 type ExportLine = {
     text: string;
@@ -23,7 +25,14 @@ export type PatentOfficeExportFormat = "USPTO" | "EPO" | "JPO" | "KIPO";
 
 export interface ExportOptions {
     patentOffice?: PatentOfficeExportFormat;
+    translationLayoutDocId?: string;
+    translationTargets?: Record<string, string>;
 }
+
+export type TranslationLayoutExportOptions = Pick<
+    ExportOptions,
+    "translationLayoutDocId" | "translationTargets"
+>;
 
 const execFileAsync = promisify(execFile);
 const PDFKIT_FONT_CANDIDATES = [
@@ -198,12 +207,14 @@ const PATENT_OFFICE_CONFIGS: Record<PatentOfficeExportFormat, PatentOfficeExport
 
 @Injectable()
 export class ExportService {
+    constructor(private readonly documentsService: DocumentsService) {}
+
     async onModuleInit() {}
 
     async exportDocx(caseId: string, draftContent: string, options: ExportOptions = {}): Promise<Buffer> {
         try {
             const config = this.resolvePatentOfficeConfig(options.patentOffice);
-            const blocks = await this.parseDraftContentToBlocks(draftContent, config);
+            const blocks = await this.parseDraftContentToBlocks(draftContent, config, options);
             const paragraphs: Paragraph[] = [];
 
             if (config) {
@@ -333,7 +344,7 @@ export class ExportService {
 
     private async exportPdfWithPdfKit(caseId: string, draftContent: string, options: ExportOptions = {}): Promise<Buffer> {
         const config = this.resolvePatentOfficeConfig(options.patentOffice);
-        const blocks = await this.parseDraftContentToBlocks(draftContent, config);
+        const blocks = await this.parseDraftContentToBlocks(draftContent, config, options);
 
         return await new Promise<Buffer>((resolve, reject) => {
             const doc = new PDFDocument({
@@ -450,7 +461,16 @@ export class ExportService {
         }) ?? null;
     }
 
-    private async parseDraftContentToBlocks(draftContent: string, config: PatentOfficeExportConfig | null = null): Promise<ExportBlock[]> {
+    private async parseDraftContentToBlocks(
+        draftContent: string,
+        config: PatentOfficeExportConfig | null = null,
+        options: ExportOptions = {},
+    ): Promise<ExportBlock[]> {
+        if (options.translationLayoutDocId && options.translationTargets) {
+            const translationBlocks = await this.buildTranslationLayoutExportBlocks(options);
+            if (translationBlocks.length > 0) return translationBlocks;
+        }
+
         const blocks: ExportBlock[] = [];
         const content = this.prepareDraftContentForExport(draftContent, config)
             .replace(/\r\n/g, "\n")
@@ -501,6 +521,84 @@ export class ExportService {
             }
         }
         return blocks;
+    }
+
+    private async buildTranslationLayoutExportBlocks(options: ExportOptions): Promise<ExportBlock[]> {
+        const docId = options.translationLayoutDocId;
+        if (!docId) return [];
+        const layout = await this.documentsService.getDocumentTranslationLayout(docId);
+        if (!layout) return [];
+        const targets = options.translationTargets || {};
+        const blocks: ExportBlock[] = [];
+        const mediaKinds = new Set<TranslationLayoutBlock["kind"]>(["figure", "formula", "barcode"]);
+
+        for (const page of [...layout.pages].sort((left, right) => left.pageNumber - right.pageNumber)) {
+            const orderedBlocks = [...page.blocks].sort((left, right) => left.readingOrder - right.readingOrder);
+            const translatedBlocks = orderedBlocks.filter(
+                block => block.segmentId && Object.prototype.hasOwnProperty.call(targets, block.segmentId),
+            );
+            const mediaBlocks = orderedBlocks.filter(block => mediaKinds.has(block.kind));
+            const figureTextBlocks = translatedBlocks.filter(block => block.kind === "figure_text");
+            const proseBlocks = translatedBlocks.filter(block => block.kind !== "figure_text");
+            const useFullPageFigureFallback =
+                mediaBlocks.length === 0 && figureTextBlocks.length > 0 && proseBlocks.length === 0;
+
+            blocks.push({
+                type: "text",
+                lines: [{ text: `第 ${page.pageNumber} 页`, level: 3, bullet: false }],
+            });
+
+            if (useFullPageFigureFallback) {
+                const pageImage = await this.readExportImage(
+                    () => this.documentsService.renderDocumentPageImage(docId, page.pageNumber),
+                    `page ${page.pageNumber}`,
+                );
+                if (pageImage) blocks.push(pageImage);
+            }
+
+            for (const block of orderedBlocks) {
+                if (mediaKinds.has(block.kind)) {
+                    const image = await this.readExportImage(
+                        () => this.documentsService.renderDocumentLayoutBlockImage(
+                            docId,
+                            page.pageNumber,
+                            block.id,
+                        ),
+                        `page ${page.pageNumber} block ${block.id}`,
+                    );
+                    if (image) blocks.push(image);
+                    continue;
+                }
+
+                const segmentId = block.segmentId;
+                if (!segmentId || !Object.prototype.hasOwnProperty.call(targets, segmentId)) continue;
+                const lines = this.toExportLines(targets[segmentId] || "");
+                if (lines.length > 0) blocks.push({ type: "text", lines });
+            }
+        }
+
+        return blocks;
+    }
+
+    private async readExportImage(
+        resolvePath: () => Promise<string>,
+        label: string,
+    ): Promise<Extract<ExportBlock, { type: "image" }> | null> {
+        try {
+            const imagePath = await resolvePath();
+            const buffer = await fs.promises.readFile(imagePath);
+            const dimensions = this.getPngDimensions(buffer);
+            if (!dimensions) throw new Error("Rendered media is not a valid PNG");
+            return {
+                type: "image",
+                buffer,
+                width: dimensions.width,
+                height: dimensions.height,
+            };
+        } catch (error) {
+            console.warn(`[ExportService] Failed to preserve ${label}:`, error);
+            return null;
+        }
     }
 
     private getPngDimensions(buffer: Buffer): { width: number; height: number } | null {

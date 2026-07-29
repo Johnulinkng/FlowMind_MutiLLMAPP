@@ -2427,6 +2427,15 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                 body: JSON.stringify({
                     draftContent: exportContent,
                     ...(patentOffice ? { patentOffice } : {}),
+                    ...(isTranslation && translationLayout?.docId ? {
+                        translationLayoutDocId: translationLayout.docId,
+                        translationTargets: Object.fromEntries(
+                            orderedSegments.map((segment, index) => [
+                                segment.id,
+                                displayParagraphs[index] || "",
+                            ]),
+                        ),
+                    } : {}),
                 })
             });
             if (!res.ok) throw new Error("Export failed");

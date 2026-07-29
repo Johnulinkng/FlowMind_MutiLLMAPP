@@ -151,6 +151,59 @@
     z-index: 6;
 }
 
+.mediaBlock {
+    position: relative;
+    min-width: 24%;
+    margin-bottom: 18px;
+    overflow: hidden;
+    border: 1px solid rgba(35, 39, 36, 0.14);
+    border-radius: 6px;
+    background: #fafafa;
+    box-shadow: 0 2px 10px rgba(32, 34, 32, 0.05);
+}
+
+.mediaImageButton {
+    display: block;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    border: 0;
+    background: #fff;
+    cursor: pointer;
+}
+
+.mediaImageButton:disabled {
+    cursor: default;
+}
+
+.mediaImageButton:focus-visible {
+    outline: 2px solid #2f6f55;
+    outline-offset: -2px;
+}
+
+.mediaImageButton > img {
+    display: block;
+    width: 100%;
+    height: auto;
+    object-fit: contain;
+}
+
+.mediaTranslations {
+    display: grid;
+    gap: 8px;
+    padding: 10px 12px 12px;
+    border-top: 1px solid rgba(35, 39, 36, 0.1);
+    background: #fff;
+}
+
+.mediaLabel {
+    color: #68716b;
+    font-size: 11px;
+    font-weight: 650;
+    letter-spacing: 0.02em;
+}
+
 @media (max-width: 900px) {
     .viewport {
         padding-inline: 10px;

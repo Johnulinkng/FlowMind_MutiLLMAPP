@@ -3,7 +3,11 @@ import type { FastifyRequest, FastifyReply } from "fastify";
 import { AuthService } from "../auth/auth.service";
 import { CasesService } from "./cases.service";
 import { DocumentsService } from "./documents.service";
-import { ExportService, type PatentOfficeExportFormat } from "./export.service";
+import {
+    ExportService,
+    type PatentOfficeExportFormat,
+    type TranslationLayoutExportOptions,
+} from "./export.service";
 import { ArchiveImportService } from "./archive-import.service";
 import { isUserOwnedUnfiledCollection } from "./document-case-scope";
 
@@ -16,6 +20,25 @@ export class CasesController {
         private readonly exportService: ExportService,
         private readonly archiveImportService: ArchiveImportService
     ) { }
+
+    private async resolveTranslationLayoutExportOptions(
+        lawyerId: string,
+        body: {
+            translationLayoutDocId?: string;
+            translationTargets?: Record<string, string>;
+        },
+    ): Promise<TranslationLayoutExportOptions> {
+        const docId = String(body.translationLayoutDocId || "").trim();
+        if (!docId) return {};
+        const document = await this.documentsService.getDocumentRecord(docId);
+        if (document.lawyerId !== lawyerId) throw new ForbiddenException("Document access denied");
+        const translationTargets = Object.fromEntries(
+            Object.entries(body.translationTargets || {})
+                .filter(([segmentId, target]) => segmentId.trim().length > 0 && typeof target === "string")
+                .map(([segmentId, target]) => [segmentId, target]),
+        );
+        return { translationLayoutDocId: docId, translationTargets };
+    }
 
     @Post("cases")
     async createCase(@Req() request: FastifyRequest, @Body() body: { title: string; titleSource?: "placeholder" | "user" }) {
@@ -287,14 +310,22 @@ export class CasesController {
         @Req() request: FastifyRequest, 
         @Res() reply: FastifyReply,
         @Param("caseId") caseId: string, 
-        @Body() body: { draftContent: string; patentOffice?: PatentOfficeExportFormat }
+        @Body() body: {
+            draftContent: string;
+            patentOffice?: PatentOfficeExportFormat;
+            translationLayoutDocId?: string;
+            translationTargets?: Record<string, string>;
+        }
     ) {
         const user = await this.authService.requireAuth(request);
         if (!caseId.startsWith("temp_")) {
             await this.casesService.getCase(caseId, user.orgId, user.id);
         }
-        
-        const buffer = await this.exportService.exportDocx(caseId, body.draftContent, { patentOffice: body.patentOffice });
+        const translationOptions = await this.resolveTranslationLayoutExportOptions(user.id, body);
+        const buffer = await this.exportService.exportDocx(caseId, body.draftContent, {
+            patentOffice: body.patentOffice,
+            ...translationOptions,
+        });
         
         reply
             .header('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
@@ -307,14 +338,23 @@ export class CasesController {
         @Req() request: FastifyRequest,
         @Res() reply: FastifyReply,
         @Param("caseId") caseId: string,
-        @Body() body: { draftContent: string; patentOffice?: PatentOfficeExportFormat }
+        @Body() body: {
+            draftContent: string;
+            patentOffice?: PatentOfficeExportFormat;
+            translationLayoutDocId?: string;
+            translationTargets?: Record<string, string>;
+        }
     ) {
         const user = await this.authService.requireAuth(request);
         if (!caseId.startsWith("temp_")) {
             await this.casesService.getCase(caseId, user.orgId, user.id);
         }
 
-        const buffer = await this.exportService.exportPdf(caseId, body.draftContent, { patentOffice: body.patentOffice });
+        const translationOptions = await this.resolveTranslationLayoutExportOptions(user.id, body);
+        const buffer = await this.exportService.exportPdf(caseId, body.draftContent, {
+            patentOffice: body.patentOffice,
+            ...translationOptions,
+        });
 
         reply
             .header('Content-Type', 'application/pdf')
@@ -364,6 +404,29 @@ export class CasesController {
         const document = await this.documentsService.getDocumentRecord(docId);
         if (document.lawyerId !== user.id) throw new ForbiddenException("Document access denied");
         const imagePath = await this.documentsService.renderDocumentPageImage(docId, Number(pageNumber));
+        const { createReadStream } = await import("fs");
+        return reply
+            .header("Content-Type", "image/png")
+            .header("Cache-Control", "private, max-age=86400")
+            .send(createReadStream(imagePath));
+    }
+
+    @Get("documents/:docId/pages/:pageNumber/blocks/:blockId/image")
+    async getOwnedDocumentLayoutBlockImage(
+        @Req() request: FastifyRequest,
+        @Param("docId") docId: string,
+        @Param("pageNumber") pageNumber: string,
+        @Param("blockId") blockId: string,
+        @Res() reply: FastifyReply,
+    ) {
+        const user = await this.authService.requireAuth(request);
+        const document = await this.documentsService.getDocumentRecord(docId);
+        if (document.lawyerId !== user.id) throw new ForbiddenException("Document access denied");
+        const imagePath = await this.documentsService.renderDocumentLayoutBlockImage(
+            docId,
+            Number(pageNumber),
+            blockId,
+        );
         const { createReadStream } = await import("fs");
         return reply
             .header("Content-Type", "image/png")

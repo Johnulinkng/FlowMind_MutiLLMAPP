@@ -93,6 +93,69 @@ function buildCanvasAudit(files) {
   };
 }
 
+async function verifyTranslationMediaDelivery(client, caseId, files) {
+  const parseJson = (name, fallback) => {
+    try {
+      return JSON.parse(files?.[name] || JSON.stringify(fallback));
+    } catch {
+      return fallback;
+    }
+  };
+  const layout = parseJson("translation_layout.json", null);
+  const drafts = parseJson("draft_segments.json", {});
+  const pages = Array.isArray(layout?.pages) ? layout.pages : [];
+  const mediaKinds = new Set(["figure", "formula", "barcode"]);
+  const media = pages
+    .flatMap(page => (Array.isArray(page?.blocks) ? page.blocks : []).map(block => ({ page, block })))
+    .find(({ block }) => mediaKinds.has(String(block?.kind || "")));
+  if (!layout?.docId || !media) {
+    return {
+      checked: false,
+      reason: !layout?.docId ? "layout_doc_id_missing" : "preserved_media_missing",
+    };
+  }
+
+  const encodedDocId = encodeURIComponent(layout.docId);
+  const imagePath = `/api/v1/documents/${encodedDocId}/pages/${media.page.pageNumber}/blocks/${encodeURIComponent(media.block.id)}/image`;
+  const image = await client.requestBuffer(imagePath, { method: "GET" });
+  const imageIsPng =
+    image.buffer.length >= 24
+    && image.buffer.readUInt32BE(0) === 0x89504e47
+    && image.contentType.includes("image/png");
+  const targets = Object.fromEntries(
+    Object.entries(drafts && typeof drafts === "object" ? drafts : {})
+      .filter(([segmentId, value]) => segmentId && typeof value?.target === "string")
+      .map(([segmentId, value]) => [segmentId, value.target]),
+  );
+  const exportBody = {
+    draftContent: Object.values(targets).join("\n\n"),
+    translationLayoutDocId: layout.docId,
+    translationTargets: targets,
+  };
+  const docx = await client.requestBuffer(
+    `/api/v1/cases/${encodeURIComponent(caseId)}/export/docx`,
+    { method: "POST", body: exportBody },
+  );
+  const pdf = await client.requestBuffer(
+    `/api/v1/cases/${encodeURIComponent(caseId)}/export/pdf`,
+    { method: "POST", body: exportBody },
+  );
+
+  return {
+    checked: true,
+    blockId: media.block.id,
+    blockKind: media.block.kind,
+    pageNumber: media.page.pageNumber,
+    imageBytes: image.buffer.length,
+    imageEndpointPng: imageIsPng,
+    docxBytes: docx.buffer.length,
+    docxSignature: docx.buffer.subarray(0, 2).toString("ascii") === "PK",
+    docxHasMediaEntry: docx.buffer.includes(Buffer.from("word/media/")),
+    pdfBytes: pdf.buffer.length,
+    pdfSignature: pdf.buffer.subarray(0, 4).toString("ascii") === "%PDF",
+  };
+}
+
 export function readScenarioFiles(rootDir, relativePaths = []) {
   return relativePaths.map((item) => path.resolve(rootDir, item));
 }
@@ -206,6 +269,13 @@ export async function runDocumentScenario({
   if (assistant?.id && assistant?.content?.includes("__DRAFT_READY__")) {
     const canvasPayload = await client.fetchCanvasPayload(streamResult.sessionId, assistant.id);
     canvasAudit = buildCanvasAudit(canvasPayload?.files || {});
+    if (scenarioId === "translation" && canvasAudit?.layout?.present) {
+      canvasAudit.mediaDelivery = await verifyTranslationMediaDelivery(
+        client,
+        caseId,
+        canvasPayload?.files || {},
+      );
+    }
   }
   const payload = {
     scenarioId,

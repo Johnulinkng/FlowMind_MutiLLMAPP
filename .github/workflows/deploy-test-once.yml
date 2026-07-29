@@ -1,5 +1,5 @@
 name: Deploy test once
-# trigger: persist translated PDF layout snapshots
+# trigger: preserve translated media blocks and share OCR provider capacity
 
 on:
   push:
@@ -200,6 +200,11 @@ jobs:
           if ($data.canvasAudit.layout.rotatedBlockCount -lt 1) { throw "No rotated text block was detected" }
           if ($data.canvasAudit.layout.boldBlockCount -lt 1) { throw "No bold block was detected" }
           if ($data.canvasAudit.layout.titleOrHeadingBlockCount -lt 1) { throw "No title or heading block was detected" }
+          if (-not $data.canvasAudit.mediaDelivery.checked) { throw "Preserved media delivery was not checked" }
+          if (-not $data.canvasAudit.mediaDelivery.imageEndpointPng) { throw "Layout media endpoint did not return a PNG" }
+          if (-not $data.canvasAudit.mediaDelivery.docxSignature) { throw "Structured translation DOCX export is invalid" }
+          if (-not $data.canvasAudit.mediaDelivery.docxHasMediaEntry) { throw "Structured translation DOCX export has no embedded image" }
+          if (-not $data.canvasAudit.mediaDelivery.pdfSignature) { throw "Structured translation PDF export is invalid" }
 
       - name: Publish acceptance marker
         if: always()
