@@ -267,6 +267,146 @@ export interface TranslationLayoutDocument {
   pages: TranslationLayoutPage[];
 }
 
+export type TranslationLayoutPageBand = "header" | "footer";
+
+export interface TranslationLayoutMediaGroup {
+  mediaBlockIds: string[];
+  figureTextBlockIds: string[];
+  cropBox2d: TranslationLayoutBox;
+}
+
+const TRANSLATION_LAYOUT_MEDIA_KINDS = new Set<TranslationLayoutBlockKind>([
+  "figure",
+  "formula",
+  "barcode",
+]);
+
+function clampTranslationLayoutCoordinate(value: number): number {
+  return Math.max(0, Math.min(1000, Math.round(value)));
+}
+
+function unionTranslationLayoutBoxes(boxes: TranslationLayoutBox[]): TranslationLayoutBox {
+  return [
+    Math.min(...boxes.map(box => box[0])),
+    Math.min(...boxes.map(box => box[1])),
+    Math.max(...boxes.map(box => box[2])),
+    Math.max(...boxes.map(box => box[3])),
+  ];
+}
+
+function distanceFromTranslationLayoutBlock(
+  block: TranslationLayoutBlock,
+  candidate: TranslationLayoutBlock,
+): number {
+  const blockBox = resolveTranslationLayoutVisualBox(block);
+  const candidateBox = resolveTranslationLayoutVisualBox(candidate);
+  const centerY = (blockBox[0] + blockBox[2]) / 2;
+  const centerX = (blockBox[1] + blockBox[3]) / 2;
+  const deltaY = Math.max(candidateBox[0] - centerY, 0, centerY - candidateBox[2]);
+  const deltaX = Math.max(candidateBox[1] - centerX, 0, centerX - candidateBox[3]);
+  return Math.hypot(deltaY, deltaX);
+}
+
+export function resolveTranslationLayoutVisualBox(
+  block: Pick<TranslationLayoutBlock, "box2d" | "rotation">,
+): TranslationLayoutBox {
+  const [yMin, xMin, yMax, xMax] = block.box2d;
+  const rawHeight = yMax - yMin;
+  const rawWidth = xMax - xMin;
+  const needsQuarterTurn = (block.rotation === 90 || block.rotation === 270)
+    && rawWidth > rawHeight;
+  if (!needsQuarterTurn) return [...block.box2d];
+
+  const centerY = (yMin + yMax) / 2;
+  const centerX = (xMin + xMax) / 2;
+  return [
+    clampTranslationLayoutCoordinate(centerY - rawWidth / 2),
+    clampTranslationLayoutCoordinate(centerX - rawHeight / 2),
+    clampTranslationLayoutCoordinate(centerY + rawWidth / 2),
+    clampTranslationLayoutCoordinate(centerX + rawHeight / 2),
+  ];
+}
+
+/**
+ * Resolves the complete visual region for a diagram. Layout OCR sometimes
+ * returns a figure box around only one portion of a drawing, while its
+ * figure_text boxes still cover the remaining labels. Unioning the owning
+ * figure with those labels gives the renderer a stable, server-verifiable
+ * crop without accepting arbitrary coordinates from the browser.
+ */
+export function resolveTranslationLayoutMediaGroup(
+  page: TranslationLayoutPage,
+  blockId: string,
+): TranslationLayoutMediaGroup | null {
+  const selected = page.blocks.find(block => block.id === blockId);
+  if (!selected || !TRANSLATION_LAYOUT_MEDIA_KINDS.has(selected.kind)) return null;
+
+  const mediaBlocks = page.blocks.filter(block => TRANSLATION_LAYOUT_MEDIA_KINDS.has(block.kind));
+  const figureTextBlocks = page.blocks.filter(block => block.kind === "figure_text");
+  const relatedFigureText = figureTextBlocks.filter(block => {
+    const owner = mediaBlocks
+      .map(media => ({ media, distance: distanceFromTranslationLayoutBlock(block, media) }))
+      .sort((left, right) => left.distance - right.distance)[0]?.media;
+    return owner?.id === selected.id;
+  });
+  const hasFlowingBodyText = page.blocks.some(block =>
+    !TRANSLATION_LAYOUT_MEDIA_KINDS.has(block.kind)
+    && block.kind !== "figure_text"
+    && block.kind !== "header"
+    && block.kind !== "footer"
+    && Boolean(block.text.trim())
+  );
+  if (selected.kind === "figure" && !hasFlowingBodyText) {
+    const header = resolveTranslationLayoutPageBand(page, "header");
+    const footer = resolveTranslationLayoutPageBand(page, "footer");
+    return {
+      mediaBlockIds: [selected.id],
+      figureTextBlockIds: relatedFigureText.map(block => block.id),
+      cropBox2d: [header[2], 0, footer[0], 1000],
+    };
+  }
+
+  const contentBox = unionTranslationLayoutBoxes([
+    resolveTranslationLayoutVisualBox(selected),
+    ...relatedFigureText.map(block => resolveTranslationLayoutVisualBox(block)),
+  ]);
+  const contentWidth = contentBox[3] - contentBox[1];
+  const contentHeight = contentBox[2] - contentBox[0];
+  const paddingRatio = selected.kind === "figure" ? 0.22 : 0.08;
+  const paddingX = Math.min(200, Math.max(selected.kind === "figure" ? 40 : 18, contentWidth * paddingRatio));
+  const paddingY = Math.min(200, Math.max(selected.kind === "figure" ? 40 : 18, contentHeight * paddingRatio));
+  const cropBox2d: TranslationLayoutBox = [
+    clampTranslationLayoutCoordinate(contentBox[0] - paddingY),
+    clampTranslationLayoutCoordinate(contentBox[1] - paddingX),
+    clampTranslationLayoutCoordinate(contentBox[2] + paddingY),
+    clampTranslationLayoutCoordinate(contentBox[3] + paddingX),
+  ];
+
+  return {
+    mediaBlockIds: [selected.id],
+    figureTextBlockIds: relatedFigureText.map(block => block.id),
+    cropBox2d,
+  };
+}
+
+export function resolveTranslationLayoutPageBand(
+  page: TranslationLayoutPage,
+  band: TranslationLayoutPageBand,
+): TranslationLayoutBox {
+  const bandBlocks = page.blocks.filter(block => block.kind === band);
+  if (band === "header") {
+    const detectedBottom = bandBlocks.length > 0
+      ? Math.max(...bandBlocks.map(block => block.box2d[2])) + 16
+      : 110;
+    return [0, 0, clampTranslationLayoutCoordinate(Math.max(70, Math.min(190, detectedBottom))), 1000];
+  }
+
+  const detectedTop = bandBlocks.length > 0
+    ? Math.min(...bandBlocks.map(block => block.box2d[0])) - 16
+    : 900;
+  return [clampTranslationLayoutCoordinate(Math.max(810, Math.min(940, detectedTop))), 0, 1000, 1000];
+}
+
 export interface TranslationSegment {
   id: string;
   order: number;

@@ -19,6 +19,7 @@ export type TranslationCheckpointSegment = {
   source?: string;
   pageNumber?: number | null;
   headingLevel?: number;
+  layoutBlockId?: string;
 };
 
 const LEGACY_OCR_WRAPPER_LABELS = new Set([
@@ -477,4 +478,22 @@ export function normalizeLegacyTranslationCheckpoint<T extends TranslationCheckp
     return { ...segment, order };
   });
   return { sourceSegments: reordered, draftSegments: nextDraftSegments };
+}
+
+/**
+ * Layout-backed checkpoints already have a one-to-one segment-to-visual-block
+ * contract. Legacy wrap healing must never merge those segments, otherwise a
+ * translated claim can be displayed against the preceding source hotspot.
+ */
+export function prepareTranslationCheckpointForCanvas<T extends TranslationCheckpointSegment>(
+  sourceSegments: T[],
+  draftSegments?: Record<string, any>,
+): { sourceSegments: T[]; draftSegments?: Record<string, any> } {
+  if (sourceSegments.some(segment => Boolean(segment.layoutBlockId))) {
+    return {
+      sourceSegments: [...sourceSegments].sort((left, right) => left.order - right.order),
+      draftSegments: draftSegments ? { ...draftSegments } : undefined,
+    };
+  }
+  return normalizeLegacyTranslationCheckpoint(sourceSegments, draftSegments);
 }

@@ -1,0 +1,117 @@
+import {
+    resolveTranslationLayoutVisualBox,
+    type TranslationLayoutBlock,
+    type TranslationLayoutBox,
+} from "@flowmind/contracts";
+
+export function buildTranslatedFigureOverlaySvg(
+    blocks: TranslationLayoutBlock[],
+    translationTargets: Readonly<Record<string, string>>,
+    cropBox2d: TranslationLayoutBox,
+    imageWidth: number,
+    imageHeight: number,
+): string | null {
+    const cropHeight = Math.max(1, cropBox2d[2] - cropBox2d[0]);
+    const cropWidth = Math.max(1, cropBox2d[3] - cropBox2d[1]);
+    const overlays = blocks.flatMap(block => {
+        const segmentId = block.segmentId;
+        const translated = segmentId ? String(translationTargets[segmentId] || "").trim() : "";
+        if (!translated) return [];
+
+        const visualBox = resolveTranslationLayoutVisualBox(block);
+        const left = ((visualBox[1] - cropBox2d[1]) / cropWidth) * imageWidth;
+        const top = ((visualBox[0] - cropBox2d[0]) / cropHeight) * imageHeight;
+        const width = Math.max(8, ((visualBox[3] - visualBox[1]) / cropWidth) * imageWidth);
+        const height = Math.max(8, ((visualBox[2] - visualBox[0]) / cropHeight) * imageHeight);
+        const rotated = block.rotation === 90 || block.rotation === 270;
+        const drawWidth = rotated ? height : width;
+        const drawHeight = rotated ? width : height;
+        const { lines, fontSize, lineHeight } = fitTranslatedFigureText(
+            translated,
+            drawWidth,
+            drawHeight,
+        );
+        const centerX = left + width / 2;
+        const centerY = top + height / 2;
+        const textTop = centerY - ((lines.length - 1) * lineHeight) / 2;
+        const tspans = lines.map((line, index) =>
+            `<tspan x="${centerX.toFixed(2)}" y="${(textTop + index * lineHeight).toFixed(2)}">${escapeSvgText(line)}</tspan>`
+        ).join("");
+        const rotation = block.rotation
+            ? ` transform="rotate(${block.rotation} ${centerX.toFixed(2)} ${centerY.toFixed(2)})"`
+            : "";
+
+        return [
+            `<rect x="${Math.max(0, left - 2).toFixed(2)}" y="${Math.max(0, top - 2).toFixed(2)}" `
+                + `width="${Math.min(imageWidth - Math.max(0, left - 2), width + 4).toFixed(2)}" `
+                + `height="${Math.min(imageHeight - Math.max(0, top - 2), height + 4).toFixed(2)}" `
+                + `rx="1.5" fill="#ffffff"/>`
+                + `<text${rotation} x="${centerX.toFixed(2)}" y="${centerY.toFixed(2)}" `
+                + `fill="#111111" font-family="Noto Sans CJK SC, WenQuanYi Zen Hei, Droid Sans Fallback, sans-serif" `
+                + `font-size="${fontSize.toFixed(2)}" font-weight="500" text-anchor="middle" dominant-baseline="middle">${tspans}</text>`,
+        ];
+    });
+    if (overlays.length === 0) return null;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${imageWidth}" height="${imageHeight}" viewBox="0 0 ${imageWidth} ${imageHeight}">${overlays.join("")}</svg>`;
+}
+
+function fitTranslatedFigureText(
+    text: string,
+    width: number,
+    height: number,
+): { lines: string[]; fontSize: number; lineHeight: number } {
+    const words = text.split(/\s+/).filter(Boolean);
+    const units = words.length > 1 ? words : Array.from(text);
+    const maxLines = Math.max(1, Math.min(4, Math.floor(height / 8)));
+    let best = { lines: [text], fontSize: 5, lineHeight: 6 };
+
+    for (let lineCount = 1; lineCount <= maxLines; lineCount += 1) {
+        const totalWeight = units.reduce((sum, unit) => sum + figureTextWeight(unit), 0)
+            + Math.max(0, units.length - 1) * 0.45;
+        const targetWeight = Math.max(1, totalWeight / lineCount);
+        const lines: string[] = [];
+        let current = "";
+        let currentWeight = 0;
+        for (const unit of units) {
+            const separator = words.length > 1 && current ? " " : "";
+            const unitWeight = figureTextWeight(unit) + (separator ? 0.45 : 0);
+            if (current && currentWeight + unitWeight > targetWeight * 1.18 && lines.length < lineCount - 1) {
+                lines.push(current);
+                current = unit;
+                currentWeight = figureTextWeight(unit);
+            } else {
+                current += `${separator}${unit}`;
+                currentWeight += unitWeight;
+            }
+        }
+        if (current) lines.push(current);
+        const maxWeight = Math.max(...lines.map(line => figureTextWeight(line)), 1);
+        const fontSize = Math.max(5, Math.min(
+            height / Math.max(1.25, lines.length * 1.2),
+            width / (maxWeight * 0.72),
+            24,
+        ));
+        if (fontSize > best.fontSize) {
+            best = {
+                lines,
+                fontSize,
+                lineHeight: fontSize * 1.12,
+            };
+        }
+    }
+    return best;
+}
+
+function figureTextWeight(value: string): number {
+    return Array.from(value).reduce((sum, character) =>
+        sum + (character.codePointAt(0)! > 0xff ? 1 : 0.58), 0);
+}
+
+function escapeSvgText(value: string): string {
+    return value
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll("\"", "&quot;")
+        .replaceAll("'", "&apos;");
+}

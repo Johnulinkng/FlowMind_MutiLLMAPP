@@ -19,7 +19,8 @@ type ExportLine = {
 
 export type ExportBlock = 
     | { type: "text"; lines: ExportLine[] }
-    | { type: "image"; buffer: Buffer; width: number; height: number };
+    | { type: "image"; buffer: Buffer; width: number; height: number }
+    | { type: "page_break" };
 
 export type PatentOfficeExportFormat = "USPTO" | "EPO" | "JPO" | "KIPO";
 
@@ -227,7 +228,13 @@ export class ExportService {
                 }));
             } else {
                 for (const block of blocks) {
-                    if (block.type === "image") {
+                    if (block.type === "page_break") {
+                        paragraphs.push(new Paragraph({
+                            children: [],
+                            pageBreakBefore: true,
+                            spacing: { after: 0 },
+                        }));
+                    } else if (block.type === "image") {
                         const maxWidth = 550;
                         const scale = block.width > maxWidth ? maxWidth / block.width : 1;
                         paragraphs.push(new Paragraph({
@@ -381,7 +388,9 @@ export class ExportService {
             }
 
             for (const block of blocks) {
-                if (block.type === "image") {
+                if (block.type === "page_break") {
+                    doc.addPage();
+                } else if (block.type === "image") {
                     try {
                         doc.image(block.buffer, {
                             fit: [doc.page.width - doc.page.margins.left - doc.page.margins.right, 500],
@@ -532,7 +541,8 @@ export class ExportService {
         const blocks: ExportBlock[] = [];
         const mediaKinds = new Set<TranslationLayoutBlock["kind"]>(["figure", "formula", "barcode"]);
 
-        for (const page of [...layout.pages].sort((left, right) => left.pageNumber - right.pageNumber)) {
+        const orderedPages = [...layout.pages].sort((left, right) => left.pageNumber - right.pageNumber);
+        for (const [pageIndex, page] of orderedPages.entries()) {
             const orderedBlocks = [...page.blocks].sort((left, right) => left.readingOrder - right.readingOrder);
             const translatedBlocks = orderedBlocks.filter(
                 block => block.segmentId && Object.prototype.hasOwnProperty.call(targets, block.segmentId),
@@ -543,14 +553,23 @@ export class ExportService {
             const useFullPageFigureFallback =
                 mediaBlocks.length === 0 && figureTextBlocks.length > 0 && proseBlocks.length === 0;
 
-            blocks.push({
-                type: "text",
-                lines: [{ text: `第 ${page.pageNumber} 页`, level: 3, bullet: false }],
-            });
+            const header = await this.readExportImage(
+                () => this.documentsService.renderDocumentLayoutPageBandImage(
+                    docId,
+                    page.pageNumber,
+                    "header",
+                ),
+                `page ${page.pageNumber} header`,
+            );
+            if (header) blocks.push(header);
 
             if (useFullPageFigureFallback) {
                 const pageImage = await this.readExportImage(
-                    () => this.documentsService.renderDocumentPageImage(docId, page.pageNumber),
+                    () => this.documentsService.renderTranslatedDocumentLayoutPageImage(
+                        docId,
+                        page.pageNumber,
+                        targets,
+                    ),
                     `page ${page.pageNumber}`,
                 );
                 if (pageImage) blocks.push(pageImage);
@@ -559,14 +578,18 @@ export class ExportService {
             for (const block of orderedBlocks) {
                 if (mediaKinds.has(block.kind)) {
                     const image = await this.readExportImage(
-                        () => this.documentsService.renderDocumentLayoutBlockImage(
+                        () => this.documentsService.renderTranslatedDocumentLayoutBlockImage(
                             docId,
                             page.pageNumber,
                             block.id,
+                            targets,
                         ),
                         `page ${page.pageNumber} block ${block.id}`,
                     );
                     if (image) blocks.push(image);
+                    continue;
+                }
+                if (block.kind === "figure_text" && (mediaBlocks.length > 0 || useFullPageFigureFallback)) {
                     continue;
                 }
 
@@ -575,6 +598,17 @@ export class ExportService {
                 const lines = this.toExportLines(targets[segmentId] || "");
                 if (lines.length > 0) blocks.push({ type: "text", lines });
             }
+
+            const footer = await this.readExportImage(
+                () => this.documentsService.renderDocumentLayoutPageBandImage(
+                    docId,
+                    page.pageNumber,
+                    "footer",
+                ),
+                `page ${page.pageNumber} footer`,
+            );
+            if (footer) blocks.push(footer);
+            if (pageIndex < orderedPages.length - 1) blocks.push({ type: "page_break" });
         }
 
         return blocks;

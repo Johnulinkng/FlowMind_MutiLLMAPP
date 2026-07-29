@@ -8,7 +8,7 @@ import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import { MarkdownCodeBlock } from "./markdown-code";
 import { getVisibleCanvasArtifacts, isOaDraftingIntent, parseCanvasArtifacts, resolveOaDualDocsFromVfs } from "@/lib/canvas-artifacts";
-import { cleanTranslationText, normalizeLegacyTranslationCheckpoint, normalizeSpacing, normalizeTranslationSegmentText } from "@/lib/translation-text";
+import { cleanTranslationText, normalizeSpacing, normalizeTranslationSegmentText, prepareTranslationCheckpointForCanvas } from "@/lib/translation-text";
 import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
 import { computePairedSegmentHeight } from "@/lib/canvas-layout/translation-alignment";
 import { derivePageBreaksFromSegments, parsePageBreakAnnotatedText, stripPageBreakMarkers, type ParsedPageBreak } from "@/lib/page-breaks";
@@ -765,7 +765,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
         return vfsDraftSegments;
     }, [draftSegments, vfsDraftSegments]);
     const normalizedTranslationCheckpoint = useMemo(
-        () => normalizeLegacyTranslationCheckpoint(rawOrderedSegments, rawEffectiveDraftSegments),
+        () => prepareTranslationCheckpointForCanvas(rawOrderedSegments, rawEffectiveDraftSegments),
         [rawEffectiveDraftSegments, rawOrderedSegments],
     );
     const orderedSegments = normalizedTranslationCheckpoint.sourceSegments;
@@ -3131,6 +3131,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                 <TranslationLayoutView
                     layout={translationLayout}
                     segmentIndexById={layoutSegmentIndexById}
+                    targetTexts={displayParagraphs}
                     activeSourceIndex={activeSourceIndex}
                     activeTargetIndex={activeTransIndex}
                     onSelectSourceBlock={focusSourceParagraph}

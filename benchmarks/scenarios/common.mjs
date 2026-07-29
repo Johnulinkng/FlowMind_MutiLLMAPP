@@ -105,9 +105,12 @@ async function verifyTranslationMediaDelivery(client, caseId, files) {
   const drafts = parseJson("draft_segments.json", {});
   const pages = Array.isArray(layout?.pages) ? layout.pages : [];
   const mediaKinds = new Set(["figure", "formula", "barcode"]);
-  const media = pages
+  const mediaCandidates = pages
     .flatMap(page => (Array.isArray(page?.blocks) ? page.blocks : []).map(block => ({ page, block })))
-    .find(({ block }) => mediaKinds.has(String(block?.kind || "")));
+    .filter(({ block }) => mediaKinds.has(String(block?.kind || "")));
+  const media = mediaCandidates.find(({ page }) =>
+    page.blocks.some(block => block?.kind === "figure_text" && block?.segmentId)
+  ) || mediaCandidates[0];
   if (!layout?.docId || !media) {
     return {
       checked: false,
@@ -127,6 +130,26 @@ async function verifyTranslationMediaDelivery(client, caseId, files) {
       .filter(([segmentId, value]) => segmentId && typeof value?.target === "string")
       .map(([segmentId, value]) => [segmentId, value.target]),
   );
+  const translatedImage = await client.requestBuffer(
+    `/api/v1/documents/${encodedDocId}/pages/${media.page.pageNumber}/blocks/${encodeURIComponent(media.block.id)}/translated-image`,
+    { method: "POST", body: { translationTargets: targets } },
+  );
+  const translatedImageIsPng =
+    translatedImage.buffer.length >= 24
+    && translatedImage.buffer.readUInt32BE(0) === 0x89504e47
+    && translatedImage.contentType.includes("image/png");
+  const headerBand = await client.requestBuffer(
+    `/api/v1/documents/${encodedDocId}/pages/${media.page.pageNumber}/bands/header/image`,
+    { method: "GET" },
+  );
+  const footerBand = await client.requestBuffer(
+    `/api/v1/documents/${encodedDocId}/pages/${media.page.pageNumber}/bands/footer/image`,
+    { method: "GET" },
+  );
+  const headerBandIsPng = headerBand.buffer.length >= 24
+    && headerBand.buffer.readUInt32BE(0) === 0x89504e47;
+  const footerBandIsPng = footerBand.buffer.length >= 24
+    && footerBand.buffer.readUInt32BE(0) === 0x89504e47;
   const exportBody = {
     draftContent: Object.values(targets).join("\n\n"),
     translationLayoutDocId: layout.docId,
@@ -148,6 +171,11 @@ async function verifyTranslationMediaDelivery(client, caseId, files) {
     pageNumber: media.page.pageNumber,
     imageBytes: image.buffer.length,
     imageEndpointPng: imageIsPng,
+    translatedImageBytes: translatedImage.buffer.length,
+    translatedImageEndpointPng: translatedImageIsPng,
+    translatedImageDiffers: !translatedImage.buffer.equals(image.buffer),
+    headerBandEndpointPng: headerBandIsPng,
+    footerBandEndpointPng: footerBandIsPng,
     docxBytes: docx.buffer.length,
     docxSignature: docx.buffer.subarray(0, 2).toString("ascii") === "PK",
     docxHasMediaEntry: docx.buffer.includes(Buffer.from("word/media/")),

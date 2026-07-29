@@ -5,6 +5,7 @@ import {
   normalizeLegacyTranslationCheckpoint,
   normalizeSpacing,
   normalizeTranslationSegmentText,
+  prepareTranslationCheckpointForCanvas,
   splitByFences,
   stripWrapperCodeFence,
 } from "./translation-text";
@@ -224,4 +225,38 @@ test("normalizeLegacyTranslationCheckpoint restores a swallowed numbered section
   assert.equal(normalized.sourceSegments[1]?.source, "2. Tool integration and knowledge base construction");
   assert.equal(normalized.draftSegments?.seg_0001.target, "- 智能路由；当存在 关键缺口时修订结论。");
   assert.equal(normalized.draftSegments?.seg_0002.target, "2. 工具集成与知识库构建");
+});
+
+test("prepareTranslationCheckpointForCanvas keeps layout-backed claim blocks one-to-one", () => {
+  const sourceSegments = [
+    {
+      id: "seg_claim_18",
+      order: 18,
+      type: "list_item" as const,
+      source: "18. A method ending without punctuation",
+      pageNumber: 2,
+      layoutBlockId: "page-2-block-18",
+    },
+    {
+      id: "seg_claim_19",
+      order: 19,
+      type: "paragraph" as const,
+      source: "19. An apparatus configured to perform the following:",
+      pageNumber: 2,
+      layoutBlockId: "page-2-block-19",
+    },
+  ];
+  const draftSegments = {
+    seg_claim_18: { target: "18. 一种方法" },
+    seg_claim_19: { target: "19. 一种装置" },
+  };
+
+  const prepared = prepareTranslationCheckpointForCanvas(sourceSegments, draftSegments);
+
+  assert.deepEqual(prepared.sourceSegments.map(segment => segment.id), [
+    "seg_claim_18",
+    "seg_claim_19",
+  ]);
+  assert.equal(prepared.draftSegments?.seg_claim_18.target, "18. 一种方法");
+  assert.equal(prepared.draftSegments?.seg_claim_19.target, "19. 一种装置");
 });

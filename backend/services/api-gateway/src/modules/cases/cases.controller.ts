@@ -434,6 +434,80 @@ export class CasesController {
             .send(createReadStream(imagePath));
     }
 
+    @Post("documents/:docId/pages/:pageNumber/blocks/:blockId/translated-image")
+    async getOwnedTranslatedDocumentLayoutBlockImage(
+        @Req() request: FastifyRequest,
+        @Param("docId") docId: string,
+        @Param("pageNumber") pageNumber: string,
+        @Param("blockId") blockId: string,
+        @Body() body: { translationTargets?: Record<string, string> },
+        @Res() reply: FastifyReply,
+    ) {
+        const user = await this.authService.requireAuth(request);
+        const document = await this.documentsService.getDocumentRecord(docId);
+        if (document.lawyerId !== user.id) throw new ForbiddenException("Document access denied");
+        const imagePath = await this.documentsService.renderTranslatedDocumentLayoutBlockImage(
+            docId,
+            Number(pageNumber),
+            blockId,
+            this.sanitizeTranslationTargets(body.translationTargets),
+        );
+        const { createReadStream } = await import("fs");
+        return reply
+            .header("Content-Type", "image/png")
+            .header("Cache-Control", "private, no-store")
+            .send(createReadStream(imagePath));
+    }
+
+    @Post("documents/:docId/pages/:pageNumber/translated-image")
+    async getOwnedTranslatedDocumentLayoutPageImage(
+        @Req() request: FastifyRequest,
+        @Param("docId") docId: string,
+        @Param("pageNumber") pageNumber: string,
+        @Body() body: { translationTargets?: Record<string, string> },
+        @Res() reply: FastifyReply,
+    ) {
+        const user = await this.authService.requireAuth(request);
+        const document = await this.documentsService.getDocumentRecord(docId);
+        if (document.lawyerId !== user.id) throw new ForbiddenException("Document access denied");
+        const imagePath = await this.documentsService.renderTranslatedDocumentLayoutPageImage(
+            docId,
+            Number(pageNumber),
+            this.sanitizeTranslationTargets(body.translationTargets),
+        );
+        const { createReadStream } = await import("fs");
+        return reply
+            .header("Content-Type", "image/png")
+            .header("Cache-Control", "private, no-store")
+            .send(createReadStream(imagePath));
+    }
+
+    @Get("documents/:docId/pages/:pageNumber/bands/:band/image")
+    async getOwnedDocumentLayoutPageBandImage(
+        @Req() request: FastifyRequest,
+        @Param("docId") docId: string,
+        @Param("pageNumber") pageNumber: string,
+        @Param("band") band: string,
+        @Res() reply: FastifyReply,
+    ) {
+        const user = await this.authService.requireAuth(request);
+        const document = await this.documentsService.getDocumentRecord(docId);
+        if (document.lawyerId !== user.id) throw new ForbiddenException("Document access denied");
+        if (band !== "header" && band !== "footer") {
+            return reply.status(400).send({ message: "Unknown page band" });
+        }
+        const imagePath = await this.documentsService.renderDocumentLayoutPageBandImage(
+            docId,
+            Number(pageNumber),
+            band,
+        );
+        const { createReadStream } = await import("fs");
+        return reply
+            .header("Content-Type", "image/png")
+            .header("Cache-Control", "private, max-age=86400")
+            .send(createReadStream(imagePath));
+    }
+
     @Post("documents/:docId/catalog")
     async rebuildOwnedDocumentCatalog(
         @Req() request: FastifyRequest,
@@ -444,6 +518,20 @@ export class CasesController {
         if (document.lawyerId !== user.id) throw new ForbiddenException("Document access denied");
         await this.documentsService.queueDocumentCatalog(docId, true);
         return { id: docId, catalogStatus: "pending" };
+    }
+
+    private sanitizeTranslationTargets(
+        targets: Record<string, string> | undefined,
+    ): Record<string, string> {
+        return Object.fromEntries(
+            Object.entries(targets || {})
+                .filter(([segmentId, target]) =>
+                    segmentId.trim().length > 0
+                    && typeof target === "string"
+                    && target.length <= 20_000
+                )
+                .slice(0, 500),
+        );
     }
 
     @Post("documents/:docId/deep-parse")

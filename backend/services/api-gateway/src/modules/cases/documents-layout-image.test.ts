@@ -1,0 +1,68 @@
+import assert = require("node:assert/strict");
+import test = require("node:test");
+import sharp = require("sharp");
+import type { TranslationLayoutBlock } from "@flowmind/contracts";
+import { buildTranslatedFigureOverlaySvg } from "./translated-layout-image";
+
+test("translated figure overlay replaces source labels inside the raster image", async () => {
+    const label: TranslationLayoutBlock = {
+        id: "page-18-label",
+        kind: "figure_text",
+        text: "应用程序端口控制",
+        box2d: [300, 200, 380, 620],
+        rotation: 0,
+        readingOrder: 1,
+        translate: true,
+        segmentId: "seg_label",
+    };
+    const overlay = buildTranslatedFigureOverlaySvg(
+        [label],
+        { seg_label: "Application program port control" },
+        [100, 0, 900, 1000],
+        1000,
+        800,
+    )!;
+
+    assert.match(overlay, /Application program port control/);
+    assert.doesNotMatch(overlay, /应用程序端口控制/);
+    assert.match(overlay, /<rect /);
+
+    const source = await sharp({
+        create: {
+            width: 1000,
+            height: 800,
+            channels: 3,
+            background: "#ffffff",
+        },
+    }).png().toBuffer();
+    const translated = await sharp(source)
+        .composite([{ input: Buffer.from(overlay) }])
+        .png()
+        .toBuffer();
+
+    assert.equal(translated.readUInt32BE(0), 0x89504e47);
+    assert.notDeepEqual(translated, source);
+});
+
+test("translated figure overlay preserves rotated label orientation", () => {
+    const label: TranslationLayoutBlock = {
+        id: "rotated-label",
+        kind: "figure_text",
+        text: "防火墙",
+        box2d: [300, 200, 330, 500],
+        rotation: 90,
+        readingOrder: 1,
+        translate: true,
+        segmentId: "seg_rotated",
+    };
+    const overlay = buildTranslatedFigureOverlaySvg(
+        [label],
+        { seg_rotated: "Firewall" },
+        [100, 0, 900, 1000],
+        1000,
+        800,
+    )!;
+
+    assert.match(overlay, /rotate\(90 /);
+    assert.ok(overlay.replace(/<[^>]+>/g, "").includes("Firewall"));
+});

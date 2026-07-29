@@ -31,12 +31,18 @@ import { ParserRouter, type ParseStrategy } from "./parser-router";
 import type { ParseErrorByMode, ParseMode, ParseStatus, ParseStatusByMode } from "./parse-mode";
 import { globalSubprocessLimiter } from "../../common/subprocess-limiter";
 import { preferWorkspaceDocument } from "./document-catalog-quality";
-import type {
+import {
+    resolveTranslationLayoutMediaGroup,
+    resolveTranslationLayoutPageBand,
+    type TranslationLayoutBlock,
+    type TranslationLayoutBox,
     TranslationLayoutDocument,
     TranslationLayoutPage,
+    type TranslationLayoutPageBand,
     TranslationSourceExtractionAudit,
 } from "@flowmind/contracts";
 import { assessCatalogSourceQuality } from "./catalog-source-quality";
+import { buildTranslatedFigureOverlaySvg } from "./translated-layout-image";
 const DOCUMENT_READY_TIMEOUT_MS = 1_800_000;
 const DOCUMENT_READY_POLL_MS = 1_000;
 const PAGE_SEPARATOR_PREFIX = "<§§FM_PAGE";
@@ -3636,29 +3642,122 @@ export class DocumentsService {
         if (!page || !block) {
             throw new NotFoundException("Document layout block not found");
         }
-        if (block.kind !== "figure" && block.kind !== "formula" && block.kind !== "barcode") {
+        const mediaGroup = resolveTranslationLayoutMediaGroup(page, blockId);
+        if (!mediaGroup) {
             throw new HttpException("Only preserved media blocks can be rendered", HttpStatus.BAD_REQUEST);
         }
 
-        const pageImagePath = await this.renderDocumentPageImage(docId, pageNumber);
+        return this.renderDocumentLayoutRegionImage(
+            doc,
+            page,
+            mediaGroup.cropBox2d,
+            `block-${block.id}`,
+        );
+    }
+
+    async renderTranslatedDocumentLayoutBlockImage(
+        docId: string,
+        pageNumber: number,
+        blockId: string,
+        translationTargets: Readonly<Record<string, string>>,
+    ): Promise<string> {
+        const doc = await this.store.documents.findOne({ id: docId });
+        if (!doc) throw new NotFoundException("Document not found");
+        const layout = await this.readLayoutCache(doc.storagePath);
+        const page = layout?.pages.find(candidate => candidate.pageNumber === pageNumber);
+        const mediaGroup = page ? resolveTranslationLayoutMediaGroup(page, blockId) : null;
+        if (!page || !mediaGroup) {
+            throw new NotFoundException("Document layout media block not found");
+        }
+        const relatedIds = new Set(mediaGroup.figureTextBlockIds);
+        const figureTextBlocks = page.blocks.filter(block => relatedIds.has(block.id));
+        return this.renderDocumentLayoutRegionImage(
+            doc,
+            page,
+            mediaGroup.cropBox2d,
+            `translated-block-${blockId}`,
+            figureTextBlocks,
+            translationTargets,
+        );
+    }
+
+    async renderTranslatedDocumentLayoutPageImage(
+        docId: string,
+        pageNumber: number,
+        translationTargets: Readonly<Record<string, string>>,
+    ): Promise<string> {
+        const doc = await this.store.documents.findOne({ id: docId });
+        if (!doc) throw new NotFoundException("Document not found");
+        const layout = await this.readLayoutCache(doc.storagePath);
+        const page = layout?.pages.find(candidate => candidate.pageNumber === pageNumber);
+        if (!page) throw new NotFoundException("Document layout page not found");
+        const headerBand = resolveTranslationLayoutPageBand(page, "header");
+        const footerBand = resolveTranslationLayoutPageBand(page, "footer");
+        return this.renderDocumentLayoutRegionImage(
+            doc,
+            page,
+            [headerBand[2], 0, footerBand[0], 1000],
+            "translated-page",
+            page.blocks.filter(block => block.kind === "figure_text"),
+            translationTargets,
+        );
+    }
+
+    async renderDocumentLayoutPageBandImage(
+        docId: string,
+        pageNumber: number,
+        band: TranslationLayoutPageBand,
+    ): Promise<string> {
+        const doc = await this.store.documents.findOne({ id: docId });
+        if (!doc) throw new NotFoundException("Document not found");
+        const layout = await this.readLayoutCache(doc.storagePath);
+        const page = layout?.pages.find(candidate => candidate.pageNumber === pageNumber);
+        if (!page) throw new NotFoundException("Document layout page not found");
+        return this.renderDocumentLayoutRegionImage(
+            doc,
+            page,
+            resolveTranslationLayoutPageBand(page, band),
+            `page-${band}`,
+        );
+    }
+
+    private async renderDocumentLayoutRegionImage(
+        doc: StoredDocument,
+        page: TranslationLayoutPage,
+        cropBox2d: TranslationLayoutBox,
+        regionKey: string,
+        translatedBlocks: TranslationLayoutBlock[] = [],
+        translationTargets: Readonly<Record<string, string>> = {},
+    ): Promise<string> {
+        const translatedPayload = Object.fromEntries(
+            translatedBlocks
+                .filter(block => block.segmentId)
+                .map(block => [block.segmentId!, String(translationTargets[block.segmentId!] || "")]),
+        );
         const cropSignature = crypto
             .createHash("sha256")
-            .update(`${block.id}:${block.box2d.join(",")}`)
+            .update(JSON.stringify({
+                page: page.pageNumber,
+                regionKey,
+                cropBox2d,
+                translatedPayload,
+            }))
             .digest("hex")
-            .slice(0, 16);
+            .slice(0, 20);
         const blockDir = `${doc.storagePath}.pages.blocks`;
         const outputPath = path.join(
             blockDir,
-            `page-${String(pageNumber).padStart(4, "0")}-${cropSignature}.png`,
+            `page-${String(page.pageNumber).padStart(4, "0")}-${cropSignature}.png`,
         );
         try {
             await fs.access(outputPath);
             return outputPath;
         } catch {
-            // Crop below.
+            // Render below.
         }
 
-        const renderKey = `${doc.storagePath}:${pageNumber}:${cropSignature}`;
+        const pageImagePath = await this.renderDocumentPageImage(doc.id, page.pageNumber);
+        const renderKey = `${doc.storagePath}:${page.pageNumber}:${cropSignature}`;
         let render = this.layoutBlockImageRenders.get(renderKey);
         if (!render) {
             render = (async () => {
@@ -3669,27 +3768,33 @@ export class DocumentsService {
                     throw new Error("Rendered PDF page has no readable dimensions");
                 }
 
-                const [yMin, xMin, yMax, xMax] = block.box2d;
-                const paddingX = Math.max(4, Math.round(imageWidth * 0.008));
-                const paddingY = Math.max(4, Math.round(imageHeight * 0.008));
-                const left = Math.max(0, Math.floor((xMin / 1000) * imageWidth) - paddingX);
-                const top = Math.max(0, Math.floor((yMin / 1000) * imageHeight) - paddingY);
-                const right = Math.min(imageWidth, Math.ceil((xMax / 1000) * imageWidth) + paddingX);
-                const bottom = Math.min(imageHeight, Math.ceil((yMax / 1000) * imageHeight) + paddingY);
+                const [yMin, xMin, yMax, xMax] = cropBox2d;
+                const left = Math.max(0, Math.floor((xMin / 1000) * imageWidth));
+                const top = Math.max(0, Math.floor((yMin / 1000) * imageHeight));
+                const right = Math.min(imageWidth, Math.ceil((xMax / 1000) * imageWidth));
+                const bottom = Math.min(imageHeight, Math.ceil((yMax / 1000) * imageHeight));
                 if (right <= left || bottom <= top) {
-                    throw new HttpException("Document layout block has an invalid crop box", HttpStatus.BAD_REQUEST);
+                    throw new HttpException("Document layout region has an invalid crop box", HttpStatus.BAD_REQUEST);
                 }
 
                 await fs.mkdir(blockDir, { recursive: true });
-                await sharp(pageImagePath)
-                    .extract({
+                const pipeline = sharp(pageImagePath).extract({
                         left,
                         top,
                         width: right - left,
                         height: bottom - top,
-                    })
-                    .png()
-                    .toFile(outputPath);
+                    });
+                const overlay = buildTranslatedFigureOverlaySvg(
+                    translatedBlocks,
+                    translationTargets,
+                    cropBox2d,
+                    right - left,
+                    bottom - top,
+                );
+                if (overlay) {
+                    pipeline.composite([{ input: Buffer.from(overlay) }]);
+                }
+                await pipeline.png().toFile(outputPath);
                 await fs.access(outputPath);
                 return outputPath;
             })();

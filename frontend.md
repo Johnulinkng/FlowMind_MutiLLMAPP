@@ -374,7 +374,7 @@ type VfsUpdateEvent = {
 | `claims_amendment.txt` | OA canvas tab - 权利要求修改稿 |
 | `draft_segments.json` | Translation canvas - persisted segment alignment metadata |
 | `translation_manifest.json` | Multi-file translation manifest. Each document points to its own `translations/<docId>/...` source/draft paths. |
-| `translation_layout.json` | Page/block layout for scanned-PDF translations. Blocks reference stable translation segment IDs and retain coordinates, rotation, style, and non-text artwork boundaries. The gateway persists this file in the durable Canvas snapshot and workflow checkpoints so layout rendering survives stream completion, refresh, and task reattachment. |
+| `translation_layout.json` | Page/block layout for scanned-PDF translations. Blocks reference stable translation segment IDs and retain coordinates, rotation, indentation, style, running header/footer bands, and non-text artwork boundaries. Layout-backed segments remain one-to-one and must not pass through legacy visual-wrap merging. The gateway persists this file in the durable Canvas snapshot and workflow checkpoints so layout rendering survives stream completion, refresh, and task reattachment. |
 | `translation_report.json` | Bounded completion report for chat handoff: status, document/segment counts, section headings, and representative source-target excerpts. It is used instead of replaying the full canvas body into the completion reply. |
 | `translations/<docId>/draft.txt` | Named multi-file translation canvas content for one uploaded file |
 | `todos.txt` | Task progress indicator |
@@ -863,7 +863,16 @@ Authenticated source-file stream used by image preview and the explicit "open or
 Authenticated, ownership-checked PNG rendering of one PDF page. The translation canvas uses it as the immutable left-side source page in the layout review view. The right side reconstructs the translated document from the same stable layout-block-to-segment mapping in normal document flow, rather than painting translated text into fixed-height OCR boxes over the source image. This keeps every translated character visible while the original page continues to preserve pictures, barcodes, formulas, flowchart lines, and untranslated regions for reference.
 
 ### GET /api/v1/documents/:docId/pages/:pageNumber/blocks/:blockId/image
-Authenticated, ownership-checked rendering for an immutable layout media block (`figure`, `formula`, or `barcode`). The gateway resolves the block and normalized crop box from the server-side exact-layout cache, renders the source PDF page, and returns a padded PNG crop; clients cannot supply an arbitrary crop rectangle. The translated page places this original image in document flow and groups its `figure_text` translation segments immediately below it. Those segments keep the existing click-to-locate, paragraph editing, terminology suggestion, and VFS save behavior. If OCR finds figure labels but misses the enclosing figure block, the canvas preserves the whole source page as a fallback instead of showing disconnected labels.
+Authenticated, ownership-checked rendering for an immutable layout media block (`figure`, `formula`, or `barcode`). The gateway resolves the block from the server-side exact-layout cache and expands the crop to include its associated figure-text labels. A drawing-only page uses the complete region between the detected header and footer instead of trusting a partial OCR figure box; clients cannot supply an arbitrary crop rectangle.
+
+### POST /api/v1/documents/:docId/pages/:pageNumber/blocks/:blockId/translated-image
+Authenticated translated-media renderer. The request body is `{ translationTargets: Record<segmentId, string> }`. The gateway accepts only segment IDs belonging to the server-owned layout, masks the original diagram-label pixels, and writes the latest translated labels back at their original coordinates and rotation. The canvas displays the resulting PNG as one translated image; transparent label hotspots reopen the existing paragraph editor and terminology controls in place rather than listing a separate “图中文字译文” section.
+
+### POST /api/v1/documents/:docId/pages/:pageNumber/translated-image
+Whole-page translated-image fallback for pages whose OCR contains figure labels but no enclosing figure block. It renders only the body region between the preserved page bands, so the translated canvas does not duplicate the header or footer.
+
+### GET /api/v1/documents/:docId/pages/:pageNumber/bands/:band/image
+Authenticated page-band renderer where `band` is `header` or `footer`. The translated canvas places these full-width source bands at the top and bottom of every reconstructed page. Structured DOCX/PDF export uses the same bands, translated diagram raster, edited segment targets, and explicit page breaks.
 
 Exact PDF OCR uses one process-wide FIFO provider budget (`DOCUMENT_OCR_GLOBAL_CONCURRENCY`, default `6`). Per-document workers still prepare pages concurrently, but simultaneous translation and OA tasks share this budget rather than each opening a full independent provider batch. Queue waits longer than one second are logged as `provider_slot_acquired` with wait time and queue depth for production diagnosis.
 

@@ -96,6 +96,8 @@ test("media blocks remain in reading order and own their editable figure text", 
     media.relatedBlocks.map(({ block, segmentIndex }) => [block.id, segmentIndex]),
     [["figure-label", 1]],
   );
+  assert.deepEqual(media.cropBox2d, [156, 0, 444, 1000]);
+  assert.ok((media.relatedBlocks[0]?.topPercent || 0) > 0);
 });
 
 test("interactive translation layout uses flowing widths and bounded gaps", () => {
@@ -110,11 +112,11 @@ test("interactive translation layout uses flowing widths and bounded gaps", () =
   assert.equal(first.leftPercent, 6);
   assert.equal(first.widthPercent, 88);
   assert.equal(first.gapPercent, 8);
-  assert.equal(later.gapPercent, 2);
+  assert.equal(later.gapPercent, 0);
   assert.equal("heightPercent" in first, false);
 });
 
-test("prose blocks expand to a readable width instead of preserving a narrow OCR column", () => {
+test("prose blocks keep meaningful source indentation and still use available width", () => {
   const narrowLayout: TranslationLayoutDocument = {
     ...layout,
     pages: [{
@@ -138,8 +140,76 @@ test("prose blocks expand to a readable width instead of preserving a narrow OCR
     seg_narrow: 0,
   })[0]!.targetItems[0]!;
 
-  assert.equal(item.leftPercent, 10);
-  assert.equal(item.widthPercent, 84);
+  assert.equal(item.leftPercent, 28);
+  assert.equal(item.widthPercent, 68);
+});
+
+test("media crop expands to include labels outside an incomplete figure box", () => {
+  const incompleteFigure: TranslationLayoutDocument = {
+    ...layout,
+    pages: [{
+      pageNumber: 4,
+      width: 1000,
+      height: 1000,
+      blocks: [
+        {
+          id: "partial-figure",
+          kind: "figure",
+          text: "",
+          box2d: [260, 430, 620, 900],
+          rotation: 0,
+          readingOrder: 0,
+          translate: false,
+        },
+        {
+          id: "left-label",
+          kind: "figure_text",
+          text: "controller",
+          box2d: [350, 110, 410, 260],
+          rotation: 0,
+          readingOrder: 1,
+          translate: true,
+          segmentId: "seg_left",
+        },
+        {
+          id: "bottom-label",
+          kind: "figure_text",
+          text: "I/O device",
+          box2d: [690, 700, 750, 860],
+          rotation: 0,
+          readingOrder: 2,
+          translate: true,
+          segmentId: "seg_bottom",
+        },
+      ],
+    }],
+  };
+
+  const page = buildInteractiveTranslationLayout(incompleteFigure, {
+    seg_left: 0,
+    seg_bottom: 1,
+  })[0]!;
+  const media = page.targetItems[0]!;
+
+  assert.equal(media.type, "media");
+  if (media.type !== "media") return;
+  assert.ok(media.cropBox2d[1] < 110);
+  assert.ok(media.cropBox2d[2] > 750);
+  assert.deepEqual(
+    media.relatedBlocks.map(({ block }) => block.id),
+    ["left-label", "bottom-label"],
+  );
+});
+
+test("every translated page carries source header and footer bands", () => {
+  const page = buildInteractiveTranslationLayout(layout, {
+    seg_0001: 0,
+    seg_figure: 1,
+    seg_0002: 2,
+  })[0]!;
+
+  assert.deepEqual(page.headerBandBox2d, [0, 0, 110, 1000]);
+  assert.deepEqual(page.footerBandBox2d, [900, 0, 1000, 1000]);
 });
 
 test("figure-text-only pages preserve the original page as a media fallback", () => {

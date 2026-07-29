@@ -202,6 +202,10 @@ jobs:
           if ($data.canvasAudit.layout.titleOrHeadingBlockCount -lt 1) { throw "No title or heading block was detected" }
           if (-not $data.canvasAudit.mediaDelivery.checked) { throw "Preserved media delivery was not checked" }
           if (-not $data.canvasAudit.mediaDelivery.imageEndpointPng) { throw "Layout media endpoint did not return a PNG" }
+          if (-not $data.canvasAudit.mediaDelivery.translatedImageEndpointPng) { throw "Translated layout media endpoint did not return a PNG" }
+          if (-not $data.canvasAudit.mediaDelivery.translatedImageDiffers) { throw "Translated layout media did not replace the source labels" }
+          if (-not $data.canvasAudit.mediaDelivery.headerBandEndpointPng) { throw "Translated page header band is missing" }
+          if (-not $data.canvasAudit.mediaDelivery.footerBandEndpointPng) { throw "Translated page footer band is missing" }
           if (-not $data.canvasAudit.mediaDelivery.docxSignature) { throw "Structured translation DOCX export is invalid" }
           if (-not $data.canvasAudit.mediaDelivery.docxHasMediaEntry) { throw "Structured translation DOCX export has no embedded image" }
           if (-not $data.canvasAudit.mediaDelivery.pdfSignature) { throw "Structured translation PDF export is invalid" }

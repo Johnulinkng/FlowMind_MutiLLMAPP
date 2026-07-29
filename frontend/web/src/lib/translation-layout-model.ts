@@ -1,4 +1,8 @@
-import type {
+import {
+  resolveTranslationLayoutMediaGroup,
+  resolveTranslationLayoutPageBand,
+  resolveTranslationLayoutVisualBox,
+  type TranslationLayoutBox,
   TranslationLayoutBlock,
   TranslationLayoutDocument,
 } from "@flowmind/contracts";
@@ -11,6 +15,11 @@ export interface InteractiveTranslationLayoutBlock {
   gapPercent: number;
 }
 
+export interface InteractiveTranslationMediaText extends InteractiveTranslationLayoutBlock {
+  topPercent: number;
+  heightPercent: number;
+}
+
 export interface InteractiveTranslationTextItem extends InteractiveTranslationLayoutBlock {
   type: "text";
 }
@@ -19,7 +28,8 @@ export interface InteractiveTranslationMediaItem {
   type: "media";
   block: TranslationLayoutBlock;
   imageMode: "block" | "page";
-  relatedBlocks: InteractiveTranslationLayoutBlock[];
+  cropBox2d: TranslationLayoutBox;
+  relatedBlocks: InteractiveTranslationMediaText[];
   leftPercent: number;
   widthPercent: number;
   gapPercent: number;
@@ -31,6 +41,8 @@ export type InteractiveTranslationLayoutItem =
 
 export interface InteractiveTranslationLayoutPage {
   pageNumber: number;
+  headerBandBox2d: TranslationLayoutBox;
+  footerBandBox2d: TranslationLayoutBox;
   sourceBlocks: InteractiveTranslationLayoutBlock[];
   targetItems: InteractiveTranslationLayoutItem[];
 }
@@ -64,6 +76,13 @@ function usesReadableFlowWidth(block: TranslationLayoutBlock): boolean {
   }
 }
 
+function preservesSourceIndent(block: TranslationLayoutBlock): boolean {
+  return block.kind === "paragraph"
+    || block.kind === "list"
+    || block.kind === "table"
+    || block.kind === "other";
+}
+
 function placementForBlock(
   block: TranslationLayoutBlock,
   previousBottom: number,
@@ -72,7 +91,7 @@ function placementForBlock(
   const rawLeftPercent = xMin / 10;
   const rawWidthPercent = (xMax - xMin) / 10;
   const leftPercent = usesReadableFlowWidth(block)
-    ? clamp(rawLeftPercent, 4, 10)
+    ? clamp(rawLeftPercent, 4, preservesSourceIndent(block) ? 28 : 10)
     : clamp(rawLeftPercent, 0, 72);
   const availableWidth = Math.max(12, 96 - leftPercent);
   const minimumWidth = usesReadableFlowWidth(block)
@@ -88,17 +107,6 @@ function placementForBlock(
     // document so a longer translation can never be clipped by a fixed page.
     gapPercent: clamp(rawGap, 0, 8),
   };
-}
-
-function distanceBetweenBlocks(
-  left: TranslationLayoutBlock,
-  right: TranslationLayoutBlock,
-): number {
-  const leftY = (left.box2d[0] + left.box2d[2]) / 2;
-  const leftX = (left.box2d[1] + left.box2d[3]) / 2;
-  const rightY = (right.box2d[0] + right.box2d[2]) / 2;
-  const rightX = (right.box2d[1] + right.box2d[3]) / 2;
-  return Math.hypot(leftY - rightY, leftX - rightX);
 }
 
 function makePageFallbackBlock(pageNumber: number): TranslationLayoutBlock {
@@ -145,14 +153,24 @@ export function buildInteractiveTranslationLayout(
           : [];
 
       const relatedByMediaId = new Map<string, typeof figureTextBlocks>();
+      const cropByMediaId = new Map<string, TranslationLayoutBox>();
       for (const media of effectiveMediaBlocks) relatedByMediaId.set(media.id, []);
-      for (const figureText of figureTextBlocks) {
-        const closest = effectiveMediaBlocks
-          .slice()
-          .sort((left, right) =>
-            distanceBetweenBlocks(figureText.block, left) - distanceBetweenBlocks(figureText.block, right)
-          )[0];
-        if (closest) relatedByMediaId.get(closest.id)?.push(figureText);
+      if (mediaBlocks.length === 0 && effectiveMediaBlocks.length > 0) {
+        const fallback = effectiveMediaBlocks[0]!;
+        relatedByMediaId.set(fallback.id, figureTextBlocks);
+        const headerBand = resolveTranslationLayoutPageBand(page, "header");
+        const footerBand = resolveTranslationLayoutPageBand(page, "footer");
+        cropByMediaId.set(fallback.id, [headerBand[2], 0, footerBand[0], 1000]);
+      } else {
+        for (const media of effectiveMediaBlocks) {
+          const group = resolveTranslationLayoutMediaGroup(page, media.id);
+          cropByMediaId.set(media.id, group?.cropBox2d ?? media.box2d);
+          const relatedIds = new Set(group?.figureTextBlockIds ?? []);
+          relatedByMediaId.set(
+            media.id,
+            figureTextBlocks.filter(({ block }) => relatedIds.has(block.id)),
+          );
+        }
       }
 
       const groupedFigureTextIds = new Set(
@@ -175,23 +193,37 @@ export function buildInteractiveTranslationLayout(
 
       let previousBottom = 0;
       const targetItems = itemSeeds.map((seed): InteractiveTranslationLayoutItem => {
-        const placement = placementForBlock(seed.block, previousBottom);
-        previousBottom = Math.max(previousBottom, seed.block.box2d[2]);
+        const cropBox2d = seed.type === "media"
+          ? cropByMediaId.get(seed.block.id) ?? seed.block.box2d
+          : seed.block.box2d;
+        const placementBlock = cropBox2d === seed.block.box2d
+          ? seed.block
+          : { ...seed.block, box2d: cropBox2d };
+        const placement = placementForBlock(placementBlock, previousBottom);
+        previousBottom = Math.max(previousBottom, cropBox2d[2]);
         if (seed.type === "text") {
           return { ...seed, ...placement };
         }
+        const cropHeight = Math.max(1, cropBox2d[2] - cropBox2d[0]);
+        const cropWidth = Math.max(1, cropBox2d[3] - cropBox2d[1]);
         const relatedBlocks = (relatedByMediaId.get(seed.block.id) || []).map(
-          ({ block, segmentIndex }) => ({
-            block,
-            segmentIndex,
-            leftPercent: 0,
-            widthPercent: 100,
-            gapPercent: 0,
-          }),
+          ({ block, segmentIndex }) => {
+            const visualBox = resolveTranslationLayoutVisualBox(block);
+            return {
+              block,
+              segmentIndex,
+              topPercent: clamp(((visualBox[0] - cropBox2d[0]) / cropHeight) * 100, 0, 100),
+              leftPercent: clamp(((visualBox[1] - cropBox2d[1]) / cropWidth) * 100, 0, 100),
+              widthPercent: clamp(((visualBox[3] - visualBox[1]) / cropWidth) * 100, 2, 100),
+              heightPercent: clamp(((visualBox[2] - visualBox[0]) / cropHeight) * 100, 2, 100),
+              gapPercent: 0,
+            };
+          },
         );
         return {
           ...seed,
           imageMode: mediaBlocks.length > 0 ? "block" : "page",
+          cropBox2d,
           relatedBlocks,
           ...placement,
         };
@@ -199,20 +231,28 @@ export function buildInteractiveTranslationLayout(
 
       const mediaSourceBlocks = effectiveMediaBlocks.flatMap((block) => {
         const related = relatedByMediaId.get(block.id)?.[0];
-        return related ? [{ block, segmentIndex: related.segmentIndex }] : [];
+        const cropBox2d = cropByMediaId.get(block.id) ?? block.box2d;
+        return related
+          ? [{ block: { ...block, box2d: cropBox2d }, segmentIndex: related.segmentIndex }]
+          : [];
       });
       const sourceBlocks = [...mappedBlocks, ...mediaSourceBlocks]
         .sort((left, right) => left.block.readingOrder - right.block.readingOrder)
-        .map(({ block, segmentIndex }) => ({
-          block,
-          segmentIndex,
-          leftPercent: block.box2d[1] / 10,
-          widthPercent: (block.box2d[3] - block.box2d[1]) / 10,
-          gapPercent: 0,
-        }));
+        .map(({ block, segmentIndex }) => {
+          const visualBox = resolveTranslationLayoutVisualBox(block);
+          return {
+            block: visualBox === block.box2d ? block : { ...block, box2d: visualBox },
+            segmentIndex,
+            leftPercent: visualBox[1] / 10,
+            widthPercent: (visualBox[3] - visualBox[1]) / 10,
+            gapPercent: 0,
+          };
+        });
 
       return {
         pageNumber: page.pageNumber,
+        headerBandBox2d: resolveTranslationLayoutPageBand(page, "header"),
+        footerBandBox2d: resolveTranslationLayoutPageBand(page, "footer"),
         sourceBlocks,
         targetItems,
       };
