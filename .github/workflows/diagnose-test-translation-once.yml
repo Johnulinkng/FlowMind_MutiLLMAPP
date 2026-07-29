@@ -1,6 +1,6 @@
-name: Diagnose test translation once
+name: Diagnose recent test legal workflows
 
-# Triggered while the full 26-page scanned patent acceptance is running.
+# Read-only task and log audit. This workflow never restarts services.
 
 on:
   push:
@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Read test translation logs
+      - name: Read recent test legal workflow logs
         shell: bash
         env:
           SSH_KEY: ${{ secrets.ALIYUN_SSH_KEY }}
@@ -35,46 +35,131 @@ jobs:
           set -euo pipefail
           cd /root/FlowMind/deploy
           docker compose ps
-          docker compose logs --since=20m --tail=700 api-gateway agent-orchestrator \
-            | grep -Ei 'DocumentLayout|DocumentPDF|GeminiFile|TranslationHeartbeat|WorkflowHeartbeat|segment|batch|retry|attempt|429|rate|timeout|reconcil' \
-            | tail -n 500 || true
+          docker compose logs --since=8h --tail=5000 api-gateway agent-orchestrator \
+            | grep -Ei 'DocumentLayout|DocumentPDF|GeminiFile|TranslationHeartbeat|WorkflowHeartbeat|WorkflowTask|draft_oa_reply|translation|segment|batch|retry|attempt|429|rate|timeout|reconcil|elapsedMs|durationMs' \
+            | tail -n 1200 || true
           docker compose exec -T api-gateway node - <<'NODE'
           const { MongoClient } = require("mongodb");
           (async () => {
             const client = new MongoClient(process.env.MONGODB_URI);
             await client.connect();
             const db = client.db(process.env.MONGODB_DB_NAME);
+            const since = new Date(Date.now() - 8 * 60 * 60 * 1000).toISOString();
             const tasks = await db.collection("workflow_tasks")
               .find(
-                {
-                  $or: [
-                    { intent: "translation" },
-                    { "stages.translation": { $exists: true } }
-                  ]
-                },
+                { createdAt: { $gte: since } },
                 {
                   projection: {
                     _id: 0,
                     id: 1,
+                    sessionId: 1,
+                    caseId: 1,
+                    intent: 1,
                     status: 1,
                     currentStage: 1,
                     attempt: 1,
                     maxAttempts: 1,
                     createdAt: 1,
+                    startedAt: 1,
+                    finishedAt: 1,
                     updatedAt: 1,
                     leaseUntil: 1,
-                    "stages.ocr": 1,
-                    "stages.translation": 1,
-                    "stages.qa": 1,
+                    stages: 1,
+                    terminologyPreflight: 1,
+                    outcome: 1,
                     error: 1
                   }
                 }
               )
               .sort({ createdAt: -1 })
-              .limit(3)
+              .limit(12)
               .toArray();
-            console.log("LATEST_TRANSLATION_TASKS");
-            console.log(JSON.stringify(tasks, null, 2));
+            const ids = tasks.map(task => task.id);
+            const events = ids.length > 0
+              ? await db.collection("workflow_task_events")
+                  .find(
+                    { taskId: { $in: ids } },
+                    {
+                      projection: {
+                        _id: 0,
+                        taskId: 1,
+                        seq: 1,
+                        type: 1,
+                        data: 1,
+                        createdAt: 1
+                      }
+                    }
+                  )
+                  .sort({ taskId: 1, seq: 1 })
+                  .toArray()
+              : [];
+            const usage = ids.length > 0
+              ? await db.collection("usage_logs")
+                  .find(
+                    { workflowTaskId: { $in: ids } },
+                    {
+                      projection: {
+                        _id: 0,
+                        workflowTaskId: 1,
+                        modelId: 1,
+                        provider: 1,
+                        success: 1,
+                        durationMs: 1,
+                        promptTokens: 1,
+                        completionTokens: 1,
+                        totalTokens: 1,
+                        createdAt: 1,
+                        error: 1
+                      }
+                    }
+                  )
+                  .sort({ createdAt: 1 })
+                  .toArray()
+              : [];
+            const eventsByTask = new Map();
+            for (const event of events) {
+              const list = eventsByTask.get(event.taskId) || [];
+              list.push(event);
+              eventsByTask.set(event.taskId, list);
+            }
+            const usageByTask = new Map();
+            for (const item of usage) {
+              const list = usageByTask.get(item.workflowTaskId) || [];
+              list.push(item);
+              usageByTask.set(item.workflowTaskId, list);
+            }
+            const durationMs = (start, end) => {
+              const left = Date.parse(start || "");
+              const right = Date.parse(end || "");
+              return Number.isFinite(left) && Number.isFinite(right) ? Math.max(0, right - left) : null;
+            };
+            const audit = tasks.map(task => ({
+              ...task,
+              queueMs: durationMs(task.createdAt, task.startedAt),
+              activeMs: durationMs(task.startedAt || task.createdAt, task.finishedAt || task.updatedAt),
+              totalMs: durationMs(task.createdAt, task.finishedAt || task.updatedAt),
+              stageDurationsMs: Object.fromEntries(
+                Object.entries(task.stages || {}).map(([name, stage]) => [
+                  name,
+                  durationMs(stage.startedAt, stage.finishedAt || stage.heartbeatAt)
+                ])
+              ),
+              events: (eventsByTask.get(task.id) || []).map(event => ({
+                seq: event.seq,
+                type: event.type,
+                createdAt: event.createdAt,
+                stage: event.data?.stage,
+                status: event.data?.status,
+                progress: event.data?.progress,
+                done: event.data?.done,
+                total: event.data?.total,
+                tool_name: event.data?.tool_name,
+                code: event.data?.code || event.data?.error?.code
+              })),
+              usage: usageByTask.get(task.id) || []
+            }));
+            console.log("RECENT_LEGAL_WORKFLOW_AUDIT");
+            console.log(JSON.stringify(audit, null, 2));
             await client.close();
           })().catch(error => {
             console.error(error);
