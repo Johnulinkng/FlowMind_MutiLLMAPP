@@ -3,7 +3,7 @@ name: Test diagnostic trigger
 on:
   workflow_dispatch:
 
-# Inspect the 2026-07-29 layout hand-off after exact extraction completes.
+# Inspect the 2026-07-29 current-upload layout hand-off after live acceptance.
 
 jobs:
   trigger:
