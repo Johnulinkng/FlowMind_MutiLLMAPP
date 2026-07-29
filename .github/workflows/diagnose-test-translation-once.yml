@@ -39,14 +39,9 @@ jobs:
           docker compose exec -T agent-orchestrator sh -c '
             printf "TRANSLATION_BATCH_CONCURRENCY=%s\n" "$TRANSLATION_BATCH_CONCURRENCY"
           '
-          docker compose exec -T api-gateway sh -c '
-            printf "DOCUMENT_OCR_GLOBAL_CONCURRENCY=%s\n" "${DOCUMENT_OCR_GLOBAL_CONCURRENCY:-missing}"
-            printf "EXACT_LAYOUT_OCR_CONCURRENCY=%s\n" "${EXACT_LAYOUT_OCR_CONCURRENCY:-missing}"
-            printf "EXACT_PAGED_OCR_CONCURRENCY=%s\n" "${EXACT_PAGED_OCR_CONCURRENCY:-missing}"
-            printf "GEMINI_INLINE_TIMEOUT_MS=%s\n" "${GEMINI_INLINE_TIMEOUT_MS:-missing}"
-            printf "GEMINI_LAYOUT_TIMEOUT_MS=%s\n" "${GEMINI_LAYOUT_TIMEOUT_MS:-missing}"
-            printf "GEMINI_OCR_THINKING_BUDGET=%s\n" "${GEMINI_OCR_THINKING_BUDGET:-missing}"
-          '
+          docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' flowmind-api-gateway \
+            | grep -E '^(DOCUMENT_OCR_GLOBAL_CONCURRENCY|EXACT_LAYOUT_OCR_CONCURRENCY|EXACT_PAGED_OCR_CONCURRENCY|GEMINI_INLINE_TIMEOUT_MS|GEMINI_LAYOUT_TIMEOUT_MS|GEMINI_OCR_THINKING_BUDGET)=' \
+            | sort
           docker compose logs --since=8h --tail=5000 api-gateway agent-orchestrator \
             | grep -Ei 'DocumentLayout|DocumentPDF|GeminiFile|TranslationHeartbeat|WorkflowHeartbeat|WorkflowTask|draft_oa_reply|translation|segment|batch|retry|attempt|429|rate|timeout|reconcil|elapsedMs|durationMs' \
             | tail -n 1200 || true
