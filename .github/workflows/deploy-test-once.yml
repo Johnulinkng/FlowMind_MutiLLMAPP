@@ -266,9 +266,10 @@ jobs:
             ')"
           else
             suffix=failure
-            details="$(tail -c 12000 benchmarks/results/full-translation-layout-acceptance.log 2>/dev/null || true)"
-            details="${details}
-$(tail -c 4000 benchmarks/results/full-translation-layout-api.log 2>/dev/null || true)"
+            details="$(
+              tail -c 12000 benchmarks/results/full-translation-layout-acceptance.log 2>/dev/null || true
+              tail -c 4000 benchmarks/results/full-translation-layout-api.log 2>/dev/null || true
+            )"
             if [ -z "$details" ]; then details="Acceptance failed before producing a benchmark log."; fi
           fi
           marker="full-translation-layout-${GITHUB_SHA}-${suffix}"
