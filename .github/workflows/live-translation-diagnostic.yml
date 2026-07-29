@@ -5,6 +5,10 @@ permissions:
 
 on:
   workflow_dispatch:
+  push:
+    branches: [dev]
+    paths:
+      - .github/workflows/live-translation-diagnostic.yml
 
 jobs:
   logs:
