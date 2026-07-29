@@ -1,5 +1,5 @@
 name: Deploy test once
-# trigger: preserve translated media blocks and bound layout OCR latency
+# trigger: preserve translated media blocks and prevent layout OCR relay overload
 
 on:
   push:
