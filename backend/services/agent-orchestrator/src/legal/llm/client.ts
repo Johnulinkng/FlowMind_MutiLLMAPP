@@ -52,6 +52,9 @@ export interface LLMResponse {
         promptTokens?: number;
         completionTokens?: number;
         totalTokens?: number;
+        completion_tokens_details?: {
+            reasoning_tokens?: number;
+        };
     };
     _flowmind?: {
         requestedModel: string;
@@ -72,6 +75,7 @@ export type LLMResponseFormat =
 export interface LLMCallOptions {
     geminiFileRefs?: any[];
     responseFormat?: LLMResponseFormat;
+    thinking?: "enabled" | "disabled";
 }
 
 export class LLMProviderError extends Error {
@@ -251,7 +255,9 @@ function buildRequestParams(
     if (model === "deepseek-chat" || model === "deepseek-reasoner" || model === "deepseek-v4-flash" || model === "ds-v4-flash") {
         url = `https://api.deepseek.com/chat/completions`;
         headers["Authorization"] = `Bearer ${process.env.DEEPSEEK_API_KEY || "sk-b2ac79df8e874cf083f2da831946ecef"}`;
-        delete body.response_format;
+        if (options?.thinking) {
+            body.thinking = { type: options.thinking };
+        }
     }
 
     return { url, headers, body };

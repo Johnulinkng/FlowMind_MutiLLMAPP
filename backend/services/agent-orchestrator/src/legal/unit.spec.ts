@@ -1786,6 +1786,42 @@ test("LLM client preserves provider token usage and response cost metadata", asy
     }
 });
 
+test("LLM client keeps DeepSeek JSON mode and can disable thinking for deterministic translation", async () => {
+    const { chatCompletion } = await import("./llm/client");
+    const originalFetch = globalThis.fetch;
+    let requestBody: any;
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+        requestBody = JSON.parse(String(init?.body || "{}"));
+        return new Response(JSON.stringify({
+            id: "response_translation",
+            model: "deepseek-v4-flash",
+            usage: { prompt_tokens: 10, completion_tokens: 8, total_tokens: 18 },
+            choices: [{
+                message: { role: "assistant", content: "{\"translations\":{\"seg_1\":\"译文\"}}" },
+                finish_reason: "stop",
+            }],
+        }), { status: 200 });
+    }) as any;
+    try {
+        await chatCompletion(
+            "ds-v4-flash",
+            [{ role: "user", content: "translate" }],
+            undefined,
+            1024,
+            0,
+            {
+                responseFormat: { type: "json_object" },
+                thinking: "disabled",
+            },
+        );
+        assert.deepEqual(requestBody.response_format, { type: "json_object" });
+        assert.deepEqual(requestBody.thinking, { type: "disabled" });
+        assert.equal(requestBody.model, "deepseek-v4-flash");
+    } finally {
+        globalThis.fetch = originalFetch;
+    }
+});
+
 test("draft_oa_reply: Situation B and duplicate claims tab test", async (t) => {
     const {
         buildClaimAmendmentFromText,

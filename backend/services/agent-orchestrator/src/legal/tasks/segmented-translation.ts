@@ -1446,7 +1446,10 @@ async function translateBatchOnce(
         undefined,
         estimateTranslationOutputTokens(batchSegments),
         0,
-        { responseFormat: { type: "json_object" } }
+        {
+            responseFormat: { type: "json_object" },
+            thinking: "disabled",
+        }
     );
     const responseUsage = response.usage || {};
     getBus(threadId || "")?.emit_translation_prompt_audit({
@@ -1464,7 +1467,13 @@ async function translateBatchOnce(
     });
     const raw = response.choices[0]?.message?.content;
     if (typeof raw !== "string" || raw.trim() === "") {
-        throw new Error(`Empty translation response for ${batch.batchId}`);
+        const finishReason = String(response.choices[0]?.finish_reason || "unknown");
+        const completionTokens = Number(responseUsage.completion_tokens ?? responseUsage.completionTokens ?? 0) || 0;
+        const reasoningTokens = Number(responseUsage.completion_tokens_details?.reasoning_tokens || 0) || 0;
+        throw new Error(
+            `Empty translation response for ${batch.batchId} `
+            + `(finishReason=${finishReason}, completionTokens=${completionTokens}, reasoningTokens=${reasoningTokens})`,
+        );
     }
     const parsed = stableJsonParse(raw);
     const translations = parsed?.translations;
