@@ -108,10 +108,7 @@ async function verifyTranslationMediaDelivery(client, caseId, files) {
   const mediaCandidates = pages
     .flatMap(page => (Array.isArray(page?.blocks) ? page.blocks : []).map(block => ({ page, block })))
     .filter(({ block }) => mediaKinds.has(String(block?.kind || "")));
-  const media = mediaCandidates.find(({ page }) =>
-    page.blocks.some(block => block?.kind === "figure_text" && block?.segmentId)
-  ) || mediaCandidates[0];
-  if (!layout?.docId || !media) {
+  if (!layout?.docId || mediaCandidates.length === 0) {
     return {
       checked: false,
       reason: !layout?.docId ? "layout_doc_id_missing" : "preserved_media_missing",
@@ -119,25 +116,64 @@ async function verifyTranslationMediaDelivery(client, caseId, files) {
   }
 
   const encodedDocId = encodeURIComponent(layout.docId);
-  const imagePath = `/api/v1/documents/${encodedDocId}/pages/${media.page.pageNumber}/blocks/${encodeURIComponent(media.block.id)}/image`;
-  const image = await client.requestBuffer(imagePath, { method: "GET" });
-  const imageIsPng =
-    image.buffer.length >= 24
-    && image.buffer.readUInt32BE(0) === 0x89504e47
-    && image.contentType.includes("image/png");
   const targets = Object.fromEntries(
     Object.entries(drafts && typeof drafts === "object" ? drafts : {})
       .filter(([segmentId, value]) => segmentId && typeof value?.target === "string")
       .map(([segmentId, value]) => [segmentId, value.target]),
   );
-  const translatedImage = await client.requestBuffer(
-    `/api/v1/documents/${encodedDocId}/pages/${media.page.pageNumber}/blocks/${encodeURIComponent(media.block.id)}/translated-image`,
-    { method: "POST", body: { translationTargets: targets } },
-  );
-  const translatedImageIsPng =
-    translatedImage.buffer.length >= 24
-    && translatedImage.buffer.readUInt32BE(0) === 0x89504e47
-    && translatedImage.contentType.includes("image/png");
+  const orderedMediaCandidates = [...mediaCandidates].sort((left, right) => {
+    const hasTranslatedFigureText = ({ page }) => page.blocks.some(
+      block => block?.kind === "figure_text" && block?.segmentId && targets[block.segmentId],
+    );
+    return Number(hasTranslatedFigureText(right)) - Number(hasTranslatedFigureText(left));
+  });
+  let mediaDelivery = null;
+  let mediaDeliveryError = "";
+  let candidatesTried = 0;
+  for (const media of orderedMediaCandidates.slice(0, 20)) {
+    candidatesTried += 1;
+    try {
+      const imagePath = `/api/v1/documents/${encodedDocId}/pages/${media.page.pageNumber}/blocks/${encodeURIComponent(media.block.id)}/image`;
+      const image = await client.requestBuffer(imagePath, { method: "GET" });
+      const translatedImage = await client.requestBuffer(
+        `/api/v1/documents/${encodedDocId}/pages/${media.page.pageNumber}/blocks/${encodeURIComponent(media.block.id)}/translated-image`,
+        { method: "POST", body: { translationTargets: targets } },
+      );
+      const imageIsPng =
+        image.buffer.length >= 24
+        && image.buffer.readUInt32BE(0) === 0x89504e47
+        && image.contentType.includes("image/png");
+      const translatedImageIsPng =
+        translatedImage.buffer.length >= 24
+        && translatedImage.buffer.readUInt32BE(0) === 0x89504e47
+        && translatedImage.contentType.includes("image/png");
+      mediaDelivery = {
+        media,
+        image,
+        translatedImage,
+        imageIsPng,
+        translatedImageIsPng,
+      };
+      if (imageIsPng && translatedImageIsPng && !translatedImage.buffer.equals(image.buffer)) break;
+    } catch (error) {
+      mediaDeliveryError = error instanceof Error ? error.message : String(error);
+    }
+  }
+  if (!mediaDelivery) {
+    return {
+      checked: false,
+      reason: "media_delivery_failed",
+      candidatesTried,
+      error: mediaDeliveryError,
+    };
+  }
+  const {
+    media,
+    image,
+    translatedImage,
+    imageIsPng,
+    translatedImageIsPng,
+  } = mediaDelivery;
   const headerBand = await client.requestBuffer(
     `/api/v1/documents/${encodedDocId}/pages/${media.page.pageNumber}/bands/header/image`,
     { method: "GET" },
@@ -169,6 +205,7 @@ async function verifyTranslationMediaDelivery(client, caseId, files) {
     blockId: media.block.id,
     blockKind: media.block.kind,
     pageNumber: media.page.pageNumber,
+    candidatesTried,
     imageBytes: image.buffer.length,
     imageEndpointPng: imageIsPng,
     translatedImageBytes: translatedImage.buffer.length,

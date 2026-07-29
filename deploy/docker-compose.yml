@@ -125,7 +125,8 @@ services:
       LEGAL_MODEL_EXTRACTION: ${LEGAL_MODEL_EXTRACTION:-ds-v4-flash}
       API_GATEWAY_URL: http://api-gateway:4300
       REDIS_URL: redis://redis:6379
-      TRANSLATION_BATCH_CONCURRENCY: ${TRANSLATION_BATCH_CONCURRENCY:-8}
+      # Keep segmented translation below the relay saturation point so OA can run beside it.
+      TRANSLATION_BATCH_CONCURRENCY: ${TRANSLATION_BATCH_CONCURRENCY:-3}
       # Test-only audit switch; enable on dev to retain the resolved segmented prompt.
       TRANSLATION_PROMPT_AUDIT_CONTENT: ${TRANSLATION_PROMPT_AUDIT_CONTENT:-0}
     ports:

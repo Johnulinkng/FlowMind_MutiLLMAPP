@@ -67,7 +67,10 @@ interface SourceBlock {
 
 const DEFAULT_MAX_INPUT_TOKENS = Number(process.env.TRANSLATION_MAX_INPUT_TOKENS || 6000);
 const DEFAULT_RESERVED_OUTPUT_TOKENS = Number(process.env.TRANSLATION_RESERVED_OUTPUT_TOKENS || 2000);
-const DEFAULT_CONCURRENCY = Number(process.env.TRANSLATION_BATCH_CONCURRENCY || 8);
+const configuredTranslationConcurrency = Number(process.env.TRANSLATION_BATCH_CONCURRENCY || 3);
+const DEFAULT_CONCURRENCY = Number.isFinite(configuredTranslationConcurrency)
+    ? Math.max(1, Math.floor(configuredTranslationConcurrency))
+    : 3;
 const DEFAULT_MAX_SEGMENTS_PER_BATCH = Number(process.env.TRANSLATION_MAX_SEGMENTS_PER_BATCH || 24);
 const DEFAULT_OUTPUT_TOKENS = Number(process.env.TRANSLATION_OUTPUT_TOKENS || 8192);
 const DEFAULT_BATCH_OUTPUT_TARGET_TOKENS = Number(process.env.TRANSLATION_BATCH_OUTPUT_TARGET_TOKENS || 900);
@@ -1763,6 +1766,9 @@ export async function runSegmentedTranslation(
             segmentIds: batch.segmentIds.filter(segmentId => !draftSegments[segmentId]),
         }))
         .filter(batch => batch.segmentIds.length > 0);
+    console.log(
+        `[SegmentedTranslation] Starting ${pendingBatches.length} provider batches with concurrency=${DEFAULT_CONCURRENCY}.`,
+    );
     const checkpointPaths = options.checkpointPaths || {
         segments: "segments.json",
         draftSegments: "draft_segments.json",
@@ -1957,14 +1963,13 @@ export async function runSegmentedTranslation(
                     },
                 };
                 try {
-                    const recovered = await translateBatchOnce(
+                    const recovered = await translateBatch(
                         recoveryBatch,
-                        [segment],
+                        segmentMap,
                         targetLanguage,
                         glossary,
                         stylePreferences,
                         threadId,
-                        true,
                     );
                     commitBatchResults(recoveryBatch, recovered);
                 } catch (err: any) {

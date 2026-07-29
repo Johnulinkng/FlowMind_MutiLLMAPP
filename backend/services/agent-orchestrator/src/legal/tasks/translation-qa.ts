@@ -435,7 +435,7 @@ async function runQAOnDocumentPaths(
             }
         }
 
-        const concurrencyLimit = Number(process.env.TRANSLATION_BATCH_CONCURRENCY || 8);
+        const concurrencyLimit = Number(process.env.TRANSLATION_BATCH_CONCURRENCY || 3);
         await runWithConcurrency(windowTasks, async (task) => {
             const { start, win } = task;
             console.log(`[QA Agent] Scanning sliding window [${start} to ${start + win.length}]`);
