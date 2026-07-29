@@ -15,6 +15,16 @@ import { search_laws, search_cases, search_patents, write_file, write_canvas_art
 import { TodoListMiddleware, FilesystemMiddleware } from "../middleware";
 
 let didLogModelRouting = false;
+const EXACT_LAYOUT_HANDOFF_TIMEOUT_MS = Math.max(
+    0,
+    Number(process.env.EXACT_LAYOUT_HANDOFF_TIMEOUT_MS || 3000),
+);
+const EXACT_LAYOUT_HANDOFF_POLL_MS = Math.max(
+    50,
+    Number(process.env.EXACT_LAYOUT_HANDOFF_POLL_MS || 200),
+);
+
+class ExactLayoutHandoffError extends Error {}
 
 type TranslationTargetLanguage = "zh" | "en" | "ja" | "ko";
 
@@ -141,28 +151,53 @@ export async function fetchDocumentSource(
     fallbackToDefault = true
 ): Promise<TranslationSource | null> {
     const url = `${apiGatewayUrl}/api/v1/internal/documents/${docId}/text?parseMode=${encodeURIComponent(parseMode)}`;
-    try {
-        const res = await fetch(url);
-        if (res.ok) {
-            const data = await res.json() as any;
-            const text = typeof data?.text === "string" ? data.text.trim() : "";
-            if (text) {
-                return {
-                    id: safeTranslationId(docId, "document"),
-                    title: typeof data?.filename === "string" && data.filename.trim() ? data.filename.trim() : docId,
-                    text,
-                    docId,
-                    parseMode: data?.sourceParseMode === "default" || data?.sourceParseMode === "exact" ? data.sourceParseMode : parseMode,
-                    ...(data?.layout?.version === 1 && Array.isArray(data.layout.pages)
-                        ? { layout: data.layout as TranslationLayoutDocument }
-                        : {}),
-                };
+    const layoutDeadline = Date.now() + EXACT_LAYOUT_HANDOFF_TIMEOUT_MS;
+    let missingExactLayoutReads = 0;
+
+    while (true) {
+        try {
+            const res = await fetch(url);
+            if (res.ok) {
+                const data = await res.json() as any;
+                const text = typeof data?.text === "string" ? data.text.trim() : "";
+                if (text) {
+                    const layout = data?.layout?.version === 1 && Array.isArray(data.layout.pages)
+                        ? data.layout as TranslationLayoutDocument
+                        : undefined;
+                    const layoutExpected = parseMode === "exact"
+                        && Number(data?.extractionAudit?.layoutOcrRequestCount || 0) > 0;
+                    if (parseMode === "exact" && !layout) {
+                        missingExactLayoutReads += 1;
+                        const shouldRetry = Date.now() < layoutDeadline
+                            && (layoutExpected || missingExactLayoutReads === 1);
+                        if (shouldRetry) {
+                            await new Promise(resolve => setTimeout(resolve, EXACT_LAYOUT_HANDOFF_POLL_MS));
+                            continue;
+                        }
+                        if (layoutExpected) {
+                            throw new ExactLayoutHandoffError(
+                                `Exact layout hand-off timed out for docId=${docId} after ${missingExactLayoutReads} reads`,
+                            );
+                        }
+                    }
+                    return {
+                        id: safeTranslationId(docId, "document"),
+                        title: typeof data?.filename === "string" && data.filename.trim() ? data.filename.trim() : docId,
+                        text,
+                        docId,
+                        parseMode: data?.sourceParseMode === "default" || data?.sourceParseMode === "exact" ? data.sourceParseMode : parseMode,
+                        ...(layout ? { layout } : {}),
+                    };
+                }
+            } else {
+                console.warn(`[runTranslationFastPath] Failed to fetch source for docId=${docId}: status=${res.status}`);
             }
-        } else {
-            console.warn(`[runTranslationFastPath] Failed to fetch source for docId=${docId}: status=${res.status}`);
+        } catch (err: any) {
+            const message = String(err?.message || err);
+            if (err instanceof ExactLayoutHandoffError) throw err;
+            console.warn(`[runTranslationFastPath] Failed to fetch source for docId=${docId}: ${message}`);
         }
-    } catch (err: any) {
-        console.warn(`[runTranslationFastPath] Failed to fetch source for docId=${docId}: ${err?.message || err}`);
+        break;
     }
 
     if (parseMode === "exact" && fallbackToDefault) {

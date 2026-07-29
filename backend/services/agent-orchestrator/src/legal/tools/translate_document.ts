@@ -77,14 +77,19 @@ export const translate_document: Tool = {
         const resumedQaStatus = String((resumeDraftSegments as any)?.__qaStatus?.status || "");
         const resumedSegmentsRaw = globalVFS.read(checkpointPaths.segments);
         const resumedDraft = globalVFS.read(checkpointPaths.draft) || "";
+        const resumedLayout = checkpointPaths.layout
+            ? globalVFS.read(checkpointPaths.layout)
+            : undefined;
         if (["complete", "review_required"].includes(resumedQaStatus) && resumedSegmentsRaw && resumedDraft.trim()) {
             const resumedSegments = JSON.parse(resumedSegmentsRaw) as any[];
             globalVFS.write("segments.json", resumedSegmentsRaw);
             globalVFS.write("draft_segments.json", JSON.stringify(resumeDraftSegments, null, 2));
             globalVFS.write("draft.txt", resumedDraft);
+            if (resumedLayout) globalVFS.write("translation_layout.json", resumedLayout);
             bus?.emit_vfs("segments.json", resumedSegmentsRaw);
             bus?.emit_vfs("draft_segments.json", JSON.stringify(resumeDraftSegments, null, 2));
             bus?.emit_vfs("draft.txt", resumedDraft);
+            if (resumedLayout) bus?.emit_vfs("translation_layout.json", resumedLayout);
             bus?.emit_draft_snapshot(resumedDraft);
             return {
                 status: "translated",

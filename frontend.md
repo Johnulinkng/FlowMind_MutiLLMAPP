@@ -379,6 +379,8 @@ type VfsUpdateEvent = {
 | `translations/<docId>/draft.txt` | Named multi-file translation canvas content for one uploaded file |
 | `todos.txt` | Task progress indicator |
 
+Exact scanned-document translation waits for the layout cache hand-off before segment generation. If OCR reports layout work but the layout cache is still unavailable after the bounded hand-off window, the translation fails explicitly instead of silently falling back to a text-only canvas. A resumed QA-complete translation also restores `translation_layout.json` from its checkpoint before replaying the canvas.
+
 ### E. `reply_chunk`
 Streaming text chunks for conversational replies (non-document responses).
 

@@ -1143,6 +1143,45 @@ test("translation document source fetching does not downgrade exact parse mode",
         assert.strictEqual(sources[0]?.text, "fallback text");
         assert.strictEqual(sources[0]?.parseMode, "default");
     });
+
+    await t.test("waits for the exact layout hand-off before translating", async () => {
+        const urls: string[] = [];
+        (globalThis as any).fetch = async (url: unknown) => {
+            urls.push(String(url));
+            const base = {
+                filename: "layout.pdf",
+                text: "source text",
+                sourceParseMode: "exact",
+                extractionAudit: { layoutOcrRequestCount: 1 },
+            };
+            return {
+                ok: true,
+                status: 200,
+                json: async () => urls.length === 1
+                    ? base
+                    : {
+                        ...base,
+                        layout: {
+                            version: 1,
+                            docId: "doc_layout",
+                            filename: "layout.pdf",
+                            source: "gemini_layout",
+                            pages: [{ pageNumber: 1, width: 1000, height: 1000, blocks: [] }],
+                        },
+                    },
+            };
+        };
+
+        const sources = await fetchSourcesFromDocuments({
+            classifiedIntent: "translation",
+            attachmentDocIds: ["doc_layout"],
+            documentParseMode: "exact",
+            translationSourceParseModeByDocId: { doc_layout: "exact" },
+        } as any);
+
+        assert.strictEqual(urls.length, 2);
+        assert.strictEqual(sources[0]?.layout?.pages.length, 1);
+    });
 });
 
 test("AgentBus: event emission", async (t) => {
