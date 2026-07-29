@@ -866,7 +866,7 @@ Authenticated, ownership-checked PNG rendering of one PDF page. The translation 
 Authenticated, ownership-checked rendering for an immutable layout media block (`figure`, `formula`, or `barcode`). The gateway resolves the block from the server-side exact-layout cache and expands the crop to include its associated figure-text labels. A drawing-only page uses the complete region between the detected header and footer instead of trusting a partial OCR figure box; clients cannot supply an arbitrary crop rectangle.
 
 ### POST /api/v1/documents/:docId/pages/:pageNumber/blocks/:blockId/translated-image
-Authenticated translated-media renderer. The request body is `{ translationTargets: Record<segmentId, string> }`. The gateway accepts only segment IDs belonging to the server-owned layout, masks the original diagram-label pixels, and writes the latest translated labels back at their original coordinates and rotation. The canvas displays the resulting PNG as one translated image; transparent label hotspots reopen the existing paragraph editor and terminology controls in place rather than listing a separate “图中文字译文” section.
+Authenticated translated-media renderer. The request body carries both `{ translationTargets: Record<segmentId, string>, translationBlockTargets: Record<blockId, string> }`. `translationTargets` keeps the editable VFS segment contract, while `translationBlockTargets` bridges those targets to the server-owned exact-layout cache, whose persisted blocks predate segment assignment. The gateway resolves only block IDs from that owned layout, masks the original diagram-label pixels, and writes the latest translated labels back at their original coordinates and rotation. The canvas displays the resulting PNG as one translated image; transparent label hotspots reopen the existing paragraph editor and terminology controls in place rather than listing a separate “图中文字译文” section.
 
 ### POST /api/v1/documents/:docId/pages/:pageNumber/translated-image
 Whole-page translated-image fallback for pages whose OCR contains figure labels but no enclosing figure block. It renders only the body region between the preserved page bands, so the translated canvas does not duplicate the header or footer.
@@ -1010,7 +1010,16 @@ const response = await fetch(`/api/v1/cases/${caseId}/export/docx`, {
       translationLayoutDocId: translationLayout.docId,
       translationTargets: Object.fromEntries(
         orderedSegments.map((segment, index) => [segment.id, translatedParas[index] || ""])
-      )
+      ),
+      translationBlockTargets: Object.fromEntries(
+        translationLayout.pages.flatMap(page => page.blocks
+          .filter(block => block.segmentId)
+          .map(block => [
+            block.id,
+            translatedParas[segmentIndexById[block.segmentId!]] || ""
+          ])
+        )
+      ),
     } : {})
   })
 });
@@ -1027,10 +1036,11 @@ Request body is identical to DOCX:
   "draftContent": string;
   "translationLayoutDocId"?: string;
   "translationTargets"?: Record<string, string>;
+  "translationBlockTargets"?: Record<string, string>;
 }
 ```
 
-When the optional translation-layout fields are present, both DOCX and PDF rebuild the translated document from the server-owned layout cache: preserved media is embedded at its reading-order position and the latest edited target text is emitted by stable segment ID. This keeps pictures in exported files without flattening editable translations into a screenshot.
+When the optional translation-layout fields are present, both DOCX and PDF rebuild the translated document from the server-owned layout cache: preserved media is embedded at its reading-order position and the latest edited target text is resolved through the stable block-to-segment mapping. The block map is required because exact-layout persistence happens before the translation agent assigns segment IDs. This keeps pictures in exported files without flattening editable translations into a screenshot.
 
 The test translation benchmark must verify the complete delivery path when a layout contains preserved media: the block endpoint returns a valid PNG, DOCX has a ZIP signature plus a `word/media/` entry, and PDF has a valid PDF signature. Layout metadata alone is not sufficient acceptance evidence.
 

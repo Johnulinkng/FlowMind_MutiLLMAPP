@@ -26,6 +26,7 @@ export class CasesController {
         body: {
             translationLayoutDocId?: string;
             translationTargets?: Record<string, string>;
+            translationBlockTargets?: Record<string, string>;
         },
     ): Promise<TranslationLayoutExportOptions> {
         const docId = String(body.translationLayoutDocId || "").trim();
@@ -37,7 +38,8 @@ export class CasesController {
                 .filter(([segmentId, target]) => segmentId.trim().length > 0 && typeof target === "string")
                 .map(([segmentId, target]) => [segmentId, target]),
         );
-        return { translationLayoutDocId: docId, translationTargets };
+        const translationBlockTargets = this.sanitizeTranslationTargets(body.translationBlockTargets);
+        return { translationLayoutDocId: docId, translationTargets, translationBlockTargets };
     }
 
     @Post("cases")
@@ -315,6 +317,7 @@ export class CasesController {
             patentOffice?: PatentOfficeExportFormat;
             translationLayoutDocId?: string;
             translationTargets?: Record<string, string>;
+            translationBlockTargets?: Record<string, string>;
         }
     ) {
         const user = await this.authService.requireAuth(request);
@@ -343,6 +346,7 @@ export class CasesController {
             patentOffice?: PatentOfficeExportFormat;
             translationLayoutDocId?: string;
             translationTargets?: Record<string, string>;
+            translationBlockTargets?: Record<string, string>;
         }
     ) {
         const user = await this.authService.requireAuth(request);
@@ -440,7 +444,10 @@ export class CasesController {
         @Param("docId") docId: string,
         @Param("pageNumber") pageNumber: string,
         @Param("blockId") blockId: string,
-        @Body() body: { translationTargets?: Record<string, string> },
+        @Body() body: {
+            translationTargets?: Record<string, string>;
+            translationBlockTargets?: Record<string, string>;
+        },
         @Res() reply: FastifyReply,
     ) {
         const user = await this.authService.requireAuth(request);
@@ -451,6 +458,7 @@ export class CasesController {
             Number(pageNumber),
             blockId,
             this.sanitizeTranslationTargets(body.translationTargets),
+            this.sanitizeTranslationTargets(body.translationBlockTargets),
         );
         const { createReadStream } = await import("fs");
         return reply
@@ -464,7 +472,10 @@ export class CasesController {
         @Req() request: FastifyRequest,
         @Param("docId") docId: string,
         @Param("pageNumber") pageNumber: string,
-        @Body() body: { translationTargets?: Record<string, string> },
+        @Body() body: {
+            translationTargets?: Record<string, string>;
+            translationBlockTargets?: Record<string, string>;
+        },
         @Res() reply: FastifyReply,
     ) {
         const user = await this.authService.requireAuth(request);
@@ -474,6 +485,7 @@ export class CasesController {
             docId,
             Number(pageNumber),
             this.sanitizeTranslationTargets(body.translationTargets),
+            this.sanitizeTranslationTargets(body.translationBlockTargets),
         );
         const { createReadStream } = await import("fs");
         return reply

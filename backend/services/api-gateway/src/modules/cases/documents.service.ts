@@ -3677,6 +3677,7 @@ export class DocumentsService {
         pageNumber: number,
         blockId: string,
         translationTargets: Readonly<Record<string, string>>,
+        translationBlockTargets: Readonly<Record<string, string>> = {},
     ): Promise<string> {
         const doc = await this.store.documents.findOne({ id: docId });
         if (!doc) throw new NotFoundException("Document not found");
@@ -3695,6 +3696,7 @@ export class DocumentsService {
             `translated-block-${blockId}`,
             figureTextBlocks,
             translationTargets,
+            translationBlockTargets,
         );
     }
 
@@ -3702,6 +3704,7 @@ export class DocumentsService {
         docId: string,
         pageNumber: number,
         translationTargets: Readonly<Record<string, string>>,
+        translationBlockTargets: Readonly<Record<string, string>> = {},
     ): Promise<string> {
         const doc = await this.store.documents.findOne({ id: docId });
         if (!doc) throw new NotFoundException("Document not found");
@@ -3717,6 +3720,7 @@ export class DocumentsService {
             "translated-page",
             page.blocks.filter(block => block.kind === "figure_text"),
             translationTargets,
+            translationBlockTargets,
         );
     }
 
@@ -3745,12 +3749,17 @@ export class DocumentsService {
         regionKey: string,
         translatedBlocks: TranslationLayoutBlock[] = [],
         translationTargets: Readonly<Record<string, string>> = {},
+        translationBlockTargets: Readonly<Record<string, string>> = {},
     ): Promise<string> {
-        const translatedPayload = Object.fromEntries(
-            translatedBlocks
-                .filter(block => block.segmentId)
-                .map(block => [block.segmentId!, String(translationTargets[block.segmentId!] || "")]),
-        );
+        const translatedPayload: Record<string, string> = {};
+        for (const block of translatedBlocks) {
+            const target = String(
+                (block.segmentId ? translationTargets[block.segmentId] : undefined)
+                ?? translationBlockTargets[block.id]
+                ?? "",
+            );
+            if (target.trim()) translatedPayload[block.id] = target;
+        }
         const cropSignature = crypto
             .createHash("sha256")
             .update(JSON.stringify({
@@ -3807,6 +3816,7 @@ export class DocumentsService {
                     cropBox2d,
                     right - left,
                     bottom - top,
+                    translationBlockTargets,
                 );
                 if (overlay) {
                     pipeline.composite([{ input: Buffer.from(overlay) }]);

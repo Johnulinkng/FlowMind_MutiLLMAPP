@@ -64,9 +64,18 @@ function TranslatedMediaFigure({
         ),
         [item.relatedBlocks, targetTexts],
     );
+    const translationBlockTargets = useMemo(
+        () => Object.fromEntries(
+            item.relatedBlocks.map(({ block, segmentIndex }) => [
+                block.id,
+                targetTexts[segmentIndex] || "",
+            ]),
+        ),
+        [item.relatedBlocks, targetTexts],
+    );
     const translationPayload = useMemo(
-        () => JSON.stringify({ translationTargets }),
-        [translationTargets],
+        () => JSON.stringify({ translationTargets, translationBlockTargets }),
+        [translationBlockTargets, translationTargets],
     );
     const [translatedMediaUrl, setTranslatedMediaUrl] = useState<string | null>(null);
     const [isRenderingTranslation, setIsRenderingTranslation] = useState(false);

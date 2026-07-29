@@ -66,3 +66,26 @@ test("translated figure overlay preserves rotated label orientation", () => {
     assert.match(overlay, /rotate\(90 /);
     assert.ok(overlay.replace(/<[^>]+>/g, "").includes("Firewall"));
 });
+
+test("translated figure overlay resolves persisted layout blocks by block id", () => {
+    const cachedLabel: TranslationLayoutBlock = {
+        id: "page-3-block-007",
+        kind: "figure_text",
+        text: "Controller",
+        box2d: [250, 150, 310, 420],
+        rotation: 0,
+        readingOrder: 7,
+        translate: true,
+    };
+    const overlay = buildTranslatedFigureOverlaySvg(
+        [cachedLabel],
+        {},
+        [100, 0, 900, 1000],
+        1000,
+        800,
+        { "page-3-block-007": "控制器" },
+    )!;
+
+    assert.match(overlay, /控制器/);
+    assert.doesNotMatch(overlay, /Controller/);
+});

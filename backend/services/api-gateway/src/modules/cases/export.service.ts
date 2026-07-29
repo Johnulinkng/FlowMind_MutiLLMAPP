@@ -28,11 +28,12 @@ export interface ExportOptions {
     patentOffice?: PatentOfficeExportFormat;
     translationLayoutDocId?: string;
     translationTargets?: Record<string, string>;
+    translationBlockTargets?: Record<string, string>;
 }
 
 export type TranslationLayoutExportOptions = Pick<
     ExportOptions,
-    "translationLayoutDocId" | "translationTargets"
+    "translationLayoutDocId" | "translationTargets" | "translationBlockTargets"
 >;
 
 const execFileAsync = promisify(execFile);
@@ -475,7 +476,10 @@ export class ExportService {
         config: PatentOfficeExportConfig | null = null,
         options: ExportOptions = {},
     ): Promise<ExportBlock[]> {
-        if (options.translationLayoutDocId && options.translationTargets) {
+        if (
+            options.translationLayoutDocId
+            && (options.translationTargets || options.translationBlockTargets)
+        ) {
             const translationBlocks = await this.buildTranslationLayoutExportBlocks(options);
             if (translationBlocks.length > 0) return translationBlocks;
         }
@@ -538,15 +542,19 @@ export class ExportService {
         const layout = await this.documentsService.getDocumentTranslationLayout(docId);
         if (!layout) return [];
         const targets = options.translationTargets || {};
+        const blockTargets = options.translationBlockTargets || {};
+        const targetForBlock = (block: TranslationLayoutBlock) =>
+            (block.segmentId ? targets[block.segmentId] : undefined)
+            ?? blockTargets[block.id];
+        const hasTargetForBlock = (block: TranslationLayoutBlock) =>
+            typeof targetForBlock(block) === "string";
         const blocks: ExportBlock[] = [];
         const mediaKinds = new Set<TranslationLayoutBlock["kind"]>(["figure", "formula", "barcode"]);
 
         const orderedPages = [...layout.pages].sort((left, right) => left.pageNumber - right.pageNumber);
         for (const [pageIndex, page] of orderedPages.entries()) {
             const orderedBlocks = [...page.blocks].sort((left, right) => left.readingOrder - right.readingOrder);
-            const translatedBlocks = orderedBlocks.filter(
-                block => block.segmentId && Object.prototype.hasOwnProperty.call(targets, block.segmentId),
-            );
+            const translatedBlocks = orderedBlocks.filter(hasTargetForBlock);
             const mediaBlocks = orderedBlocks.filter(block => mediaKinds.has(block.kind));
             const figureTextBlocks = translatedBlocks.filter(block => block.kind === "figure_text");
             const proseBlocks = translatedBlocks.filter(block => block.kind !== "figure_text");
@@ -569,6 +577,7 @@ export class ExportService {
                         docId,
                         page.pageNumber,
                         targets,
+                        blockTargets,
                     ),
                     `page ${page.pageNumber}`,
                 );
@@ -583,6 +592,7 @@ export class ExportService {
                             page.pageNumber,
                             block.id,
                             targets,
+                            blockTargets,
                         ),
                         `page ${page.pageNumber} block ${block.id}`,
                     );
@@ -593,9 +603,9 @@ export class ExportService {
                     continue;
                 }
 
-                const segmentId = block.segmentId;
-                if (!segmentId || !Object.prototype.hasOwnProperty.call(targets, segmentId)) continue;
-                const lines = this.toExportLines(targets[segmentId] || "");
+                const target = targetForBlock(block);
+                if (typeof target !== "string") continue;
+                const lines = this.toExportLines(target);
                 if (lines.length > 0) blocks.push({ type: "text", lines });
             }
 

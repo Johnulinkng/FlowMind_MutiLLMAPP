@@ -10,12 +10,17 @@ export function buildTranslatedFigureOverlaySvg(
     cropBox2d: TranslationLayoutBox,
     imageWidth: number,
     imageHeight: number,
+    translationBlockTargets: Readonly<Record<string, string>> = {},
 ): string | null {
     const cropHeight = Math.max(1, cropBox2d[2] - cropBox2d[0]);
     const cropWidth = Math.max(1, cropBox2d[3] - cropBox2d[1]);
     const overlays = blocks.flatMap(block => {
         const segmentId = block.segmentId;
-        const translated = segmentId ? String(translationTargets[segmentId] || "").trim() : "";
+        const translated = String(
+            (segmentId ? translationTargets[segmentId] : undefined)
+            ?? translationBlockTargets[block.id]
+            ?? "",
+        ).trim();
         if (!translated) return [];
 
         const visualBox = resolveTranslationLayoutVisualBox(block);

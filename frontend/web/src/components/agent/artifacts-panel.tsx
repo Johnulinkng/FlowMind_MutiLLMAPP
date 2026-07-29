@@ -2435,6 +2435,23 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                                 displayParagraphs[index] || "",
                             ]),
                         ),
+                        translationBlockTargets: Object.fromEntries(
+                            translationLayout.pages.flatMap(page =>
+                                page.blocks
+                                    .filter(block => block.segmentId)
+                                    .map(block => {
+                                        const segmentIndex = block.segmentId
+                                            ? layoutSegmentIndexById[block.segmentId]
+                                            : undefined;
+                                        return [
+                                            block.id,
+                                            typeof segmentIndex === "number"
+                                                ? displayParagraphs[segmentIndex] || ""
+                                                : "",
+                                        ];
+                                    })
+                            ),
+                        ),
                     } : {}),
                 })
             });

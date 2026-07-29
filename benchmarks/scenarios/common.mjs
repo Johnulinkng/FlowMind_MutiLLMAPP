@@ -121,6 +121,13 @@ async function verifyTranslationMediaDelivery(client, caseId, files) {
       .filter(([segmentId, value]) => segmentId && typeof value?.target === "string")
       .map(([segmentId, value]) => [segmentId, value.target]),
   );
+  const blockTargets = Object.fromEntries(
+    pages.flatMap(page =>
+      (Array.isArray(page?.blocks) ? page.blocks : [])
+        .filter(block => block?.id && block?.segmentId && typeof targets[block.segmentId] === "string")
+        .map(block => [block.id, targets[block.segmentId]]),
+    ),
+  );
   const orderedMediaCandidates = [...mediaCandidates].sort((left, right) => {
     const hasTranslatedFigureText = ({ page }) => page.blocks.some(
       block => block?.kind === "figure_text" && block?.segmentId && targets[block.segmentId],
@@ -137,7 +144,13 @@ async function verifyTranslationMediaDelivery(client, caseId, files) {
       const image = await client.requestBuffer(imagePath, { method: "GET" });
       const translatedImage = await client.requestBuffer(
         `/api/v1/documents/${encodedDocId}/pages/${media.page.pageNumber}/blocks/${encodeURIComponent(media.block.id)}/translated-image`,
-        { method: "POST", body: { translationTargets: targets } },
+        {
+          method: "POST",
+          body: {
+            translationTargets: targets,
+            translationBlockTargets: blockTargets,
+          },
+        },
       );
       const imageIsPng =
         image.buffer.length >= 24
@@ -190,6 +203,7 @@ async function verifyTranslationMediaDelivery(client, caseId, files) {
     draftContent: Object.values(targets).join("\n\n"),
     translationLayoutDocId: layout.docId,
     translationTargets: targets,
+    translationBlockTargets: blockTargets,
   };
   const docx = await client.requestBuffer(
     `/api/v1/cases/${encodeURIComponent(caseId)}/export/docx`,
