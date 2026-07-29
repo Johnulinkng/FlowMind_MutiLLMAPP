@@ -3,7 +3,7 @@ name: Test diagnostic trigger
 on:
   workflow_dispatch:
 
-# Touch this file to read live test logs without restarting services.
+# Inspect the 2026-07-29 layout hand-off after exact extraction completes.
 
 jobs:
   trigger:
