@@ -1,0 +1,45 @@
+name: Live translation diagnostic
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+
+jobs:
+  logs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Read live test translation logs
+        shell: bash
+        env:
+          SSH_KEY: ${{ secrets.ALIYUN_SSH_KEY }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/flowmind-test
+          chmod 600 ~/.ssh/flowmind-test
+          status=1
+          for attempt in 1 2 3 4 5 6; do
+            if ssh -i ~/.ssh/flowmind-test \
+              -o BatchMode=yes \
+              -o StrictHostKeyChecking=accept-new \
+              -o ConnectTimeout=20 \
+              root@47.237.195.61 \
+              'cd /root/FlowMind/deploy && docker compose ps && docker compose logs --since=35m --tail=5000 api-gateway agent-orchestrator' \
+              > diagnostic.log 2>&1; then
+              status=0
+              break
+            fi
+            echo "SSH diagnostic attempt ${attempt} failed; retrying."
+            sleep 10
+          done
+          tail -c 120000 diagnostic.log
+          exit "$status"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-translation-diagnostic
+          path: diagnostic.log
+          if-no-files-found: error
