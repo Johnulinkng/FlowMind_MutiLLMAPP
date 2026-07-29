@@ -1,5 +1,5 @@
 name: Deploy test once
-# trigger: deploy translated media and enforce test relay guardrails
+# trigger: deploy block-bound translated media and structured exports
 
 on:
   push:
