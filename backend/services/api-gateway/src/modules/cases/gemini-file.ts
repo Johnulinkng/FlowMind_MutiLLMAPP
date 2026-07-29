@@ -63,8 +63,8 @@ function getInlineTimeoutMs(): number {
 }
 
 export function getGeminiLayoutTimeoutMs(): number {
-    const parsed = Number(process.env.GEMINI_LAYOUT_TIMEOUT_MS || 90_000);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : 90_000;
+    const parsed = Number(process.env.GEMINI_LAYOUT_TIMEOUT_MS || 60_000);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 60_000;
 }
 
 function getInlineMaxOutputTokens(): number {

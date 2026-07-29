@@ -1534,7 +1534,7 @@ test("Gemini OCR disables expensive thinking by default and keeps an explicit au
         process.env.GEMINI_OCR_THINKING_BUDGET = "not-a-number";
         assert.deepStrictEqual(buildGeminiOcrGenerationConfig().thinkingConfig, { thinkingBudget: 0 });
         delete process.env.GEMINI_LAYOUT_TIMEOUT_MS;
-        assert.strictEqual(getGeminiLayoutTimeoutMs(), 90_000);
+        assert.strictEqual(getGeminiLayoutTimeoutMs(), 60_000);
         process.env.GEMINI_LAYOUT_TIMEOUT_MS = "75000";
         assert.strictEqual(getGeminiLayoutTimeoutMs(), 75_000);
     } finally {

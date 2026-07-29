@@ -11,7 +11,7 @@ export type DocumentBatchOcrInput = { id: string; localPath: string; filename: s
 
 const DOCUMENT_OCR_GLOBAL_CONCURRENCY = Math.max(
     1,
-    Number(process.env.DOCUMENT_OCR_GLOBAL_CONCURRENCY || 6),
+    Number(process.env.DOCUMENT_OCR_GLOBAL_CONCURRENCY || 3),
 );
 const documentOcrLimiter = new AsyncConcurrencyLimiter(DOCUMENT_OCR_GLOBAL_CONCURRENCY);
 
