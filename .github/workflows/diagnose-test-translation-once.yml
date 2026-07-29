@@ -39,9 +39,21 @@ jobs:
           docker compose exec -T agent-orchestrator sh -c '
             printf "TRANSLATION_BATCH_CONCURRENCY=%s\n" "$TRANSLATION_BATCH_CONCURRENCY"
           '
-          docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' flowmind-api-gateway \
-            | grep -E '^(DOCUMENT_OCR_GLOBAL_CONCURRENCY|EXACT_LAYOUT_OCR_CONCURRENCY|EXACT_PAGED_OCR_CONCURRENCY|GEMINI_INLINE_TIMEOUT_MS|GEMINI_LAYOUT_TIMEOUT_MS|GEMINI_OCR_THINKING_BUDGET)=' \
-            | sort
+          docker inspect flowmind-api-gateway | python3 -c '
+          import json, sys
+          keys = [
+              "DOCUMENT_OCR_GLOBAL_CONCURRENCY",
+              "EXACT_LAYOUT_OCR_CONCURRENCY",
+              "EXACT_PAGED_OCR_CONCURRENCY",
+              "GEMINI_INLINE_TIMEOUT_MS",
+              "GEMINI_LAYOUT_TIMEOUT_MS",
+              "GEMINI_OCR_THINKING_BUDGET",
+          ]
+          values = dict(item.split("=", 1) for item in json.load(sys.stdin)[0]["Config"]["Env"] if "=" in item)
+          for key in keys:
+              value = values.get(key, "missing")
+              print(f"{key}={value}")
+          '
           docker compose logs --since=8h --tail=5000 api-gateway agent-orchestrator \
             | grep -Ei 'DocumentLayout|DocumentPDF|GeminiFile|TranslationHeartbeat|WorkflowHeartbeat|WorkflowTask|draft_oa_reply|translation|segment|batch|retry|attempt|429|rate|timeout|reconcil|elapsedMs|durationMs' \
             | tail -n 1200 || true
