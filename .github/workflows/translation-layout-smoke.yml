@@ -32,8 +32,8 @@ jobs:
       - name: Run fresh exact OCR and translation
         shell: bash
         env:
-          FLOWMIND_BENCH_IDENTIFIER: ${{ secrets.FLOWMIND_TEST_IDENTIFIER }}
-          FLOWMIND_BENCH_PASSWORD: ${{ secrets.FLOWMIND_TEST_PASSWORD }}
+          FLOWMIND_BENCH_IDENTIFIER: ${{ secrets.ADMIN_EMAIL }}
+          FLOWMIND_BENCH_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
         run: |
           mkdir -p benchmarks/results
           node scripts/benchmark-flowmind.mjs \
