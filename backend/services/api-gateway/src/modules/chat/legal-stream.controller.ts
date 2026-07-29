@@ -28,7 +28,11 @@ import {
     type GeminiUploadState,
     isWordDocumentExtension
 } from "./attachment-context-decision";
-import { selectAttachmentDocIdsForTranslation, uniqueDocIds } from "./translation-attachment-scope";
+import {
+    resolveTranslationSourceScope,
+    selectAttachmentDocIdsForTranslation,
+    uniqueDocIds,
+} from "./translation-attachment-scope";
 import {
     buildIntentClassifierQuery,
     buildRecentIntentContext,
@@ -1469,8 +1473,8 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 }
 
                 translationTargetLanguage = intent?.targetLanguage || null;
-                translationSourceScope = intent?.sourceScope === "attached_files" || intent?.sourceScope === "inline_text"
-                    ? intent.sourceScope
+                translationSourceScope = isTranslationIntent
+                    ? resolveTranslationSourceScope(intent?.sourceScope, currentClassifierAttachmentDocIds)
                     : "none";
                 if (workflowTask) {
                     await this.workflowTaskService.setIntent(

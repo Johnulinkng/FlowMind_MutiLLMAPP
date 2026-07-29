@@ -1,5 +1,5 @@
 name: Deploy test once
-# trigger: deploy block-bound translated media and structured exports
+# trigger: keep current-turn translation attachments authoritative for layout hand-off
 
 on:
   push:

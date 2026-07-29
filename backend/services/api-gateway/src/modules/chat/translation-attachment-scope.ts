@@ -18,3 +18,15 @@ export function selectAttachmentDocIdsForTranslation(
     if (current.length > 0) return current;
     return uniqueDocIds(availableDocIds);
 }
+
+export type TranslationSourceScope = "attached_files" | "inline_text" | "none";
+
+export function resolveTranslationSourceScope(
+    modelScope: unknown,
+    currentTurnDocIds: readonly string[],
+): TranslationSourceScope {
+    if (uniqueDocIds(currentTurnDocIds).length > 0) return "attached_files";
+    return modelScope === "attached_files" || modelScope === "inline_text"
+        ? modelScope
+        : "none";
+}
