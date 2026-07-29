@@ -160,6 +160,74 @@ jobs:
             }));
             console.log("RECENT_LEGAL_WORKFLOW_AUDIT");
             console.log(JSON.stringify(audit, null, 2));
+            const latestTranslation = tasks.find(task => task.intent === "translation");
+            if (latestTranslation?.sessionId) {
+              const canvas = await db.collection("canvas_payloads")
+                .find({ sessionId: latestTranslation.sessionId })
+                .sort({ updatedAt: -1 })
+                .limit(1)
+                .next();
+              const files = canvas?.files || {};
+              const parseFile = (name, fallback) => {
+                try {
+                  return JSON.parse(files[name] || JSON.stringify(fallback));
+                } catch {
+                  return fallback;
+                }
+              };
+              const layout = parseFile("translation_layout.json", null);
+              const segments = parseFile("segments.json", []);
+              const drafts = parseFile("draft_segments.json", {});
+              const segmentById = new Map(segments.map(segment => [segment.id, segment]));
+              const inspectedPages = new Set([2, 18]);
+              const pageAudit = (layout?.pages || [])
+                .filter(page => inspectedPages.has(page.pageNumber))
+                .map(page => ({
+                  pageNumber: page.pageNumber,
+                  blocks: (page.blocks || []).map(block => ({
+                    id: block.id,
+                    kind: block.kind,
+                    text: block.text,
+                    box2d: block.box2d,
+                    rotation: block.rotation,
+                    readingOrder: block.readingOrder,
+                    segmentId: block.segmentId,
+                    segmentOrder: segmentById.get(block.segmentId)?.order,
+                    source: segmentById.get(block.segmentId)?.source,
+                    target: drafts[block.segmentId]?.target
+                  }))
+                }));
+              const visualAudit = (layout?.pages || [])
+                .map(page => ({
+                  pageNumber: page.pageNumber,
+                  figures: (page.blocks || [])
+                    .filter(block => ["figure", "formula", "barcode"].includes(block.kind))
+                    .map(block => ({ id: block.id, kind: block.kind, box2d: block.box2d })),
+                  figureText: (page.blocks || [])
+                    .filter(block => block.kind === "figure_text")
+                    .map(block => ({
+                      id: block.id,
+                      text: block.text,
+                      box2d: block.box2d,
+                      rotation: block.rotation,
+                      segmentId: block.segmentId,
+                      target: drafts[block.segmentId]?.target
+                    })),
+                  headers: (page.blocks || []).filter(block => block.kind === "header").map(block => block.box2d),
+                  footers: (page.blocks || []).filter(block => block.kind === "footer").map(block => block.box2d)
+                }))
+                .filter(page => page.figures.length || page.figureText.length || page.headers.length || page.footers.length);
+              console.log("LATEST_TRANSLATION_LAYOUT_AUDIT");
+              console.log(JSON.stringify({
+                taskId: latestTranslation.id,
+                sessionId: latestTranslation.sessionId,
+                canvasId: canvas?.id,
+                docId: layout?.docId,
+                pageCount: layout?.pages?.length || 0,
+                pageAudit,
+                visualAudit
+              }, null, 2));
+            }
             await client.close();
           })().catch(error => {
             console.error(error);
