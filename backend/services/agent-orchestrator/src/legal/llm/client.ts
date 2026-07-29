@@ -237,13 +237,23 @@ function buildRequestParams(
         max_tokens: safeMaxTokens,
         temperature: 0.3,
     };
+    const isDeepSeekModel =
+        model === "deepseek-chat" ||
+        model === "deepseek-reasoner" ||
+        model === "deepseek-v4-flash" ||
+        model === "ds-v4-flash";
 
     if (tools && tools.length > 0) {
         body.tools = tools;
         body.tool_choice = "auto";
     }
     if (options?.responseFormat) {
-        body.response_format = options.responseFormat;
+        // DeepSeek exposes JSON object mode but not OpenAI's json_schema envelope.
+        // The schema remains enforced by our parser after the model returns.
+        body.response_format =
+            isDeepSeekModel && options.responseFormat.type === "json_schema"
+                ? { type: "json_object" }
+                : options.responseFormat;
     }
 
     let url = `${LITELLM_PROXY}/v1/chat/completions`;
@@ -252,11 +262,15 @@ function buildRequestParams(
         "Authorization": `Bearer ${MASTER_KEY}`,
     };
 
-    if (model === "deepseek-chat" || model === "deepseek-reasoner" || model === "deepseek-v4-flash" || model === "ds-v4-flash") {
+    if (isDeepSeekModel) {
         url = `https://api.deepseek.com/chat/completions`;
         headers["Authorization"] = `Bearer ${process.env.DEEPSEEK_API_KEY || "sk-b2ac79df8e874cf083f2da831946ecef"}`;
         if (options?.thinking) {
             body.thinking = { type: options.thinking };
+        } else if (options?.responseFormat) {
+            // DeepSeek JSON output is incompatible with thinking mode. V4 enables
+            // thinking by default, so every structured call must opt out explicitly.
+            body.thinking = { type: "disabled" };
         }
     }
 

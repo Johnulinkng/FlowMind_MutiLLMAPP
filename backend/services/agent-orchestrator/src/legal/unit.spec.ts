@@ -1861,6 +1861,50 @@ test("LLM client keeps DeepSeek JSON mode and can disable thinking for determini
     }
 });
 
+test("LLM client adapts JSON schema calls for DeepSeek V4 structured classifiers", async () => {
+    const { chatCompletion } = await import("./llm/client");
+    const originalFetch = globalThis.fetch;
+    let requestBody: any;
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+        requestBody = JSON.parse(String(init?.body || "{}"));
+        return new Response(JSON.stringify({
+            id: "response_classifier",
+            model: "deepseek-v4-flash",
+            usage: { prompt_tokens: 10, completion_tokens: 8, total_tokens: 18 },
+            choices: [{
+                message: {
+                    role: "assistant",
+                    content: "{\"intent\":\"translation\",\"isTranslation\":true}",
+                },
+                finish_reason: "stop",
+            }],
+        }), { status: 200 });
+    }) as any;
+    try {
+        await chatCompletion(
+            "ds-v4-flash",
+            [{ role: "user", content: "classify" }],
+            undefined,
+            1024,
+            0,
+            {
+                responseFormat: {
+                    type: "json_schema",
+                    json_schema: {
+                        name: "intent",
+                        schema: { type: "object" },
+                    },
+                },
+            },
+        );
+        assert.deepEqual(requestBody.response_format, { type: "json_object" });
+        assert.deepEqual(requestBody.thinking, { type: "disabled" });
+        assert.equal(requestBody.model, "deepseek-v4-flash");
+    } finally {
+        globalThis.fetch = originalFetch;
+    }
+});
+
 test("draft_oa_reply: Situation B and duplicate claims tab test", async (t) => {
     const {
         buildClaimAmendmentFromText,
