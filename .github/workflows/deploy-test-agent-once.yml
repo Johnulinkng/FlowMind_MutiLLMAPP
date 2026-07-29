@@ -5,6 +5,7 @@ on:
 
 # Touch this file to run the existing staged test deployment in agent-only mode.
 # Triggered after translation JSON-mode and reasoning controls on 2026-07-29.
+# Triggered again after DeepSeek V4 structured-intent compatibility repair.
 
 jobs:
   trigger:
