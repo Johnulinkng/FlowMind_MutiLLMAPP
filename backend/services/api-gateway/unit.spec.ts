@@ -1515,19 +1515,33 @@ test("GeminiFile: file upload availability follows inline transport config", asy
     }
 });
 
-test("Gemini OCR thinking budget remains automatic unless an A/B value is explicit", async () => {
-    const { buildGeminiOcrGenerationConfig } = await import("./src/modules/cases/gemini-file");
+test("Gemini OCR disables expensive thinking by default and keeps an explicit auto escape hatch", async () => {
+    const {
+        buildGeminiOcrGenerationConfig,
+        getGeminiLayoutTimeoutMs,
+    } = await import("./src/modules/cases/gemini-file");
     const original = process.env.GEMINI_OCR_THINKING_BUDGET;
+    const originalLayoutTimeout = process.env.GEMINI_LAYOUT_TIMEOUT_MS;
     try {
         delete process.env.GEMINI_OCR_THINKING_BUDGET;
-        assert.strictEqual("thinkingConfig" in buildGeminiOcrGenerationConfig(), false);
+        assert.deepStrictEqual(buildGeminiOcrGenerationConfig().thinkingConfig, { thinkingBudget: 0 });
+        process.env.GEMINI_OCR_THINKING_BUDGET = "";
+        assert.deepStrictEqual(buildGeminiOcrGenerationConfig().thinkingConfig, { thinkingBudget: 0 });
         process.env.GEMINI_OCR_THINKING_BUDGET = "0";
         assert.deepStrictEqual(buildGeminiOcrGenerationConfig().thinkingConfig, { thinkingBudget: 0 });
-        process.env.GEMINI_OCR_THINKING_BUDGET = "not-a-number";
+        process.env.GEMINI_OCR_THINKING_BUDGET = "auto";
         assert.strictEqual("thinkingConfig" in buildGeminiOcrGenerationConfig(), false);
+        process.env.GEMINI_OCR_THINKING_BUDGET = "not-a-number";
+        assert.deepStrictEqual(buildGeminiOcrGenerationConfig().thinkingConfig, { thinkingBudget: 0 });
+        delete process.env.GEMINI_LAYOUT_TIMEOUT_MS;
+        assert.strictEqual(getGeminiLayoutTimeoutMs(), 90_000);
+        process.env.GEMINI_LAYOUT_TIMEOUT_MS = "75000";
+        assert.strictEqual(getGeminiLayoutTimeoutMs(), 75_000);
     } finally {
         if (original === undefined) delete process.env.GEMINI_OCR_THINKING_BUDGET;
         else process.env.GEMINI_OCR_THINKING_BUDGET = original;
+        if (originalLayoutTimeout === undefined) delete process.env.GEMINI_LAYOUT_TIMEOUT_MS;
+        else process.env.GEMINI_LAYOUT_TIMEOUT_MS = originalLayoutTimeout;
     }
 });
 

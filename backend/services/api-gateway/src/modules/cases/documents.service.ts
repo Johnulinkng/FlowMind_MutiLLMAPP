@@ -50,10 +50,10 @@ const EXACT_PAGED_OCR_CONCURRENCY = Number(process.env.EXACT_PAGED_OCR_CONCURREN
 const EXACT_PDF_OCR_BATCH_SIZE = Math.min(4, Math.max(2, Number(process.env.EXACT_PDF_OCR_BATCH_SIZE || 3)));
 const EXACT_LAYOUT_OCR_BATCH_SIZE = Math.min(3, Math.max(1, Number(process.env.EXACT_LAYOUT_OCR_BATCH_SIZE || 1)));
 const EXACT_LAYOUT_OCR_CONCURRENCY = Math.min(4, Math.max(1, Number(process.env.EXACT_LAYOUT_OCR_CONCURRENCY || 4)));
-const EXACT_LAYOUT_OCR_RETRIES = Math.min(6, Math.max(2, Number(process.env.EXACT_LAYOUT_OCR_RETRIES || 4)));
+const EXACT_LAYOUT_OCR_RETRIES = Math.min(4, Math.max(2, Number(process.env.EXACT_LAYOUT_OCR_RETRIES || 2)));
 const EXACT_LAYOUT_OCR_RECOVERY_RETRIES = Math.min(
-    6,
-    Math.max(2, Number(process.env.EXACT_LAYOUT_OCR_RECOVERY_RETRIES || 4)),
+    4,
+    Math.max(2, Number(process.env.EXACT_LAYOUT_OCR_RECOVERY_RETRIES || 2)),
 );
 const EXACT_SCAN_BATCH_THRESHOLD = Math.min(1, Math.max(0.5, Number(process.env.EXACT_SCAN_BATCH_THRESHOLD || 0.8)));
 const EXACT_PAGE_FAILED_PLACEHOLDER = "[PAGE_OCR_FAILED]";

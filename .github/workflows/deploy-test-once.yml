@@ -1,5 +1,5 @@
 name: Deploy test once
-# trigger: preserve translated media blocks and share OCR provider capacity
+# trigger: preserve translated media blocks and bound layout OCR latency
 
 on:
   push:
@@ -163,6 +163,10 @@ jobs:
         with:
           node-version: 22
 
+      - name: Capture OCR log window
+        shell: bash
+        run: echo "OCR_LOG_SINCE=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+
       - name: Run full scanned patent translation
         shell: bash
         env:
@@ -210,6 +214,36 @@ jobs:
           if (-not $data.canvasAudit.mediaDelivery.docxHasMediaEntry) { throw "Structured translation DOCX export has no embedded image" }
           if (-not $data.canvasAudit.mediaDelivery.pdfSignature) { throw "Structured translation PDF export is invalid" }
 
+      - name: Verify OCR latency guardrails
+        shell: bash
+        env:
+          SSH_KEY: ${{ secrets.ALIYUN_SSH_KEY }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/flowmind-test
+          chmod 600 ~/.ssh/flowmind-test
+          ssh -i ~/.ssh/flowmind-test \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=accept-new \
+            -o ConnectTimeout=20 \
+            root@47.237.195.61 \
+            "cd /root/FlowMind/deploy && docker compose logs --since='$OCR_LOG_SINCE' api-gateway" \
+            > benchmarks/results/full-translation-layout-api.log
+          layout_lines="$(grep -F '[GeminiFile] Layout batch extracted' benchmarks/results/full-translation-layout-api.log || true)"
+          if [ -z "$layout_lines" ]; then
+            echo "No layout OCR completion logs were found."
+            exit 1
+          fi
+          if printf '%s\n' "$layout_lines" | grep -Fv 'thoughtsTokens=0' >/dev/null; then
+            echo "A layout OCR request used an unexpected thinking budget."
+            printf '%s\n' "$layout_lines"
+            exit 1
+          fi
+          if grep -F 'Batch inline generateContent timed out' benchmarks/results/full-translation-layout-api.log >/dev/null; then
+            echo "A layout OCR request reached its deadline and retried."
+            exit 1
+          fi
+
       - name: Publish acceptance marker
         if: always()
         shell: bash
@@ -232,7 +266,9 @@ jobs:
             ')"
           else
             suffix=failure
-            details="$(tail -c 16000 benchmarks/results/full-translation-layout-acceptance.log 2>/dev/null || true)"
+            details="$(tail -c 12000 benchmarks/results/full-translation-layout-acceptance.log 2>/dev/null || true)"
+            details="${details}
+$(tail -c 4000 benchmarks/results/full-translation-layout-api.log 2>/dev/null || true)"
             if [ -z "$details" ]; then details="Acceptance failed before producing a benchmark log."; fi
           fi
           marker="full-translation-layout-${GITHUB_SHA}-${suffix}"

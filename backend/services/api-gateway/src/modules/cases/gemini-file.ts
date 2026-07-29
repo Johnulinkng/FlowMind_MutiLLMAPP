@@ -62,6 +62,11 @@ function getInlineTimeoutMs(): number {
     return Number.isFinite(parsed) && parsed > 0 ? parsed : 120_000;
 }
 
+export function getGeminiLayoutTimeoutMs(): number {
+    const parsed = Number(process.env.GEMINI_LAYOUT_TIMEOUT_MS || 90_000);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 90_000;
+}
+
 function getInlineMaxOutputTokens(): number {
     const parsed = Number(process.env.GEMINI_INLINE_MAX_OUTPUT_TOKENS || 16384);
     return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 16384;
@@ -334,6 +339,7 @@ async function runGeminiInlineBatch(
     options?: {
         cancellationCheck?: GeminiCancellationCheck;
         responseSchema?: Record<string, unknown>;
+        timeoutMs?: number;
     },
 ): Promise<GeminiInlineBatchResponse> {
     const totalStartMs = Date.now();
@@ -347,7 +353,7 @@ async function runGeminiInlineBatch(
     })));
     const inputBytes = inlineInputs.reduce((sum, item) => sum + Buffer.byteLength(item.inline.data, "base64"), 0);
     const controller = new AbortController();
-    const timeoutMs = getInlineTimeoutMs();
+    const timeoutMs = options?.timeoutMs || getInlineTimeoutMs();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     const model = getGeminiFileModel();
     const url = `${getGeminiBaseUrl()}/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -617,6 +623,7 @@ export async function extractLayoutWithGeminiBatch(
     ], {
         ...options,
         responseSchema: buildLayoutResponseSchema(inputs.length),
+        timeoutMs: getGeminiLayoutTimeoutMs(),
     });
     const result = parseLayoutBatchOcrResponse(response.rawText, inputs.map(input => input.id));
     console.log(
@@ -631,9 +638,13 @@ export async function extractLayoutWithGeminiBatch(
 
 export function buildGeminiOcrGenerationConfig() {
     const rawThinkingBudget = process.env.GEMINI_OCR_THINKING_BUDGET;
-    const thinkingBudget = rawThinkingBudget === undefined || rawThinkingBudget.trim() === ""
+    const normalizedThinkingBudget = rawThinkingBudget?.trim().toLowerCase();
+    const configuredThinkingBudget = Number(normalizedThinkingBudget);
+    const thinkingBudget = normalizedThinkingBudget === "auto"
         ? undefined
-        : Number(rawThinkingBudget);
+        : Number.isInteger(configuredThinkingBudget) && configuredThinkingBudget >= 0
+            ? configuredThinkingBudget
+            : 0;
     return {
         temperature: 0,
         maxOutputTokens: getInlineMaxOutputTokens(),

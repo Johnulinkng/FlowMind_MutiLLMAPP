@@ -152,7 +152,7 @@ async function main() {
   for (const budget of budgets) {
     if (budget !== "current") {
       if (!ssh.key) throw new Error("Changing thinking budget requires --ssh-key.");
-      const envValue = budget === "auto" ? "" : budget;
+      const envValue = budget === "auto" ? "auto" : budget;
       const recreate = `cd ${shellQuote(remoteDir)}/deploy && GEMINI_OCR_THINKING_BUDGET=${shellQuote(envValue)} docker compose up -d --force-recreate api-gateway && sleep 30 && docker compose ps api-gateway`;
       await sshRun({ ...ssh, command: `bash -lc ${shellQuote(recreate)}` });
     }
