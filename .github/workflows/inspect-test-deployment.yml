@@ -1,0 +1,36 @@
+name: Inspect test deployment
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read test host state
+        shell: bash
+        env:
+          SSH_KEY: ${{ secrets.ALIYUN_SSH_KEY }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/flowmind-test
+          chmod 600 ~/.ssh/flowmind-test
+          ssh -i ~/.ssh/flowmind-test \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=accept-new \
+            -o ConnectTimeout=20 \
+            root@47.237.195.61 \
+            'date
+            cd /root/FlowMind
+            git rev-parse --short HEAD
+            cd deploy
+            docker compose ps
+            docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Image}}"
+            free -m
+            df -h /
+            ps -eo pid,ppid,%mem,%cpu,etime,cmd --sort=-%mem | head -40
+            docker compose logs --since=30m --tail=200 web caddy'
