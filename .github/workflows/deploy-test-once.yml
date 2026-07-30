@@ -5,6 +5,7 @@ name: Deploy test once
 # trigger: keep dense translated source pages within their original section
 # trigger: remove raster media from translated header and footer bands
 # trigger: preserve complete translated document layout and close OCR lifecycle
+# trigger: materialize translated figure overlays before API export composition
 
 on:
   push:
