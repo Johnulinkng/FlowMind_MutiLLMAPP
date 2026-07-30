@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   web:
-    if: ${{ !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-agent-once.yml') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-acceptance-once.yml') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-diagnostic-once.yml') }}
+    if: ${{ !contains(github.event.head_commit.message, '[deploy-api-only]') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-agent-once.yml') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-acceptance-once.yml') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-diagnostic-once.yml') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -62,7 +62,7 @@ jobs:
             trap - EXIT
 
   agent:
-    if: ${{ always() && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-web-once.yml') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-acceptance-once.yml') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-diagnostic-once.yml') && (contains(toJSON(github.event.commits), '.github/workflows/deploy-test-agent-once.yml') || needs.web.result == 'success') }}
+    if: ${{ always() && !contains(github.event.head_commit.message, '[deploy-api-only]') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-web-once.yml') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-acceptance-once.yml') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-diagnostic-once.yml') && (contains(toJSON(github.event.commits), '.github/workflows/deploy-test-agent-once.yml') || needs.web.result == 'success') }}
     needs: web
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -98,7 +98,7 @@ jobs:
             trap - EXIT
 
   api:
-    if: ${{ always() && needs.agent.result == 'success' && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-agent-once.yml') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-acceptance-once.yml') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-diagnostic-once.yml') }}
+    if: ${{ always() && (contains(github.event.head_commit.message, '[deploy-api-only]') || needs.agent.result == 'success') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-agent-once.yml') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-acceptance-once.yml') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-diagnostic-once.yml') }}
     needs: agent
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -156,6 +156,10 @@ jobs:
               [ "${{ needs.web.result }}" = "skipped" ] \
               && [ "${{ needs.agent.result }}" = "success" ] \
               && [ "${{ needs.api.result }}" = "skipped" ]; \
+            } || { \
+              [ "${{ needs.web.result }}" = "skipped" ] \
+              && [ "${{ needs.agent.result }}" = "skipped" ] \
+              && [ "${{ needs.api.result }}" = "success" ]; \
             }; then
             suffix=success
           else

@@ -283,7 +283,7 @@ export class ExportService {
                     ...(page.footerItems.length > 0
                         ? { footers: { default: new Footer({ children: this.buildDocxBandChildren(page.footerItems, "footer") }) } }
                         : {}),
-                    children: this.buildDocxChildren(page.body),
+                    children: this.buildDocxChildren(page.body, null, true),
                 }));
                 const document = new Document({
                     sections,
@@ -332,6 +332,7 @@ export class ExportService {
     private buildDocxChildren(
         blocks: readonly ExportBlock[],
         config: PatentOfficeExportConfig | null = null,
+        compactSourcePage = false,
     ): Array<Paragraph | Table> {
         const children: Array<Paragraph | Table> = [];
         for (const block of blocks) {
@@ -355,12 +356,12 @@ export class ExportService {
                             height: Math.max(1, Math.floor(block.height * scale)),
                         },
                     })],
-                    spacing: { after: 180 },
+                    spacing: { after: compactSourcePage ? 60 : 180 },
                 }));
                 continue;
             }
             if (block.type === "table") {
-                children.push(this.buildDocxTable(block));
+                children.push(this.buildDocxTable(block, compactSourcePage));
                 continue;
             }
             for (const line of block.lines) {
@@ -370,11 +371,15 @@ export class ExportService {
                     alignment: this.docxAlignment(style?.align),
                     children: [new TextRun({
                         text: `${prefix}${line.text}`,
-                        size: line.level === 1 ? 36 : line.level === 2 ? 30 : line.level === 3 ? 26 : 24,
+                        size: compactSourcePage
+                            ? line.level === 1 ? 22 : line.level === 2 ? 20 : line.level === 3 ? 19 : 18
+                            : line.level === 1 ? 36 : line.level === 2 ? 30 : line.level === 3 ? 26 : 24,
                         bold: style?.bold ?? line.level > 0,
                         italics: style?.italic,
                     })],
-                    spacing: config
+                    spacing: compactSourcePage
+                        ? { after: line.level > 0 ? 70 : 36, line: 220 }
+                        : config
                         ? { after: line.level > 0 ? 240 : 180, line: 360 }
                         : { after: line.level > 0 ? 240 : 140 },
                 }));
@@ -383,7 +388,10 @@ export class ExportService {
         return children;
     }
 
-    private buildDocxTable(block: Extract<ExportBlock, { type: "table" }>): Table {
+    private buildDocxTable(
+        block: Extract<ExportBlock, { type: "table" }>,
+        compactSourcePage = false,
+    ): Table {
         const border = { style: BorderStyle.SINGLE, size: 4, color: "5B625D" };
         const occupied = new Set<string>();
         const rows: TableRow[] = [];
@@ -421,12 +429,14 @@ export class ExportService {
                     columnSpan: cell.columnSpan,
                     rowSpan: cell.rowSpan,
                     verticalAlign: VerticalAlign.CENTER,
-                    margins: { top: 90, bottom: 90, left: 110, right: 110 },
+                    margins: compactSourcePage
+                        ? { top: 50, bottom: 50, left: 70, right: 70 }
+                        : { top: 90, bottom: 90, left: 110, right: 110 },
                     children: [new Paragraph({
                         alignment: this.docxAlignment(cell.align),
                         children: [new TextRun({
                             text: cell.text,
-                            size: 20,
+                            size: compactSourcePage ? 18 : 20,
                             bold: cell.bold,
                             italics: cell.italic,
                         })],
@@ -490,22 +500,30 @@ export class ExportService {
                 resolveTranslationLayoutVisualBox(left.block)[1]
                 - resolveTranslationLayoutVisualBox(right.block)[1]
             );
-            const slots: Array<{ width: number; item?: ExportBandItem }> = [];
-            let cursor = 0;
-            for (const item of ordered) {
+            const weights = ordered.map(item => {
                 const box = resolveTranslationLayoutVisualBox(item.block);
-                if (box[1] > cursor + 8) slots.push({ width: box[1] - cursor });
-                slots.push({ width: Math.max(20, box[3] - box[1]), item });
-                cursor = Math.max(cursor, box[3]);
+                const geometricWidth = Math.max(20, box[3] - box[1]);
+                if (item.type === "image") return geometricWidth;
+                const longestLine = item.text
+                    .split("\n")
+                    .reduce((max, line) => Math.max(max, line.trim().length), 0);
+                return Math.max(geometricWidth, Math.min(1000, Math.max(60, longestLine * 10)));
+            });
+            const minimumWidths = ordered.map(item => item.type === "image" ? 420 : 600);
+            const remainingWidth = Math.max(0, 9000 - minimumWidths.reduce((sum, width) => sum + width, 0));
+            const totalWeight = Math.max(1, weights.reduce((sum, weight) => sum + weight, 0));
+            const columnWidths = ordered.length === 1
+                ? [9000]
+                : weights.map((weight, index) =>
+                    (minimumWidths[index] ?? 600) + Math.round((weight / totalWeight) * remainingWidth)
+                );
+            const widthDrift = 9000 - columnWidths.reduce((sum, width) => sum + width, 0);
+            const lastColumnIndex = columnWidths.length - 1;
+            if (lastColumnIndex >= 0) {
+                columnWidths[lastColumnIndex] = (columnWidths[lastColumnIndex] ?? 0) + widthDrift;
             }
-            if (cursor < 992) slots.push({ width: 1000 - cursor });
-            const totalWidth = slots.reduce((sum, slot) => sum + slot.width, 0);
-            const columnWidths = slots.map(slot => Math.max(120, Math.round((slot.width / totalWidth) * 9000)));
-            const cells = slots.map((slot, slotIndex) => {
-                const item = slot.item;
-                const paragraph = !item
-                    ? new Paragraph({ children: [], spacing: { after: 0 } })
-                    : item.type === "image"
+            const cells = ordered.map((item, slotIndex) => {
+                const paragraph = item.type === "image"
                         ? (() => {
                             const cellWidthPx = Math.max(24, (columnWidths[slotIndex] || 900) / 15);
                             const scale = Math.min(1, cellWidthPx / Math.max(1, item.width));
@@ -526,7 +544,7 @@ export class ExportService {
                             alignment: this.docxAlignment(item.block.style?.align),
                             children: [new TextRun({
                                 text: item.text,
-                                size: item.block.style?.fontScale === "xs" ? 16 : 18,
+                                size: item.block.style?.fontScale === "xs" || band === "footer" ? 16 : 18,
                                 bold: item.block.style?.bold,
                                 italics: item.block.style?.italic,
                             })],

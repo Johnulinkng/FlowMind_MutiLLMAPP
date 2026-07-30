@@ -18,19 +18,29 @@ function summarizeProviderUsage(events) {
 const translationScenario = {
   id: "translation",
   name: "Document Translation",
-  async run({ rootDir, client, streamTimeoutMs, attachmentFiles, freshExtraction }) {
+  async run({
+    rootDir,
+    client,
+    streamTimeoutMs,
+    attachmentFiles,
+    freshExtraction,
+    translationTargetLanguage,
+    artifactOutputDir,
+  }) {
     if (!Array.isArray(attachmentFiles) || attachmentFiles.length === 0) {
       throw new Error('Scenario "translation" requires explicit attachments via --attachments.');
     }
+    const targetLanguage = translationTargetLanguage || "中文";
     return runDocumentScenario({
       client,
       scenarioId: "translation",
       scenarioName: "Document Translation",
       rootDir,
-      prompt: "请将附件完整翻译成中文，保持术语一致与段落结构。",
+      prompt: `请将附件完整翻译成${targetLanguage}，保持术语一致、表格、页眉页脚与页面结构。`,
       relativeFiles: attachmentFiles,
       timeoutMs: streamTimeoutMs,
       forceExactExtraction: freshExtraction,
+      artifactOutputDir,
       onCompleted(payload, events) {
         return {
           ...payload,

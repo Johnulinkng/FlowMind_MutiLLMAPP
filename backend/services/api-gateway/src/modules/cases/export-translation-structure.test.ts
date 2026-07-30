@@ -99,6 +99,9 @@ test("DOCX export keeps translated tables and live header/footer text as Word st
     assert.match(documentXml, /CN 105841687A/);
     assert.match(headerXml, /China National Intellectual Property Administration/);
     assert.match(footerXml, /For paper applications, send correspondence to:/);
+    assert.match(headerXml, /<w:gridCol w:w="9000"\/>/);
+    assert.match(footerXml, /<w:gridCol w:w="9000"\/>/);
+    assert.match(documentXml, /<w:sz w:val="18"\/>/);
     assert.doesNotMatch(headerXml, /<w:drawing>/);
     assert.doesNotMatch(footerXml, /<w:drawing>/);
 });

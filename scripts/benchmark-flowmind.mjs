@@ -131,6 +131,10 @@ async function main() {
           streamTimeoutMs,
           attachmentFiles,
           freshExtraction: isTrueFlag(args["fresh-extraction"]),
+          translationTargetLanguage: String(args["translation-target-language"] || "").trim(),
+          artifactOutputDir: args["artifact-output-dir"]
+            ? path.resolve(args["artifact-output-dir"])
+            : "",
         });
         const outcome = evaluateScenarioOutcome(data);
         scenarioResults.push({
@@ -579,6 +583,8 @@ function printUsage() {
     "  --cookie-file PATH          Netscape/Set-Cookie file for an existing test session",
     "  --attachments PATHS         Required. Comma-separated attachment file paths",
     "  --fresh-extraction          Force a new exact OCR/extraction before the scenario",
+    "  --translation-target-language LANGUAGE  Explicit translation target language",
+    "  --artifact-output-dir PATH  Save generated DOCX/PDF acceptance artifacts",
     "  --output PATH                Output json path",
     "  --no-docker-up               Do not start docker compose",
     "  --no-build                   Start docker without --build",

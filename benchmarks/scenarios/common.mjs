@@ -1,4 +1,6 @@
+import fsp from "node:fs/promises";
 import path from "node:path";
+import PizZip from "pizzip";
 
 export function buildAttachmentQuery(prompt, caseId, uploadedDocuments) {
   const storageUris = uploadedDocuments.map((doc) => `storage://${caseId}/${doc.id}`);
@@ -31,6 +33,15 @@ function summarizeExactLayout(layout) {
     titleOrHeadingBlockCount: blocks.filter(block => (
       ["title", "heading"].includes(String(block?.kind || ""))
     )).length,
+    tableCellCount: blocks.filter(block => (
+      block?.kind === "table" && block?.tableCell?.tableId
+    )).length,
+    tableCount: new Set(
+      blocks.map(block => String(block?.tableCell?.tableId || "")).filter(Boolean),
+    ).size,
+    headerBlockCount: blocks.filter(block => block?.kind === "header").length,
+    footerBlockCount: blocks.filter(block => block?.kind === "footer").length,
+    figureTextBlockCount: blocks.filter(block => block?.kind === "figure_text").length,
   };
 }
 
@@ -89,7 +100,102 @@ function buildCanvasAudit(files) {
       titleOrHeadingBlockCount: layoutBlocks.filter(block => (
         ["title", "heading"].includes(String(block?.kind || ""))
       )).length,
+      tableCellCount: layoutBlocks.filter(block => (
+        block?.kind === "table" && block?.tableCell?.tableId
+      )).length,
+      tableCount: new Set(
+        layoutBlocks.map(block => String(block?.tableCell?.tableId || "")).filter(Boolean),
+      ).size,
+      headerBlockCount: layoutBlocks.filter(block => block?.kind === "header").length,
+      footerBlockCount: layoutBlocks.filter(block => block?.kind === "footer").length,
+      figureTextBlockCount: layoutBlocks.filter(block => block?.kind === "figure_text").length,
     },
+  };
+}
+
+async function verifyTranslationStructuredExports(
+  client,
+  caseId,
+  files,
+  artifactOutputDir = "",
+) {
+  const parseJson = (name, fallback) => {
+    try {
+      return JSON.parse(files?.[name] || JSON.stringify(fallback));
+    } catch {
+      return fallback;
+    }
+  };
+  const layout = parseJson("translation_layout.json", null);
+  const drafts = parseJson("draft_segments.json", {});
+  const pages = Array.isArray(layout?.pages) ? layout.pages : [];
+  if (!layout?.docId || pages.length === 0) {
+    return {
+      checked: false,
+      reason: !layout?.docId ? "layout_doc_id_missing" : "layout_pages_missing",
+    };
+  }
+  const targets = Object.fromEntries(
+    Object.entries(drafts && typeof drafts === "object" ? drafts : {})
+      .filter(([segmentId, value]) => segmentId && typeof value?.target === "string")
+      .map(([segmentId, value]) => [segmentId, value.target]),
+  );
+  const blockTargets = Object.fromEntries(
+    pages.flatMap(page =>
+      (Array.isArray(page?.blocks) ? page.blocks : [])
+        .filter(block => block?.id && block?.segmentId && typeof targets[block.segmentId] === "string")
+        .map(block => [block.id, targets[block.segmentId]]),
+    ),
+  );
+  const exportBody = {
+    draftContent: Object.values(targets).join("\n\n"),
+    translationLayoutDocId: layout.docId,
+    translationTargets: targets,
+    translationBlockTargets: blockTargets,
+  };
+  const docx = await client.requestBuffer(
+    `/api/v1/cases/${encodeURIComponent(caseId)}/export/docx`,
+    { method: "POST", body: exportBody },
+  );
+  const pdf = await client.requestBuffer(
+    `/api/v1/cases/${encodeURIComponent(caseId)}/export/pdf`,
+    { method: "POST", body: exportBody },
+  );
+  const zip = new PizZip(docx.buffer);
+  const fileNames = Object.keys(zip.files);
+  const documentXml = zip.file("word/document.xml")?.asText() || "";
+  const headerXml = fileNames
+    .filter(name => name.startsWith("word/header") && name.endsWith(".xml"))
+    .map(name => zip.file(name)?.asText() || "");
+  const footerXml = fileNames
+    .filter(name => name.startsWith("word/footer") && name.endsWith(".xml"))
+    .map(name => zip.file(name)?.asText() || "");
+  let docxPath = "";
+  let pdfPath = "";
+  if (artifactOutputDir) {
+    await fsp.mkdir(artifactOutputDir, { recursive: true });
+    docxPath = path.join(artifactOutputDir, `${caseId}.docx`);
+    pdfPath = path.join(artifactOutputDir, `${caseId}.pdf`);
+    await Promise.all([
+      fsp.writeFile(docxPath, docx.buffer),
+      fsp.writeFile(pdfPath, pdf.buffer),
+    ]);
+  }
+  return {
+    checked: true,
+    docxBytes: docx.buffer.length,
+    docxSignature: docx.buffer.subarray(0, 2).toString("ascii") === "PK",
+    docxHasNativeTable: documentXml.includes("<w:tbl"),
+    docxHeaderPartCount: headerXml.length,
+    docxFooterPartCount: footerXml.length,
+    docxHeaderHasLiveText: headerXml.some(xml => xml.includes("<w:t")),
+    docxFooterHasLiveText: footerXml.some(xml => xml.includes("<w:t")),
+    docxHeaderDrawingPartCount: headerXml.filter(xml => xml.includes("<w:drawing")).length,
+    docxFooterDrawingPartCount: footerXml.filter(xml => xml.includes("<w:drawing")).length,
+    pdfBytes: pdf.buffer.length,
+    pdfSignature: pdf.buffer.subarray(0, 4).toString("ascii") === "%PDF",
+    docxPath,
+    pdfPath,
   };
 }
 
@@ -248,6 +354,7 @@ export async function runDocumentScenario({
   relativeFiles,
   timeoutMs,
   forceExactExtraction = false,
+  artifactOutputDir = "",
   onCompleted,
 }) {
   const caseId = `temp_benchmark_${scenarioId}_${Date.now()}`;
@@ -349,6 +456,12 @@ export async function runDocumentScenario({
     const canvasPayload = await client.fetchCanvasPayload(streamResult.sessionId, assistant.id);
     canvasAudit = buildCanvasAudit(canvasPayload?.files || {});
     if (scenarioId === "translation" && canvasAudit?.layout?.present) {
+      canvasAudit.structuredExports = await verifyTranslationStructuredExports(
+        client,
+        caseId,
+        canvasPayload?.files || {},
+        artifactOutputDir,
+      );
       canvasAudit.mediaDelivery = await verifyTranslationMediaDelivery(
         client,
         caseId,
