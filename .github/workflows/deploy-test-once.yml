@@ -1,6 +1,7 @@
 name: Deploy test once
 # trigger: keep current-turn translation attachments authoritative for layout hand-off
 # trigger: reserve per-page structural OCR for translation only
+# trigger: rebuild live table and header-footer translation structures
 
 on:
   push:
