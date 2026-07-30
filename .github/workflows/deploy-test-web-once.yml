@@ -1,5 +1,6 @@
 name: Deploy test web once
 # This path also activates the staged deploy workflow's web-only branch (storage-owner fix).
+# Rebuild the translated canvas after removing raster header/footer media.
 
 on:
   workflow_dispatch:
