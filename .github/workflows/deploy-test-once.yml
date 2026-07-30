@@ -268,6 +268,8 @@ jobs:
         if: always()
         shell: bash
         run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if [ "${{ job.status }}" = "success" ]; then
             suffix=success
             details="$(node -e '
@@ -329,7 +331,9 @@ jobs:
           status=$?
           details="$(tail -c 30000 diagnostic.log)"
           marker="full-translation-diagnostic-${GITHUB_SHA}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -fa "$marker" "$GITHUB_SHA" -m "ssh_status=$status
           $details"
-          git push --force origin "refs/tags/$marker"
+          git push --force origin "refs/tags/$marker" || exit $?
           exit "$status"
