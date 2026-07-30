@@ -45,12 +45,13 @@ import {
 import { buildOaEvidenceIndex, type OaDocumentReadFailure, type OaIndexedSource } from "./oa-document-index";
 import { buildTranslationSourceExtractionFailureReport } from "./translation-preflight-reconciliation";
 import { estimateVisibleAgentUsage } from "./legal-stream-usage";
+import { resolveBusinessParseMode } from "./parse-mode-routing";
 const MAX_INLINE_DOCUMENT_CHARS = 400_000;
 const MAX_FILES_PER_REQUEST = 32;
 const MAX_TOTAL_DOCUMENT_CHARS = 120_000;
 const MAX_SESSION_TITLE_CHARS = 60;
 const TERMINOLOGY_PREFLIGHT_MAX_SOURCE_CHARS = 48_000;
-const PARSE_MODE_STRATEGY_VERSION = "ziwen-intent-hard-fail-v2";
+const PARSE_MODE_STRATEGY_VERSION = "translation-exact-others-fast-v3";
 let didLogParseModeStrategy = false;
 
 type GeminiFileRef = { uri: string; name: string; mimeType: string; displayName: string };
@@ -1530,7 +1531,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 write({ type: "done", data: {} });
                 return;
             }
-            parseMode = (isTranslationIntent || classifiedIntent === "patent_oa_strategy" || classifiedIntent === "patent_oa_draft") ? "exact" : "default";
+            parseMode = resolveBusinessParseMode(classifiedIntent);
 
             // Emit parse mode decision so frontend can deterministically know the chat path.
             write({
@@ -2026,7 +2027,7 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                     oaEvidence.coverage.status,
                     oaEvidence.coverage,
                     oaEvidence.coverage.status === "failed"
-                        ? { code: "OA_FILE_COVERAGE_FAILED", message: "No OA attachment produced readable exact text." }
+                        ? { code: "OA_FILE_COVERAGE_FAILED", message: "No OA attachment produced readable text." }
                         : undefined,
                     workflowTask.executionId,
                 );

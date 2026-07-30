@@ -43,7 +43,9 @@ export const read_document_section: Tool = {
         const docId: string = String(args.docId || "").trim();
         const pageNumber = Number.isFinite(Number(args.pageNumber)) ? Number(args.pageNumber) : null;
         const sectionId = String(args.sectionId || "").trim();
-        const parseMode = args.__parseMode === "exact" || pageNumber != null || sectionId ? "exact" : "default";
+        // The business router is authoritative. Page/section lookup must not promote
+        // an OA or general request into translation-only structural OCR.
+        const parseMode = args.__parseMode === "exact" ? "exact" : "default";
         const docContext: string = args.__documentContext || "";
         const documentIndex = Array.isArray(args.__oaDocumentIndex) ? args.__oaDocumentIndex : [];
         const availableDocuments: AvailableDocument[] = Array.isArray(args.__availableDocuments)

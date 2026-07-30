@@ -1110,17 +1110,10 @@ test("translation document source fetching does not downgrade exact parse mode",
         assert.ok(urls[0]?.includes("parseMode=exact"));
     });
 
-    await t.test("keeps default fallback outside translation", async () => {
+    await t.test("forces the fast content path outside translation", async () => {
         const urls: string[] = [];
         (globalThis as any).fetch = async (url: unknown) => {
             urls.push(String(url));
-            if (urls.length === 1) {
-                return {
-                    ok: false,
-                    status: 202,
-                    json: async () => ({})
-                };
-            }
             return {
                 ok: true,
                 status: 200,
@@ -1133,13 +1126,13 @@ test("translation document source fetching does not downgrade exact parse mode",
         };
 
         const sources = await fetchSourcesFromDocuments({
+            classifiedIntent: "patent_oa_strategy",
             attachmentDocIds: ["doc_any"],
             documentParseMode: "exact"
         } as any);
 
-        assert.strictEqual(urls.length, 2);
-        assert.ok(urls[0]?.includes("parseMode=exact"));
-        assert.ok(urls[1]?.includes("parseMode=default"));
+        assert.strictEqual(urls.length, 1);
+        assert.ok(urls[0]?.includes("parseMode=default"));
         assert.strictEqual(sources[0]?.text, "fallback text");
         assert.strictEqual(sources[0]?.parseMode, "default");
     });
@@ -2277,7 +2270,7 @@ test("VFS and cyclic reading tools integration", async (t) => {
         }
     });
 
-    await t.test("read_document_section reads an indexed OA page with exact parsing", async () => {
+    await t.test("read_document_section keeps indexed OA page reads on the fast parse path", async () => {
         const originalFetch = globalThis.fetch;
         const requestedUrls: string[] = [];
         globalThis.fetch = (async (input: string | URL | Request) => {
@@ -2301,7 +2294,7 @@ test("VFS and cyclic reading tools integration", async (t) => {
             });
             assert.strictEqual(result.status, "success");
             assert.ok(result.matchedSections[0].includes("PAGE_TWO"));
-            assert.ok(requestedUrls[0]!.includes("parseMode=exact"));
+            assert.ok(requestedUrls[0]!.includes("parseMode=default"));
         } finally {
             globalThis.fetch = originalFetch;
         }

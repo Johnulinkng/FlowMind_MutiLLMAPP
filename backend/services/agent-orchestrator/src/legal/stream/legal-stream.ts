@@ -218,7 +218,9 @@ export async function fetchSourcesFromDocuments(promptContext?: PromptContext): 
 
     for (let index = 0; index < docIds.length; index++) {
         const docId = docIds[index]!;
-        const parseMode = parseModeByDocId[docId] || promptContext?.documentParseMode || "exact";
+        const parseMode = promptContext?.classifiedIntent === "translation"
+            ? (parseModeByDocId[docId] || "exact")
+            : "default";
         // A translation must use the exact source selected by the gateway. Downgrading to the
         // lightweight/default cache can silently omit graphic text or document structure.
         const allowDefaultFallback = promptContext?.classifiedIntent !== "translation";
