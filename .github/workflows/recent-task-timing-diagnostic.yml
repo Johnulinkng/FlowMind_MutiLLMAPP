@@ -44,8 +44,8 @@ jobs:
           async function main() {
               const client = new MongoClient(process.env.MONGODB_URI);
               await client.connect();
-              const platform = client.db();
-              const cutoff = new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString();
+              const platform = client.db(process.env.MONGODB_DB_NAME);
+              const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
               const tasks = await platform.collection("workflow_tasks")
                 .find(
                   {
