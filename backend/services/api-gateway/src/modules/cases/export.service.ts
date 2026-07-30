@@ -66,6 +66,8 @@ type TranslationLayoutExportPage = {
     body: ExportBlock[];
 };
 
+type SourcePageDensity = "standard" | "dense" | "very_dense";
+
 export type PatentOfficeExportFormat = "USPTO" | "EPO" | "JPO" | "KIPO";
 
 export interface ExportOptions {
@@ -283,7 +285,11 @@ export class ExportService {
                     ...(page.footerItems.length > 0
                         ? { footers: { default: new Footer({ children: this.buildDocxBandChildren(page.footerItems, "footer") }) } }
                         : {}),
-                    children: this.buildDocxChildren(page.body, null, true),
+                    children: this.buildDocxChildren(
+                        page.body,
+                        null,
+                        this.resolveSourcePageDensity(page.body),
+                    ),
                 }));
                 const document = new Document({
                     sections,
@@ -332,9 +338,30 @@ export class ExportService {
     private buildDocxChildren(
         blocks: readonly ExportBlock[],
         config: PatentOfficeExportConfig | null = null,
-        compactSourcePage = false,
+        sourcePageDensity: SourcePageDensity | null = null,
     ): Array<Paragraph | Table> {
         const children: Array<Paragraph | Table> = [];
+        const compactSourcePage = sourcePageDensity !== null;
+        const bodySize = sourcePageDensity === "very_dense"
+            ? 14
+            : sourcePageDensity === "dense"
+            ? 16
+            : 18;
+        const headingSizes = sourcePageDensity === "very_dense"
+            ? { 1: 18, 2: 16, 3: 15 }
+            : sourcePageDensity === "dense"
+            ? { 1: 20, 2: 18, 3: 17 }
+            : { 1: 22, 2: 20, 3: 19 };
+        const compactLine = sourcePageDensity === "very_dense"
+            ? 165
+            : sourcePageDensity === "dense"
+            ? 190
+            : 220;
+        const compactAfter = sourcePageDensity === "very_dense"
+            ? { heading: 34, body: 12 }
+            : sourcePageDensity === "dense"
+            ? { heading: 50, body: 22 }
+            : { heading: 70, body: 36 };
         for (const block of blocks) {
             if (block.type === "page_break") {
                 children.push(new Paragraph({
@@ -361,7 +388,7 @@ export class ExportService {
                 continue;
             }
             if (block.type === "table") {
-                children.push(this.buildDocxTable(block, compactSourcePage));
+                children.push(this.buildDocxTable(block, sourcePageDensity));
                 continue;
             }
             for (const line of block.lines) {
@@ -372,13 +399,22 @@ export class ExportService {
                     children: [new TextRun({
                         text: `${prefix}${line.text}`,
                         size: compactSourcePage
-                            ? line.level === 1 ? 22 : line.level === 2 ? 20 : line.level === 3 ? 19 : 18
+                            ? line.level === 1
+                                ? headingSizes[1]
+                                : line.level === 2
+                                ? headingSizes[2]
+                                : line.level === 3
+                                ? headingSizes[3]
+                                : bodySize
                             : line.level === 1 ? 36 : line.level === 2 ? 30 : line.level === 3 ? 26 : 24,
                         bold: style?.bold ?? line.level > 0,
                         italics: style?.italic,
                     })],
                     spacing: compactSourcePage
-                        ? { after: line.level > 0 ? 70 : 36, line: 220 }
+                        ? {
+                            after: line.level > 0 ? compactAfter.heading : compactAfter.body,
+                            line: compactLine,
+                        }
                         : config
                         ? { after: line.level > 0 ? 240 : 180, line: 360 }
                         : { after: line.level > 0 ? 240 : 140 },
@@ -390,8 +426,14 @@ export class ExportService {
 
     private buildDocxTable(
         block: Extract<ExportBlock, { type: "table" }>,
-        compactSourcePage = false,
+        sourcePageDensity: SourcePageDensity | null = null,
     ): Table {
+        const compactSourcePage = sourcePageDensity !== null;
+        const tableTextSize = sourcePageDensity === "very_dense"
+            ? 14
+            : sourcePageDensity === "dense"
+            ? 16
+            : 18;
         const border = { style: BorderStyle.SINGLE, size: 4, color: "5B625D" };
         const occupied = new Set<string>();
         const rows: TableRow[] = [];
@@ -436,7 +478,7 @@ export class ExportService {
                         alignment: this.docxAlignment(cell.align),
                         children: [new TextRun({
                             text: cell.text,
-                            size: compactSourcePage ? 18 : 20,
+                            size: compactSourcePage ? tableTextSize : 20,
                             bold: cell.bold,
                             italics: cell.italic,
                         })],
@@ -465,6 +507,33 @@ export class ExportService {
                 insideVertical: border,
             },
         });
+    }
+
+    private resolveSourcePageDensity(blocks: readonly ExportBlock[]): SourcePageDensity {
+        let textLength = 0;
+        let paragraphCount = 0;
+        for (const block of blocks) {
+            if (block.type === "text") {
+                paragraphCount += block.lines.length;
+                textLength += block.lines.reduce((sum, line) => sum + line.text.length, 0);
+                continue;
+            }
+            if (block.type === "table") {
+                paragraphCount += block.cells.length;
+                textLength += block.cells.reduce((sum, cell) => sum + cell.text.length, 0);
+            }
+        }
+
+        // Translated Latin text expands substantially compared with compact CJK source pages.
+        // Tighten only the source pages whose translated content would otherwise spill into a
+        // header/footer-less continuation page; ordinary pages retain the normal compact style.
+        if (textLength > 8_000 || (textLength > 7_400 && paragraphCount > 24)) {
+            return "very_dense";
+        }
+        if (textLength > 7_000) {
+            return "dense";
+        }
+        return "standard";
     }
 
     private buildDocxBandChildren(
