@@ -1,0 +1,137 @@
+name: Recent task timing diagnostic
+
+permissions:
+  contents: write
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths:
+      - .github/workflows/recent-task-timing-diagnostic.yml
+
+jobs:
+  timing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+
+      - name: Read recent non-benchmark translation and OA task timings
+        shell: bash
+        env:
+          SSH_KEY: ${{ secrets.ALIYUN_SSH_KEY }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/flowmind-test
+          chmod 600 ~/.ssh/flowmind-test
+          status=1
+          for attempt in 1 2 3 4 5 6; do
+            if ssh -i ~/.ssh/flowmind-test \
+              -o BatchMode=yes \
+              -o StrictHostKeyChecking=accept-new \
+              -o ConnectTimeout=20 \
+              root@47.237.195.61 'bash -s' \
+              > recent-task-timings.json <<'REMOTE'
+          set -euo pipefail
+          cd /root/FlowMind/deploy
+          set -a
+          . ./.env
+          set +a
+          docker compose exec -T \
+            -e FLOWMIND_DIAG_DB="$MONGODB_DB_NAME" \
+            mongodb \
+            mongosh \
+            --quiet \
+            --host localhost \
+            --username "$MONGODB_ROOT_USERNAME" \
+            --password "$MONGODB_ROOT_PASSWORD" \
+            --authenticationDatabase admin \
+            --eval '
+              const platform = db.getSiblingDB(process.env.FLOWMIND_DIAG_DB);
+              const cutoff = new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString();
+              const tasks = platform.getCollection("workflow_tasks")
+                .find(
+                  {
+                    intent: { $in: ["translation", "patent_oa_strategy", "patent_oa_draft"] },
+                    createdAt: { $gte: cutoff },
+                  },
+                  {
+                    projection: {
+                      _id: 0,
+                      id: 1,
+                      caseId: 1,
+                      intent: 1,
+                      status: 1,
+                      attempt: 1,
+                      currentStage: 1,
+                      stages: 1,
+                      createdAt: 1,
+                      startedAt: 1,
+                      updatedAt: 1,
+                      finishedAt: 1,
+                    },
+                  },
+                )
+                .sort({ createdAt: -1 })
+                .limit(40)
+                .toArray()
+                .filter(task => !String(task.caseId || "").startsWith("temp_benchmark_"))
+                .slice(0, 20);
+              const elapsed = (start, end) => {
+                if (!start || !end) return null;
+                const value = new Date(end).getTime() - new Date(start).getTime();
+                return Number.isFinite(value) && value >= 0 ? value : null;
+              };
+              const result = tasks.map(task => ({
+                id: task.id,
+                intent: task.intent,
+                status: task.status,
+                attempt: task.attempt,
+                currentStage: task.currentStage || null,
+                createdAt: task.createdAt,
+                startedAt: task.startedAt || null,
+                finishedAt: task.finishedAt || null,
+                durationMs: elapsed(task.startedAt || task.createdAt, task.finishedAt || task.updatedAt),
+                stages: Object.fromEntries(
+                  Object.entries(task.stages || {}).map(([name, stage]) => [
+                    name,
+                    {
+                      status: stage.status,
+                      durationMs: elapsed(stage.startedAt, stage.finishedAt || stage.heartbeatAt),
+                    },
+                  ]),
+                ),
+              }));
+              print(JSON.stringify(result));
+            '
+          REMOTE
+            then
+              status=0
+              break
+            fi
+            echo "SSH timing diagnostic attempt ${attempt} failed; retrying." >&2
+            sleep 10
+          done
+          test "$status" -eq 0
+          jq empty recent-task-timings.json
+          jq . recent-task-timings.json
+
+      - name: Publish timing evidence marker
+        shell: bash
+        run: |
+          marker="recent-task-timings-${GITHUB_SHA}"
+          message="$(jq -c . recent-task-timings.json)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$marker" -m "$message"
+          git push origin "refs/tags/$marker"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recent-task-timings
+          path: recent-task-timings.json
+          if-no-files-found: warn
