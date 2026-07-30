@@ -182,50 +182,44 @@ function TranslatedMediaFigure({
     const translatedMediaEndpoint = item.imageMode === "page"
         ? `/api/v1/documents/${encodeURIComponent(docId)}/pages/${pageNumber}/translated-image`
         : `/api/v1/documents/${encodeURIComponent(docId)}/pages/${pageNumber}/blocks/${encodeURIComponent(item.block.id)}/translated-image`;
-    const translationTargets = useMemo(
-        () => Object.fromEntries(
+    const translationRequest = useMemo(() => {
+        const translationTargets = Object.fromEntries(
             item.relatedBlocks
                 .filter(({ block }) => block.segmentId)
                 .map(({ block, segmentIndex }) => [
                     block.segmentId!,
                     targetTexts[segmentIndex] || "",
                 ]),
-        ),
-        [item.relatedBlocks, targetTexts],
-    );
-    const translationBlockTargets = useMemo(
-        () => Object.fromEntries(
+        );
+        const translationBlockTargets = Object.fromEntries(
             item.relatedBlocks.map(({ block, segmentIndex }) => [
                 block.id,
                 targetTexts[segmentIndex] || "",
             ]),
-        ),
-        [item.relatedBlocks, targetTexts],
-    );
-    const translationPayload = useMemo(
-        () => JSON.stringify({ translationTargets, translationBlockTargets }),
-        [translationBlockTargets, translationTargets],
-    );
+        );
+        return {
+            payload: JSON.stringify({ translationTargets, translationBlockTargets }),
+            hasTargets: Object.values(translationTargets).some(value => value.trim()),
+        };
+    }, [item.relatedBlocks, targetTexts]);
     const [translatedMediaUrl, setTranslatedMediaUrl] = useState<string | null>(null);
     const [isRenderingTranslation, setIsRenderingTranslation] = useState(false);
 
     useEffect(() => {
-        if (Object.values(translationTargets).every(value => !value.trim())) {
-            setTranslatedMediaUrl(previous => {
-                if (previous) URL.revokeObjectURL(previous);
-                return null;
-            });
+        if (!translationRequest.hasTargets) {
+            setTranslatedMediaUrl(null);
+            setIsRenderingTranslation(false);
             return;
         }
 
         const controller = new AbortController();
-        let objectUrl: string | null = null;
+        let pendingObjectUrl: string | null = null;
         setIsRenderingTranslation(true);
         void fetch(translatedMediaEndpoint, {
             method: "POST",
             credentials: "include",
             headers: { "Content-Type": "application/json" },
-            body: translationPayload,
+            body: translationRequest.payload,
             signal: controller.signal,
         })
             .then(response => {
@@ -234,19 +228,13 @@ function TranslatedMediaFigure({
             })
             .then(blob => {
                 if (controller.signal.aborted) return;
-                objectUrl = URL.createObjectURL(blob);
-                setTranslatedMediaUrl(previous => {
-                    if (previous) URL.revokeObjectURL(previous);
-                    return objectUrl;
-                });
+                pendingObjectUrl = URL.createObjectURL(blob);
+                setTranslatedMediaUrl(pendingObjectUrl);
+                pendingObjectUrl = null;
             })
             .catch(error => {
                 if (controller.signal.aborted) return;
                 console.warn("[TranslationLayoutView] Failed to render translated image:", error);
-                setTranslatedMediaUrl(previous => {
-                    if (previous) URL.revokeObjectURL(previous);
-                    return null;
-                });
             })
             .finally(() => {
                 if (!controller.signal.aborted) setIsRenderingTranslation(false);
@@ -254,9 +242,13 @@ function TranslatedMediaFigure({
 
         return () => {
             controller.abort();
-            if (objectUrl) URL.revokeObjectURL(objectUrl);
+            if (pendingObjectUrl) URL.revokeObjectURL(pendingObjectUrl);
         };
-    }, [translatedMediaEndpoint, translationPayload, translationTargets]);
+    }, [translatedMediaEndpoint, translationRequest.hasTargets, translationRequest.payload]);
+
+    useEffect(() => () => {
+        if (translatedMediaUrl) URL.revokeObjectURL(translatedMediaUrl);
+    }, [translatedMediaUrl]);
 
     const activeRelated = item.relatedBlocks.find(({ segmentIndex }) =>
         segmentIndex === activeTargetIndex
@@ -288,7 +280,7 @@ function TranslatedMediaFigure({
                         event.currentTarget.src = originalMediaUrl || pageImageUrl;
                     }}
                 />
-                {isRenderingTranslation && (
+                {isRenderingTranslation && !translatedMediaUrl && (
                     <div className={styles.mediaRenderingStatus}>正在把译文写回图片…</div>
                 )}
                 {item.relatedBlocks.map(related => (

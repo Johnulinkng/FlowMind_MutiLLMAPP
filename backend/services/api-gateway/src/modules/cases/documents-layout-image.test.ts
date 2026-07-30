@@ -2,7 +2,10 @@ import assert = require("node:assert/strict");
 import test = require("node:test");
 import sharp = require("sharp");
 import type { TranslationLayoutBlock } from "@flowmind/contracts";
-import { buildTranslatedFigureOverlaySvg } from "./translated-layout-image";
+import {
+    buildTranslatedFigureOverlaySvg,
+    resolveTranslatedFigureNormalizationRotation,
+} from "./translated-layout-image";
 
 test("translated figure overlay replaces source labels inside the raster image", async () => {
     const label: TranslationLayoutBlock = {
@@ -65,6 +68,18 @@ test("translated figure overlay preserves rotated label orientation", () => {
 
     assert.match(overlay, /rotate\(90 /);
     assert.ok(overlay.replace(/<[^>]+>/g, "").includes("Firewall"));
+});
+
+test("translated figure renderer normalizes a diagram whose labels share one sideways orientation", () => {
+    const blocks: TranslationLayoutBlock[] = [
+        { id: "a", kind: "figure_text", text: "A", box2d: [100, 100, 160, 220], rotation: 270, readingOrder: 0, translate: true },
+        { id: "b", kind: "figure_text", text: "B", box2d: [240, 100, 300, 220], rotation: 270, readingOrder: 1, translate: true },
+        { id: "c", kind: "figure_text", text: "C", box2d: [380, 100, 440, 220], rotation: 270, readingOrder: 2, translate: true },
+        { id: "d", kind: "figure_text", text: "D", box2d: [520, 100, 580, 220], rotation: 0, readingOrder: 3, translate: true },
+    ];
+
+    assert.equal(resolveTranslatedFigureNormalizationRotation(blocks), 90);
+    assert.equal(resolveTranslatedFigureNormalizationRotation(blocks.slice(0, 2)), 0);
 });
 
 test("translated figure overlay resolves persisted layout blocks by block id", () => {

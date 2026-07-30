@@ -1771,6 +1771,35 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
             if (attachmentDocIds.length > 0) {
                 emitProcessingStage("file_parsing", "done", { done: attachmentDocIds.length, total: attachmentDocIds.length });
             }
+            if (isTranslationIntent && workflowTask && attachmentDocIds.length > 0) {
+                const extractionAudits = Object.values(translationSourceExtractionAuditsByDocId);
+                const completedUnits = extractionAudits.reduce(
+                    (sum, audit) => sum + (audit.completedInputIds?.length || 0),
+                    0,
+                );
+                const expectedUnits = extractionAudits.reduce(
+                    (sum, audit) => sum + Math.max(
+                        Number(audit.eligibleInputCount || 0),
+                        Number(audit.inputObjectCount || 0),
+                    ),
+                    0,
+                );
+                // OCR progress heartbeats intentionally use their own durable stage.
+                // Close it only after every exact source has returned; otherwise a
+                // successful translation is falsely downgraded at task finalization.
+                await this.workflowTaskService.updateStage(
+                    workflowTask.id,
+                    "ocr",
+                    "success",
+                    {
+                        done: expectedUnits > 0 ? completedUnits : attachmentDocIds.length,
+                        total: expectedUnits > 0 ? expectedUnits : attachmentDocIds.length,
+                        documentCount: translationSourceTexts.length,
+                    },
+                    undefined,
+                    workflowTask.executionId,
+                );
+            }
 
             emitProcessingStage("business_processing", "running");
 

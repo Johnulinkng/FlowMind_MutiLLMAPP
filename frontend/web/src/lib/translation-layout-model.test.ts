@@ -116,7 +116,7 @@ test("interactive translation layout uses flowing widths and bounded gaps", () =
   assert.equal("heightPercent" in first, false);
 });
 
-test("prose blocks keep meaningful source indentation and still use available width", () => {
+test("prose blocks use a bounded document body margin and still use available width", () => {
   const narrowLayout: TranslationLayoutDocument = {
     ...layout,
     pages: [{
@@ -140,8 +140,53 @@ test("prose blocks keep meaningful source indentation and still use available wi
     seg_narrow: 0,
   })[0]!.targetItems[0]!;
 
-  assert.equal(item.leftPercent, 28);
-  assert.equal(item.widthPercent, 68);
+  assert.equal(item.leftPercent, 16);
+  assert.equal(item.widthPercent, 80);
+});
+
+test("paragraph continuations keep the same left edge across source page breaks", () => {
+  const continuationLayout: TranslationLayoutDocument = {
+    ...layout,
+    pages: [
+      {
+        pageNumber: 9,
+        width: 1000,
+        height: 1000,
+        blocks: [{
+          id: "paragraph-page-9",
+          kind: "paragraph",
+          text: "first half",
+          box2d: [700, 80, 880, 920],
+          rotation: 0,
+          readingOrder: 0,
+          translate: true,
+          segmentId: "seg_page_9",
+        }],
+      },
+      {
+        pageNumber: 10,
+        width: 1000,
+        height: 1000,
+        blocks: [{
+          id: "paragraph-page-10",
+          kind: "paragraph",
+          text: "continuation",
+          box2d: [160, 260, 700, 920],
+          rotation: 0,
+          readingOrder: 0,
+          translate: true,
+          segmentId: "seg_page_10",
+        }],
+      },
+    ],
+  };
+
+  const pages = buildInteractiveTranslationLayout(continuationLayout, {
+    seg_page_9: 0,
+    seg_page_10: 1,
+  });
+  assert.equal(pages[0]?.targetItems[0]?.leftPercent, 8);
+  assert.equal(pages[1]?.targetItems[0]?.leftPercent, 8);
 });
 
 test("media crop expands to include labels outside an incomplete figure box", () => {
@@ -262,6 +307,8 @@ test("headers and footers become live text items instead of page-band screenshot
     [["text", "footer-page", undefined]],
   );
   assert.deepEqual(page.targetItems, []);
+  assert.ok((page.headerItems[0]?.topPercent || 0) + (page.headerItems[0]?.heightPercent || 0) <= 96);
+  assert.ok((page.footerItems[0]?.topPercent || 0) + (page.footerItems[0]?.heightPercent || 0) <= 96);
 });
 
 test("table cells stay grouped with row, column, and merge metadata", () => {
@@ -360,6 +407,52 @@ test("figure-text-only pages preserve the original page as a media fallback", ()
   if (media.type !== "media") return;
   assert.equal(media.imageMode, "page");
   assert.equal(media.relatedBlocks[0]?.segmentIndex, 7);
+});
+
+test("upright translated diagrams rotate their editable label hotspots with the image", () => {
+  const rotatedFigure: TranslationLayoutDocument = {
+    ...layout,
+    pages: [{
+      pageNumber: 7,
+      width: 1000,
+      height: 1000,
+      blocks: [
+        {
+          id: "figure-7a",
+          kind: "figure",
+          text: "",
+          box2d: [150, 50, 850, 950],
+          rotation: 0,
+          readingOrder: 0,
+          translate: false,
+        },
+        ...[0, 1, 2, 3].map(index => ({
+          id: `rotated-label-${index}`,
+          kind: "figure_text" as const,
+          text: `label ${index}`,
+          box2d: [200 + index * 120, 100, 240 + index * 120, 260] as [number, number, number, number],
+          rotation: 270 as const,
+          readingOrder: index + 1,
+          translate: true,
+          segmentId: `seg_rotated_${index}`,
+        })),
+      ],
+    }],
+  };
+  const page = buildInteractiveTranslationLayout(rotatedFigure, {
+    seg_rotated_0: 0,
+    seg_rotated_1: 1,
+    seg_rotated_2: 2,
+    seg_rotated_3: 3,
+  })[0]!;
+  const media = page.targetItems[0]!;
+
+  assert.equal(media.type, "media");
+  if (media.type !== "media") return;
+  assert.equal(media.normalizationRotation, 90);
+  assert.ok((media.relatedBlocks[0]?.topPercent || 0) > 10);
+  assert.ok((media.relatedBlocks[0]?.leftPercent || 0) > 60);
+  assert.ok((media.relatedBlocks[0]?.widthPercent || 0) > (media.relatedBlocks[0]?.heightPercent || 0));
 });
 
 test("unmapped prose is omitted while preserved media remains visible", () => {

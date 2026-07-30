@@ -112,3 +112,52 @@ test("cancelling a task closes every running child stage", async () => {
   assert.equal(task.stages.translation.error.code, "WORKFLOW_CANCELLED");
   assert.deepEqual(events.map(event => event.type), ["task_stage", "task_stage", "task_status"]);
 });
+
+test("bootstrap repairs a successful exact translation falsely degraded by an unclosed OCR heartbeat", async () => {
+  const task: any = {
+    id: "task_translation_ocr",
+    status: "degraded",
+    outcome: {
+      status: "success",
+      unresolvedStages: ["ocr"],
+      stageFinalization: "degraded_missing_terminal_event",
+    },
+    stages: {
+      file_parsing: { status: "success", attempt: 1 },
+      ocr: {
+        status: "degraded",
+        attempt: 1,
+        error: { code: "STAGE_TERMINATED_WITHOUT_FINAL_EVENT", message: "missing terminal event" },
+      },
+      translation: { status: "success", attempt: 1 },
+    },
+    finishedAt: "2026-07-30T10:18:23.000Z",
+  };
+  const events: any[] = [];
+  const store: any = {
+    workflowTasks: {
+      find: () => ({ limit: () => ({ toArray: async () => [task] }) }),
+      updateOne: async (_filter: any, update: any) => {
+        task.status = update.$set.status;
+        task.outcome = update.$set.outcome;
+        task.stages.ocr.status = update.$set["stages.ocr.status"];
+        delete task.stages.ocr.error;
+        return { modifiedCount: 1 };
+      },
+    },
+    workflowTaskEvents: {
+      find: () => ({ sort: () => ({ limit: () => ({ next: async () => events.at(-1) }) }) }),
+      insertOne: async (event: any) => { events.push(event); },
+    },
+  };
+  const service = new WorkflowTaskService(store);
+
+  await (service as any).repairFalseMissingTerminalDegradations();
+
+  assert.equal(task.status, "success");
+  assert.equal(task.stages.ocr.status, "success");
+  assert.equal(task.outcome.unresolvedStages, undefined);
+  assert.equal(task.outcome.stageFinalization, undefined);
+  assert.equal(events.at(-1)?.type, "task_status_repaired");
+  assert.equal(events.at(-1)?.data.reason, "completed_stage_missing_terminal_event");
+});

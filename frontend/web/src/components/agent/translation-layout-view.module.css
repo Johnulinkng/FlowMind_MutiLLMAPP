@@ -131,11 +131,30 @@
 }
 
 .liveHeaderBand {
-    border-bottom: 1px solid rgba(38, 41, 39, 0.5);
+    isolation: isolate;
 }
 
 .liveFooterBand {
-    border-top: 1px solid rgba(38, 41, 39, 0.5);
+    isolation: isolate;
+}
+
+.liveHeaderBand::after,
+.liveFooterBand::before {
+    position: absolute;
+    right: 0;
+    left: 0;
+    z-index: 0;
+    height: 1px;
+    background: rgba(38, 41, 39, 0.5);
+    content: "";
+}
+
+.liveHeaderBand::after {
+    bottom: 0;
+}
+
+.liveFooterBand::before {
+    top: 0;
 }
 
 .bandText,
@@ -147,7 +166,10 @@
 
 .bandText {
     z-index: 2;
+    box-sizing: border-box;
     overflow: visible;
+    padding-inline: 2px;
+    background: #fff;
     color: #202420;
     font-size: clamp(8px, 0.78vw, 12px);
     line-height: 1.2;

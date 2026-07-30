@@ -80,8 +80,12 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
         const stage = task.stages?.[stageName];
         const done = Number(stage?.detail?.done);
         const total = Number(stage?.detail?.total);
-        return stage?.error?.code === "STAGE_TERMINATED_WITHOUT_FINAL_EVENT" &&
-          Number.isFinite(done) && Number.isFinite(total) && total > 0 && done >= total;
+        const completedProgress = Number.isFinite(done) && Number.isFinite(total) && total > 0 && done >= total;
+        const exactTranslationProvesOcrCompletion = stageName === "ocr"
+          && task.stages?.file_parsing?.status === "success"
+          && task.stages?.translation?.status === "success";
+        return stage?.error?.code === "STAGE_TERMINATED_WITHOUT_FINAL_EVENT"
+          && (completedProgress || exactTranslationProvesOcrCompletion);
       });
       if (!isFalseDegradation) continue;
 
@@ -107,7 +111,7 @@ export class WorkflowTaskService implements OnApplicationBootstrap {
       if (result.modifiedCount > 0) {
         await this.recordEvent(task.id, "task_status_repaired", {
           status: "success",
-          reason: "stale_running_stage_write",
+          reason: "completed_stage_missing_terminal_event",
           repairedStages: unresolvedStages,
         });
       }

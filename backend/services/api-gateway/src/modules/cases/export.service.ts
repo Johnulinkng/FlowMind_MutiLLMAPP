@@ -47,6 +47,7 @@ type ExportTableCell = {
     align?: "left" | "center" | "right";
     bold?: boolean;
     italic?: boolean;
+    fontScale?: "xs" | "sm" | "md" | "lg" | "xl";
 };
 
 export type ExportBlock = 
@@ -92,6 +93,7 @@ const PDFKIT_FONT_CANDIDATES = [
     "C:/Windows/Fonts/simsunb.ttf",
 ].filter(Boolean) as string[];
 const LIBREOFFICE_BINARIES = ["libreoffice", "soffice"];
+const DOCX_TRANSLATION_FONT = "Times New Roman";
 
 type PatentOfficeExportConfig = {
     label: string;
@@ -398,8 +400,11 @@ export class ExportService {
                     alignment: this.docxAlignment(style?.align),
                     children: [new TextRun({
                         text: `${prefix}${line.text}`,
+                        font: compactSourcePage ? DOCX_TRANSLATION_FONT : undefined,
                         size: compactSourcePage
-                            ? line.level === 1
+                            ? style?.fontScale
+                                ? this.resolveDocxFontScaleSize(style.fontScale, bodySize)
+                                : line.level === 1
                                 ? headingSizes[1]
                                 : line.level === 2
                                 ? headingSizes[2]
@@ -478,7 +483,10 @@ export class ExportService {
                         alignment: this.docxAlignment(cell.align),
                         children: [new TextRun({
                             text: cell.text,
-                            size: compactSourcePage ? tableTextSize : 20,
+                            font: compactSourcePage ? DOCX_TRANSLATION_FONT : undefined,
+                            size: compactSourcePage
+                                ? this.resolveDocxFontScaleSize(cell.fontScale, tableTextSize)
+                                : 20,
                             bold: cell.bold,
                             italics: cell.italic,
                         })],
@@ -613,7 +621,11 @@ export class ExportService {
                             alignment: this.docxAlignment(item.block.style?.align),
                             children: [new TextRun({
                                 text: item.text,
-                                size: item.block.style?.fontScale === "xs" || band === "footer" ? 16 : 18,
+                                font: DOCX_TRANSLATION_FONT,
+                                size: this.resolveDocxFontScaleSize(
+                                    item.block.style?.fontScale,
+                                    band === "footer" ? 16 : 18,
+                                ),
                                 bold: item.block.style?.bold,
                                 italics: item.block.style?.italic,
                             })],
@@ -652,6 +664,17 @@ export class ExportService {
         if (align === "center") return AlignmentType.CENTER;
         if (align === "right") return AlignmentType.RIGHT;
         return AlignmentType.LEFT;
+    }
+
+    private resolveDocxFontScaleSize(
+        fontScale: "xs" | "sm" | "md" | "lg" | "xl" | undefined,
+        baseSize: number,
+    ): number {
+        if (fontScale === "xs") return Math.max(12, baseSize - 2);
+        if (fontScale === "md") return baseSize + 2;
+        if (fontScale === "lg") return baseSize + 4;
+        if (fontScale === "xl") return baseSize + 6;
+        return baseSize;
     }
 
     async exportPdf(caseId: string, draftContent: string, options: ExportOptions = {}): Promise<Buffer> {
@@ -1130,6 +1153,7 @@ export class ExportService {
                 align: block.style?.align,
                 bold: block.style?.bold,
                 italic: block.style?.italic,
+                fontScale: block.style?.fontScale,
             };
         });
         const rowCount = Math.max(...cells.map(cell => cell.rowIndex + cell.rowSpan), 1);

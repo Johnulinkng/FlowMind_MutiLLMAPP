@@ -73,12 +73,23 @@ test("DOCX export keeps translated tables and live header/footer text as Word st
                     style: { fontScale: "xs" },
                 },
                 {
+                    id: "body-heading",
+                    kind: "heading",
+                    text: "发明内容",
+                    box2d: [430, 80, 500, 920],
+                    rotation: 0,
+                    readingOrder: 5,
+                    translate: true,
+                    segmentId: "seg_heading",
+                    style: { fontScale: "xl", bold: true },
+                },
+                {
                     id: "header-logo-crop",
                     kind: "figure",
                     text: "",
                     box2d: [10, 20, 90, 180],
                     rotation: 0,
-                    readingOrder: 5,
+                    readingOrder: 6,
                     translate: false,
                 },
             ],
@@ -95,6 +106,7 @@ test("DOCX export keeps translated tables and live header/footer text as Word st
             seg_number: "No.",
             seg_name: "Document name",
             seg_footer: "For paper applications, send correspondence to:",
+            seg_heading: "Summary of the Invention",
         },
     });
 
@@ -111,6 +123,10 @@ test("DOCX export keeps translated tables and live header/footer text as Word st
     assert.match(headerXml, /<w:gridCol w:w="9000"\/>/);
     assert.match(footerXml, /<w:gridCol w:w="9000"\/>/);
     assert.match(documentXml, /<w:sz w:val="18"\/>/);
+    assert.match(documentXml, /<w:sz w:val="24"\/>/);
+    assert.match(documentXml, /Times New Roman/);
+    assert.match(headerXml, /Times New Roman/);
+    assert.match(footerXml, /Times New Roman/);
     assert.doesNotMatch(headerXml, /<w:drawing>/);
     assert.doesNotMatch(footerXml, /<w:drawing>/);
 });

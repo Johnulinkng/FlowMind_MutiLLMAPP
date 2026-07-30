@@ -1,8 +1,12 @@
 import {
+    resolveTranslationLayoutFigureNormalizationRotation,
     resolveTranslationLayoutVisualBox,
     type TranslationLayoutBlock,
     type TranslationLayoutBox,
 } from "@flowmind/contracts";
+
+export const resolveTranslatedFigureNormalizationRotation =
+    resolveTranslationLayoutFigureNormalizationRotation;
 
 export function buildTranslatedFigureOverlaySvg(
     blocks: TranslationLayoutBlock[],
@@ -45,11 +49,17 @@ export function buildTranslatedFigureOverlaySvg(
         const rotation = block.rotation
             ? ` transform="rotate(${block.rotation} ${centerX.toFixed(2)} ${centerY.toFixed(2)})"`
             : "";
+        const paddingX = Math.max(4, Math.min(14, width * 0.08));
+        const paddingY = Math.max(4, Math.min(14, height * 0.12));
+        const coverLeft = Math.max(0, left - paddingX);
+        const coverTop = Math.max(0, top - paddingY);
+        const coverWidth = Math.max(1, Math.min(imageWidth - coverLeft, width + paddingX * 2));
+        const coverHeight = Math.max(1, Math.min(imageHeight - coverTop, height + paddingY * 2));
 
         return [
-            `<rect x="${Math.max(0, left - 2).toFixed(2)}" y="${Math.max(0, top - 2).toFixed(2)}" `
-                + `width="${Math.min(imageWidth - Math.max(0, left - 2), width + 4).toFixed(2)}" `
-                + `height="${Math.min(imageHeight - Math.max(0, top - 2), height + 4).toFixed(2)}" `
+            `<rect x="${coverLeft.toFixed(2)}" y="${coverTop.toFixed(2)}" `
+                + `width="${coverWidth.toFixed(2)}" `
+                + `height="${coverHeight.toFixed(2)}" `
                 + `rx="1.5" fill="#ffffff"/>`
                 + `<text${rotation} x="${centerX.toFixed(2)}" y="${centerY.toFixed(2)}" `
                 + `fill="#111111" font-family="Noto Sans CJK SC, WenQuanYi Zen Hei, Droid Sans Fallback, sans-serif" `

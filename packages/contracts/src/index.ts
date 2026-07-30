@@ -287,6 +287,25 @@ export interface TranslationLayoutMediaGroup {
   cropBox2d: TranslationLayoutBox;
 }
 
+export type TranslationLayoutNormalizationRotation = 0 | 90 | 180 | 270;
+
+export function resolveTranslationLayoutFigureNormalizationRotation(
+  blocks: readonly TranslationLayoutBlock[],
+): TranslationLayoutNormalizationRotation {
+  const figureTextBlocks = blocks.filter(block => block.kind === "figure_text");
+  if (figureTextBlocks.length < 3) return 0;
+
+  const counts = new Map<90 | 270, number>([[90, 0], [270, 0]]);
+  for (const block of figureTextBlocks) {
+    if (block.rotation === 90 || block.rotation === 270) {
+      counts.set(block.rotation, (counts.get(block.rotation) || 0) + 1);
+    }
+  }
+  const dominant = [...counts.entries()].sort((left, right) => right[1] - left[1])[0];
+  if (!dominant || dominant[1] / figureTextBlocks.length < 0.65) return 0;
+  return (360 - dominant[0]) as TranslationLayoutNormalizationRotation;
+}
+
 const TRANSLATION_LAYOUT_MEDIA_KINDS = new Set<TranslationLayoutBlockKind>([
   "figure",
   "formula",

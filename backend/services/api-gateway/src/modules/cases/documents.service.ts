@@ -42,7 +42,10 @@ import {
     TranslationSourceExtractionAudit,
 } from "@flowmind/contracts";
 import { assessCatalogSourceQuality } from "./catalog-source-quality";
-import { buildTranslatedFigureOverlaySvg } from "./translated-layout-image";
+import {
+    buildTranslatedFigureOverlaySvg,
+    resolveTranslatedFigureNormalizationRotation,
+} from "./translated-layout-image";
 const DOCUMENT_READY_TIMEOUT_MS = 1_800_000;
 const DOCUMENT_READY_POLL_MS = 1_000;
 const PAGE_SEPARATOR_PREFIX = "<§§FM_PAGE";
@@ -290,7 +293,7 @@ export async function extractCompletePdfLayoutPages(
 const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
 const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
 const CASES_COLLECTION = "cases_collection";
-const EXACT_TEXT_STRUCTURE_VERSION = "pdf-layout-blocks-v15";
+const EXACT_TEXT_STRUCTURE_VERSION = "pdf-layout-blocks-v16";
 export const OFFICE_TRANSLATION_STYLE_MAP = [
     "p[style-name='Spec Title'] => h1:fresh",
     "p[style-name='Spec Heading'] => h2:fresh",
@@ -3751,6 +3754,7 @@ export class DocumentsService {
         translationTargets: Readonly<Record<string, string>> = {},
         translationBlockTargets: Readonly<Record<string, string>> = {},
     ): Promise<string> {
+        const normalizationRotation = resolveTranslatedFigureNormalizationRotation(translatedBlocks);
         const translatedPayload: Record<string, string> = {};
         for (const block of translatedBlocks) {
             const target = String(
@@ -3763,9 +3767,11 @@ export class DocumentsService {
         const cropSignature = crypto
             .createHash("sha256")
             .update(JSON.stringify({
+                rendererVersion: "translated-layout-v2",
                 page: page.pageNumber,
                 regionKey,
                 cropBox2d,
+                normalizationRotation,
                 translatedPayload,
             }))
             .digest("hex")
@@ -3820,6 +3826,9 @@ export class DocumentsService {
                 );
                 if (overlay) {
                     pipeline.composite([{ input: Buffer.from(overlay) }]);
+                }
+                if (normalizationRotation) {
+                    pipeline.rotate(normalizationRotation, { background: "#ffffff" });
                 }
                 await pipeline.png().toFile(outputPath);
                 await fs.access(outputPath);
