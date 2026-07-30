@@ -1031,17 +1031,9 @@ export class ExportService {
                 const result: ExportBandItem[] = [];
                 for (const block of orderedBlocks.filter(candidate => bandByBlockId.get(candidate.id) === band)) {
                     if (mediaKinds.has(block.kind)) {
-                        const image = await this.readExportImage(
-                            () => this.documentsService.renderTranslatedDocumentLayoutBlockImage(
-                                docId,
-                                page.pageNumber,
-                                block.id,
-                                targets,
-                                blockTargets,
-                            ),
-                            `page ${page.pageNumber} ${band} block ${block.id}`,
-                        );
-                        if (image) result.push({ ...image, block });
+                        // Header/footer output must remain editable Word content. OCR can
+                        // classify partial logos or page-band crops as figures; exporting
+                        // those images recreates the screenshot behavior this path replaces.
                         continue;
                     }
                     const text = targetForBlock(block);

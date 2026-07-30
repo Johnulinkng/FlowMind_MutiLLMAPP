@@ -72,6 +72,15 @@ test("DOCX export keeps translated tables and live header/footer text as Word st
                     segmentId: "seg_footer",
                     style: { fontScale: "xs" },
                 },
+                {
+                    id: "header-logo-crop",
+                    kind: "figure",
+                    text: "",
+                    box2d: [10, 20, 90, 180],
+                    rotation: 0,
+                    readingOrder: 5,
+                    translate: false,
+                },
             ],
         }],
     };

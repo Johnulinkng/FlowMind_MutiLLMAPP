@@ -239,6 +239,15 @@ test("headers and footers become live text items instead of page-band screenshot
           readingOrder: 1,
           translate: false,
         },
+        {
+          id: "header-logo-crop",
+          kind: "figure",
+          text: "",
+          box2d: [10, 20, 95, 180],
+          rotation: 0,
+          readingOrder: 2,
+          translate: false,
+        },
       ],
     }],
   };

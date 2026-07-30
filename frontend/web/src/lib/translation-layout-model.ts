@@ -123,14 +123,17 @@ function buildBandItems(
 ): InteractiveTranslationBandItem[] {
   const bandHeight = Math.max(1, bandBox[2] - bandBox[0]);
   return blocks
-    .filter(block => Boolean(block.text.trim()) || MEDIA_KINDS.has(block.kind))
+    // Header/footer bands intentionally contain live text only. Media classified
+    // inside a page band is frequently a partial logo or a screenshot crop; body
+    // media remains available through the normal translated-image flow.
+    .filter(block => !MEDIA_KINDS.has(block.kind) && Boolean(block.text.trim()))
     .map(block => {
       const visualBox = resolveTranslationLayoutVisualBox(block);
       const segmentIndex = block.segmentId === undefined
         ? undefined
         : segmentIndexById[block.segmentId];
       return {
-        type: MEDIA_KINDS.has(block.kind) ? "media" as const : "text" as const,
+        type: "text" as const,
         block,
         ...(typeof segmentIndex === "number" && Number.isInteger(segmentIndex) && segmentIndex >= 0
           ? { segmentIndex }
