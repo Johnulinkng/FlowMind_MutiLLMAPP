@@ -3,7 +3,7 @@ name: Test diagnostic trigger
 on:
   workflow_dispatch:
 
-# Inspect the 2026-07-29 current-upload layout hand-off after live acceptance.
+# Inspect the 2026-07-30 structural translation deployment while the test host recovers.
 
 jobs:
   trigger:
