@@ -3,7 +3,7 @@ name: Test diagnostic trigger
 on:
   workflow_dispatch:
 
-# Inspect the 2026-07-30 structural translation deployment and the latest degraded patent translation request.
+# Inspect the 2026-07-30 structural translation deployment, OCR deadlines, and translated-image export failures.
 
 jobs:
   trigger:
