@@ -184,6 +184,10 @@ jobs:
         with:
           node-version: 22
 
+      - name: Install benchmark dependencies
+        shell: bash
+        run: npm ci --ignore-scripts
+
       - name: Capture OCR log window
         shell: bash
         run: echo "OCR_LOG_SINCE=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
