@@ -3,7 +3,7 @@ name: Test diagnostic trigger
 on:
   workflow_dispatch:
 
-# Inspect the 2026-07-30 structural translation deployment while the test host recovers.
+# Inspect the 2026-07-30 structural translation deployment and the latest degraded patent translation request.
 
 jobs:
   trigger:
