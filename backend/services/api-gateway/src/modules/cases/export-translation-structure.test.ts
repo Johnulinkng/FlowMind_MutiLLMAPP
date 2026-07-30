@@ -1,0 +1,104 @@
+import assert = require("node:assert/strict");
+import test = require("node:test");
+import PizZip = require("pizzip");
+import type { TranslationLayoutDocument } from "@flowmind/contracts";
+import { ExportService } from "./export.service";
+
+test("DOCX export keeps translated tables and live header/footer text as Word structures", async () => {
+    const layout: TranslationLayoutDocument = {
+        version: 1,
+        docId: "doc-structure",
+        filename: "oa.pdf",
+        source: "gemini_layout",
+        pages: [{
+            pageNumber: 1,
+            width: 1000,
+            height: 1000,
+            blocks: [
+                {
+                    id: "header-office",
+                    kind: "header",
+                    text: "国家知识产权局",
+                    box2d: [25, 260, 80, 740],
+                    rotation: 0,
+                    readingOrder: 0,
+                    translate: true,
+                    segmentId: "seg_header",
+                    style: { bold: true, align: "center" },
+                },
+                {
+                    id: "table-number",
+                    kind: "table",
+                    text: "编号",
+                    box2d: [260, 70, 330, 170],
+                    rotation: 0,
+                    readingOrder: 1,
+                    translate: true,
+                    segmentId: "seg_number",
+                    tableCell: { tableId: "prior-art", rowIndex: 0, columnIndex: 0, rowSpan: 1, columnSpan: 1 },
+                    style: { align: "center" },
+                },
+                {
+                    id: "table-name",
+                    kind: "table",
+                    text: "文件名称",
+                    box2d: [260, 170, 330, 760],
+                    rotation: 0,
+                    readingOrder: 2,
+                    translate: true,
+                    segmentId: "seg_name",
+                    tableCell: { tableId: "prior-art", rowIndex: 0, columnIndex: 1, rowSpan: 1, columnSpan: 1 },
+                    style: { align: "center" },
+                },
+                {
+                    id: "table-value",
+                    kind: "table",
+                    text: "CN 105841687A",
+                    box2d: [330, 170, 400, 760],
+                    rotation: 0,
+                    readingOrder: 3,
+                    translate: false,
+                    tableCell: { tableId: "prior-art", rowIndex: 1, columnIndex: 1, rowSpan: 1, columnSpan: 1 },
+                    style: { align: "center" },
+                },
+                {
+                    id: "footer-note",
+                    kind: "footer",
+                    text: "纸件申请，回函请寄",
+                    box2d: [920, 170, 970, 880],
+                    rotation: 0,
+                    readingOrder: 4,
+                    translate: true,
+                    segmentId: "seg_footer",
+                    style: { fontScale: "xs" },
+                },
+            ],
+        }],
+    };
+    const documentsService = {
+        getDocumentTranslationLayout: async () => layout,
+    };
+    const service = new ExportService(documentsService as any);
+    const buffer = await service.exportDocx("case-1", "", {
+        translationLayoutDocId: "doc-structure",
+        translationTargets: {
+            seg_header: "China National Intellectual Property Administration",
+            seg_number: "No.",
+            seg_name: "Document name",
+            seg_footer: "For paper applications, send correspondence to:",
+        },
+    });
+
+    const zip = new PizZip(buffer);
+    const documentXml = zip.file("word/document.xml")?.asText() || "";
+    const headerXml = zip.file("word/header1.xml")?.asText() || "";
+    const footerXml = zip.file("word/footer1.xml")?.asText() || "";
+
+    assert.match(documentXml, /<w:tbl>/);
+    assert.match(documentXml, /Document name/);
+    assert.match(documentXml, /CN 105841687A/);
+    assert.match(headerXml, /China National Intellectual Property Administration/);
+    assert.match(footerXml, /For paper applications, send correspondence to:/);
+    assert.doesNotMatch(headerXml, /<w:drawing>/);
+    assert.doesNotMatch(footerXml, /<w:drawing>/);
+});

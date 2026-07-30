@@ -1,5 +1,22 @@
 import { Injectable, InternalServerErrorException } from "@nestjs/common";
-import { Document, Packer, Paragraph, TextRun, ImageRun } from "docx";
+import {
+    AlignmentType,
+    BorderStyle,
+    Document,
+    Footer,
+    Header,
+    ImageRun,
+    Packer,
+    Paragraph,
+    SectionType,
+    Table,
+    TableCell,
+    TableLayoutType,
+    TableRow,
+    TextRun,
+    VerticalAlign,
+    WidthType,
+} from "docx";
 import PDFDocument = require("pdfkit");
 import { execFile } from "node:child_process";
 import * as fs from "node:fs";
@@ -7,7 +24,11 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import type { TranslationLayoutBlock } from "@flowmind/contracts";
+import {
+    resolveTranslationLayoutPageBand,
+    resolveTranslationLayoutVisualBox,
+    type TranslationLayoutBlock,
+} from "@flowmind/contracts";
 import { globalSubprocessLimiter } from "../../common/subprocess-limiter";
 import { DocumentsService } from "./documents.service";
 
@@ -17,10 +38,33 @@ type ExportLine = {
     bullet: boolean;
 };
 
+type ExportTableCell = {
+    text: string;
+    rowIndex: number;
+    columnIndex: number;
+    rowSpan: number;
+    columnSpan: number;
+    align?: "left" | "center" | "right";
+    bold?: boolean;
+    italic?: boolean;
+};
+
 export type ExportBlock = 
-    | { type: "text"; lines: ExportLine[] }
+    | { type: "text"; lines: ExportLine[]; layoutBlock?: TranslationLayoutBlock }
+    | { type: "table"; cells: ExportTableCell[]; rowCount: number; columnCount: number; columnWidths: number[] }
     | { type: "image"; buffer: Buffer; width: number; height: number }
     | { type: "page_break" };
+
+type ExportBandItem =
+    | { type: "text"; block: TranslationLayoutBlock; text: string }
+    | { type: "image"; block: TranslationLayoutBlock; buffer: Buffer; width: number; height: number };
+
+type TranslationLayoutExportPage = {
+    pageNumber: number;
+    headerItems: ExportBandItem[];
+    footerItems: ExportBandItem[];
+    body: ExportBlock[];
+};
 
 export type PatentOfficeExportFormat = "USPTO" | "EPO" | "JPO" | "KIPO";
 
@@ -216,55 +260,51 @@ export class ExportService {
     async exportDocx(caseId: string, draftContent: string, options: ExportOptions = {}): Promise<Buffer> {
         try {
             const config = this.resolvePatentOfficeConfig(options.patentOffice);
+            const translationPages = await this.buildTranslationLayoutExportPages(options);
+            if (translationPages.length > 0) {
+                const sections = translationPages.map((page, index) => ({
+                    properties: {
+                        type: index === 0 ? undefined : SectionType.NEXT_PAGE,
+                        page: {
+                            size: A4_DOCX_SIZE,
+                            margin: {
+                                top: 900,
+                                right: 720,
+                                bottom: 900,
+                                left: 720,
+                                header: 280,
+                                footer: 280,
+                            },
+                        },
+                    },
+                    ...(page.headerItems.length > 0
+                        ? { headers: { default: new Header({ children: this.buildDocxBandChildren(page.headerItems, "header") }) } }
+                        : {}),
+                    ...(page.footerItems.length > 0
+                        ? { footers: { default: new Footer({ children: this.buildDocxBandChildren(page.footerItems, "footer") }) } }
+                        : {}),
+                    children: this.buildDocxChildren(page.body),
+                }));
+                const document = new Document({
+                    sections,
+                    features: { updateFields: true },
+                });
+                return Buffer.from(await Packer.toBuffer(document));
+            }
+
             const blocks = await this.parseDraftContentToBlocks(draftContent, config, options);
-            const paragraphs: Paragraph[] = [];
+            const children: Array<Paragraph | Table> = [];
 
             if (config) {
-                paragraphs.push(...this.buildPatentOfficeDocxHeader(config));
+                children.push(...this.buildPatentOfficeDocxHeader(config));
             }
 
             if (blocks.length === 0 && !config) {
-                paragraphs.push(new Paragraph({
+                children.push(new Paragraph({
                     children: [new TextRun({ text: "无可导出的内容", size: 24 })],
                 }));
             } else {
-                for (const block of blocks) {
-                    if (block.type === "page_break") {
-                        paragraphs.push(new Paragraph({
-                            children: [],
-                            pageBreakBefore: true,
-                            spacing: { after: 0 },
-                        }));
-                    } else if (block.type === "image") {
-                        const maxWidth = 550;
-                        const scale = block.width > maxWidth ? maxWidth / block.width : 1;
-                        paragraphs.push(new Paragraph({
-                            children: [new ImageRun({
-                                data: block.buffer,
-                                type: "png",
-                                transformation: {
-                                    width: Math.floor(block.width * scale),
-                                    height: Math.floor(block.height * scale),
-                                }
-                            })],
-                            spacing: { after: 240 }
-                        }));
-                    } else {
-                        for (const line of block.lines) {
-                            const prefix = line.bullet ? "• " : "";
-                            paragraphs.push(new Paragraph({
-                                children: [new TextRun({
-                                    text: `${prefix}${line.text}`,
-                                    size: line.level === 1 ? 36 : line.level === 2 ? 30 : line.level === 3 ? 26 : 24,
-                                    bold: line.level > 0
-                                })],
-                                spacing: config
-                                    ? { after: line.level > 0 ? 240 : 180, line: 360 }
-                                    : { after: line.level > 0 ? 240 : 180 }
-                            }));
-                        }
-                    }
-                }
+                children.push(...this.buildDocxChildren(blocks, config));
             }
 
             const doc = new Document({
@@ -277,7 +317,7 @@ export class ExportService {
                             },
                         }
                         : {},
-                    children: paragraphs,
+                    children,
                 }],
             });
 
@@ -287,6 +327,244 @@ export class ExportService {
             console.error("[ExportService] Failed to generate Word document:", error);
             throw new InternalServerErrorException("Failed to generate DOCX");
         }
+    }
+
+    private buildDocxChildren(
+        blocks: readonly ExportBlock[],
+        config: PatentOfficeExportConfig | null = null,
+    ): Array<Paragraph | Table> {
+        const children: Array<Paragraph | Table> = [];
+        for (const block of blocks) {
+            if (block.type === "page_break") {
+                children.push(new Paragraph({
+                    children: [],
+                    pageBreakBefore: true,
+                    spacing: { after: 0 },
+                }));
+                continue;
+            }
+            if (block.type === "image") {
+                const maxWidth = 550;
+                const scale = block.width > maxWidth ? maxWidth / block.width : 1;
+                children.push(new Paragraph({
+                    children: [new ImageRun({
+                        data: block.buffer,
+                        type: "png",
+                        transformation: {
+                            width: Math.max(1, Math.floor(block.width * scale)),
+                            height: Math.max(1, Math.floor(block.height * scale)),
+                        },
+                    })],
+                    spacing: { after: 180 },
+                }));
+                continue;
+            }
+            if (block.type === "table") {
+                children.push(this.buildDocxTable(block));
+                continue;
+            }
+            for (const line of block.lines) {
+                const prefix = line.bullet ? "• " : "";
+                const style = block.layoutBlock?.style;
+                children.push(new Paragraph({
+                    alignment: this.docxAlignment(style?.align),
+                    children: [new TextRun({
+                        text: `${prefix}${line.text}`,
+                        size: line.level === 1 ? 36 : line.level === 2 ? 30 : line.level === 3 ? 26 : 24,
+                        bold: style?.bold ?? line.level > 0,
+                        italics: style?.italic,
+                    })],
+                    spacing: config
+                        ? { after: line.level > 0 ? 240 : 180, line: 360 }
+                        : { after: line.level > 0 ? 240 : 140 },
+                }));
+            }
+        }
+        return children;
+    }
+
+    private buildDocxTable(block: Extract<ExportBlock, { type: "table" }>): Table {
+        const border = { style: BorderStyle.SINGLE, size: 4, color: "5B625D" };
+        const occupied = new Set<string>();
+        const rows: TableRow[] = [];
+        for (let rowIndex = 0; rowIndex < block.rowCount; rowIndex += 1) {
+            const cells: TableCell[] = [];
+            let columnIndex = 0;
+            while (columnIndex < block.columnCount) {
+                if (occupied.has(`${rowIndex}:${columnIndex}`)) {
+                    columnIndex += 1;
+                    continue;
+                }
+                const cell = block.cells.find(candidate =>
+                    candidate.rowIndex === rowIndex && candidate.columnIndex === columnIndex
+                );
+                if (!cell) {
+                    cells.push(new TableCell({
+                        width: { size: block.columnWidths[columnIndex] || 900, type: WidthType.DXA },
+                        verticalAlign: VerticalAlign.CENTER,
+                        children: [new Paragraph({ children: [] })],
+                    }));
+                    columnIndex += 1;
+                    continue;
+                }
+                for (let rowOffset = 0; rowOffset < cell.rowSpan; rowOffset += 1) {
+                    for (let columnOffset = 0; columnOffset < cell.columnSpan; columnOffset += 1) {
+                        if (rowOffset === 0 && columnOffset === 0) continue;
+                        occupied.add(`${rowIndex + rowOffset}:${columnIndex + columnOffset}`);
+                    }
+                }
+                const cellWidth = block.columnWidths
+                    .slice(columnIndex, columnIndex + cell.columnSpan)
+                    .reduce((sum, width) => sum + width, 0);
+                cells.push(new TableCell({
+                    width: { size: cellWidth || 900, type: WidthType.DXA },
+                    columnSpan: cell.columnSpan,
+                    rowSpan: cell.rowSpan,
+                    verticalAlign: VerticalAlign.CENTER,
+                    margins: { top: 90, bottom: 90, left: 110, right: 110 },
+                    children: [new Paragraph({
+                        alignment: this.docxAlignment(cell.align),
+                        children: [new TextRun({
+                            text: cell.text,
+                            size: 20,
+                            bold: cell.bold,
+                            italics: cell.italic,
+                        })],
+                        spacing: { after: 0 },
+                    })],
+                }));
+                columnIndex += cell.columnSpan;
+            }
+            rows.push(new TableRow({
+                children: cells,
+                cantSplit: true,
+                tableHeader: rowIndex === 0,
+            }));
+        }
+        return new Table({
+            rows,
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            columnWidths: block.columnWidths,
+            layout: TableLayoutType.FIXED,
+            borders: {
+                top: border,
+                bottom: border,
+                left: border,
+                right: border,
+                insideHorizontal: border,
+                insideVertical: border,
+            },
+        });
+    }
+
+    private buildDocxBandChildren(
+        items: readonly ExportBandItem[],
+        band: "header" | "footer",
+    ): Array<Paragraph | Table> {
+        if (items.length === 0) return [new Paragraph({ children: [] })];
+        const sorted = [...items].sort((left, right) => {
+            const leftBox = resolveTranslationLayoutVisualBox(left.block);
+            const rightBox = resolveTranslationLayoutVisualBox(right.block);
+            if (leftBox[0] !== rightBox[0]) return leftBox[0] - rightBox[0];
+            return leftBox[1] - rightBox[1];
+        });
+        const rows: ExportBandItem[][] = [];
+        for (const item of sorted) {
+            const box = resolveTranslationLayoutVisualBox(item.block);
+            const centerY = (box[0] + box[2]) / 2;
+            const row = rows.find(candidate => {
+                const rowBoxes = candidate.map(entry => resolveTranslationLayoutVisualBox(entry.block));
+                const rowTop = Math.min(...rowBoxes.map(entry => entry[0]));
+                const rowBottom = Math.max(...rowBoxes.map(entry => entry[2]));
+                const rowCenter = (rowTop + rowBottom) / 2;
+                const overlap = Math.min(rowBottom, box[2]) - Math.max(rowTop, box[0]);
+                return overlap > 0 || Math.abs(centerY - rowCenter) <= Math.max(18, (rowBottom - rowTop) * 0.6);
+            });
+            if (row) row.push(item);
+            else rows.push([item]);
+        }
+
+        const invisibleBorder = { style: BorderStyle.NONE, size: 0, color: "FFFFFF" };
+        return rows.map((row, rowIndex) => {
+            const ordered = row.slice().sort((left, right) =>
+                resolveTranslationLayoutVisualBox(left.block)[1]
+                - resolveTranslationLayoutVisualBox(right.block)[1]
+            );
+            const slots: Array<{ width: number; item?: ExportBandItem }> = [];
+            let cursor = 0;
+            for (const item of ordered) {
+                const box = resolveTranslationLayoutVisualBox(item.block);
+                if (box[1] > cursor + 8) slots.push({ width: box[1] - cursor });
+                slots.push({ width: Math.max(20, box[3] - box[1]), item });
+                cursor = Math.max(cursor, box[3]);
+            }
+            if (cursor < 992) slots.push({ width: 1000 - cursor });
+            const totalWidth = slots.reduce((sum, slot) => sum + slot.width, 0);
+            const columnWidths = slots.map(slot => Math.max(120, Math.round((slot.width / totalWidth) * 9000)));
+            const cells = slots.map((slot, slotIndex) => {
+                const item = slot.item;
+                const paragraph = !item
+                    ? new Paragraph({ children: [], spacing: { after: 0 } })
+                    : item.type === "image"
+                        ? (() => {
+                            const cellWidthPx = Math.max(24, (columnWidths[slotIndex] || 900) / 15);
+                            const scale = Math.min(1, cellWidthPx / Math.max(1, item.width));
+                            return new Paragraph({
+                                alignment: this.docxAlignment(item.block.style?.align),
+                                children: [new ImageRun({
+                                    data: item.buffer,
+                                    type: "png",
+                                    transformation: {
+                                        width: Math.max(1, Math.floor(item.width * scale)),
+                                        height: Math.max(1, Math.floor(item.height * scale)),
+                                    },
+                                })],
+                                spacing: { after: 0 },
+                            });
+                        })()
+                        : new Paragraph({
+                            alignment: this.docxAlignment(item.block.style?.align),
+                            children: [new TextRun({
+                                text: item.text,
+                                size: item.block.style?.fontScale === "xs" ? 16 : 18,
+                                bold: item.block.style?.bold,
+                                italics: item.block.style?.italic,
+                            })],
+                            spacing: { after: 0, line: 220 },
+                        });
+                return new TableCell({
+                    width: { size: columnWidths[slotIndex] || 900, type: WidthType.DXA },
+                    verticalAlign: VerticalAlign.CENTER,
+                    margins: { top: 20, bottom: 20, left: 25, right: 25 },
+                    children: [paragraph],
+                });
+            });
+            const isRuleRow = band === "header" ? rowIndex === rows.length - 1 : rowIndex === 0;
+            return new Table({
+                rows: [new TableRow({ children: cells, cantSplit: true })],
+                width: { size: 100, type: WidthType.PERCENTAGE },
+                columnWidths,
+                layout: TableLayoutType.FIXED,
+                borders: {
+                    top: band === "footer" && isRuleRow
+                        ? { style: BorderStyle.SINGLE, size: 2, color: "777777" }
+                        : invisibleBorder,
+                    bottom: band === "header" && isRuleRow
+                        ? { style: BorderStyle.SINGLE, size: 2, color: "777777" }
+                        : invisibleBorder,
+                    left: invisibleBorder,
+                    right: invisibleBorder,
+                    insideHorizontal: invisibleBorder,
+                    insideVertical: invisibleBorder,
+                },
+            });
+        });
+    }
+
+    private docxAlignment(align?: "left" | "center" | "right") {
+        if (align === "center") return AlignmentType.CENTER;
+        if (align === "right") return AlignmentType.RIGHT;
+        return AlignmentType.LEFT;
     }
 
     async exportPdf(caseId: string, draftContent: string, options: ExportOptions = {}): Promise<Buffer> {
@@ -402,6 +680,8 @@ export class ExportService {
                     } catch (err) {
                         console.warn("[ExportService] Failed to insert image to PDF:", err);
                     }
+                } else if (block.type === "table") {
+                    this.writePdfTable(doc, block);
                 } else {
                     for (const line of block.lines) {
                         if (!line.text.trim()) {
@@ -426,6 +706,56 @@ export class ExportService {
 
             doc.end();
         });
+    }
+
+    private writePdfTable(doc: PDFKit.PDFDocument, block: Extract<ExportBlock, { type: "table" }>) {
+        const left = doc.page.margins.left;
+        const availableWidth = doc.page.width - doc.page.margins.left - doc.page.margins.right;
+        const sourceWidth = Math.max(1, block.columnWidths.reduce((sum, width) => sum + width, 0));
+        const columnWidths = block.columnWidths.map(width => (width / sourceWidth) * availableWidth);
+        const rowHeights = Array.from({ length: block.rowCount }, (_, rowIndex) => {
+            const rowCells = block.cells.filter(cell => cell.rowIndex === rowIndex);
+            return Math.max(
+                28,
+                ...rowCells.map(cell => {
+                    const width = columnWidths
+                        .slice(cell.columnIndex, cell.columnIndex + cell.columnSpan)
+                        .reduce((sum, value) => sum + value, 0);
+                    return doc.heightOfString(cell.text, { width: Math.max(20, width - 10), lineGap: 2 }) + 10;
+                }),
+            );
+        });
+        const tableHeight = rowHeights.reduce((sum, height) => sum + height, 0);
+        const pageBottom = doc.page.height - doc.page.margins.bottom;
+        if (doc.y + tableHeight > pageBottom && tableHeight < pageBottom - doc.page.margins.top) {
+            doc.addPage();
+        }
+        const startY = doc.y;
+        doc.save();
+        doc.fontSize(9).fillColor("#1f2937").strokeColor("#5b625d").lineWidth(0.6);
+        for (const cell of block.cells) {
+            const x = left + columnWidths
+                .slice(0, cell.columnIndex)
+                .reduce((sum, width) => sum + width, 0);
+            const y = startY + rowHeights
+                .slice(0, cell.rowIndex)
+                .reduce((sum, height) => sum + height, 0);
+            const width = columnWidths
+                .slice(cell.columnIndex, cell.columnIndex + cell.columnSpan)
+                .reduce((sum, value) => sum + value, 0);
+            const height = rowHeights
+                .slice(cell.rowIndex, cell.rowIndex + cell.rowSpan)
+                .reduce((sum, value) => sum + value, 0);
+            doc.rect(x, y, width, height).stroke();
+            doc.text(cell.text, x + 5, y + 5, {
+                width: Math.max(20, width - 10),
+                height: Math.max(12, height - 10),
+                lineGap: 2,
+                align: cell.align || "left",
+            });
+        }
+        doc.restore();
+        doc.y = startY + tableHeight + 10;
     }
 
     private resolvePatentOfficeConfig(patentOffice?: PatentOfficeExportFormat | string | null): PatentOfficeExportConfig | null {
@@ -537,6 +867,32 @@ export class ExportService {
     }
 
     private async buildTranslationLayoutExportBlocks(options: ExportOptions): Promise<ExportBlock[]> {
+        const pages = await this.buildTranslationLayoutExportPages(options);
+        const blocks: ExportBlock[] = [];
+        for (const [pageIndex, page] of pages.entries()) {
+            for (const item of page.headerItems) {
+                if (item.type === "image") {
+                    blocks.push({ type: "image", buffer: item.buffer, width: item.width, height: item.height });
+                } else {
+                    const lines = this.toExportLines(item.text);
+                    if (lines.length > 0) blocks.push({ type: "text", lines, layoutBlock: item.block });
+                }
+            }
+            blocks.push(...page.body);
+            for (const item of page.footerItems) {
+                if (item.type === "image") {
+                    blocks.push({ type: "image", buffer: item.buffer, width: item.width, height: item.height });
+                } else {
+                    const lines = this.toExportLines(item.text);
+                    if (lines.length > 0) blocks.push({ type: "text", lines, layoutBlock: item.block });
+                }
+            }
+            if (pageIndex < pages.length - 1) blocks.push({ type: "page_break" });
+        }
+        return blocks;
+    }
+
+    private async buildTranslationLayoutExportPages(options: ExportOptions): Promise<TranslationLayoutExportPage[]> {
         const docId = options.translationLayoutDocId;
         if (!docId) return [];
         const layout = await this.documentsService.getDocumentTranslationLayout(docId);
@@ -548,28 +904,69 @@ export class ExportService {
             ?? blockTargets[block.id];
         const hasTargetForBlock = (block: TranslationLayoutBlock) =>
             typeof targetForBlock(block) === "string";
-        const blocks: ExportBlock[] = [];
         const mediaKinds = new Set<TranslationLayoutBlock["kind"]>(["figure", "formula", "barcode"]);
+        const pages: TranslationLayoutExportPage[] = [];
 
         const orderedPages = [...layout.pages].sort((left, right) => left.pageNumber - right.pageNumber);
-        for (const [pageIndex, page] of orderedPages.entries()) {
+        for (const page of orderedPages) {
             const orderedBlocks = [...page.blocks].sort((left, right) => left.readingOrder - right.readingOrder);
-            const translatedBlocks = orderedBlocks.filter(hasTargetForBlock);
-            const mediaBlocks = orderedBlocks.filter(block => mediaKinds.has(block.kind));
-            const figureTextBlocks = translatedBlocks.filter(block => block.kind === "figure_text");
-            const proseBlocks = translatedBlocks.filter(block => block.kind !== "figure_text");
-            const useFullPageFigureFallback =
-                mediaBlocks.length === 0 && figureTextBlocks.length > 0 && proseBlocks.length === 0;
-
-            const header = await this.readExportImage(
-                () => this.documentsService.renderDocumentLayoutPageBandImage(
-                    docId,
-                    page.pageNumber,
-                    "header",
-                ),
-                `page ${page.pageNumber} header`,
+            const headerBand = resolveTranslationLayoutPageBand(page, "header");
+            const footerBand = resolveTranslationLayoutPageBand(page, "footer");
+            const bandForBlock = (block: TranslationLayoutBlock): "header" | "footer" | null => {
+                if (block.kind === "header") return "header";
+                if (block.kind === "footer") return "footer";
+                if (!mediaKinds.has(block.kind)) return null;
+                const visualBox = resolveTranslationLayoutVisualBox(block);
+                const centerY = (visualBox[0] + visualBox[2]) / 2;
+                if (centerY <= headerBand[2]) return "header";
+                if (centerY >= footerBand[0]) return "footer";
+                return null;
+            };
+            const bandByBlockId = new Map(
+                orderedBlocks
+                    .map(block => [block.id, bandForBlock(block)] as const)
+                    .filter((entry): entry is readonly [string, "header" | "footer"] => entry[1] !== null),
             );
-            if (header) blocks.push(header);
+            const bodySourceBlocks = orderedBlocks.filter(block => !bandByBlockId.has(block.id));
+            const translatedBlocks = bodySourceBlocks.filter(hasTargetForBlock);
+            const mediaBlocks = bodySourceBlocks.filter(block => mediaKinds.has(block.kind));
+            const figureTextBlocks = translatedBlocks.filter(block => block.kind === "figure_text");
+            const proseBlocks = translatedBlocks.filter(block =>
+                block.kind !== "figure_text" && block.kind !== "table"
+            );
+            const useFullPageFigureFallback =
+                mediaBlocks.length === 0
+                && figureTextBlocks.length > 0
+                && proseBlocks.length === 0
+                && !bodySourceBlocks.some(block => block.kind === "table");
+
+            const buildBandItems = async (band: "header" | "footer"): Promise<ExportBandItem[]> => {
+                const result: ExportBandItem[] = [];
+                for (const block of orderedBlocks.filter(candidate => bandByBlockId.get(candidate.id) === band)) {
+                    if (mediaKinds.has(block.kind)) {
+                        const image = await this.readExportImage(
+                            () => this.documentsService.renderTranslatedDocumentLayoutBlockImage(
+                                docId,
+                                page.pageNumber,
+                                block.id,
+                                targets,
+                                blockTargets,
+                            ),
+                            `page ${page.pageNumber} ${band} block ${block.id}`,
+                        );
+                        if (image) result.push({ ...image, block });
+                        continue;
+                    }
+                    const text = targetForBlock(block);
+                    result.push({
+                        type: "text",
+                        block,
+                        text: typeof text === "string" ? text : block.text,
+                    });
+                }
+                return result;
+            };
+            const body: ExportBlock[] = [];
 
             if (useFullPageFigureFallback) {
                 const pageImage = await this.readExportImage(
@@ -581,10 +978,26 @@ export class ExportService {
                     ),
                     `page ${page.pageNumber}`,
                 );
-                if (pageImage) blocks.push(pageImage);
+                if (pageImage) body.push(pageImage);
             }
 
-            for (const block of orderedBlocks) {
+            const tableGroups = new Map<string, TranslationLayoutBlock[]>();
+            for (const block of bodySourceBlocks.filter(candidate => candidate.kind === "table")) {
+                const tableId = block.tableCell?.tableId || block.id;
+                const group = tableGroups.get(tableId) || [];
+                group.push(block);
+                tableGroups.set(tableId, group);
+            }
+            const emittedTableIds = new Set<string>();
+            for (const block of bodySourceBlocks) {
+                if (block.kind === "table") {
+                    const tableId = block.tableCell?.tableId || block.id;
+                    if (emittedTableIds.has(tableId)) continue;
+                    emittedTableIds.add(tableId);
+                    const table = this.buildExportTable(tableGroups.get(tableId) || [block], targetForBlock);
+                    if (table) body.push(table);
+                    continue;
+                }
                 if (mediaKinds.has(block.kind)) {
                     const image = await this.readExportImage(
                         () => this.documentsService.renderTranslatedDocumentLayoutBlockImage(
@@ -596,7 +1009,7 @@ export class ExportService {
                         ),
                         `page ${page.pageNumber} block ${block.id}`,
                     );
-                    if (image) blocks.push(image);
+                    if (image) body.push(image);
                     continue;
                 }
                 if (block.kind === "figure_text" && (mediaBlocks.length > 0 || useFullPageFigureFallback)) {
@@ -604,24 +1017,54 @@ export class ExportService {
                 }
 
                 const target = targetForBlock(block);
-                if (typeof target !== "string") continue;
-                const lines = this.toExportLines(target);
-                if (lines.length > 0) blocks.push({ type: "text", lines });
+                const text = typeof target === "string" ? target : block.translate ? "" : block.text;
+                if (!text) continue;
+                const lines = this.toExportLines(text);
+                if (lines.length > 0) body.push({ type: "text", lines, layoutBlock: block });
             }
 
-            const footer = await this.readExportImage(
-                () => this.documentsService.renderDocumentLayoutPageBandImage(
-                    docId,
-                    page.pageNumber,
-                    "footer",
-                ),
-                `page ${page.pageNumber} footer`,
-            );
-            if (footer) blocks.push(footer);
-            if (pageIndex < orderedPages.length - 1) blocks.push({ type: "page_break" });
+            pages.push({
+                pageNumber: page.pageNumber,
+                headerItems: await buildBandItems("header"),
+                footerItems: await buildBandItems("footer"),
+                body,
+            });
         }
 
-        return blocks;
+        return pages;
+    }
+
+    private buildExportTable(
+        blocks: readonly TranslationLayoutBlock[],
+        targetForBlock: (block: TranslationLayoutBlock) => string | undefined,
+    ): Extract<ExportBlock, { type: "table" }> | null {
+        if (blocks.length === 0) return null;
+        const cells = blocks.map((block, index): ExportTableCell => {
+            const tableCell = block.tableCell;
+            const target = targetForBlock(block);
+            return {
+                text: typeof target === "string" ? target : block.text,
+                rowIndex: tableCell?.rowIndex ?? index,
+                columnIndex: tableCell?.columnIndex ?? 0,
+                rowSpan: tableCell?.rowSpan ?? 1,
+                columnSpan: tableCell?.columnSpan ?? 1,
+                align: block.style?.align,
+                bold: block.style?.bold,
+                italic: block.style?.italic,
+            };
+        });
+        const rowCount = Math.max(...cells.map(cell => cell.rowIndex + cell.rowSpan), 1);
+        const columnCount = Math.max(...cells.map(cell => cell.columnIndex + cell.columnSpan), 1);
+        const weights = Array.from({ length: columnCount }, () => 1);
+        for (const block of blocks) {
+            const tableCell = block.tableCell;
+            if (!tableCell || (tableCell.columnSpan || 1) !== 1) continue;
+            const width = Math.max(1, block.box2d[3] - block.box2d[1]);
+            weights[tableCell.columnIndex] = Math.max(weights[tableCell.columnIndex] || 1, width);
+        }
+        const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+        const columnWidths = weights.map(weight => Math.max(360, Math.round((weight / totalWeight) * 9000)));
+        return { type: "table", cells, rowCount, columnCount, columnWidths };
     }
 
     private async readExportImage(

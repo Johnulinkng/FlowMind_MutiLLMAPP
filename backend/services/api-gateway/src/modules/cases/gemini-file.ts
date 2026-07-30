@@ -502,6 +502,17 @@ function buildLayoutResponseSchema(pageCount: number): Record<string, unknown> {
                                     },
                                     readingOrder: { type: "INTEGER" },
                                     translate: { type: "BOOLEAN" },
+                                    tableCell: {
+                                        type: "OBJECT",
+                                        required: ["tableId", "rowIndex", "columnIndex", "rowSpan", "columnSpan"],
+                                        properties: {
+                                            tableId: { type: "STRING" },
+                                            rowIndex: { type: "INTEGER", minimum: 0 },
+                                            columnIndex: { type: "INTEGER", minimum: 0 },
+                                            rowSpan: { type: "INTEGER", minimum: 1 },
+                                            columnSpan: { type: "INTEGER", minimum: 1 },
+                                        },
+                                    },
                                     style: {
                                         type: "OBJECT",
                                         properties: {
@@ -533,7 +544,7 @@ function clampLayoutCoordinate(value: unknown): number {
     return Math.max(0, Math.min(1000, Math.round(parsed)));
 }
 
-function normalizeLayoutBlock(raw: any, inputId: string, index: number): TranslationLayoutBlock | null {
+export function normalizeLayoutBlock(raw: any, inputId: string, index: number): TranslationLayoutBlock | null {
     const rawBox = Array.isArray(raw?.box2d) ? raw.box2d : Array.isArray(raw?.box_2d) ? raw.box_2d : [];
     if (rawBox.length !== 4) return null;
     const box2d = rawBox.map(clampLayoutCoordinate) as [number, number, number, number];
@@ -553,9 +564,20 @@ function normalizeLayoutBlock(raw: any, inputId: string, index: number): Transla
     const text = typeof raw?.text === "string" ? raw.text.trim() : "";
     const nonTranslatableKind = kind === "figure"
         || kind === "barcode"
-        || kind === "formula"
-        || kind === "header"
-        || kind === "footer";
+        || kind === "formula";
+    const rawTableCell = kind === "table" && raw?.tableCell && typeof raw.tableCell === "object"
+        ? raw.tableCell
+        : undefined;
+    const tableId = typeof rawTableCell?.tableId === "string" ? rawTableCell.tableId.trim() : "";
+    const tableCell = tableId
+        ? {
+            tableId,
+            rowIndex: Math.max(0, Math.floor(Number(rawTableCell.rowIndex) || 0)),
+            columnIndex: Math.max(0, Math.floor(Number(rawTableCell.columnIndex) || 0)),
+            rowSpan: Math.max(1, Math.floor(Number(rawTableCell.rowSpan) || 1)),
+            columnSpan: Math.max(1, Math.floor(Number(rawTableCell.columnSpan) || 1)),
+        }
+        : undefined;
 
     return {
         id: `${inputId}-block-${String(index + 1).padStart(3, "0")}`,
@@ -565,6 +587,7 @@ function normalizeLayoutBlock(raw: any, inputId: string, index: number): Transla
         rotation,
         readingOrder: Number.isFinite(Number(raw?.readingOrder)) ? Number(raw.readingOrder) : index,
         translate: typeof raw?.translate === "boolean" ? raw.translate && !nonTranslatableKind : !nonTranslatableKind && Boolean(text),
+        ...(tableCell ? { tableCell } : {}),
         style: {
             ...(typeof raw?.style?.bold === "boolean" ? { bold: raw.style.bold } : {}),
             ...(typeof raw?.style?.italic === "boolean" ? { italic: raw.style.italic } : {}),

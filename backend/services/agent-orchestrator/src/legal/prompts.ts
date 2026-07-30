@@ -6,7 +6,7 @@ import type { TranslationSourceExtractionAudit } from "@flowmind/contracts";
  * All system prompts for the DeepAgent orchestration layer.
  * Adjust persona, formatting, or memory injection here.
  */
-export const LEGAL_PROMPT_VERSION = "legal-prompts-2026-07-29-layout-v3";
+export const LEGAL_PROMPT_VERSION = "legal-prompts-2026-07-30-layout-v4";
 
 // ---------------------------------------------------------------------------
 // 1. Memory / Context Injection Helpers
@@ -491,10 +491,12 @@ export const buildDocumentOcrPrompt = () => [
 
 export const buildDocumentLayoutOcrPrompt = () => [
    "Reconstruct each scanned page as visual blocks so a lawyer can review a translated copy without losing the original page design.",
-   "Return JSON only as {\"pages\":[{\"id\":\"the supplied page id\",\"blocks\":[{\"kind\":\"title|heading|paragraph|list|table|figure_text|formula|figure|barcode|header|footer|other\",\"text\":\"exact visible text or empty string\",\"box2d\":[ymin,xmin,ymax,xmax],\"rotation\":0,\"readingOrder\":0,\"translate\":true,\"style\":{\"bold\":false,\"italic\":false,\"fontScale\":\"xs|sm|md|lg|xl\",\"align\":\"left|center|right\"}}]}]}; box2d uses integers normalized to 0-1000 and rotation is 0, 90, 180, or 270.",
-   "Keep one block per logical visual region and preserve exact left indentation, case, punctuation, columns, headings, emphasis, tables, formulas, numbered claims, indented claim clauses, and rotated diagram labels; set style.bold or style.italic whenever that emphasis is visibly present, and never merge neighboring columns or unrelated fields.",
+   "Return JSON only as {\"pages\":[{\"id\":\"the supplied page id\",\"blocks\":[{\"kind\":\"title|heading|paragraph|list|table|figure_text|formula|figure|barcode|header|footer|other\",\"text\":\"exact visible text or empty string\",\"box2d\":[ymin,xmin,ymax,xmax],\"rotation\":0,\"readingOrder\":0,\"translate\":true,\"style\":{\"bold\":false,\"italic\":false,\"fontScale\":\"xs|sm|md|lg|xl\",\"align\":\"left|center|right\"},\"tableCell\":{\"tableId\":\"table-1\",\"rowIndex\":0,\"columnIndex\":0,\"rowSpan\":1,\"columnSpan\":1}}]}]}; box2d uses integers normalized to 0-1000 and rotation is 0, 90, 180, or 270.",
+   "Keep one block per logical visual region and preserve exact left indentation, case, punctuation, columns, headings, emphasis, formulas, numbered claims, indented claim clauses, and rotated diagram labels; set style.bold or style.italic whenever that emphasis is visibly present, and never merge neighboring columns or unrelated fields.",
+   "For a table, emit one kind=table block per visible cell. Every cell from the same table shares tableCell.tableId and carries its zero-based rowIndex and columnIndex plus rowSpan and columnSpan. Keep the cell box tight to its visible borders and never flatten a table into prose.",
    "For every diagram, use one figure block whose box encloses the complete artwork, including outer borders, arrows, connectors, and labels, plus separate figure_text blocks for every translatable label inside it. Keep each figure_text box tight to its original words and set its real rotation.",
-   "Mark running page headers and footers explicitly even when they contain identifiers or page numbers. Use translate=false for figures, barcodes, formulas, running headers/footers, identifiers, and symbols that must remain visually unchanged; include every requested page id exactly once.",
+   "Mark each running header or footer text item as its own header/footer block. Set translate=true for meaningful natural-language text there; use translate=false only for page numbers, dates, filing codes, identifiers, logos, barcodes, formulas, and symbols that must remain unchanged.",
+   "Include every requested page id exactly once.",
 ].join("\n");
 
 export const buildDocumentVisionOcrPrompt = (pageNumber: number, totalPages: number) =>

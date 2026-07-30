@@ -4,7 +4,9 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TranslationLayoutDocument } from "@flowmind/contracts";
 import {
     buildInteractiveTranslationLayout,
+    type InteractiveTranslationBandItem,
     type InteractiveTranslationMediaItem,
+    type InteractiveTranslationTableItem,
 } from "@/lib/translation-layout-model";
 import styles from "./translation-layout-view.module.css";
 
@@ -33,6 +35,133 @@ interface TranslatedMediaFigureProps {
         marginLeft: string;
         width: string;
     };
+}
+
+interface TranslationPageBandProps {
+    docId: string;
+    pageNumber: number;
+    band: "header" | "footer";
+    bandBox2d: readonly [number, number, number, number];
+    items: readonly InteractiveTranslationBandItem[];
+    activeTargetIndex: number | null;
+    bindTargetRef: (segmentIndex: number, node: HTMLDivElement | null) => void;
+    renderTargetBlock: (segmentIndex: number) => ReactNode;
+}
+
+function TranslationPageBand({
+    docId,
+    pageNumber,
+    band,
+    bandBox2d,
+    items,
+    activeTargetIndex,
+    bindTargetRef,
+    renderTargetBlock,
+}: TranslationPageBandProps) {
+    const bandHeight = Math.max(1, bandBox2d[2] - bandBox2d[0]);
+    return (
+        <div
+            className={`${styles.livePageBand} ${band === "header" ? styles.liveHeaderBand : styles.liveFooterBand}`}
+            style={{ aspectRatio: `${1000} / ${bandHeight}` }}
+            data-page-band={band}
+        >
+            {items.map(item => {
+                const itemStyle = {
+                    top: `${item.topPercent}%`,
+                    left: `${item.leftPercent}%`,
+                    width: `${item.widthPercent}%`,
+                    minHeight: `${item.heightPercent}%`,
+                };
+                if (item.type === "media") {
+                    return (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                            key={item.block.id}
+                            className={styles.bandMedia}
+                            style={itemStyle}
+                            src={`/api/v1/documents/${encodeURIComponent(docId)}/pages/${pageNumber}/blocks/${encodeURIComponent(item.block.id)}/image`}
+                            alt=""
+                        />
+                    );
+                }
+                const isActive = item.segmentIndex === activeTargetIndex;
+                return (
+                    <div
+                        key={item.block.id}
+                        ref={item.segmentIndex === undefined
+                            ? undefined
+                            : node => bindTargetRef(item.segmentIndex!, node)}
+                        className={`${styles.bandText}${isActive ? ` ${styles.activeBandText}` : ""}`}
+                        style={{
+                            ...itemStyle,
+                            textAlign: item.block.style?.align || "left",
+                            fontWeight: item.block.style?.bold ? 700 : 400,
+                            fontStyle: item.block.style?.italic ? "italic" : "normal",
+                        }}
+                        data-layout-block-id={item.block.id}
+                    >
+                        {item.segmentIndex === undefined
+                            ? item.block.text
+                            : renderTargetBlock(item.segmentIndex)}
+                    </div>
+                );
+            })}
+        </div>
+    );
+}
+
+interface TranslationTableProps {
+    item: InteractiveTranslationTableItem;
+    activeTargetIndex: number | null;
+    bindTargetRef: (segmentIndex: number, node: HTMLDivElement | null) => void;
+    renderTargetBlock: (segmentIndex: number) => ReactNode;
+    style: {
+        marginTop: string;
+        marginLeft: string;
+        width: string;
+    };
+}
+
+function TranslationTable({
+    item,
+    activeTargetIndex,
+    bindTargetRef,
+    renderTargetBlock,
+    style,
+}: TranslationTableProps) {
+    return (
+        <div
+            className={styles.translationTable}
+            style={{
+                ...style,
+                gridTemplateColumns: `repeat(${item.columnCount}, minmax(0, 1fr))`,
+                gridTemplateRows: `repeat(${item.rowCount}, minmax(34px, auto))`,
+            }}
+            data-layout-table-id={item.tableId}
+        >
+            {item.cells.map(cell => (
+                <div
+                    key={cell.block.id}
+                    ref={cell.segmentIndex === undefined
+                        ? undefined
+                        : node => bindTargetRef(cell.segmentIndex!, node)}
+                    className={`${styles.translationTableCell}${cell.segmentIndex === activeTargetIndex ? ` ${styles.activeTableCell}` : ""}`}
+                    style={{
+                        gridColumn: `${cell.columnIndex + 1} / span ${cell.columnSpan}`,
+                        gridRow: `${cell.rowIndex + 1} / span ${cell.rowSpan}`,
+                        textAlign: cell.block.style?.align || "left",
+                        fontWeight: cell.block.style?.bold ? 700 : 400,
+                        fontStyle: cell.block.style?.italic ? "italic" : "normal",
+                    }}
+                    data-layout-block-id={cell.block.id}
+                >
+                    {cell.segmentIndex === undefined
+                        ? cell.block.text
+                        : renderTargetBlock(cell.segmentIndex)}
+                </div>
+            ))}
+        </div>
+    );
 }
 
 function TranslatedMediaFigure({
@@ -233,13 +362,11 @@ export function TranslationLayoutView({
     return (
         <div ref={viewportRef} className={styles.viewport}>
             <div className={styles.notice}>
-                左侧保留原始页面；右侧保留页眉、页脚、缩进和图形位置。图中文字会在原位置替换为译文，点击对应文字区域仍可编辑并保存术语。
+                左侧保留原始页面；右侧用可编辑文字重建页眉、页脚和表格。正文图形继续保留，图中文字会在原位置替换为译文。
             </div>
             <div className={styles.pageList}>
                 {pages.map(page => {
                     const pageImageUrl = `/api/v1/documents/${encodeURIComponent(docId)}/pages/${page.pageNumber}/image`;
-                    const headerBandUrl = `/api/v1/documents/${encodeURIComponent(docId)}/pages/${page.pageNumber}/bands/header/image`;
-                    const footerBandUrl = `/api/v1/documents/${encodeURIComponent(docId)}/pages/${page.pageNumber}/bands/footer/image`;
                     return (
                         <section key={page.pageNumber} className={styles.pagePair}>
                             <header className={styles.pageHeader}>
@@ -277,8 +404,16 @@ export function TranslationLayoutView({
 
                                 <div className={`${styles.paper} ${styles.targetPaper}`}>
                                     <div className={styles.targetPageFrame}>
-                                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                                        <img className={styles.pageBand} src={headerBandUrl} alt={`第 ${page.pageNumber} 页页眉`} />
+                                        <TranslationPageBand
+                                            docId={docId}
+                                            pageNumber={page.pageNumber}
+                                            band="header"
+                                            bandBox2d={page.headerBandBox2d}
+                                            items={page.headerItems}
+                                            activeTargetIndex={activeTargetIndex}
+                                            bindTargetRef={bindTargetRef}
+                                            renderTargetBlock={renderTargetBlock}
+                                        />
                                         <div className={styles.targetFlow}>
                                             {page.targetItems.map(item => {
                                                 const itemStyle = {
@@ -299,6 +434,18 @@ export function TranslationLayoutView({
                                                         </div>
                                                     );
                                                 }
+                                                if (item.type === "table") {
+                                                    return (
+                                                        <TranslationTable
+                                                            key={item.tableId}
+                                                            item={item}
+                                                            activeTargetIndex={activeTargetIndex}
+                                                            bindTargetRef={bindTargetRef}
+                                                            renderTargetBlock={renderTargetBlock}
+                                                            style={itemStyle}
+                                                        />
+                                                    );
+                                                }
 
                                                 return (
                                                     <TranslatedMediaFigure
@@ -317,8 +464,16 @@ export function TranslationLayoutView({
                                                 );
                                             })}
                                         </div>
-                                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                                        <img className={styles.pageBand} src={footerBandUrl} alt={`第 ${page.pageNumber} 页页脚`} />
+                                        <TranslationPageBand
+                                            docId={docId}
+                                            pageNumber={page.pageNumber}
+                                            band="footer"
+                                            bandBox2d={page.footerBandBox2d}
+                                            items={page.footerItems}
+                                            activeTargetIndex={activeTargetIndex}
+                                            bindTargetRef={bindTargetRef}
+                                            renderTargetBlock={renderTargetBlock}
+                                        />
                                     </div>
                                 </div>
                             </div>

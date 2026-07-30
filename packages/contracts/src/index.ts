@@ -239,6 +239,17 @@ export interface TranslationLayoutStyle {
   align?: TranslationLayoutTextAlign;
 }
 
+export interface TranslationLayoutTableCell {
+  /** Stable identifier shared by every cell that belongs to the same table. */
+  tableId: string;
+  /** Zero-based logical row index. */
+  rowIndex: number;
+  /** Zero-based logical column index. */
+  columnIndex: number;
+  rowSpan?: number;
+  columnSpan?: number;
+}
+
 export interface TranslationLayoutBlock {
   id: string;
   kind: TranslationLayoutBlockKind;
@@ -249,6 +260,7 @@ export interface TranslationLayoutBlock {
   readingOrder: number;
   translate: boolean;
   style?: TranslationLayoutStyle;
+  tableCell?: TranslationLayoutTableCell;
   segmentId?: string;
 }
 

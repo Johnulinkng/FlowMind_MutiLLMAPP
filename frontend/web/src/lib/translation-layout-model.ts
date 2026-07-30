@@ -24,6 +24,27 @@ export interface InteractiveTranslationTextItem extends InteractiveTranslationLa
   type: "text";
 }
 
+export interface InteractiveTranslationTableCell {
+  block: TranslationLayoutBlock;
+  segmentIndex?: number;
+  rowIndex: number;
+  columnIndex: number;
+  rowSpan: number;
+  columnSpan: number;
+}
+
+export interface InteractiveTranslationTableItem {
+  type: "table";
+  block: TranslationLayoutBlock;
+  tableId: string;
+  cells: InteractiveTranslationTableCell[];
+  rowCount: number;
+  columnCount: number;
+  leftPercent: number;
+  widthPercent: number;
+  gapPercent: number;
+}
+
 export interface InteractiveTranslationMediaItem {
   type: "media";
   block: TranslationLayoutBlock;
@@ -37,12 +58,25 @@ export interface InteractiveTranslationMediaItem {
 
 export type InteractiveTranslationLayoutItem =
   | InteractiveTranslationTextItem
+  | InteractiveTranslationTableItem
   | InteractiveTranslationMediaItem;
+
+export interface InteractiveTranslationBandItem {
+  type: "text" | "media";
+  block: TranslationLayoutBlock;
+  segmentIndex?: number;
+  topPercent: number;
+  leftPercent: number;
+  widthPercent: number;
+  heightPercent: number;
+}
 
 export interface InteractiveTranslationLayoutPage {
   pageNumber: number;
   headerBandBox2d: TranslationLayoutBox;
   footerBandBox2d: TranslationLayoutBox;
+  headerItems: InteractiveTranslationBandItem[];
+  footerItems: InteractiveTranslationBandItem[];
   sourceBlocks: InteractiveTranslationLayoutBlock[];
   targetItems: InteractiveTranslationLayoutItem[];
 }
@@ -55,6 +89,59 @@ const MEDIA_KINDS = new Set<TranslationLayoutBlock["kind"]>([
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
+}
+
+function unionBoxes(blocks: readonly TranslationLayoutBlock[]): TranslationLayoutBox {
+  const boxes = blocks.map(resolveTranslationLayoutVisualBox);
+  return [
+    Math.min(...boxes.map(box => box[0])),
+    Math.min(...boxes.map(box => box[1])),
+    Math.max(...boxes.map(box => box[2])),
+    Math.max(...boxes.map(box => box[3])),
+  ];
+}
+
+function blockInPageBand(
+  block: TranslationLayoutBlock,
+  headerBand: TranslationLayoutBox,
+  footerBand: TranslationLayoutBox,
+): "header" | "footer" | null {
+  if (block.kind === "header") return "header";
+  if (block.kind === "footer") return "footer";
+  if (!MEDIA_KINDS.has(block.kind)) return null;
+  const visualBox = resolveTranslationLayoutVisualBox(block);
+  const centerY = (visualBox[0] + visualBox[2]) / 2;
+  if (centerY <= headerBand[2]) return "header";
+  if (centerY >= footerBand[0]) return "footer";
+  return null;
+}
+
+function buildBandItems(
+  blocks: readonly TranslationLayoutBlock[],
+  bandBox: TranslationLayoutBox,
+  segmentIndexById: Readonly<Record<string, number>>,
+): InteractiveTranslationBandItem[] {
+  const bandHeight = Math.max(1, bandBox[2] - bandBox[0]);
+  return blocks
+    .filter(block => Boolean(block.text.trim()) || MEDIA_KINDS.has(block.kind))
+    .map(block => {
+      const visualBox = resolveTranslationLayoutVisualBox(block);
+      const segmentIndex = block.segmentId === undefined
+        ? undefined
+        : segmentIndexById[block.segmentId];
+      return {
+        type: MEDIA_KINDS.has(block.kind) ? "media" as const : "text" as const,
+        block,
+        ...(typeof segmentIndex === "number" && Number.isInteger(segmentIndex) && segmentIndex >= 0
+          ? { segmentIndex }
+          : {}),
+        topPercent: clamp(((visualBox[0] - bandBox[0]) / bandHeight) * 100, 0, 100),
+        leftPercent: clamp(visualBox[1] / 10, 0, 100),
+        widthPercent: clamp((visualBox[3] - visualBox[1]) / 10, 2, 100),
+        heightPercent: clamp(((visualBox[2] - visualBox[0]) / bandHeight) * 100, 4, 100),
+      };
+    })
+    .sort((left, right) => left.block.readingOrder - right.block.readingOrder);
 }
 
 function usesReadableFlowWidth(block: TranslationLayoutBlock): boolean {
@@ -132,6 +219,14 @@ export function buildInteractiveTranslationLayout(
       const orderedBlocks = page.blocks
         .slice()
         .sort((left, right) => left.readingOrder - right.readingOrder);
+      const headerBand = resolveTranslationLayoutPageBand(page, "header");
+      const footerBand = resolveTranslationLayoutPageBand(page, "footer");
+      const bandByBlockId = new Map(
+        orderedBlocks
+          .map(block => [block.id, blockInPageBand(block, headerBand, footerBand)] as const)
+          .filter((entry): entry is readonly [string, "header" | "footer"] => entry[1] !== null),
+      );
+      const bodyBlocks = orderedBlocks.filter(block => !bandByBlockId.has(block.id));
       const mappedBlocks = orderedBlocks.flatMap((block) => {
         const segmentId = block.segmentId;
         const segmentIndex = segmentId === undefined ? undefined : segmentIndexById[segmentId];
@@ -139,16 +234,21 @@ export function buildInteractiveTranslationLayout(
           ? [{ block, segmentIndex }]
           : [];
       });
-      const figureTextBlocks = mappedBlocks.filter(({ block }) => block.kind === "figure_text");
-      const proseBlocks = mappedBlocks.filter(({ block }) => block.kind !== "figure_text");
-      const mediaBlocks = orderedBlocks.filter((block) => MEDIA_KINDS.has(block.kind));
+      const mappedBodyBlocks = mappedBlocks.filter(({ block }) => !bandByBlockId.has(block.id));
+      const figureTextBlocks = mappedBodyBlocks.filter(({ block }) => block.kind === "figure_text");
+      const proseBlocks = mappedBodyBlocks.filter(({ block }) =>
+        block.kind !== "figure_text" && block.kind !== "table"
+      );
+      const mediaBlocks = bodyBlocks.filter((block) => MEDIA_KINDS.has(block.kind));
 
       // Some OCR providers return the labels of a drawing but omit the enclosing
       // figure box. Preserve that drawing with a full-page fallback rather than
       // silently exporting a page of disconnected labels.
       const effectiveMediaBlocks = mediaBlocks.length > 0
         ? mediaBlocks
-        : figureTextBlocks.length > 0 && proseBlocks.length === 0
+        : figureTextBlocks.length > 0
+          && proseBlocks.length === 0
+          && !bodyBlocks.some(block => block.kind === "table")
           ? [makePageFallbackBlock(page.pageNumber)]
           : [];
 
@@ -158,8 +258,6 @@ export function buildInteractiveTranslationLayout(
       if (mediaBlocks.length === 0 && effectiveMediaBlocks.length > 0) {
         const fallback = effectiveMediaBlocks[0]!;
         relatedByMediaId.set(fallback.id, figureTextBlocks);
-        const headerBand = resolveTranslationLayoutPageBand(page, "header");
-        const footerBand = resolveTranslationLayoutPageBand(page, "footer");
         cropByMediaId.set(fallback.id, [headerBand[2], 0, footerBand[0], 1000]);
       } else {
         for (const media of effectiveMediaBlocks) {
@@ -176,13 +274,41 @@ export function buildInteractiveTranslationLayout(
       const groupedFigureTextIds = new Set(
         [...relatedByMediaId.values()].flat().map(({ block }) => block.id),
       );
+      const tableGroups = new Map<string, TranslationLayoutBlock[]>();
+      for (const block of bodyBlocks.filter(candidate => candidate.kind === "table")) {
+        const tableId = block.tableCell?.tableId || block.id;
+        const group = tableGroups.get(tableId) || [];
+        group.push(block);
+        tableGroups.set(tableId, group);
+      }
+      const tableSeeds = [...tableGroups.entries()].map(([tableId, cells]) => {
+        const sortedCells = cells.slice().sort((left, right) => {
+          const rowDelta = (left.tableCell?.rowIndex || 0) - (right.tableCell?.rowIndex || 0);
+          if (rowDelta !== 0) return rowDelta;
+          return (left.tableCell?.columnIndex || 0) - (right.tableCell?.columnIndex || 0);
+        });
+        const first = sortedCells[0]!;
+        const box2d = unionBoxes(sortedCells);
+        return {
+          type: "table" as const,
+          tableId,
+          block: { ...first, box2d },
+          cells: sortedCells,
+        };
+      });
       const itemSeeds: Array<
         | { type: "text"; block: TranslationLayoutBlock; segmentIndex: number }
+        | { type: "table"; block: TranslationLayoutBlock; tableId: string; cells: TranslationLayoutBlock[] }
         | { type: "media"; block: TranslationLayoutBlock }
       > = [
-        ...mappedBlocks
-          .filter(({ block }) => !groupedFigureTextIds.has(block.id))
+        ...mappedBodyBlocks
+          .filter(({ block }) =>
+            block.kind !== "table"
+            && !groupedFigureTextIds.has(block.id)
+            && !MEDIA_KINDS.has(block.kind)
+          )
           .map(({ block, segmentIndex }) => ({ type: "text" as const, block, segmentIndex })),
+        ...tableSeeds,
         ...effectiveMediaBlocks.map((block) => ({ type: "media" as const, block })),
       ].sort((left, right) => {
         if (left.block.readingOrder !== right.block.readingOrder) {
@@ -203,6 +329,33 @@ export function buildInteractiveTranslationLayout(
         previousBottom = Math.max(previousBottom, cropBox2d[2]);
         if (seed.type === "text") {
           return { ...seed, ...placement };
+        }
+        if (seed.type === "table") {
+          const cells = seed.cells.map((block) => {
+            const tableCell = block.tableCell;
+            const segmentIndex = block.segmentId === undefined
+              ? undefined
+              : segmentIndexById[block.segmentId];
+            return {
+              block,
+              ...(typeof segmentIndex === "number" && Number.isInteger(segmentIndex) && segmentIndex >= 0
+                ? { segmentIndex }
+                : {}),
+              rowIndex: tableCell?.rowIndex || 0,
+              columnIndex: tableCell?.columnIndex || 0,
+              rowSpan: tableCell?.rowSpan || 1,
+              columnSpan: tableCell?.columnSpan || 1,
+            };
+          });
+          return {
+            type: "table",
+            block: seed.block,
+            tableId: seed.tableId,
+            cells,
+            rowCount: Math.max(...cells.map(cell => cell.rowIndex + cell.rowSpan), 1),
+            columnCount: Math.max(...cells.map(cell => cell.columnIndex + cell.columnSpan), 1),
+            ...placement,
+          };
         }
         const cropHeight = Math.max(1, cropBox2d[2] - cropBox2d[0]);
         const cropWidth = Math.max(1, cropBox2d[3] - cropBox2d[1]);
@@ -251,8 +404,18 @@ export function buildInteractiveTranslationLayout(
 
       return {
         pageNumber: page.pageNumber,
-        headerBandBox2d: resolveTranslationLayoutPageBand(page, "header"),
-        footerBandBox2d: resolveTranslationLayoutPageBand(page, "footer"),
+        headerBandBox2d: headerBand,
+        footerBandBox2d: footerBand,
+        headerItems: buildBandItems(
+          orderedBlocks.filter(block => bandByBlockId.get(block.id) === "header"),
+          headerBand,
+          segmentIndexById,
+        ),
+        footerItems: buildBandItems(
+          orderedBlocks.filter(block => bandByBlockId.get(block.id) === "footer"),
+          footerBand,
+          segmentIndexById,
+        ),
         sourceBlocks,
         targetItems,
       };

@@ -212,6 +212,117 @@ test("every translated page carries source header and footer bands", () => {
   assert.deepEqual(page.footerBandBox2d, [900, 0, 1000, 1000]);
 });
 
+test("headers and footers become live text items instead of page-band screenshots", () => {
+  const bandLayout: TranslationLayoutDocument = {
+    ...layout,
+    pages: [{
+      pageNumber: 1,
+      width: 1000,
+      height: 1000,
+      blocks: [
+        {
+          id: "header-title",
+          kind: "header",
+          text: "国家知识产权局",
+          box2d: [35, 260, 80, 740],
+          rotation: 0,
+          readingOrder: 0,
+          translate: true,
+          segmentId: "seg_header",
+        },
+        {
+          id: "footer-page",
+          kind: "footer",
+          text: "2019. 4",
+          box2d: [930, 30, 970, 130],
+          rotation: 0,
+          readingOrder: 1,
+          translate: false,
+        },
+      ],
+    }],
+  };
+  const page = buildInteractiveTranslationLayout(bandLayout, { seg_header: 4 })[0]!;
+
+  assert.deepEqual(
+    page.headerItems.map(item => [item.type, item.block.id, item.segmentIndex]),
+    [["text", "header-title", 4]],
+  );
+  assert.deepEqual(
+    page.footerItems.map(item => [item.type, item.block.id, item.segmentIndex]),
+    [["text", "footer-page", undefined]],
+  );
+  assert.deepEqual(page.targetItems, []);
+});
+
+test("table cells stay grouped with row, column, and merge metadata", () => {
+  const tableLayout: TranslationLayoutDocument = {
+    ...layout,
+    pages: [{
+      pageNumber: 1,
+      width: 1000,
+      height: 1000,
+      blocks: [
+        {
+          id: "cell-a",
+          kind: "table",
+          text: "编号",
+          box2d: [200, 80, 260, 180],
+          rotation: 0,
+          readingOrder: 0,
+          translate: true,
+          segmentId: "seg_a",
+          tableCell: { tableId: "prior-art", rowIndex: 0, columnIndex: 0, rowSpan: 2, columnSpan: 1 },
+        },
+        {
+          id: "cell-b",
+          kind: "table",
+          text: "文件名称",
+          box2d: [200, 180, 230, 760],
+          rotation: 0,
+          readingOrder: 1,
+          translate: true,
+          segmentId: "seg_b",
+          tableCell: { tableId: "prior-art", rowIndex: 0, columnIndex: 1, rowSpan: 1, columnSpan: 1 },
+        },
+        {
+          id: "cell-c",
+          kind: "table",
+          text: "CN 105841687A",
+          box2d: [230, 180, 260, 760],
+          rotation: 0,
+          readingOrder: 2,
+          translate: false,
+          tableCell: { tableId: "prior-art", rowIndex: 1, columnIndex: 1, rowSpan: 1, columnSpan: 1 },
+        },
+      ],
+    }],
+  };
+  const page = buildInteractiveTranslationLayout(tableLayout, { seg_a: 0, seg_b: 1 })[0]!;
+  const table = page.targetItems[0]!;
+
+  assert.equal(table.type, "table");
+  if (table.type !== "table") return;
+  assert.equal(table.tableId, "prior-art");
+  assert.equal(table.rowCount, 2);
+  assert.equal(table.columnCount, 2);
+  assert.deepEqual(
+    table.cells.map(cell => [
+      cell.block.id,
+      cell.segmentIndex,
+      cell.rowIndex,
+      cell.columnIndex,
+      cell.rowSpan,
+      cell.columnSpan,
+    ]),
+    [
+      ["cell-a", 0, 0, 0, 2, 1],
+      ["cell-b", 1, 0, 1, 1, 1],
+      ["cell-c", undefined, 1, 1, 1, 1],
+    ],
+  );
+});
+
 test("figure-text-only pages preserve the original page as a media fallback", () => {
   const figureTextOnly: TranslationLayoutDocument = {
     ...layout,

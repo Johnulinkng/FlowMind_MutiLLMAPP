@@ -103,6 +103,43 @@ test("Segmented translation: segmentation and batching", async (t) => {
         assert.strictEqual(result.layoutDocument.pages[0]?.blocks[1]?.segmentId, "seg_0002");
     });
 
+    await t.test("keeps table cells and translatable header/footer text as separate segments", () => {
+        const result = buildSegmentsFromLayout({
+            version: 1,
+            docId: "doc-structured-page",
+            source: "gemini_layout",
+            pages: [{
+                pageNumber: 1,
+                width: 1000,
+                height: 1000,
+                blocks: [
+                    { id: "header", kind: "header", text: "国家知识产权局", box2d: [20, 250, 80, 750], rotation: 0, readingOrder: 0, translate: true },
+                    {
+                        id: "cell-1",
+                        kind: "table",
+                        text: "文件名称",
+                        box2d: [250, 100, 320, 700],
+                        rotation: 0,
+                        readingOrder: 1,
+                        translate: true,
+                        tableCell: { tableId: "t1", rowIndex: 0, columnIndex: 0, rowSpan: 1, columnSpan: 1 },
+                    },
+                    { id: "footer-page", kind: "footer", text: "1", box2d: [930, 480, 970, 520], rotation: 0, readingOrder: 2, translate: false },
+                ],
+            }],
+        });
+
+        assert.deepStrictEqual(result.segments.map(segment => [segment.source, segment.layoutKind]), [
+            ["国家知识产权局", "header"],
+            ["文件名称", "table"],
+        ]);
+        assert.deepStrictEqual(
+            result.layoutDocument.pages[0]?.blocks[1]?.tableCell,
+            { tableId: "t1", rowIndex: 0, columnIndex: 0, rowSpan: 1, columnSpan: 1 },
+        );
+        assert.strictEqual(result.layoutDocument.pages[0]?.blocks[2]?.segmentId, undefined);
+    });
+
     await t.test("preserves code blocks containing double newlines as a single segment", () => {
         const input = [
             "Paragraph before.",
@@ -1313,6 +1350,7 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         buildOATextFinalQualityInstructions,
         buildDocumentVisionOcrPrompt,
         buildDocumentOcrPrompt,
+        buildDocumentLayoutOcrPrompt,
         buildMissingTranslationSourceReplyPrompt,
         buildTranslationCompletionReplyPrompt,
         buildTranslationSystemPrompt,
@@ -1435,6 +1473,15 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         assert.ok(prompt.includes("superscripts, subscripts"));
         assert.ok(prompt.includes("visible hierarchy exactly"));
         assert.ok(prompt.includes("physical line wrap"));
+    });
+
+    await t.test("layout OCR prompt keeps tables, headers, footers, and figure labels translatable", () => {
+        const prompt = buildDocumentLayoutOcrPrompt();
+        assert.ok(prompt.includes("one kind=table block per visible cell"));
+        assert.ok(prompt.includes("tableCell.tableId"));
+        assert.ok(prompt.includes("Set translate=true for meaningful natural-language text"));
+        assert.ok(prompt.includes("separate figure_text blocks for every translatable label"));
+        assert.equal(prompt.includes("Use translate=false for figures, barcodes, formulas, running headers/footers"), false);
     });
 
     await t.test("Stage 0 prompt keeps checklist user-facing", async () => {

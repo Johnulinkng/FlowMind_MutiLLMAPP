@@ -122,12 +122,64 @@
     background: #fff;
 }
 
-.pageBand {
-    display: block;
+.livePageBand {
+    position: relative;
     width: 100%;
-    height: auto;
     flex: 0 0 auto;
+    overflow: hidden;
     background: #fff;
+}
+
+.liveHeaderBand {
+    border-bottom: 1px solid rgba(38, 41, 39, 0.5);
+}
+
+.liveFooterBand {
+    border-top: 1px solid rgba(38, 41, 39, 0.5);
+}
+
+.bandText,
+.bandMedia {
+    position: absolute;
+    display: flex;
+    align-items: center;
+}
+
+.bandText {
+    z-index: 2;
+    overflow: visible;
+    color: #202420;
+    font-size: clamp(8px, 0.78vw, 12px);
+    line-height: 1.2;
+    white-space: pre-wrap;
+}
+
+.bandMedia {
+    z-index: 1;
+    height: auto;
+    max-height: 100%;
+    object-fit: contain;
+}
+
+.bandText :global(.translation-paragraph-block) {
+    min-height: 0;
+    margin: 0 !important;
+    padding: 2px 3px !important;
+    background: transparent;
+    font: inherit;
+    line-height: inherit;
+}
+
+.bandText :global(.translation-paragraph-block:hover),
+.activeBandText :global(.translation-paragraph-block) {
+    background: rgba(47, 111, 85, 0.08);
+    box-shadow: 0 0 0 1px rgba(47, 111, 85, 0.22);
+}
+
+.bandText :global(.para-action-bar) {
+    top: -32px;
+    right: 0;
+    z-index: 12;
 }
 
 .targetFlow {
@@ -158,6 +210,47 @@
 
 .targetFlowBlock :global(.term-suggestion-popover) {
     z-index: 6;
+}
+
+.translationTable {
+    display: grid;
+    min-width: 24%;
+    margin-bottom: 16px;
+    overflow: visible;
+    border-top: 1px solid #555d57;
+    border-left: 1px solid #555d57;
+    background: #fff;
+    scroll-margin-top: 76px;
+}
+
+.translationTableCell {
+    min-width: 0;
+    min-height: 34px;
+    overflow: visible;
+    border-right: 1px solid #555d57;
+    border-bottom: 1px solid #555d57;
+    background: #fff;
+    white-space: pre-wrap;
+}
+
+.translationTableCell :global(.translation-paragraph-block) {
+    min-height: 100%;
+    margin: 0 !important;
+    padding: 7px 9px !important;
+    border-radius: 0;
+    background: transparent;
+    font-size: clamp(10px, 0.9vw, 13px);
+    line-height: 1.35;
+}
+
+.translationTableCell :global(.translation-paragraph-block:hover),
+.activeTableCell :global(.translation-paragraph-block) {
+    background: rgba(47, 111, 85, 0.07);
+    box-shadow: inset 0 0 0 2px rgba(47, 111, 85, 0.2);
+}
+
+.translationTableCell :global(.para-action-bar) {
+    z-index: 10;
 }
 
 .mediaBlock {
