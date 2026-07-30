@@ -41,19 +41,15 @@ jobs:
           set -a
           . ./.env
           set +a
-          docker compose exec -T \
-            -e FLOWMIND_DIAG_DB="$MONGODB_DB_NAME" \
-            mongodb \
-            mongosh \
-            --quiet \
-            --host localhost \
-            --username "$MONGODB_ROOT_USERNAME" \
-            --password "$MONGODB_ROOT_PASSWORD" \
-            --authenticationDatabase admin \
-            --eval '
-              const platform = db.getSiblingDB(process.env.FLOWMIND_DIAG_DB);
+          docker compose exec -T api-gateway node - <<'NODE'
+          const { MongoClient } = require("mongodb");
+
+          async function main() {
+              const client = new MongoClient(process.env.MONGODB_URI);
+              await client.connect();
+              const platform = client.db();
               const cutoff = new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString();
-              const tasks = platform.getCollection("workflow_tasks")
+              const tasks = await platform.collection("workflow_tasks")
                 .find(
                   {
                     intent: { $in: ["translation", "patent_oa_strategy", "patent_oa_draft"] },
@@ -78,7 +74,8 @@ jobs:
                 )
                 .sort({ createdAt: -1 })
                 .limit(40)
-                .toArray()
+                .toArray();
+              const selectedTasks = tasks
                 .filter(task => !String(task.caseId || "").startsWith("temp_benchmark_"))
                 .slice(0, 20);
               const elapsed = (start, end) => {
@@ -86,7 +83,7 @@ jobs:
                 const value = new Date(end).getTime() - new Date(start).getTime();
                 return Number.isFinite(value) && value >= 0 ? value : null;
               };
-              const result = tasks.map(task => ({
+              const result = selectedTasks.map(task => ({
                 id: task.id,
                 intent: task.intent,
                 status: task.status,
@@ -106,8 +103,15 @@ jobs:
                   ]),
                 ),
               }));
-              print(JSON.stringify(result));
-            '
+              console.log(JSON.stringify(result));
+              await client.close();
+          }
+
+          main().catch(error => {
+              console.error(error?.stack || error?.message || String(error));
+              process.exit(1);
+          });
+          NODE
           REMOTE
             then
               status=0
@@ -117,6 +121,7 @@ jobs:
             sleep 10
           done
           test "$status" -eq 0
+          test -s recent-task-timings.json
           jq empty recent-task-timings.json
           jq . recent-task-timings.json
 
@@ -128,7 +133,8 @@ jobs:
         run: |
           status=failed
           message="{\"status\":\"failed\",\"query\":\"${QUERY_OUTCOME}\"}"
-          if jq empty recent-task-timings.json >/dev/null 2>&1; then
+          if [[ "$QUERY_OUTCOME" == "success" && -s recent-task-timings.json ]] \
+            && jq empty recent-task-timings.json >/dev/null 2>&1; then
             status=success
             message="$(jq -c . recent-task-timings.json)"
           elif [[ -s timing-error.log ]]; then
