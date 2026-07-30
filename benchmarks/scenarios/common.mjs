@@ -368,6 +368,10 @@ export async function runDocumentScenario({
       ok: streamResult.ok,
       eventTypeCount: streamResult.eventTypeCount,
       eventCount: streamResult.events.length,
+      documentParseModes: streamResult.events
+        .filter(event => event?.type === "document_parse_mode")
+        .map(event => event?.data)
+        .filter(Boolean),
     },
     messages: {
       total: Array.isArray(messages) ? messages.length : 0,

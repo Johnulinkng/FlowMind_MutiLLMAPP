@@ -20,6 +20,7 @@ const SCENARIO_LOADERS = {
   translation: () => import("../benchmarks/scenarios/translation.mjs"),
   structure: () => import("../benchmarks/scenarios/structure.mjs"),
   oa: () => import("../benchmarks/scenarios/oa.mjs"),
+  "oa-routing": () => import("../benchmarks/scenarios/oa-routing.mjs"),
 };
 
 async function main() {
@@ -571,7 +572,7 @@ function printUsage() {
     "  node ./scripts/benchmark-flowmind.mjs [options]",
     "",
     "Options:",
-    "  --scenarios translation,structure,oa    Scenario list. Default: all",
+    "  --scenarios translation,structure,oa,oa-routing    Scenario list. Default: all",
     "  --api-base-url URL           API base url. Default: http://127.0.0.1:4300",
     "  --identifier EMAIL_OR_PHONE  Login identifier",
     "  --password PASSWORD          Login password",
