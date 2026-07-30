@@ -20,6 +20,7 @@ jobs:
           ref: dev
 
       - name: Read recent non-benchmark translation and OA task timings
+        id: query
         shell: bash
         env:
           SSH_KEY: ${{ secrets.ALIYUN_SSH_KEY }}
@@ -34,7 +35,7 @@ jobs:
               -o StrictHostKeyChecking=accept-new \
               -o ConnectTimeout=20 \
               root@47.237.195.61 'bash -s' \
-              > recent-task-timings.json <<'REMOTE'
+              > recent-task-timings.json 2> timing-error.log <<'REMOTE'
           set -euo pipefail
           cd /root/FlowMind/deploy
           set -a
@@ -120,10 +121,21 @@ jobs:
           jq . recent-task-timings.json
 
       - name: Publish timing evidence marker
+        if: always()
         shell: bash
+        env:
+          QUERY_OUTCOME: ${{ steps.query.outcome }}
         run: |
-          marker="recent-task-timings-${GITHUB_SHA}"
-          message="$(jq -c . recent-task-timings.json)"
+          status=failed
+          message="{\"status\":\"failed\",\"query\":\"${QUERY_OUTCOME}\"}"
+          if jq empty recent-task-timings.json >/dev/null 2>&1; then
+            status=success
+            message="$(jq -c . recent-task-timings.json)"
+          elif [[ -s timing-error.log ]]; then
+            error="$(tail -c 4000 timing-error.log | tr -d '\000-\010\013\014\016-\037' | jq -Rs .)"
+            message="{\"status\":\"failed\",\"query\":\"${QUERY_OUTCOME}\",\"error\":${error}}"
+          fi
+          marker="recent-task-timings-${GITHUB_SHA}-${status}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$marker" -m "$message"
