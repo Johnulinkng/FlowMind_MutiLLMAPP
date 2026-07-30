@@ -265,8 +265,17 @@ jobs:
             printf '%s\n' "$layout_lines"
             exit 1
           fi
-          if grep -F 'Batch inline generateContent timed out' benchmarks/results/full-translation-layout-api.log >/dev/null; then
-            echo "A layout OCR request reached its deadline and retried."
+          timeout_count="$(grep -Fc 'Batch inline generateContent timed out' benchmarks/results/full-translation-layout-api.log || true)"
+          if [ "$timeout_count" -gt 1 ]; then
+            echo "$timeout_count layout OCR requests reached their deadline; more than one recovered tail retry is not acceptable."
+            exit 1
+          fi
+          if [ "$timeout_count" -eq 1 ]; then
+            echo "One layout OCR request reached its deadline and recovered; complete layout reconciliation already passed."
+          fi
+          if grep -F '[ExportService] Failed to preserve' benchmarks/results/full-translation-layout-api.log >/dev/null; then
+            echo "A translated visual was omitted from a structured export."
+            grep -F '[ExportService] Failed to preserve' benchmarks/results/full-translation-layout-api.log
             exit 1
           fi
 
@@ -308,7 +317,9 @@ jobs:
         if: always()
         with:
           name: full-translation-layout-acceptance
-          path: benchmarks/results/full-translation-layout-acceptance.*
+          path: |
+            benchmarks/results/full-translation-layout-acceptance.*
+            benchmarks/results/full-translation-layout-api.log
           if-no-files-found: error
 
   live-diagnostic:
