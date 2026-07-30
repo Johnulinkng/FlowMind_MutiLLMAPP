@@ -41,14 +41,22 @@ jobs:
             docker system prune -f
             restore_web() {
               status=$?
-              if [ "$status" -ne 0 ]; then docker compose up -d --no-deps web caddy || true; fi
+              if [ "$status" -ne 0 ]; then
+                docker compose up -d redis mongodb qdrant || true
+                docker compose up -d litellm || true
+                docker compose up -d --no-deps agent-orchestrator || true
+                docker compose up -d --no-deps api-gateway || true
+                docker compose up -d --no-deps web caddy || true
+              fi
               exit "$status"
             }
             trap restore_web EXIT
-            docker compose stop web
+            # Leave storage online, but free model and Node service memory before
+            # the Next.js production build on the small test host.
+            docker compose stop web api-gateway agent-orchestrator litellm qdrant
             docker compose build web
             docker compose up -d --no-deps web
-            docker compose up -d caddy
+            docker compose up -d --no-deps caddy
             sleep 30
             docker compose ps web caddy
             trap - EXIT
@@ -83,9 +91,10 @@ jobs:
             trap restore_agent EXIT
             docker compose stop agent-orchestrator
             docker compose build agent-orchestrator
-            docker compose up -d agent-orchestrator
+            docker compose up -d qdrant
+            docker compose up -d --no-deps agent-orchestrator
             sleep 30
-            docker compose ps agent-orchestrator
+            docker compose ps qdrant agent-orchestrator
             trap - EXIT
 
   api:
@@ -121,7 +130,7 @@ jobs:
             docker compose up -d litellm
             sleep 30
             docker compose up -d --no-deps api-gateway
-            docker compose up -d caddy
+            docker compose up -d --no-deps caddy
             sleep 30
             docker compose ps api-gateway agent-orchestrator litellm web caddy
             curl -sf --max-time 20 http://localhost:4300/api/health
