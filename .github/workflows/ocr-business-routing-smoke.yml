@@ -1,7 +1,7 @@
 name: OCR business routing smoke
 
 permissions:
-  contents: read
+  contents: write
 
 on:
   workflow_dispatch:
@@ -37,6 +37,7 @@ jobs:
           node-version: 22
 
       - name: Verify OA fast path
+        id: oa
         shell: bash
         env:
           FLOWMIND_BENCH_IDENTIFIER: ${{ secrets.ADMIN_EMAIL }}
@@ -52,6 +53,7 @@ jobs:
             --stream-timeout-ms 900000 2>&1 | tee benchmarks/results/oa-routing-smoke.log
 
       - name: Verify translation exact path
+        id: translation
         shell: bash
         env:
           FLOWMIND_BENCH_IDENTIFIER: ${{ secrets.ADMIN_EMAIL }}
@@ -67,6 +69,7 @@ jobs:
             --fresh-extraction 2>&1 | tee benchmarks/results/translation-routing-smoke.log
 
       - name: Verify routing decisions and report elapsed time
+        id: verify
         shell: pwsh
         run: |
           $oaReport = Get-Content -Raw "benchmarks/results/oa-routing-smoke.json" | ConvertFrom-Json
@@ -92,6 +95,7 @@ jobs:
           } | ConvertTo-Json | Tee-Object "benchmarks/results/ocr-business-routing-summary.json"
 
       - name: Capture test runtime logs
+        id: logs
         if: always()
         shell: bash
         env:
@@ -116,6 +120,29 @@ jobs:
             sleep 10
           done
           exit "$status"
+
+      - name: Publish routing smoke marker
+        if: always()
+        shell: bash
+        env:
+          OA_OUTCOME: ${{ steps.oa.outcome }}
+          TRANSLATION_OUTCOME: ${{ steps.translation.outcome }}
+          VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+          LOGS_OUTCOME: ${{ steps.logs.outcome }}
+        run: |
+          status=success
+          if [[ "$OA_OUTCOME" != "success" || "$TRANSLATION_OUTCOME" != "success" || "$VERIFY_OUTCOME" != "success" || "$LOGS_OUTCOME" != "success" ]]; then
+            status=failed
+          fi
+          marker="ocr-routing-smoke-${GITHUB_SHA}-${status}"
+          message="{\"status\":\"${status}\",\"oa\":\"${OA_OUTCOME}\",\"translation\":\"${TRANSLATION_OUTCOME}\",\"verify\":\"${VERIFY_OUTCOME}\",\"logs\":\"${LOGS_OUTCOME}\"}"
+          if [[ -f benchmarks/results/ocr-business-routing-summary.json ]]; then
+            message="$(tr -d '\r\n' < benchmarks/results/ocr-business-routing-summary.json)"
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$marker" -m "$message"
+          git push origin "refs/tags/$marker"
 
       - uses: actions/upload-artifact@v4
         if: always()
