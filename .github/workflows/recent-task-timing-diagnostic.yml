@@ -38,9 +38,6 @@ jobs:
               > recent-task-timings.json 2> timing-error.log <<'REMOTE'
           set -euo pipefail
           cd /root/FlowMind/deploy
-          set -a
-          . ./.env
-          set +a
           docker compose exec -T api-gateway node - <<'NODE'
           const { MongoClient } = require("mongodb");
 
