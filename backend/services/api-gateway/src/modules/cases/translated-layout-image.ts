@@ -4,9 +4,32 @@ import {
     type TranslationLayoutBlock,
     type TranslationLayoutBox,
 } from "@flowmind/contracts";
+import sharp = require("sharp");
 
 export const resolveTranslatedFigureNormalizationRotation =
     resolveTranslationLayoutFigureNormalizationRotation;
+
+export async function compositeTranslatedFigureOverlay(
+    sourceImage: Buffer,
+    overlaySvg: string,
+): Promise<Buffer> {
+    const metadata = await sharp(sourceImage).metadata();
+    if (!metadata.width || !metadata.height) {
+        throw new Error("Translated figure crop has no readable dimensions");
+    }
+    // Materialize the SVG at the crop's exact pixel dimensions before
+    // compositing. Keeping extract + SVG composite in one lazy Sharp pipeline
+    // can validate the overlay against the uncropped page on some regions and
+    // reject an otherwise equal-sized image.
+    const overlayImage = await sharp(Buffer.from(overlaySvg))
+        .resize(metadata.width, metadata.height, { fit: "fill" })
+        .png()
+        .toBuffer();
+    return sharp(sourceImage)
+        .composite([{ input: overlayImage, left: 0, top: 0 }])
+        .png()
+        .toBuffer();
+}
 
 export function buildTranslatedFigureOverlaySvg(
     blocks: TranslationLayoutBlock[],

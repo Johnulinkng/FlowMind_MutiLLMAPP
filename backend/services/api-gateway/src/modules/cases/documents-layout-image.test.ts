@@ -4,6 +4,7 @@ import sharp = require("sharp");
 import type { TranslationLayoutBlock } from "@flowmind/contracts";
 import {
     buildTranslatedFigureOverlaySvg,
+    compositeTranslatedFigureOverlay,
     resolveTranslatedFigureNormalizationRotation,
 } from "./translated-layout-image";
 
@@ -68,6 +69,46 @@ test("translated figure overlay preserves rotated label orientation", () => {
 
     assert.match(overlay, /rotate\(90 /);
     assert.ok(overlay.replace(/<[^>]+>/g, "").includes("Firewall"));
+});
+
+test("translated figure overlay composites after a page crop is materialized", async () => {
+    const sourcePage = await sharp({
+        create: {
+            width: 1400,
+            height: 1800,
+            channels: 3,
+            background: "#f7f7f7",
+        },
+    }).png().toBuffer();
+    const crop = await sharp(sourcePage)
+        .extract({ left: 117, top: 283, width: 731, height: 509 })
+        .png()
+        .toBuffer();
+    const label: TranslationLayoutBlock = {
+        id: "cropped-label",
+        kind: "figure_text",
+        text: "防火墙",
+        box2d: [200, 100, 500, 700],
+        rotation: 0,
+        readingOrder: 1,
+        translate: true,
+        segmentId: "seg_cropped",
+    };
+    const overlay = buildTranslatedFigureOverlaySvg(
+        [label],
+        { seg_cropped: "Firewall" },
+        [100, 0, 900, 1000],
+        731,
+        509,
+    )!;
+
+    const result = await compositeTranslatedFigureOverlay(crop, overlay);
+    const metadata = await sharp(result).metadata();
+
+    assert.equal(metadata.width, 731);
+    assert.equal(metadata.height, 509);
+    assert.equal(result.readUInt32BE(0), 0x89504e47);
+    assert.notDeepEqual(result, crop);
 });
 
 test("translated figure renderer normalizes a diagram whose labels share one sideways orientation", () => {

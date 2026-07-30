@@ -44,6 +44,7 @@ import {
 import { assessCatalogSourceQuality } from "./catalog-source-quality";
 import {
     buildTranslatedFigureOverlaySvg,
+    compositeTranslatedFigureOverlay,
     resolveTranslatedFigureNormalizationRotation,
 } from "./translated-layout-image";
 const DOCUMENT_READY_TIMEOUT_MS = 1_800_000;
@@ -3810,12 +3811,14 @@ export class DocumentsService {
                 }
 
                 await fs.mkdir(blockDir, { recursive: true });
-                const pipeline = sharp(pageImagePath).extract({
+                let renderedRegion = await sharp(pageImagePath).extract({
                         left,
                         top,
                         width: right - left,
                         height: bottom - top,
-                    });
+                    })
+                    .png()
+                    .toBuffer();
                 const overlay = buildTranslatedFigureOverlaySvg(
                     translatedBlocks,
                     translationTargets,
@@ -3825,10 +3828,11 @@ export class DocumentsService {
                     translationBlockTargets,
                 );
                 if (overlay) {
-                    pipeline.composite([{ input: Buffer.from(overlay) }]);
+                    renderedRegion = await compositeTranslatedFigureOverlay(renderedRegion, overlay);
                 }
+                let pipeline = sharp(renderedRegion);
                 if (normalizationRotation) {
-                    pipeline.rotate(normalizationRotation, { background: "#ffffff" });
+                    pipeline = pipeline.rotate(normalizationRotation, { background: "#ffffff" });
                 }
                 await pipeline.png().toFile(outputPath);
                 await fs.access(outputPath);
