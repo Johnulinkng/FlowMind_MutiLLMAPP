@@ -4,6 +4,7 @@ name: Deploy test once
 # trigger: rebuild live table and header-footer translation structures
 # trigger: keep dense translated source pages within their original section
 # trigger: remove raster media from translated header and footer bands
+# trigger: preserve complete translated document layout and close OCR lifecycle
 
 on:
   push:
