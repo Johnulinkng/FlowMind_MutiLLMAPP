@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 # Touch this file to run the full scanned patent acceptance without restarting services.
-# Validate translated diagram replacement, page bands, bounded OCR latency, and the v16 layout cache.
+# Validate materialized figure overlays, 90-second OCR headroom, page bands, and the v16 layout cache.
 
 jobs:
   trigger:
