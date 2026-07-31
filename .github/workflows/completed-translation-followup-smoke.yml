@@ -28,6 +28,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+
+      - run: npm ci
 
       - name: Complete a short translation
         shell: bash
@@ -42,7 +45,7 @@ jobs:
             --scenarios translation \
             --api-base-url https://test.flowmind.love \
             --attachments benchmarks/fixtures/completed-translation-followup.md \
-            --translation-target-language 英文 \
+            --translation-target-language English \
             --output benchmarks/results/completed-translation-initial.json \
             --stream-timeout-ms 900000 \
             2>&1 | tee benchmarks/results/completed-translation-initial.log
