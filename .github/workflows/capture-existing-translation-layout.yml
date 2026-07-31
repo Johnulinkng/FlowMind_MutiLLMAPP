@@ -1,6 +1,10 @@
 name: Capture existing translation layout
 
 on:
+  push:
+    branches: [dev]
+    paths:
+      - .github/workflows/capture-existing-translation-layout.yml
   workflow_dispatch:
     inputs:
       session_id:
@@ -37,12 +41,15 @@ jobs:
         env:
           FLOWMIND_BENCH_IDENTIFIER: ${{ secrets.ADMIN_EMAIL }}
           FLOWMIND_BENCH_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+          CAPTURE_SESSION_ID: ${{ inputs.session_id || 'session_aef520117e084d2ea6cd3aaee59cc094' }}
+          CAPTURE_CASE_ID: ${{ inputs.case_id || 'temp_benchmark_translation_1785502403021' }}
+          CAPTURE_PAGES: ${{ inputs.pages || '2,14,19' }}
         run: |
           node scripts/capture-existing-translation-layout.mjs \
             --api-base-url https://test.flowmind.love \
-            --session-id "${{ inputs.session_id }}" \
-            --case-id "${{ inputs.case_id }}" \
-            --pages "${{ inputs.pages }}" \
+            --session-id "$CAPTURE_SESSION_ID" \
+            --case-id "$CAPTURE_CASE_ID" \
+            --pages "$CAPTURE_PAGES" \
             --output-dir benchmarks/results/existing-translation-layout
 
       - uses: actions/upload-artifact@v4
