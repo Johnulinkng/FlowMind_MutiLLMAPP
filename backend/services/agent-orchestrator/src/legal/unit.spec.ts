@@ -103,6 +103,61 @@ test("Segmented translation: segmentation and batching", async (t) => {
         assert.strictEqual(result.layoutDocument.pages[0]?.blocks[1]?.segmentId, "seg_0002");
     });
 
+    await t.test("coalesces patent OCR line boxes into one semantic paragraph block", () => {
+        const result = buildSegmentsFromLayout({
+            version: 1,
+            docId: "doc-patent-lines",
+            filename: "patent.pdf",
+            source: "gemini_layout",
+            pages: [{
+                pageNumber: 14,
+                width: 1000,
+                height: 1000,
+                blocks: [
+                    { id: "p110-line-1", kind: "paragraph", text: "[0110] 当电流流经蓄电池单池时", box2d: [120, 55, 145, 945], rotation: 0, readingOrder: 0, translate: true },
+                    { id: "p110-line-2", kind: "paragraph", text: "根据上述数值相应地恒定设置", box2d: [148, 55, 173, 945], rotation: 0, readingOrder: 1, translate: true },
+                    { id: "p110-line-3", kind: "paragraph", text: "空载电压为3.5V。", box2d: [176, 55, 201, 620], rotation: 0, readingOrder: 2, translate: true },
+                    { id: "p111-line-1", kind: "paragraph", text: "[0111] 上述电压值适用于单个蓄电池单池。", box2d: [218, 55, 243, 945], rotation: 0, readingOrder: 3, translate: true },
+                ],
+            }],
+        });
+
+        assert.deepStrictEqual(result.segments.map(segment => segment.source), [
+            "[0110] 当电流流经蓄电池单池时根据上述数值相应地恒定设置空载电压为3.5V。",
+            "[0111] 上述电压值适用于单个蓄电池单池。",
+        ]);
+        assert.deepStrictEqual(result.segments[0]?.box2d, [120, 55, 201, 945]);
+        assert.strictEqual(result.layoutDocument.pages[0]?.blocks.length, 2);
+        assert.strictEqual(result.layoutDocument.pages[0]?.blocks[0]?.segmentId, "seg_0001");
+        assert.strictEqual(result.layoutDocument.pages[0]?.blocks[1]?.segmentId, "seg_0002");
+    });
+
+    await t.test("keeps compact layout rows and the next patent paragraph separate", () => {
+        const result = buildSegmentsFromLayout({
+            version: 1,
+            docId: "doc-layout-rows",
+            source: "gemini_layout",
+            pages: [{
+                pageNumber: 1,
+                width: 1000,
+                height: 1000,
+                blocks: [
+                    { id: "name", kind: "paragraph", text: "姓名：张三", box2d: [100, 80, 125, 700], rotation: 0, readingOrder: 0, translate: true },
+                    { id: "phone", kind: "paragraph", text: "电话：12345678", box2d: [128, 80, 153, 700], rotation: 0, readingOrder: 1, translate: true },
+                    { id: "p1", kind: "paragraph", text: "[0001] 第一段。", box2d: [170, 80, 195, 920], rotation: 0, readingOrder: 2, translate: true },
+                    { id: "p2", kind: "paragraph", text: "[0002] 第二段。", box2d: [198, 80, 223, 920], rotation: 0, readingOrder: 3, translate: true },
+                ],
+            }],
+        });
+
+        assert.deepStrictEqual(result.segments.map(segment => segment.source), [
+            "姓名：张三",
+            "电话：12345678",
+            "[0001] 第一段。",
+            "[0002] 第二段。",
+        ]);
+    });
+
     await t.test("keeps table cells and translatable header/footer text as separate segments", () => {
         const result = buildSegmentsFromLayout({
             version: 1,
@@ -1483,6 +1538,8 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         assert.ok(prompt.includes("separate figure_text block for every natural-language label"));
         assert.ok(prompt.includes("never leave Chinese or other translatable text only baked into the figure image"));
         assert.ok(prompt.includes("renderer can normalize the complete drawing"));
+        assert.ok(prompt.includes("not one block per printed line"));
+        assert.ok(prompt.includes("until the next paragraph marker"));
         assert.equal(prompt.includes("Use translate=false for figures, barcodes, formulas, running headers/footers"), false);
     });
 

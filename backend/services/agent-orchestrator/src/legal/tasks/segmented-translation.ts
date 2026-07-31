@@ -1,6 +1,7 @@
 import type {
     JsonPatchOperation,
     TranslationReconciliationReport,
+    TranslationLayoutBlock,
     TranslationLayoutBlockKind,
     TranslationLayoutDocument,
     TranslationSegment,
@@ -668,6 +669,86 @@ function segmentTypeForLayoutKind(kind: TranslationLayoutBlockKind): Translation
     return "paragraph";
 }
 
+function layoutBlockUsesParagraphFlow(block: TranslationLayoutBlock): boolean {
+    return (block.kind === "paragraph" || block.kind === "other")
+        && block.translate
+        && Boolean(block.text.trim());
+}
+
+function layoutTextStyleMatches(left: TranslationLayoutBlock, right: TranslationLayoutBlock): boolean {
+    const leftStyle = left.style || {};
+    const rightStyle = right.style || {};
+    return left.rotation === right.rotation
+        && Boolean(leftStyle.bold) === Boolean(rightStyle.bold)
+        && Boolean(leftStyle.italic) === Boolean(rightStyle.italic)
+        && (leftStyle.fontScale || "md") === (rightStyle.fontScale || "md")
+        && (leftStyle.align || "left") === (rightStyle.align || "left");
+}
+
+function isPatentParagraphStart(value: string): boolean {
+    return /^[\[【]\s*\d{3,5}\s*[\]】]/u.test(value.trimStart());
+}
+
+function isSinglePhysicalLayoutLine(block: TranslationLayoutBlock): boolean {
+    const height = block.box2d[2] - block.box2d[0];
+    const width = block.box2d[3] - block.box2d[1];
+    return block.text.trim().split("\n").filter(Boolean).length === 1
+        && height <= 55
+        && width >= 180;
+}
+
+function shouldMergeWrappedLayoutParagraph(
+    previous: TranslationLayoutBlock,
+    current: TranslationLayoutBlock,
+): boolean {
+    if (!layoutBlockUsesParagraphFlow(previous) || !layoutBlockUsesParagraphFlow(current)) return false;
+    if (!layoutTextStyleMatches(previous, current) || isPatentParagraphStart(current.text)) return false;
+
+    const previousWidth = previous.box2d[3] - previous.box2d[1];
+    const currentWidth = current.box2d[3] - current.box2d[1];
+    const horizontalOverlap = Math.max(
+        0,
+        Math.min(previous.box2d[3], current.box2d[3]) - Math.max(previous.box2d[1], current.box2d[1]),
+    );
+    const overlapRatio = horizontalOverlap / Math.max(1, Math.min(previousWidth, currentWidth));
+    const verticalGap = current.box2d[0] - previous.box2d[2];
+    const closeInReadingFlow = verticalGap >= -8 && verticalGap <= 32 && overlapRatio >= 0.65;
+    if (!closeInReadingFlow || !isSinglePhysicalLayoutLine(current)) return false;
+
+    // Patent specification paragraphs have an explicit semantic boundary. Once
+    // a numbered paragraph begins, keep joining its OCR line boxes until the
+    // next numbered paragraph instead of treating punctuation as a visual break.
+    if (isPatentParagraphStart(previous.text)) return true;
+
+    const previousText = previous.text.trim();
+    const currentText = current.text.trim();
+    const previousIsPhysicalLine = isSinglePhysicalLayoutLine(previous);
+    const unfinishedProse = !/[.!?。！？；;：:]\s*$/u.test(previousText)
+        || endsWithStrongContinuation(previousText);
+    return previousIsPhysicalLine
+        && unfinishedProse
+        && (visualLength(previousText) >= 18 || visualLength(currentText) >= 18);
+}
+
+function mergeWrappedLayoutParagraphBlocks(blocks: TranslationLayoutBlock[]): TranslationLayoutBlock[] {
+    const merged: TranslationLayoutBlock[] = [];
+    for (const block of blocks) {
+        const previous = merged[merged.length - 1];
+        if (previous && shouldMergeWrappedLayoutParagraph(previous, block)) {
+            previous.text = `${previous.text.trimEnd()}${logicalLineSeparator(previous.text, block.text)}${block.text.trimStart()}`;
+            previous.box2d = [
+                Math.min(previous.box2d[0], block.box2d[0]),
+                Math.min(previous.box2d[1], block.box2d[1]),
+                Math.max(previous.box2d[2], block.box2d[2]),
+                Math.max(previous.box2d[3], block.box2d[3]),
+            ];
+            continue;
+        }
+        merged.push({ ...block, box2d: [...block.box2d] });
+    }
+    return merged;
+}
+
 export function buildSegmentsFromLayout(
     document: TranslationLayoutDocument,
 ): { segments: TranslationSegment[]; layoutDocument: TranslationLayoutDocument } {
@@ -677,9 +758,11 @@ export function buildSegmentsFromLayout(
         .sort((left, right) => left.pageNumber - right.pageNumber)
         .map(page => ({
             ...page,
-            blocks: page.blocks
-                .slice()
-                .sort((left, right) => left.readingOrder - right.readingOrder)
+            blocks: mergeWrappedLayoutParagraphBlocks(
+                page.blocks
+                    .slice()
+                    .sort((left, right) => left.readingOrder - right.readingOrder),
+            )
                 .map(block => {
                     if (!block.translate || !block.text.trim()) return { ...block, segmentId: undefined };
                     const type = segmentTypeForLayoutKind(block.kind);
