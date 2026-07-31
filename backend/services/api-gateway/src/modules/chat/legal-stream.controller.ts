@@ -1453,6 +1453,11 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 isTranslationIntent = Boolean(intent?.isTranslation || intent?.intent === "translation");
                 classifiedIntent = normalizeLegalStreamIntent(intent?.intent, isTranslationIntent);
                 isOaWorkflow = classifiedIntent === "patent_oa_strategy" || classifiedIntent === "patent_oa_draft";
+                console.log(
+                    `[LegalStream] intent decision=${classifiedIntent} active=${sessionWorkflow?.activeIntent || "none"} `
+                    + `canvas=${canvasWorkspace.intent || "none"} completeArtifacts=${canvasWorkspace.artifacts.filter(artifact => artifact.status === "complete").length} `
+                    + `currentDocs=${currentClassifierAttachmentDocIds.length} previousDocs=${classifierDocuments.filter(document => document.scope === "previous").length}`
+                );
                 const workflowPatch: Partial<NonNullable<SessionWorkflowState>> = {
                     lastIntent: classifiedIntent,
                     canvasIntent: canvasWorkspace.intent,
@@ -2312,6 +2317,23 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                     workflowExecutionId: workflowTask.executionId,
                 } : {}),
             }).catch(() => {});
+
+            // Translation is a one-shot delivery workflow. Once its draft has
+            // been durably published, do not leave a stale activeIntent that can
+            // turn a later acknowledgement into an accidental second run.
+            if (executionWritable && completionPublishable && generatedDraft && classifiedIntent === "translation") {
+                await this.casesService.updateSessionWorkflowContext(
+                    currentSessionId,
+                    user.id,
+                    {
+                        activeIntent: null,
+                        lastIntent: "translation",
+                        canvasIntent: finalCanvasIntent || "translation",
+                    },
+                ).catch((error: any) => {
+                    console.warn(`[LegalStream] Failed to clear completed translation intent: ${error?.message || error}`);
+                });
+            }
 
             // After successful generation, background extract long-term preferences
             if (executionWritable && completionPublishable) this.memoryService.extractUserPreferences(user.id, currentSessionId).catch(() => { });

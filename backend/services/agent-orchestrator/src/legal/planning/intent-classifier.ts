@@ -171,14 +171,37 @@ export async function classifyLegalIntent(query: string): Promise<LegalIntentCla
             prompt,
             "primary"
         );
+        const hasConversationState =
+            prompt.includes("[Session Workflow State]") ||
+            prompt.includes("[Recent Conversation Context]");
+
+        // Stateful follow-ups need a bidirectional review. The older one-way
+        // review could rescue a missed workflow, but it could not reject a false
+        // positive caused by a stale activeIntent after a completed Canvas task.
+        if (hasConversationState) {
+            try {
+                const review = await requestIntentClassification(
+                    model,
+                    buildLegalIntentClassifierReviewPrompt(),
+                    `Previous result: ${JSON.stringify(primary)}\n\nLatest user message:\n${prompt}`,
+                    "review"
+                );
+                if (review.intent !== primary.intent) {
+                    console.log(`[IntentClassifier] review_overrode_primary=${review.intent}`);
+                }
+                return review;
+            } catch (reviewErr: any) {
+                console.warn(
+                    `[IntentClassifier] stateful review failed; keeping primary result: ${reviewErr?.message || reviewErr}`
+                );
+                return primary;
+            }
+        }
 
         if (primary.intent !== "other") {
             return primary;
         }
 
-        const hasConversationState =
-            prompt.includes("[Session Workflow State]") ||
-            prompt.includes("[Recent Conversation Context]");
         if (primary.confidence >= 0.85 && !hasConversationState) {
             return primary;
         }

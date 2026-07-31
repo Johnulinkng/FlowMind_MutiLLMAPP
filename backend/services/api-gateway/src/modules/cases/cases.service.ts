@@ -5,6 +5,27 @@ import { StoreService, type StoredCase, type StoredSession, type StoredMessage, 
 const SIDEBAR_LIST_LIMIT = 100;
 export const CASE_ARTIFACT_INDEX_VERSION = 2;
 
+type SessionWorkflowContext = NonNullable<StoredSession["workflowContext"]>;
+export type SessionWorkflowContextPatch = Omit<Partial<SessionWorkflowContext>, "activeIntent"> & {
+    activeIntent?: string | null;
+};
+
+export function mergeSessionWorkflowContext(
+    current: SessionWorkflowContext | null | undefined,
+    patch: SessionWorkflowContextPatch,
+    updatedAt: string,
+): SessionWorkflowContext {
+    const { activeIntent, ...rest } = patch;
+    const workflowContext: SessionWorkflowContext = {
+        ...(current ?? {}),
+        ...rest,
+        ...(typeof activeIntent === "string" && activeIntent.trim() ? { activeIntent: activeIntent.trim() } : {}),
+        updatedAt,
+    };
+    if (activeIntent === null) delete workflowContext.activeIntent;
+    return workflowContext;
+}
+
 export type CaseArtifactDescriptor = {
     artifactId: string;
     title: string;
@@ -900,14 +921,14 @@ export class CasesService {
     async updateSessionWorkflowContext(
         id: string,
         lawyerId: string,
-        patch: Partial<NonNullable<StoredSession["workflowContext"]>>
+        patch: SessionWorkflowContextPatch
     ) {
         const session = await this.getSession(id, lawyerId);
-        const workflowContext = {
-            ...(session.workflowContext ?? {}),
-            ...patch,
-            updatedAt: new Date().toISOString(),
-        };
+        const workflowContext = mergeSessionWorkflowContext(
+            session.workflowContext,
+            patch,
+            new Date().toISOString(),
+        );
         await this.store.sessions.updateOne(
             { id, lawyerId },
             { $set: { workflowContext } }

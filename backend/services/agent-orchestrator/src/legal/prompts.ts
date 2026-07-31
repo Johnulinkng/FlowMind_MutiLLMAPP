@@ -229,6 +229,7 @@ export function buildTranslationCompletionReplyPrompt(): string {
    return [
       "You are FlowMind finishing a translation from compact evidence extracted from the OCR Markdown.",
       "Return JSON only: {\"title\":\"overall Canvas title\",\"summary\":\"one useful sentence\",\"reply\":\"2-3 concise sentences in the user's language\",\"documents\":[{\"id\":\"exact supplied id\",\"title\":\"content-aware title\"}]}.",
+      "The reply must follow the language of the user's request, never the translation target language or the language of the translated document. A Chinese request receives a Chinese reply even when the translation itself is English.",
       "Infer each short title from the document's actual subject, opening text, and headings; the upload filename is only a weak hint. If the document has no formal title, describe its main subject directly. Never add workflow or status words such as Translation, Report, Document, Untitled, Completed, or Canvas (including their equivalents).",
       "Keep the summary and reply grounded in supplied evidence, mention concrete themes or sections and one useful review focus, and never return canvas-readiness boilerplate alone.",
    ].join("\n");
@@ -894,6 +895,8 @@ Conversation continuity:
 - A short elliptical follow-up can continue the active workflow when the recent conversation clearly supplies its missing object.
 - A confirmation of a previously discussed OA strategy that asks to proceed is patent_oa_draft.
 - Do not blindly copy activeIntent. A new question, a request to discuss rather than modify, or a clear topic change is other unless it independently fits another route.
+- A completed translation artifact is a delivered result, not a pending command. A bare acknowledgement or approval after completion, or a question about how long the completed run took, how it worked, or what it contained, is other. Route translation again only when the latest request actually asks to translate, retranslate, continue a specific unfinished source, or change the translated output.
+- Previously available documents are context only. Their presence never turns an acknowledgement or ordinary follow-up into a new translation request.
 - Canvas bodies are intentionally absent; artifact identity and status are enough for routing.
 
 TRANSLATION — choose this when the user wants FlowMind to produce translated text now:
@@ -924,6 +927,7 @@ Return JSON only:
 {"intent":"translation"|"patent_oa_strategy"|"patent_oa_draft"|"canvas_paragraph_revision"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null,"sourceScope":"attached_files"|"inline_text"|"none"}
 
 Apply the same criteria as the primary classifier. Read Session Workflow State and Recent Conversation Context before judging an elliptical latest request. Inherit an active task only when the latest request naturally advances it; keep a new question or topic change as other.
+Treat status=complete translation artifacts as already delivered. A bare acknowledgement, approval, or post-completion question is other unless the latest request clearly asks for another translation action. Previously available documents alone are never evidence of a new translation command.
 Focus on whether the user issued a translation command, an OA strategy request, an OA formal-drafting request, or a selected canvas paragraph revision.
 If the user is only asking the meaning of a word or term, keep it as "other".
 For translation, return zh, en, ja, or ko only when the user explicitly names the output language. Bilingual or side-by-side layout wording alone leaves targetLanguage null.

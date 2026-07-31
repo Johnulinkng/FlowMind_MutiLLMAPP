@@ -1406,6 +1406,8 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         buildDocumentVisionOcrPrompt,
         buildDocumentOcrPrompt,
         buildDocumentLayoutOcrPrompt,
+        buildLegalIntentClassifierPrompt,
+        buildLegalIntentClassifierReviewPrompt,
         buildMissingTranslationSourceReplyPrompt,
         buildTranslationCompletionReplyPrompt,
         buildTranslationSystemPrompt,
@@ -1509,6 +1511,16 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         assert.ok(prompt.includes("workflow or status words"));
         assert.ok(prompt.includes("Translation, Report"));
         assert.ok(prompt.includes("boilerplate alone"));
+        assert.ok(prompt.includes("never the translation target language"));
+    });
+
+    await t.test("intent prompts keep completed translation acknowledgements in ordinary chat", () => {
+        const primary = buildLegalIntentClassifierPrompt();
+        const review = buildLegalIntentClassifierReviewPrompt();
+        assert.ok(primary.includes("completed translation artifact is a delivered result"));
+        assert.ok(primary.includes("Previously available documents are context only"));
+        assert.ok(review.includes("status=complete translation artifacts"));
+        assert.ok(review.includes("never evidence of a new translation command"));
     });
 
     await t.test("vision OCR prompt forbids transport wrappers and preserves logical list items", () => {
@@ -1921,6 +1933,50 @@ test("LLM client preserves provider token usage and response cost metadata", asy
         assert.equal(response._flowmind?.responseCost, 0.0123);
     } finally {
         globalThis.fetch = originalFetch;
+    }
+});
+
+test("Intent classifier: stateful review rejects a completed-translation acknowledgement", async () => {
+    const originalFetch = globalThis.fetch;
+    const originalLitellm = process.env.LITELLM_PROXY_BASE_URL;
+    const originalKey = process.env.LITELLM_MASTER_KEY;
+
+    process.env.LITELLM_PROXY_BASE_URL = "https://litellm.test";
+    process.env.LITELLM_MASTER_KEY = "test_key";
+    const { classifyLegalIntent } = await import("./planning/intent-classifier");
+
+    try {
+        let callCount = 0;
+        globalThis.fetch = (async () => {
+            callCount += 1;
+            const content = callCount === 1
+                ? '{"intent":"translation","isTranslation":true,"confidence":0.9,"targetLanguage":null,"sourceScope":"attached_files"}'
+                : '{"intent":"other","isTranslation":false,"confidence":0.98,"targetLanguage":null,"sourceScope":"none"}';
+            return new Response(JSON.stringify({
+                id: `resp_completed_translation_${callCount}`,
+                choices: [{ message: { role: "assistant", content }, finish_reason: "stop" }],
+            }), { status: 200 });
+        }) as any;
+
+        const result = await classifyLegalIntent([
+            "[Session Workflow State]",
+            '{"activeIntent":"translation","lastIntent":"translation","canvasIntent":"translation","artifacts":[{"id":"patent","kind":"translation","status":"complete","contentChars":12000}]}',
+            "[Recent Conversation Context]",
+            "Assistant: 这次翻译流程已经完成，耗时取决于 OCR 和逐段翻译。",
+            "[Latest User Request]",
+            "可以",
+            "[Previously Available Documents]",
+            "- 电池专利.pdf (doc_patent)",
+        ].join("\n"));
+
+        assert.strictEqual(callCount, 2);
+        assert.strictEqual(result.intent, "other");
+        assert.strictEqual(result.isTranslation, false);
+        assert.strictEqual(result.sourceScope, "none");
+    } finally {
+        globalThis.fetch = originalFetch;
+        process.env.LITELLM_PROXY_BASE_URL = originalLitellm;
+        process.env.LITELLM_MASTER_KEY = originalKey;
     }
 });
 
