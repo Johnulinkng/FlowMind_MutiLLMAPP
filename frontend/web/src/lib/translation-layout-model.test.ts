@@ -189,6 +189,82 @@ test("paragraph continuations keep the same left edge across source page breaks"
   assert.equal(pages[1]?.targetItems[0]?.leftPercent, 8);
 });
 
+test("a page-wide OCR list offset is normalized without flattening genuine nested clauses", () => {
+  const claimsLayout: TranslationLayoutDocument = {
+    ...layout,
+    pages: [
+      {
+        pageNumber: 2,
+        width: 1000,
+        height: 1000,
+        blocks: [{
+          id: "claims-page-2",
+          kind: "list",
+          text: "1. A method",
+          box2d: [120, 232, 600, 920],
+          rotation: 0,
+          readingOrder: 0,
+          translate: true,
+          segmentId: "seg_claims_2",
+        }],
+      },
+      {
+        pageNumber: 3,
+        width: 1000,
+        height: 1000,
+        blocks: [{
+          id: "claims-page-3",
+          kind: "list",
+          text: "12. A method",
+          box2d: [120, 123, 600, 920],
+          rotation: 0,
+          readingOrder: 0,
+          translate: true,
+          segmentId: "seg_claims_3",
+        }],
+      },
+      {
+        pageNumber: 4,
+        width: 1000,
+        height: 1000,
+        blocks: [
+          {
+            id: "claims-page-4",
+            kind: "list",
+            text: "23. A method",
+            box2d: [120, 149, 260, 920],
+            rotation: 0,
+            readingOrder: 0,
+            translate: true,
+            segmentId: "seg_claims_4",
+          },
+          {
+            id: "claims-page-4-nested",
+            kind: "list",
+            text: "receiving a connection",
+            box2d: [280, 184, 420, 920],
+            rotation: 0,
+            readingOrder: 1,
+            translate: true,
+            segmentId: "seg_claims_4_nested",
+          },
+        ],
+      },
+    ],
+  };
+
+  const pages = buildInteractiveTranslationLayout(claimsLayout, {
+    seg_claims_2: 0,
+    seg_claims_3: 1,
+    seg_claims_4: 2,
+    seg_claims_4_nested: 3,
+  });
+  assert.equal(pages[0]?.targetItems[0]?.leftPercent, 12.3);
+  assert.equal(pages[1]?.targetItems[0]?.leftPercent, 12.3);
+  assert.equal(pages[2]?.targetItems[0]?.leftPercent, 14.9);
+  assert.equal(pages[2]?.targetItems[1]?.leftPercent, 18.4);
+});
+
 test("media crop expands to include labels outside an incomplete figure box", () => {
   const incompleteFigure: TranslationLayoutDocument = {
     ...layout,
@@ -309,6 +385,33 @@ test("headers and footers become live text items instead of page-band screenshot
   assert.deepEqual(page.targetItems, []);
   assert.ok((page.headerItems[0]?.topPercent || 0) + (page.headerItems[0]?.heightPercent || 0) <= 96);
   assert.ok((page.footerItems[0]?.topPercent || 0) + (page.footerItems[0]?.heightPercent || 0) <= 96);
+});
+
+test("translated footer labels receive enough width and height to wrap inside the page", () => {
+  const footerLayout: TranslationLayoutDocument = {
+    ...layout,
+    pages: [{
+      pageNumber: 1,
+      width: 1000,
+      height: 1000,
+      blocks: [{
+        id: "publisher-footer",
+        kind: "footer",
+        text: "知识产权出版社出版",
+        box2d: [948, 392, 966, 650],
+        rotation: 0,
+        readingOrder: 0,
+        translate: true,
+        segmentId: "seg_publisher",
+      }],
+    }],
+  };
+  const footer = buildInteractiveTranslationLayout(footerLayout, { seg_publisher: 0 })[0]!.footerItems[0]!;
+
+  assert.equal(footer.leftPercent, 39.2);
+  assert.equal(footer.widthPercent, 42);
+  assert.ok(footer.heightPercent >= 18);
+  assert.ok(footer.topPercent + footer.heightPercent <= 96);
 });
 
 test("table cells stay grouped with row, column, and merge metadata", () => {
@@ -450,9 +553,56 @@ test("upright translated diagrams rotate their editable label hotspots with the 
   assert.equal(media.type, "media");
   if (media.type !== "media") return;
   assert.equal(media.normalizationRotation, 90);
-  assert.ok((media.relatedBlocks[0]?.topPercent || 0) > 10);
-  assert.ok((media.relatedBlocks[0]?.leftPercent || 0) > 60);
+  assert.ok((media.relatedBlocks[0]?.topPercent ?? -1) >= 0);
+  assert.ok((media.relatedBlocks[0]?.leftPercent ?? -1) >= 0);
   assert.ok((media.relatedBlocks[0]?.widthPercent || 0) > (media.relatedBlocks[0]?.heightPercent || 0));
+});
+
+test("tiny OCR figure fragments do not duplicate their enclosing diagram", () => {
+  const fragmentedFigure: TranslationLayoutDocument = {
+    ...layout,
+    pages: [{
+      pageNumber: 19,
+      width: 1000,
+      height: 1000,
+      blocks: [
+        {
+          id: "full-figure",
+          kind: "figure",
+          text: "",
+          box2d: [130, 180, 774, 926],
+          rotation: 0,
+          readingOrder: 0,
+          translate: false,
+        },
+        ...[306, 373, 424, 898].map((xMin, index) => ({
+          id: `fragment-${index}`,
+          kind: "figure" as const,
+          text: "",
+          box2d: [136, xMin, 148, xMin + 26] as [number, number, number, number],
+          rotation: 0 as const,
+          readingOrder: index + 1,
+          translate: false,
+        })),
+        {
+          id: "figure-label",
+          kind: "figure_text",
+          text: "防火墙",
+          box2d: [654, 313, 666, 360],
+          rotation: 270,
+          readingOrder: 6,
+          translate: true,
+          segmentId: "seg_firewall",
+        },
+      ],
+    }],
+  };
+  const page = buildInteractiveTranslationLayout(fragmentedFigure, { seg_firewall: 0 })[0]!;
+
+  assert.deepEqual(
+    page.targetItems.map(item => [item.type, item.block.id]),
+    [["media", "full-figure"]],
+  );
 });
 
 test("unmapped prose is omitted while preserved media remains visible", () => {

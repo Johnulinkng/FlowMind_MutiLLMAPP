@@ -2,6 +2,7 @@ import {
   resolveTranslationLayoutFigureNormalizationRotation,
   resolveTranslationLayoutMediaGroup,
   resolveTranslationLayoutPageBand,
+  resolveTranslationLayoutPrimaryMediaBlocks,
   resolveTranslationLayoutVisualBox,
   type TranslationLayoutBox,
   type TranslationLayoutNormalizationRotation,
@@ -160,10 +161,12 @@ function buildBandItems(
         : segmentIndexById[block.segmentId];
       const heightPercent = clamp(
         ((visualBox[2] - visualBox[0]) / bandHeight) * 100,
-        4,
+        block.translate ? 18 : 4,
         88,
       );
       const rawTopPercent = ((visualBox[0] - bandBox[0]) / bandHeight) * 100;
+      const leftPercent = clamp(visualBox[1] / 10, 0, 100);
+      const rawWidthPercent = (visualBox[3] - visualBox[1]) / 10;
       return {
         type: "text" as const,
         block,
@@ -174,8 +177,15 @@ function buildBandItems(
         // descend through the header/footer rule. The rule itself is rendered
         // separately, so this preserves editable text without covering it.
         topPercent: clamp(rawTopPercent, 4, Math.max(4, 96 - heightPercent)),
-        leftPercent: clamp(visualBox[1] / 10, 0, 100),
-        widthPercent: clamp((visualBox[3] - visualBox[1]) / 10, 2, 100),
+        leftPercent,
+        // A short CJK footer label often expands to a much longer Latin phrase.
+        // Give translated band text a readable lane so it wraps inside the page
+        // instead of descending through the clipped bottom edge.
+        widthPercent: clamp(
+          Math.max(rawWidthPercent, block.translate ? 42 : 2),
+          2,
+          Math.max(2, 100 - leftPercent),
+        ),
         heightPercent,
       };
     })
@@ -218,10 +228,40 @@ function resolveDocumentBodyLeftPercent(layout: TranslationLayoutDocument): numb
   return clamp(lowerQuartile, 4, 16);
 }
 
+function resolveDocumentListLeftPercent(layout: TranslationLayoutDocument): number {
+  const pageBaselines = layout.pages
+    .map(page => page.blocks
+      .filter(block => block.kind === "list")
+      .map(block => resolveTranslationLayoutVisualBox(block)[1] / 10)
+      .filter(value => Number.isFinite(value) && value >= 2 && value <= 40)
+      .sort((left, right) => left - right)[0])
+    .filter((value): value is number => typeof value === "number")
+    .sort((left, right) => left - right);
+  if (pageBaselines.length === 0) return resolveDocumentBodyLeftPercent(layout);
+  const lowerQuartile = pageBaselines[Math.floor((pageBaselines.length - 1) * 0.25)] ?? 8;
+  return clamp(lowerQuartile, 4, 20);
+}
+
+function resolvePageListLeftShiftPercent(
+  blocks: readonly TranslationLayoutBlock[],
+  documentListLeftPercent: number,
+): number {
+  const pageLefts = blocks
+    .filter(block => block.kind === "list")
+    .map(block => resolveTranslationLayoutVisualBox(block)[1] / 10)
+    .filter(value => Number.isFinite(value))
+    .sort((left, right) => left - right);
+  const pageLeft = pageLefts[0];
+  if (pageLeft === undefined || pageLeft <= documentListLeftPercent + 6) return 0;
+  return pageLeft - documentListLeftPercent;
+}
+
 function placementForBlock(
   block: TranslationLayoutBlock,
   previousBottom: number,
   documentBodyLeftPercent: number,
+  documentListLeftPercent: number,
+  pageListLeftShiftPercent: number,
 ): Pick<InteractiveTranslationLayoutBlock, "leftPercent" | "widthPercent" | "gapPercent"> {
   const [yMin, xMin, , xMax] = block.box2d;
   const rawLeftPercent = xMin / 10;
@@ -229,7 +269,11 @@ function placementForBlock(
   const leftPercent = block.kind === "paragraph" || block.kind === "other"
     ? documentBodyLeftPercent
     : block.kind === "list"
-      ? clamp(rawLeftPercent, documentBodyLeftPercent, documentBodyLeftPercent + 8)
+      ? clamp(
+        rawLeftPercent - pageListLeftShiftPercent,
+        Math.max(documentBodyLeftPercent, documentListLeftPercent),
+        Math.max(documentBodyLeftPercent, documentListLeftPercent) + 8,
+      )
       : block.kind === "table"
         ? clamp(rawLeftPercent, documentBodyLeftPercent, documentBodyLeftPercent + 4)
         : usesReadableFlowWidth(block)
@@ -268,6 +312,7 @@ export function buildInteractiveTranslationLayout(
   segmentIndexById: Readonly<Record<string, number>>,
 ): InteractiveTranslationLayoutPage[] {
   const documentBodyLeftPercent = resolveDocumentBodyLeftPercent(layout);
+  const documentListLeftPercent = resolveDocumentListLeftPercent(layout);
   return layout.pages
     .slice()
     .sort((left, right) => left.pageNumber - right.pageNumber)
@@ -283,6 +328,10 @@ export function buildInteractiveTranslationLayout(
           .filter((entry): entry is readonly [string, "header" | "footer"] => entry[1] !== null),
       );
       const bodyBlocks = orderedBlocks.filter(block => !bandByBlockId.has(block.id));
+      const pageListLeftShiftPercent = resolvePageListLeftShiftPercent(
+        bodyBlocks,
+        documentListLeftPercent,
+      );
       const mappedBlocks = orderedBlocks.flatMap((block) => {
         const segmentId = block.segmentId;
         const segmentIndex = segmentId === undefined ? undefined : segmentIndexById[segmentId];
@@ -295,7 +344,12 @@ export function buildInteractiveTranslationLayout(
       const proseBlocks = mappedBodyBlocks.filter(({ block }) =>
         block.kind !== "figure_text" && block.kind !== "table"
       );
-      const mediaBlocks = bodyBlocks.filter((block) => MEDIA_KINDS.has(block.kind));
+      const primaryMediaIds = new Set(
+        resolveTranslationLayoutPrimaryMediaBlocks(page).map(block => block.id),
+      );
+      const mediaBlocks = bodyBlocks.filter((block) =>
+        MEDIA_KINDS.has(block.kind) && primaryMediaIds.has(block.id)
+      );
 
       // Some OCR providers return the labels of a drawing but omit the enclosing
       // figure box. Preserve that drawing with a full-page fallback rather than
@@ -398,6 +452,8 @@ export function buildInteractiveTranslationLayout(
           placementBlock,
           previousBottom,
           documentBodyLeftPercent,
+          documentListLeftPercent,
+          pageListLeftShiftPercent,
         );
         previousBottom = Math.max(previousBottom, cropBox2d[2]);
         if (seed.type === "text") {

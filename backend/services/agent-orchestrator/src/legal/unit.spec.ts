@@ -1560,6 +1560,7 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         assert.ok(prompt.includes("tableCell.tableId"));
         assert.ok(prompt.includes("Set translate=true for meaningful natural-language text"));
         assert.ok(prompt.includes("separate figure_text block for every natural-language label"));
+        assert.ok(prompt.includes("physical axis-aligned rectangle occupied by the visible glyphs"));
         assert.ok(prompt.includes("never leave Chinese or other translatable text only baked into the figure image"));
         assert.ok(prompt.includes("renderer can normalize the complete drawing"));
         assert.ok(prompt.includes("not one block per printed line"));

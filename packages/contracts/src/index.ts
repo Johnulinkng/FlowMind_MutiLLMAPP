@@ -348,6 +348,21 @@ export function resolveTranslationLayoutVisualBox(
     && rawWidth > rawHeight;
   if (!needsQuarterTurn) return [...block.box2d];
 
+  // Gemini reports a 270-degree run as the horizontal pre-rotation box whose
+  // x-origin sits one run-width to the right of the visible glyphs. Swapping
+  // around the centre moves the cover beside the source label. Preserve its
+  // y-origin, shift the narrow visual box left by the reported run width, and
+  // then exchange width and height. Keep the older centre-based treatment for
+  // 90-degree providers until their coordinate convention is observed.
+  if (block.rotation === 270) {
+    return [
+      clampTranslationLayoutCoordinate(yMin),
+      clampTranslationLayoutCoordinate(xMin - rawWidth),
+      clampTranslationLayoutCoordinate(yMin + rawWidth),
+      clampTranslationLayoutCoordinate(xMin - rawWidth + rawHeight),
+    ];
+  }
+
   const centerY = (yMin + yMax) / 2;
   const centerX = (xMin + xMax) / 2;
   return [
@@ -356,6 +371,39 @@ export function resolveTranslationLayoutVisualBox(
     clampTranslationLayoutCoordinate(centerY + rawWidth / 2),
     clampTranslationLayoutCoordinate(centerX + rawHeight / 2),
   ];
+}
+
+/**
+ * Removes OCR fragments that were emitted as tiny standalone figures inside
+ * (or immediately beside) the actual enclosing diagram. Keeping those
+ * fragments would render and export the same drawing multiple times.
+ */
+export function resolveTranslationLayoutPrimaryMediaBlocks(
+  page: TranslationLayoutPage,
+): TranslationLayoutBlock[] {
+  const mediaBlocks = page.blocks.filter(block => TRANSLATION_LAYOUT_MEDIA_KINDS.has(block.kind));
+  return mediaBlocks.filter(candidate => {
+    if (candidate.kind !== "figure") return true;
+    const candidateBox = resolveTranslationLayoutVisualBox(candidate);
+    const candidateArea = Math.max(1, candidateBox[2] - candidateBox[0])
+      * Math.max(1, candidateBox[3] - candidateBox[1]);
+    const centerY = (candidateBox[0] + candidateBox[2]) / 2;
+    const centerX = (candidateBox[1] + candidateBox[3]) / 2;
+
+    return !mediaBlocks.some(container => {
+      if (container.id === candidate.id || container.kind !== "figure") return false;
+      const containerBox = resolveTranslationLayoutVisualBox(container);
+      const containerArea = Math.max(1, containerBox[2] - containerBox[0])
+        * Math.max(1, containerBox[3] - containerBox[1]);
+      if (containerArea < candidateArea * 12) return false;
+
+      const proximity = 80;
+      return centerY >= containerBox[0] - proximity
+        && centerY <= containerBox[2] + proximity
+        && centerX >= containerBox[1] - proximity
+        && centerX <= containerBox[3] + proximity;
+    });
+  });
 }
 
 /**
@@ -372,7 +420,7 @@ export function resolveTranslationLayoutMediaGroup(
   const selected = page.blocks.find(block => block.id === blockId);
   if (!selected || !TRANSLATION_LAYOUT_MEDIA_KINDS.has(selected.kind)) return null;
 
-  const mediaBlocks = page.blocks.filter(block => TRANSLATION_LAYOUT_MEDIA_KINDS.has(block.kind));
+  const mediaBlocks = resolveTranslationLayoutPrimaryMediaBlocks(page);
   const figureTextBlocks = page.blocks.filter(block => block.kind === "figure_text");
   const relatedFigureText = figureTextBlocks.filter(block => {
     const owner = mediaBlocks

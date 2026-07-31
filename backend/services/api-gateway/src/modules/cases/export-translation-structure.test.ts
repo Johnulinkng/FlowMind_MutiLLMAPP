@@ -1,4 +1,7 @@
 import assert = require("node:assert/strict");
+import fs = require("node:fs");
+import os = require("node:os");
+import path = require("node:path");
 import test = require("node:test");
 import PizZip = require("pizzip");
 import type { TranslationLayoutDocument } from "@flowmind/contracts";
@@ -129,4 +132,78 @@ test("DOCX export keeps translated tables and live header/footer text as Word st
     assert.match(footerXml, /Times New Roman/);
     assert.doesNotMatch(headerXml, /<w:drawing>/);
     assert.doesNotMatch(footerXml, /<w:drawing>/);
+});
+
+test("DOCX export emits an enclosing diagram once when OCR also returns tiny figure fragments", async () => {
+    const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "flowmind-export-test-"));
+    const imagePath = path.join(tempDir, "figure.png");
+    await fs.promises.writeFile(
+        imagePath,
+        Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"),
+    );
+    try {
+        const layout: TranslationLayoutDocument = {
+            version: 1,
+            docId: "doc-figure-fragments",
+            source: "gemini_layout",
+            pages: [{
+                pageNumber: 19,
+                width: 1000,
+                height: 1000,
+                blocks: [
+                    {
+                        id: "full-figure",
+                        kind: "figure",
+                        text: "",
+                        box2d: [130, 180, 774, 926],
+                        rotation: 0,
+                        readingOrder: 0,
+                        translate: false,
+                    },
+                    {
+                        id: "tiny-fragment",
+                        kind: "figure",
+                        text: "",
+                        box2d: [136, 306, 148, 332],
+                        rotation: 0,
+                        readingOrder: 1,
+                        translate: false,
+                    },
+                    {
+                        id: "figure-label",
+                        kind: "figure_text",
+                        text: "防火墙",
+                        box2d: [654, 313, 666, 360],
+                        rotation: 270,
+                        readingOrder: 2,
+                        translate: true,
+                        segmentId: "seg_firewall",
+                    },
+                ],
+            }],
+        };
+        const renderedBlockIds: string[] = [];
+        const documentsService = {
+            getDocumentTranslationLayout: async () => layout,
+            renderTranslatedDocumentLayoutBlockImage: async (
+                _docId: string,
+                _pageNumber: number,
+                blockId: string,
+            ) => {
+                renderedBlockIds.push(blockId);
+                return imagePath;
+            },
+        };
+        const service = new ExportService(documentsService as any);
+        const buffer = await service.exportDocx("case-figure", "", {
+            translationLayoutDocId: layout.docId,
+            translationTargets: { seg_firewall: "Firewall" },
+        });
+        const documentXml = new PizZip(buffer).file("word/document.xml")?.asText() || "";
+
+        assert.deepEqual(renderedBlockIds, ["full-figure"]);
+        assert.equal((documentXml.match(/<w:drawing>/g) || []).length, 1);
+    } finally {
+        await fs.promises.rm(tempDir, { recursive: true, force: true });
+    }
 });

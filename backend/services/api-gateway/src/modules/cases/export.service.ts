@@ -26,6 +26,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import {
     resolveTranslationLayoutPageBand,
+    resolveTranslationLayoutPrimaryMediaBlocks,
     resolveTranslationLayoutVisualBox,
     type TranslationLayoutBlock,
 } from "@flowmind/contracts";
@@ -1039,7 +1040,12 @@ export class ExportService {
             );
             const bodySourceBlocks = orderedBlocks.filter(block => !bandByBlockId.has(block.id));
             const translatedBlocks = bodySourceBlocks.filter(hasTargetForBlock);
-            const mediaBlocks = bodySourceBlocks.filter(block => mediaKinds.has(block.kind));
+            const primaryMediaIds = new Set(
+                resolveTranslationLayoutPrimaryMediaBlocks(page).map(block => block.id),
+            );
+            const mediaBlocks = bodySourceBlocks.filter(block =>
+                mediaKinds.has(block.kind) && primaryMediaIds.has(block.id)
+            );
             const figureTextBlocks = translatedBlocks.filter(block => block.kind === "figure_text");
             const proseBlocks = translatedBlocks.filter(block =>
                 block.kind !== "figure_text" && block.kind !== "table"
@@ -1101,6 +1107,7 @@ export class ExportService {
                     continue;
                 }
                 if (mediaKinds.has(block.kind)) {
+                    if (!primaryMediaIds.has(block.id)) continue;
                     const image = await this.readExportImage(
                         () => this.documentsService.renderTranslatedDocumentLayoutBlockImage(
                             docId,

@@ -1,7 +1,10 @@
 import assert = require("node:assert/strict");
 import test = require("node:test");
 import sharp = require("sharp");
-import type { TranslationLayoutBlock } from "@flowmind/contracts";
+import {
+    resolveTranslationLayoutVisualBox,
+    type TranslationLayoutBlock,
+} from "@flowmind/contracts";
 import {
     buildTranslatedFigureOverlaySvg,
     compositeTranslatedFigureOverlay,
@@ -69,6 +72,50 @@ test("translated figure overlay preserves rotated label orientation", () => {
 
     assert.match(overlay, /rotate\(90 /);
     assert.ok(overlay.replace(/<[^>]+>/g, "").includes("Firewall"));
+});
+
+test("legacy quarter-turned OCR runs shift back over their visible glyphs", () => {
+    assert.deepEqual(
+        resolveTranslationLayoutVisualBox({
+            box2d: [654, 313, 666, 360],
+            rotation: 270,
+        }),
+        [654, 266, 701, 278],
+    );
+});
+
+test("physical visible-glyph boxes remain unchanged when rotation is metadata only", () => {
+    assert.deepEqual(
+        resolveTranslationLayoutVisualBox({
+            box2d: [654, 266, 701, 278],
+            rotation: 270,
+        }),
+        [654, 266, 701, 278],
+    );
+});
+
+test("rotated figure labels cover the source box instead of landing beside it", () => {
+    const label: TranslationLayoutBlock = {
+        id: "page-19-firewall",
+        kind: "figure_text",
+        text: "防火墙",
+        box2d: [654, 313, 666, 360],
+        rotation: 270,
+        readingOrder: 1,
+        translate: true,
+        segmentId: "seg_firewall",
+    };
+    const overlay = buildTranslatedFigureOverlaySvg(
+        [label],
+        { seg_firewall: "Firewall" },
+        [130, 180, 774, 926],
+        746,
+        644,
+    )!;
+
+    assert.match(overlay, /rotate\(270 /);
+    assert.match(overlay, /x="82\.00" y="518\.36"/);
+    assert.doesNotMatch(overlay, /x="147\.00" y="501\.36"/);
 });
 
 test("translated figure overlay composites after a page crop is materialized", async () => {
