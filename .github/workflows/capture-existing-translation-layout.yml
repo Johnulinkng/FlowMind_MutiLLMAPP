@@ -1,5 +1,5 @@
 name: Capture existing translation layout
-# capture: post-deploy verification for d1d2b0c
+# capture: post-deploy verification for 6f29e33
 
 on:
   push:
