@@ -382,7 +382,7 @@ export function resolveTranslationLayoutPrimaryMediaBlocks(
   page: TranslationLayoutPage,
 ): TranslationLayoutBlock[] {
   const mediaBlocks = page.blocks.filter(block => TRANSLATION_LAYOUT_MEDIA_KINDS.has(block.kind));
-  return mediaBlocks.filter(candidate => {
+  const primaryBlocks = mediaBlocks.filter(candidate => {
     if (candidate.kind !== "figure") return true;
     const candidateBox = resolveTranslationLayoutVisualBox(candidate);
     const candidateArea = Math.max(1, candidateBox[2] - candidateBox[0])
@@ -404,6 +404,31 @@ export function resolveTranslationLayoutPrimaryMediaBlocks(
         && centerX <= containerBox[3] + proximity;
     });
   });
+
+  const hasFlowingBodyText = page.blocks.some(block =>
+    !TRANSLATION_LAYOUT_MEDIA_KINDS.has(block.kind)
+    && block.kind !== "figure_text"
+    && block.kind !== "header"
+    && block.kind !== "footer"
+    && Boolean(block.text.trim())
+  );
+  if (!hasFlowingBodyText) {
+    const pageCarrier = primaryBlocks
+      .filter(block => block.kind === "figure")
+      .sort((left, right) => {
+        const leftBox = resolveTranslationLayoutVisualBox(left);
+        const rightBox = resolveTranslationLayoutVisualBox(right);
+        const leftArea = Math.max(1, leftBox[2] - leftBox[0]) * Math.max(1, leftBox[3] - leftBox[1]);
+        const rightArea = Math.max(1, rightBox[2] - rightBox[0]) * Math.max(1, rightBox[3] - rightBox[1]);
+        return rightArea - leftArea;
+      })[0];
+    // A figure-only page is rendered as one full page-body crop by the media
+    // endpoint. Multiple figure detections on that page must therefore share
+    // one carrier or the same page is inserted repeatedly in DOCX/PDF.
+    if (pageCarrier) return [pageCarrier];
+  }
+
+  return primaryBlocks;
 }
 
 /**
