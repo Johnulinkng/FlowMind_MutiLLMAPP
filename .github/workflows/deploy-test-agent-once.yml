@@ -7,6 +7,7 @@ on:
 # Triggered after translation JSON-mode and reasoning controls on 2026-07-29.
 # Triggered again after DeepSeek V4 structured-intent compatibility repair.
 # Triggered after completed-translation follow-up routing repair on 2026-07-31.
+# Triggered after ordinary-chat Canvas writer isolation on 2026-07-31.
 
 jobs:
   trigger:

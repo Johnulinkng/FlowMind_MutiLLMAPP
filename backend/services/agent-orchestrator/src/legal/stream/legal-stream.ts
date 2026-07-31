@@ -2,7 +2,7 @@ import { getBus } from "./agent-bus";
 import { DeepAgent } from "../base-agent";
 import { globalVFS } from "../middleware/filesystem";
 import { LEGAL_PROMPT_VERSION, buildCanvasParagraphRevisionPrompt, buildInlineTranslationSourceExtractionPrompt, buildMissingTranslationSourceReplyPrompt, buildOaDraftCompletionReplyPrompt, buildTranslationCompletionReplyPrompt, buildUnifiedAgentPrompt, buildOaAnalysisPrompt, buildOaStrategyPlannerPrompt, buildOaStrategyFallbackPrompt, buildOaDraftInstructionPrompt } from "../prompts";
-import type { PromptContext } from "../prompts";
+import type { LegalClassifiedIntent, PromptContext } from "../prompts";
 import { resolveModelByRole } from "../llm/model-routing";
 import { chatCompletion, chatCompletionStream } from "../llm/client";
 import { triggerTranslationQA } from "../tasks/translation-qa";
@@ -11,8 +11,16 @@ import { finishExecution, isExecutionCancelled, throwIfExecutionCancelled } from
 import type { TranslationLayoutDocument } from "@flowmind/contracts";
 
 // Tools
-import { search_laws, search_cases, search_patents, write_file, write_canvas_artifacts, read_file, write_todos, translate_document, draft_oa_reply, fetch_prior_art, propose_oa_strategies, read_document_section, read_canvas_draft } from "../tools";
+import { search_laws, search_cases, search_patents, write_canvas_artifacts, read_file, translate_document, draft_oa_reply, fetch_prior_art, propose_oa_strategies, read_document_section, read_canvas_draft } from "../tools";
 import { TodoListMiddleware, FilesystemMiddleware } from "../middleware";
+
+const UNIFIED_READ_TOOLS = [search_laws, search_cases, search_patents, read_file, fetch_prior_art, read_document_section, read_canvas_draft];
+
+export function selectUnifiedAgentTools(intent?: LegalClassifiedIntent) {
+    return intent === "document_drafting"
+        ? [...UNIFIED_READ_TOOLS, write_canvas_artifacts]
+        : [...UNIFIED_READ_TOOLS];
+}
 
 let didLogModelRouting = false;
 const EXACT_LAYOUT_HANDOFF_TIMEOUT_MS = Math.max(
@@ -1095,10 +1103,7 @@ export async function runLegalStream(
 
     try {
         await globalVFS.runWithThread(threadId, async () => {
-            const allTools = [search_laws, search_cases, search_patents, write_file, write_canvas_artifacts, read_file, write_todos, translate_document, draft_oa_reply, fetch_prior_art, propose_oa_strategies, read_document_section, read_canvas_draft];
             const middlewares = [new TodoListMiddleware(), new FilesystemMiddleware()];
-
-            const agent = new DeepAgent("assistant", middlewares, allTools);
             if (!didLogModelRouting) {
                 didLogModelRouting = true;
                 console.log(
@@ -1126,6 +1131,8 @@ export async function runLegalStream(
                 return;
             }
 
+            const unifiedTools = selectUnifiedAgentTools(promptContext?.classifiedIntent);
+            const agent = new DeepAgent("assistant", middlewares, unifiedTools);
             const prompt = buildUnifiedAgentPrompt(promptContext);
 
             // Build multimodal content if image references exist. Gemini File API

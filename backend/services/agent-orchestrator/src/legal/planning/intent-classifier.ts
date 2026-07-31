@@ -69,6 +69,8 @@ async function requestIntentClassification(
             { role: "assistant", content: '{"intent":"patent_oa_strategy","isTranslation":false,"confidence":0.97,"targetLanguage":null,"sourceScope":"none"}' },
             { role: "user", content: `Query to classify:\n\"\"\"\nLatest user request:\n给我生成答复文件\n\nPreviously available documents (1):\n1. 审查意见通知书.pdf\n\"\"\"` },
             { role: "assistant", content: '{"intent":"patent_oa_draft","isTranslation":false,"confidence":0.95,"targetLanguage":null,"sourceScope":"none"}' },
+            { role: "user", content: `Query to classify:\n\"\"\"\nLatest user request:\n请根据现有材料起草一份风险评估法律意见书，并放到画布里。\n\"\"\"` },
+            { role: "assistant", content: '{"intent":"document_drafting","isTranslation":false,"confidence":0.96,"targetLanguage":null,"sourceScope":"none"}' },
             { role: "user", content: `Query to classify:\n\"\"\"\nmentor是什么意思\n\nPreviously available documents (1):\n1. 审查意见通知书.pdf\n\"\"\"` },
             { role: "assistant", content: '{"intent":"other","isTranslation":false,"confidence":0.96,"targetLanguage":null,"sourceScope":"none"}' },
             { role: "user", content: `Query to classify:\n\"\"\"\nLatest user request:\n请把这一段的论证写得更严谨，并保留引证。\n\n[Canvas paragraph revision context]\n{"mode":"oa","paragraphText":"本申请具备创造性。"}\n\"\"\"` },
@@ -88,7 +90,7 @@ async function requestIntentClassification(
                         type: "object",
                         additionalProperties: false,
                         properties: {
-                            intent: { type: "string", enum: ["translation", "patent_oa_strategy", "patent_oa_draft", "canvas_paragraph_revision", "other"] },
+                            intent: { type: "string", enum: ["translation", "patent_oa_strategy", "patent_oa_draft", "document_drafting", "canvas_paragraph_revision", "other"] },
                             isTranslation: { type: "boolean" },
                             confidence: { type: "number", minimum: 0, maximum: 1 },
                             targetLanguage: { anyOf: [{ type: "string", enum: ["zh", "en", "ja", "ko"] }, { type: "null" }] },
@@ -110,6 +112,7 @@ async function requestIntentClassification(
         intentValue === "translation" ||
         intentValue === "patent_oa_strategy" ||
         intentValue === "patent_oa_draft" ||
+        intentValue === "document_drafting" ||
         intentValue === "canvas_paragraph_revision" ||
         intentValue === "other";
     const validIsTranslation = typeof (parsed as any)?.isTranslation === "boolean";

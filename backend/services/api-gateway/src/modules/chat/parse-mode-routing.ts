@@ -4,6 +4,7 @@ export type ParsedBusinessIntent =
     | "translation"
     | "patent_oa_strategy"
     | "patent_oa_draft"
+    | "document_drafting"
     | "canvas_paragraph_revision"
     | "other";
 

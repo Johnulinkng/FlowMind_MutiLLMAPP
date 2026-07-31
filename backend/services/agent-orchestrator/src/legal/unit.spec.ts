@@ -1453,7 +1453,7 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
     await t.test("contains staged OA drafting tool guidance", () => {
         const prompt = buildUnifiedAgentPrompt();
         assert.ok(prompt.includes("draft_oa_reply"), "Prompt must describe staged OA drafting");
-        assert.ok(prompt.includes("OA 正式答复"), "Prompt must mention OA formal drafting");
+        assert.ok(prompt.includes("formal OA replies"), "Prompt must mention OA formal drafting");
     });
 
     await t.test("injects current OA routing decisions", () => {
@@ -1464,6 +1464,16 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         const draftPrompt = buildUnifiedAgentPrompt({ classifiedIntent: "patent_oa_draft", attachmentDocIds: ["doc_1"] });
         assert.ok(draftPrompt.includes("[ROUTING DECISION]"));
         assert.ok(draftPrompt.includes("draft_oa_reply"));
+    });
+
+    await t.test("separates ordinary chat from explicit non-OA Canvas drafting", () => {
+        const chatPrompt = buildUnifiedAgentPrompt({ classifiedIntent: "other" });
+        assert.ok(chatPrompt.includes("read-only ordinary chat"));
+        assert.ok(chatPrompt.includes("bare acknowledgement or approval"));
+
+        const draftingPrompt = buildUnifiedAgentPrompt({ classifiedIntent: "document_drafting" });
+        assert.ok(draftingPrompt.includes("explicit non-OA document delivery request"));
+        assert.ok(draftingPrompt.includes("write_canvas_artifacts"));
     });
 
     await t.test("injects a selected canvas paragraph without forcing revision", () => {
@@ -1519,8 +1529,10 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         const review = buildLegalIntentClassifierReviewPrompt();
         assert.ok(primary.includes("completed translation artifact is a delivered result"));
         assert.ok(primary.includes("Previously available documents are context only"));
+        assert.ok(primary.includes("DOCUMENT DRAFTING"));
         assert.ok(review.includes("status=complete translation artifacts"));
         assert.ok(review.includes("never evidence of a new translation command"));
+        assert.ok(review.includes("explicit non-OA document delivery request"));
     });
 
     await t.test("vision OCR prompt forbids transport wrappers and preserves logical list items", () => {
@@ -1580,6 +1592,20 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         assert.ok(finalQuality.includes("6000 个中文字符仅是"));
         assert.ok(finalQuality.includes("不是通过门槛"));
     });
+});
+
+test("Unified Agent tools keep ordinary chat read-only", async () => {
+    const { selectUnifiedAgentTools } = await import("./stream/legal-stream");
+    const chatToolNames = selectUnifiedAgentTools("other").map(tool => tool.name);
+    const draftingToolNames = selectUnifiedAgentTools("document_drafting").map(tool => tool.name);
+
+    assert.ok(chatToolNames.includes("read_file"));
+    assert.ok(!chatToolNames.includes("write_file"));
+    assert.ok(!chatToolNames.includes("write_canvas_artifacts"));
+    assert.ok(!chatToolNames.includes("translate_document"));
+    assert.ok(draftingToolNames.includes("write_canvas_artifacts"));
+    assert.ok(!draftingToolNames.includes("translate_document"));
+    assert.ok(!draftingToolNames.includes("draft_oa_reply"));
 });
 
 test("Intent classifier: model success + fail-closed unavailable path", async () => {
@@ -1763,7 +1789,7 @@ test("Intent classifier: word meaning question with prior attachment stays non-t
     }
 });
 
-test("Intent classifier: Patent OA and canvas paragraph intents pass through", async () => {
+test("Intent classifier: Patent OA, document drafting, and canvas paragraph intents pass through", async () => {
     const originalFetch = globalThis.fetch;
     const originalLitellm = process.env.LITELLM_PROXY_BASE_URL;
     const originalKey = process.env.LITELLM_MASTER_KEY;
@@ -1776,6 +1802,7 @@ test("Intent classifier: Patent OA and canvas paragraph intents pass through", a
         const responses = [
             '{"intent":"patent_oa_strategy","isTranslation":false,"confidence":0.97,"targetLanguage":null,"sourceScope":"none"}',
             '{"intent":"patent_oa_draft","isTranslation":false,"confidence":0.95,"targetLanguage":null,"sourceScope":"none"}',
+            '{"intent":"document_drafting","isTranslation":false,"confidence":0.96,"targetLanguage":null,"sourceScope":"none"}',
             '{"intent":"canvas_paragraph_revision","isTranslation":false,"confidence":0.98,"targetLanguage":null,"sourceScope":"none"}',
         ];
         let callCount = 0;
@@ -1811,6 +1838,13 @@ test("Intent classifier: Patent OA and canvas paragraph intents pass through", a
         assert.strictEqual(draft.intent, "patent_oa_draft");
         assert.strictEqual(draft.isTranslation, false);
         assert.strictEqual(draft.sourceScope, "none");
+
+        const documentDraft = await classifyLegalIntent(
+            "Latest user request:\n请根据现有材料起草一份风险评估法律意见书，并放到画布里。"
+        );
+        assert.strictEqual(documentDraft.intent, "document_drafting");
+        assert.strictEqual(documentDraft.isTranslation, false);
+        assert.strictEqual(documentDraft.sourceScope, "none");
 
         const paragraphRevision = await classifyLegalIntent(
             "Latest user request:\n是的，按这个更新。\n\n[Canvas paragraph revision context]\n{\"mode\":\"oa\",\"paragraphText\":\"本申请具备创造性。\"}"

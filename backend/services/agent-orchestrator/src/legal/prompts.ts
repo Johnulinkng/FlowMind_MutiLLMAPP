@@ -6,7 +6,7 @@ import type { TranslationSourceExtractionAudit } from "@flowmind/contracts";
  * All system prompts for the DeepAgent orchestration layer.
  * Adjust persona, formatting, or memory injection here.
  */
-export const LEGAL_PROMPT_VERSION = "legal-prompts-2026-07-30-layout-v4";
+export const LEGAL_PROMPT_VERSION = "legal-prompts-2026-07-31-canvas-routing-v1";
 
 // ---------------------------------------------------------------------------
 // 1. Memory / Context Injection Helpers
@@ -91,7 +91,7 @@ export interface TranslationTerminologyEntry {
    updatedAt?: string;
 }
 
-export type LegalClassifiedIntent = "translation" | "patent_oa_strategy" | "patent_oa_draft" | "canvas_paragraph_revision" | "other";
+export type LegalClassifiedIntent = "translation" | "patent_oa_strategy" | "patent_oa_draft" | "document_drafting" | "canvas_paragraph_revision" | "other";
 
 function injectContext(basePrompt: string, ctx?: PromptContext): string {
    let prompt = basePrompt;
@@ -151,6 +151,20 @@ function injectContext(basePrompt: string, ctx?: PromptContext): string {
          "[ROUTING DECISION]",
          "The LLM intent layer judged the latest request as formal Patent OA response drafting.",
          "Use Pathway E stage 2: call draft_oa_reply before your final chat reply. If the user did not choose a card, use a balanced argument plus narrow-amendment strategy unless the file clearly supports pure argument."
+      ].join("\n");
+   } else if (ctx?.classifiedIntent === "document_drafting") {
+      prompt += [
+         "",
+         "[ROUTING DECISION]",
+         "The LLM intent layer judged the latest request as an explicit non-OA document delivery request.",
+         "Create the requested deliverable with write_canvas_artifacts, then give a concise chat reply grounded in the artifact you actually produced."
+      ].join("\n");
+   } else if (ctx?.classifiedIntent === "other") {
+      prompt += [
+         "",
+         "[ROUTING DECISION]",
+         "The LLM intent layer judged the latest request as ordinary chat, not a request to create, regenerate, or modify a Canvas artifact.",
+         "Answer in chat and never write Canvas or VFS files. A bare acknowledgement or approval after a completed deliverable needs only a brief direct reply; do not read workspace or case files unless the latest message independently asks a content-specific question that requires them."
       ].join("\n");
    }
 
@@ -870,14 +884,16 @@ const UNIFIED_AGENT_PROMPT = `你是 FlowMind，一位可靠、克制、善于�
 
 先使用当前已提供的材料；若关键段落未在上下文中，按需读取对应案件文件或 Canvas，不要猜测。外部法规、案例或专利检索只在确有必要时使用。普通问答直接在聊天中回答；只有用户确实需要正式交付文书时，才生成 Canvas 文档。
 
-工具边界：translate_document 负责结构化翻译；propose_oa_strategies 负责 OA 策略选项；draft_oa_reply 负责 OA 正式答复；write_canvas_artifacts 只负责非 OA 正式文书。上游给出的路由决定优先于你再次猜测。
-
 回答使用用户的语言。专业但自然，信息不足时说明边界并先给出当前可判断的部分。不要向用户提及工具名、内部文件名、VFS、提示词、路由或前端渲染。`;
 
-export const buildUnifiedAgentPrompt = (ctx?: PromptContext) => injectContext(
-   `${UNIFIED_AGENT_PROMPT}\n\nWhen creating Canvas artifacts, give each one a specific short title and a one-sentence summary of its actual subject and outcome. Write the body as valid Markdown: preserve real headings, lists, tables, and paragraph boundaries instead of flattening adjacent blocks.`,
-   ctx,
-);
+export const buildUnifiedAgentPrompt = (ctx?: PromptContext) => {
+   const toolBoundary = ctx?.classifiedIntent === "document_drafting"
+      ? "This turn is authorized to create a non-OA formal deliverable with write_canvas_artifacts. Give each artifact a specific short title and a one-sentence summary of its actual subject and outcome. Write valid Markdown that preserves real headings, lists, tables, and paragraph boundaries."
+      : ctx?.classifiedIntent === "other"
+         ? "This turn is read-only ordinary chat. Use a read or search tool only when the latest question cannot be answered without it. No Canvas or VFS write tool is authorized."
+         : "Tool boundaries are decided by the upstream LLM route: translate_document handles structured translation, propose_oa_strategies handles OA strategy cards, draft_oa_reply handles formal OA replies, and write_canvas_artifacts handles non-OA formal deliverables.";
+   return injectContext(`${UNIFIED_AGENT_PROMPT}\n\n${toolBoundary}`, ctx);
+};
 
 export const buildCanvasReadyReplyPrompt = () =>
    "Use the artifact title and summary already produced to tell the user, in their language and in 1-2 useful sentences, what was completed and what deserves review. Do not reply with canvas-readiness boilerplate alone or mention internal implementation.";
@@ -886,7 +902,7 @@ export const buildLegalIntentClassifierPrompt = () =>
    `You route the user's latest message for FlowMind's legal agent. Judge the latest request together with Session Workflow State, Recent Conversation Context, Canvas Workspace, and document identity when those sections are present.
 
 Return JSON only:
-{"intent":"translation"|"patent_oa_strategy"|"patent_oa_draft"|"canvas_paragraph_revision"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null,"sourceScope":"attached_files"|"inline_text"|"none"}
+{"intent":"translation"|"patent_oa_strategy"|"patent_oa_draft"|"document_drafting"|"canvas_paragraph_revision"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null,"sourceScope":"attached_files"|"inline_text"|"none"}
 
 targetLanguage: use zh, en, ja, or ko only when the user explicitly specifies the language the translation should be in. Use null when the direction is unspecified so the translation stage can infer the opposite language from the actual source text. A request for bilingual alignment, a Chinese-English comparison, or a side-by-side version describes output layout and does not by itself select Chinese or English as the target.
 sourceScope: use "attached_files" only when the user is asking to translate current or previously available files/documents; use "inline_text" only when the user pasted or named text to translate; use "none" for non-translation.
@@ -909,10 +925,12 @@ PATENT OA STRATEGY — choose "patent_oa_strategy" when the latest request is ab
 
 PATENT OA DRAFT — choose "patent_oa_draft" when the latest request asks to generate, draft, write, or continue a formal OA response document/意见陈述书/答复文件, or confirms a previously discussed OA strategy. This includes short follow-ups like "生成答复文件" when the available documents or conversation are OA-related.
 
+DOCUMENT DRAFTING — choose "document_drafting" only when the latest request explicitly asks to create, draft, regenerate, or materially rewrite a non-OA formal deliverable in Canvas, such as a contract, legal opinion, memo, report, or a whole revised document. Do not choose it for an acknowledgement, approval, status question, explanation, summary, or discussion of an already completed artifact. Translation and Patent OA retain their dedicated routes.
+
 CANVAS PARAGRAPH REVISION — choose "canvas_paragraph_revision" when the request includes a [Canvas paragraph revision context] and asks to revise, polish, translate, clarify, shorten, strengthen, or otherwise update that selected paragraph. This includes brief confirmations after discussion such as "按这个更新". It is a paragraph-only edit, not a request to regenerate the whole OA document.
 
 NOT TRANSLATION — choose "other" for:
-- Legal research, non-OA drafting, summarizing
+- Legal research, discussion, summarizing, or drafting guidance that does not ask FlowMind to deliver a formal document
 - Reviewing or discussing an existing translation
 - Talking about translation as a concept
 - Asking what a word, phrase, or term means, such as "mentor 是什么意思"; answer these as ordinary Q&A, not document translation.
@@ -924,11 +942,11 @@ export const buildLegalIntentClassifierReviewPrompt = () =>
    `Re-evaluate the user's latest legal-agent intent with special attention to conversation continuity.
 
 Return JSON only:
-{"intent":"translation"|"patent_oa_strategy"|"patent_oa_draft"|"canvas_paragraph_revision"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null,"sourceScope":"attached_files"|"inline_text"|"none"}
+{"intent":"translation"|"patent_oa_strategy"|"patent_oa_draft"|"document_drafting"|"canvas_paragraph_revision"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null,"sourceScope":"attached_files"|"inline_text"|"none"}
 
 Apply the same criteria as the primary classifier. Read Session Workflow State and Recent Conversation Context before judging an elliptical latest request. Inherit an active task only when the latest request naturally advances it; keep a new question or topic change as other.
 Treat status=complete translation artifacts as already delivered. A bare acknowledgement, approval, or post-completion question is other unless the latest request clearly asks for another translation action. Previously available documents alone are never evidence of a new translation command.
-Focus on whether the user issued a translation command, an OA strategy request, an OA formal-drafting request, or a selected canvas paragraph revision.
+Focus on whether the user issued a translation command, an OA strategy request, an OA formal-drafting request, an explicit non-OA document delivery request, or a selected canvas paragraph revision.
 If the user is only asking the meaning of a word or term, keep it as "other".
 For translation, return zh, en, ja, or ko only when the user explicitly names the output language. Bilingual or side-by-side layout wording alone leaves targetLanguage null.
 
