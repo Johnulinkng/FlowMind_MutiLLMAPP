@@ -1,0 +1,53 @@
+name: Capture existing translation layout
+
+on:
+  workflow_dispatch:
+    inputs:
+      session_id:
+        description: Existing translation session id
+        required: true
+        type: string
+      case_id:
+        description: Existing translation case id
+        required: true
+        type: string
+      pages:
+        description: Comma-separated pages to capture
+        required: true
+        default: "2,14,19"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Capture the persisted Canvas, translated figures, DOCX, and PDF
+        env:
+          FLOWMIND_BENCH_IDENTIFIER: ${{ secrets.ADMIN_EMAIL }}
+          FLOWMIND_BENCH_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+        run: |
+          node scripts/capture-existing-translation-layout.mjs \
+            --api-base-url https://test.flowmind.love \
+            --session-id "${{ inputs.session_id }}" \
+            --case-id "${{ inputs.case_id }}" \
+            --pages "${{ inputs.pages }}" \
+            --output-dir benchmarks/results/existing-translation-layout
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: existing-translation-layout-${{ github.run_id }}
+          path: benchmarks/results/existing-translation-layout
+          if-no-files-found: error
