@@ -82,6 +82,8 @@ await Promise.all([
     .then(buffer => fs.writeFile(path.join(outputDir, "translation.docx"), buffer)),
   requestBuffer(`/api/v1/cases/${encodeURIComponent(caseId)}/export/pdf`, { method: "POST", body: exportBody })
     .then(buffer => fs.writeFile(path.join(outputDir, "translation.pdf"), buffer)),
+  requestBuffer(`/api/v1/documents/${encodeURIComponent(layout.docId)}/raw`)
+    .then(buffer => fs.writeFile(path.join(outputDir, "source.pdf"), buffer)),
 ]);
 
 for (const pageNumber of requestedPages) {

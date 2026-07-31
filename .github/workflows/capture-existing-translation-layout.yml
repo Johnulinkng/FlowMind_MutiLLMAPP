@@ -1,5 +1,5 @@
 name: Capture existing translation layout
-# capture: post-deploy verification for 6f29e33
+# capture: fresh v17 verification for the reported Chinese patent
 
 on:
   push:
@@ -28,7 +28,7 @@ permissions:
 jobs:
   capture:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,9 +53,48 @@ jobs:
             --pages "$CAPTURE_PAGES" \
             --output-dir benchmarks/results/existing-translation-layout
 
+      - name: Re-run the same source with fresh v17 exact extraction
+        env:
+          FLOWMIND_BENCH_IDENTIFIER: ${{ secrets.ADMIN_EMAIL }}
+          FLOWMIND_BENCH_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+        run: |
+          node scripts/benchmark-flowmind.mjs \
+            --no-docker-up \
+            --scenarios translation \
+            --api-base-url https://test.flowmind.love \
+            --attachments benchmarks/results/existing-translation-layout/source.pdf \
+            --translation-target-language English \
+            --output benchmarks/results/fresh-v17-translation.json \
+            --artifact-output-dir benchmarks/results/fresh-v17-artifacts \
+            --stream-timeout-ms 3600000 \
+            --fresh-extraction 2>&1 | tee benchmarks/results/fresh-v17-translation.log
+
+      - name: Capture fresh v17 page renderings
+        env:
+          FLOWMIND_BENCH_IDENTIFIER: ${{ secrets.ADMIN_EMAIL }}
+          FLOWMIND_BENCH_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+        shell: pwsh
+        run: |
+          $report = Get-Content -Raw benchmarks/results/fresh-v17-translation.json | ConvertFrom-Json
+          $scenario = $report.scenarios | Where-Object { $_.id -eq "translation" } | Select-Object -First 1
+          if (-not $scenario.ok) { throw "Fresh v17 translation benchmark failed" }
+          if ($scenario.data.canvasAudit.reconciliation.status -ne "passed") { throw "Fresh v17 reconciliation failed" }
+          if ($scenario.data.canvasAudit.layout.pageCount -ne 23) { throw "Expected 23 translated layout pages" }
+          node scripts/capture-existing-translation-layout.mjs `
+            --api-base-url https://test.flowmind.love `
+            --session-id $scenario.data.sessionId `
+            --case-id $scenario.data.caseId `
+            --pages "1,2,3,16,19,23" `
+            --output-dir benchmarks/results/fresh-v17-capture
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: existing-translation-layout-${{ github.run_id }}
-          path: benchmarks/results/existing-translation-layout
+          path: |
+            benchmarks/results/existing-translation-layout
+            benchmarks/results/fresh-v17-translation.*
+            benchmarks/results/fresh-v17-translation-*.rendered.md
+            benchmarks/results/fresh-v17-artifacts
+            benchmarks/results/fresh-v17-capture
           if-no-files-found: error
