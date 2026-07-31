@@ -1,0 +1,93 @@
+name: Completed translation follow-up smoke
+
+permissions:
+  contents: write
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths:
+      - .github/workflows/completed-translation-followup-smoke.yml
+      - benchmarks/fixtures/completed-translation-followup.md
+      - scripts/verify-completed-translation-followup.mjs
+
+concurrency:
+  group: flowmind-test-completed-translation-followup
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Complete a short translation
+        shell: bash
+        env:
+          FLOWMIND_BENCH_IDENTIFIER: ${{ secrets.ADMIN_EMAIL }}
+          FLOWMIND_BENCH_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+        run: |
+          mkdir -p benchmarks/results
+          set +e
+          node scripts/benchmark-flowmind.mjs \
+            --no-docker-up \
+            --scenarios translation \
+            --api-base-url https://test.flowmind.love \
+            --attachments benchmarks/fixtures/completed-translation-followup.md \
+            --translation-target-language 英文 \
+            --output benchmarks/results/completed-translation-initial.json \
+            --stream-timeout-ms 900000 \
+            2>&1 | tee benchmarks/results/completed-translation-initial.log
+          status=${PIPESTATUS[0]}
+          exit "$status"
+
+      - name: Verify acknowledgement stays in ordinary chat
+        shell: bash
+        env:
+          FLOWMIND_BENCH_IDENTIFIER: ${{ secrets.ADMIN_EMAIL }}
+          FLOWMIND_BENCH_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+        run: |
+          set +e
+          node scripts/verify-completed-translation-followup.mjs \
+            --api-base-url https://test.flowmind.love \
+            --report benchmarks/results/completed-translation-initial.json \
+            --output benchmarks/results/completed-translation-followup-smoke.json \
+            --stream-timeout-ms 300000 \
+            2>&1 | tee benchmarks/results/completed-translation-followup-smoke.log
+          status=${PIPESTATUS[0]}
+          exit "$status"
+
+      - name: Publish result marker
+        if: always()
+        shell: bash
+        run: |
+          if [ "${{ job.status }}" = "success" ]; then
+            suffix=success
+            details="Completed translation acknowledgement stayed in chat without Canvas refresh or duplicate artifact."
+          else
+            suffix=failure
+            details="$(tail -c 12000 benchmarks/results/completed-translation-followup-smoke.log 2>/dev/null || true)"
+            if [ -z "$details" ]; then details="Workflow failed before producing a smoke log."; fi
+          fi
+          marker="translation-followup-smoke-${GITHUB_SHA}-${suffix}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$marker" "$GITHUB_SHA" -m "$details"
+          git push --force origin "refs/tags/$marker"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: completed-translation-followup-smoke-report
+          path: |
+            benchmarks/results/completed-translation-initial.*
+            benchmarks/results/completed-translation-followup-smoke.*
+          if-no-files-found: error
