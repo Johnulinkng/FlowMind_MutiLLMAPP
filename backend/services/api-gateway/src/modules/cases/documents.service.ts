@@ -3998,7 +3998,7 @@ export class DocumentsService {
         const cropSignature = crypto
             .createHash("sha256")
             .update(JSON.stringify({
-                rendererVersion: "translated-layout-v13",
+                rendererVersion: "translated-layout-v14",
                 page: page.pageNumber,
                 regionKey,
                 cropBox2d,
@@ -4130,8 +4130,10 @@ export class DocumentsService {
 
         const nativePath = path.join(blockDir, `residual-native-${cropSignature}.png`);
         const enhancedPath = path.join(blockDir, `residual-enhanced-${cropSignature}.png`);
+        const provisionalPath = path.join(blockDir, `residual-provisional-${cropSignature}.png`);
         try {
             await fs.writeFile(nativePath, sourceRegion);
+            await fs.writeFile(provisionalPath, renderedRegion);
             const metadata = await sharp(sourceRegion).metadata();
             if (!metadata.width || !metadata.height) return renderedRegion;
             await sharp(sourceRegion)
@@ -4149,14 +4151,26 @@ export class DocumentsService {
 
             const nativeId = `residual-native-${cropSignature}`;
             const enhancedId = `residual-enhanced-${cropSignature}`;
+            const provisionalId = `residual-provisional-${cropSignature}`;
             const extracted = await extractLayoutWithDocumentOcrBatch([
                 { id: nativeId, localPath: nativePath, filename: path.basename(nativePath) },
                 { id: enhancedId, localPath: enhancedPath, filename: path.basename(enhancedPath) },
+                { id: provisionalId, localPath: provisionalPath, filename: path.basename(provisionalPath) },
             ], layoutPrompt);
-            const residualPages = [extracted?.[nativeId], extracted?.[enhancedId]]
+            const sourceAuditPages = [extracted?.[nativeId], extracted?.[enhancedId]]
                 .filter((page): page is TranslationLayoutPage => Boolean(page));
-            const corrections = resolveTranslatedFigureResidualCorrections(
-                residualPages,
+            const sourceCorrections = resolveTranslatedFigureResidualCorrections(
+                sourceAuditPages,
+                translatedBlocks,
+                translationTargets,
+                translationBlockTargets,
+                cropBox2d,
+                normalizationRotation,
+                fallbackTranslatedBlocks,
+                false,
+            );
+            const residualCorrections = resolveTranslatedFigureResidualCorrections(
+                extracted?.[provisionalId] ? [extracted[provisionalId]] : [],
                 translatedBlocks,
                 translationTargets,
                 translationBlockTargets,
@@ -4164,6 +4178,15 @@ export class DocumentsService {
                 normalizationRotation,
                 fallbackTranslatedBlocks,
             );
+            const correctionBlocks = new Map<string, TranslationLayoutBlock>();
+            for (const block of [...sourceCorrections.blocks, ...residualCorrections.blocks]) {
+                correctionBlocks.set(block.id, block);
+            }
+            const corrections = {
+                blocks: Array.from(correctionBlocks.values()),
+                targets: { ...sourceCorrections.targets, ...residualCorrections.targets },
+                eraseBoxes: [...sourceCorrections.eraseBoxes, ...residualCorrections.eraseBoxes],
+            };
             const coverOverlay = buildTranslatedFigureCoverOverlaySvg(
                 corrections.eraseBoxes,
                 metadata.width,
@@ -4195,6 +4218,7 @@ export class DocumentsService {
             await Promise.all([
                 fs.rm(nativePath, { force: true }),
                 fs.rm(enhancedPath, { force: true }),
+                fs.rm(provisionalPath, { force: true }),
             ]).catch(() => undefined);
         }
     }

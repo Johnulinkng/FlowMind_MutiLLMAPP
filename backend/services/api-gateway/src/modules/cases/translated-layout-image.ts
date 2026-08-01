@@ -95,6 +95,7 @@ export function resolveTranslatedFigureResidualCorrections(
     cropBox2d: TranslationLayoutBox,
     normalizationRotation: TranslationLayoutNormalizationRotation,
     fallbackSourceBlocks: TranslationLayoutBlock[] = [],
+    includeSpatialCorrections = true,
 ): TranslatedFigureResidualCorrections {
     const buildSourceCandidate = (block: TranslationLayoutBlock, currentCrop: boolean) => {
         if (block.kind !== "figure_text" || !block.translate || !containsCjkText(block.text)) return [];
@@ -168,6 +169,7 @@ export function resolveTranslatedFigureResidualCorrections(
         } else if (matched.source.normalizedBox) {
             relocatedCurrentIds.add(matched.source.block.id);
         }
+        if (matched.sharesLocation && !includeSpatialCorrections) continue;
 
         const replacement = replaceSourceTextWithTarget(
             residual.text,

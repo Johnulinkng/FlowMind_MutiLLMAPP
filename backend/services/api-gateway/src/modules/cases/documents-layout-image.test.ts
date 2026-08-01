@@ -371,8 +371,9 @@ test("translated figure source audit relocates known text and erases an unvalida
         [0, 0, 1000, 1000],
         0,
         fallbackBlocks,
+        false,
     );
-    assert.equal(corrections.targets["residual-repair-right-caption"], "Figure 2");
+    assert.equal(corrections.targets["residual-repair-right-caption"], undefined);
     assert.ok(Object.values(corrections.targets).includes("Status collector"));
     assert.deepEqual(corrections.eraseBoxes, [[200, 300, 230, 350], [300, 700, 340, 820]]);
 });
