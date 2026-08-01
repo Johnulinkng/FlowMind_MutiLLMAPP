@@ -104,6 +104,100 @@ export function mergeCroppedFigureLayout(
     return { ...sourcePage, blocks: refinedBlocks };
 }
 
+export function mergeCroppedFigureLayoutAudits(
+    sourcePage: TranslationLayoutPage,
+    croppedPages: TranslationLayoutPage[],
+    cropBox2d: TranslationLayoutBox,
+    normalizationRotation: TranslationLayoutNormalizationRotation,
+): TranslationLayoutPage {
+    let merged = sourcePage;
+    for (const croppedPage of croppedPages) {
+        merged = mergeCroppedFigureLayout(
+            merged,
+            croppedPage,
+            cropBox2d,
+            normalizationRotation,
+        );
+    }
+    if (croppedPages.length < 2) return merged;
+
+    const sourceTextRotation = (360 - normalizationRotation) % 360 as 0 | 90 | 180 | 270;
+    const mappedAudits = croppedPages.map((page, auditIndex) =>
+        page.blocks
+            .filter(block => block.kind === "figure_text")
+            .map((block, index) => ({
+                ...block,
+                id: `page-${sourcePage.pageNumber}-crop-audit-${auditIndex + 1}-${String(index + 1).padStart(3, "0")}`,
+                box2d: mapCroppedFigureBoxToSourcePage(block.box2d, cropBox2d, normalizationRotation),
+                rotation: normalizationRotation ? sourceTextRotation : block.rotation,
+            }))
+    );
+    const corroborated = mappedAudits[0]!.filter(candidate =>
+        mappedAudits.slice(1).some(audit => audit.some(other =>
+            other.translate === candidate.translate
+            && (
+                compactFigureLabel(other.text) === compactFigureLabel(candidate.text)
+                || figureLabelsShareLocation(
+                    other.box2d,
+                    candidate.box2d,
+                    figureLabelCenterDistance(other.box2d, candidate.box2d),
+                )
+            )
+        ))
+    );
+    let readingOrder = merged.blocks.reduce(
+        (highest, block) => Math.max(highest, block.readingOrder),
+        -1,
+    ) + 1;
+    const withCorroborated = [...merged.blocks];
+    for (const candidate of corroborated) {
+        const alreadyPresent = withCorroborated.some(block =>
+            block.kind === "figure_text"
+            && block.translate === candidate.translate
+            && figureLabelsShareLocation(
+                block.box2d,
+                candidate.box2d,
+                figureLabelCenterDistance(block.box2d, candidate.box2d),
+            )
+        );
+        if (alreadyPresent) continue;
+        withCorroborated.push({ ...candidate, readingOrder });
+        readingOrder += 1;
+    }
+
+    const accepted: TranslationLayoutBlock[] = [];
+    for (const block of withCorroborated) {
+        if (
+            block.kind !== "figure_text"
+            || !block.translate
+            || !figureBoxCenterFallsInside(block.box2d, cropBox2d)
+        ) {
+            accepted.push(block);
+            continue;
+        }
+        const duplicateIndex = accepted.findIndex(candidate =>
+            candidate.kind === "figure_text"
+            && candidate.translate
+            && figureLabelsShareLocation(
+                candidate.box2d,
+                block.box2d,
+                figureLabelCenterDistance(candidate.box2d, block.box2d),
+            )
+        );
+        if (duplicateIndex < 0) {
+            accepted.push(block);
+            continue;
+        }
+        const existing = accepted[duplicateIndex]!;
+        const existingHasExpectedRotation = existing.rotation === sourceTextRotation;
+        const incomingHasExpectedRotation = block.rotation === sourceTextRotation;
+        if (incomingHasExpectedRotation && !existingHasExpectedRotation) {
+            accepted[duplicateIndex] = block;
+        }
+    }
+    return { ...merged, blocks: accepted };
+}
+
 function figureBoxCenterFallsInside(
     box: TranslationLayoutBox,
     cropBox2d: TranslationLayoutBox,

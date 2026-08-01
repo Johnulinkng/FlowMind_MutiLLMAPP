@@ -45,7 +45,7 @@ import { assessCatalogSourceQuality } from "./catalog-source-quality";
 import {
     buildTranslatedFigureOverlaySvg,
     compositeTranslatedFigureOverlay,
-    mergeCroppedFigureLayout,
+    mergeCroppedFigureLayoutAudits,
     resolveTranslatedFigureNormalizationRotation,
 } from "./translated-layout-image";
 const DOCUMENT_READY_TIMEOUT_MS = 1_800_000;
@@ -295,7 +295,7 @@ export async function extractCompletePdfLayoutPages(
 const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
 const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
 const CASES_COLLECTION = "cases_collection";
-const EXACT_TEXT_STRUCTURE_VERSION = "pdf-layout-blocks-v22";
+const EXACT_TEXT_STRUCTURE_VERSION = "pdf-layout-blocks-v23";
 export const OFFICE_TRANSLATION_STYLE_MAP = [
     "p[style-name='Spec Title'] => h1:fresh",
     "p[style-name='Spec Heading'] => h2:fresh",
@@ -2256,6 +2256,7 @@ export class DocumentsService {
                     );
                     const sourcePng = `${refinementPrefix}.png`;
                     const normalizedPng = `${refinementPrefix}-normalized.png`;
+                    const enlargedPng = `${refinementPrefix}-normalized-enlarged.png`;
                     try {
                         await this.throwIfCancelled(docId, parseMode);
                         await this.runCommand(
@@ -2285,19 +2286,57 @@ export class DocumentsService {
                             );
                         }
                         await refinementImage.png().toFile(normalizedPng);
-                        requestCount += 1;
-                        const extracted = await extractLayoutWithDocumentOcrBatch([{
-                            id: inputId,
-                            localPath: normalizedPng,
-                            filename: path.basename(normalizedPng),
-                        }], layoutPrompt, {
-                            cancellationCheck: async () => this.isCancellationRequested(docId, parseMode),
-                        });
-                        const normalizedPage = extracted?.[inputId];
-                        if (!normalizedPage) throw new Error("Normalized figure OCR returned no page");
-                        const merged = mergeCroppedFigureLayout(
+                        const normalizedMetadata = await sharp(normalizedPng).metadata();
+                        if (!normalizedMetadata.width || !normalizedMetadata.height) {
+                            throw new Error("Normalized figure audit has no readable dimensions");
+                        }
+                        await sharp(normalizedPng)
+                            .resize({
+                                width: Math.max(1, Math.round(normalizedMetadata.width * 1.35)),
+                                height: Math.max(1, Math.round(normalizedMetadata.height * 1.35)),
+                                fit: "fill",
+                                kernel: sharp.kernel.lanczos3,
+                            })
+                            .sharpen()
+                            .png()
+                            .toFile(enlargedPng);
+
+                        const auditedPages: TranslationLayoutPage[] = [];
+                        const auditInputs = [normalizedPng, enlargedPng];
+                        for (const [auditIndex, localPath] of auditInputs.entries()) {
+                            await this.throwIfCancelled(docId, parseMode);
+                            const auditInputId = `${inputId}-audit-${auditIndex + 1}`;
+                            requestCount += 1;
+                            try {
+                                const extracted = await extractLayoutWithDocumentOcrBatch([{
+                                    id: auditInputId,
+                                    localPath,
+                                    filename: path.basename(localPath),
+                                }], layoutPrompt, {
+                                    cancellationCheck: async () => this.isCancellationRequested(docId, parseMode),
+                                });
+                                const auditedPage = extracted?.[auditInputId];
+                                if (auditedPage) auditedPages.push(auditedPage);
+                            } catch (auditError: any) {
+                                if (
+                                    auditError instanceof DocumentProcessingCancelledError
+                                    || auditError?.message?.includes("cancelled")
+                                ) {
+                                    throw auditError;
+                                }
+                                console.warn(
+                                    `[DocumentLayout] figure_coordinate_audit_failed docId=${docId} `
+                                    + `page=${candidate.pageIndex + 1} audit=${auditIndex + 1} `
+                                    + `error=${String(auditError?.message || auditError).slice(0, 500)}`,
+                                );
+                            }
+                        }
+                        if (auditedPages.length === 0) {
+                            throw new Error("Figure coordinate audits returned no page");
+                        }
+                        const merged = mergeCroppedFigureLayoutAudits(
                             candidate.page,
-                            normalizedPage,
+                            auditedPages,
                             candidate.refinementCropBox,
                             candidate.normalizationRotation,
                         );
@@ -2309,7 +2348,8 @@ export class DocumentsService {
                             `[DocumentLayout] figure_coordinates_refined docId=${docId} `
                             + `page=${candidate.pageIndex + 1} rotation=${candidate.normalizationRotation} `
                             + `crop=${candidate.refinementCropBox.join(",")} `
-                            + `labels=${normalizedPage.blocks.filter(block => block.kind === "figure_text").length}`,
+                            + `audits=${auditedPages.length} `
+                            + `labels=${auditedPages.map(page => page.blocks.filter(block => block.kind === "figure_text").length).join(",")}`,
                         );
                     } catch (error: any) {
                         if (error instanceof DocumentProcessingCancelledError || error?.message?.includes("cancelled")) {
@@ -3924,7 +3964,7 @@ export class DocumentsService {
         const cropSignature = crypto
             .createHash("sha256")
             .update(JSON.stringify({
-                rendererVersion: "translated-layout-v8",
+                rendererVersion: "translated-layout-v9",
                 page: page.pageNumber,
                 regionKey,
                 cropBox2d,

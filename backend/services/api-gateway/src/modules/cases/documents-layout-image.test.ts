@@ -13,6 +13,7 @@ import {
     mapCroppedFigureBoxToSourcePage,
     mapNormalizedFigureBoxToSource,
     mergeCroppedFigureLayout,
+    mergeCroppedFigureLayoutAudits,
     mergeNormalizedFigureLayout,
     resolveTranslatedFigureNormalizationRotation,
 } from "./translated-layout-image";
@@ -314,6 +315,53 @@ test("cropped figure refinement updates matching labels without dropping unmatch
     assert.equal(merged.blocks.find(block => block.id === "caption")?.text, "图 6A");
     assert.equal(merged.blocks.filter(block => block.kind === "figure_text").length, 3);
     assert.ok(merged.blocks.every(block => block.text !== "额外标签"));
+});
+
+test("repeated cropped audits append only corroborated missing labels and remove location duplicates", () => {
+    const sourcePage: TranslationLayoutPage = {
+        pageNumber: 19,
+        width: 1000,
+        height: 1000,
+        blocks: [
+            { id: "figure", kind: "figure", text: "", box2d: [100, 100, 900, 900], rotation: 0, readingOrder: 0, translate: false },
+            { id: "port-flat", kind: "figure_text", text: "传输2端口", box2d: [300, 300, 350, 390], rotation: 0, readingOrder: 1, translate: true },
+            { id: "port-sideways", kind: "figure_text", text: "传输2端口", box2d: [302, 302, 352, 392], rotation: 270, readingOrder: 2, translate: true },
+        ],
+    };
+    const audit = (
+        statusBox: TranslationLayoutBlock["box2d"],
+        includeOneOff: boolean,
+    ): TranslationLayoutPage => ({
+        pageNumber: 19,
+        width: 1000,
+        height: 1000,
+        blocks: [
+            { id: "audit-figure", kind: "figure", text: "", box2d: [0, 0, 1000, 1000], rotation: 0, readingOrder: 0, translate: false },
+            { id: "audit-port", kind: "figure_text", text: "传输2端口", box2d: [250, 688, 363, 750], rotation: 0, readingOrder: 1, translate: true },
+            { id: "audit-status", kind: "figure_text", text: "状态收集器", box2d: statusBox, rotation: 0, readingOrder: 2, translate: true },
+            ...(includeOneOff ? [{
+                id: "audit-one-off",
+                kind: "figure_text" as const,
+                text: "单次误识别",
+                box2d: [100, 100, 140, 240] as TranslationLayoutBlock["box2d"],
+                rotation: 0 as const,
+                readingOrder: 3,
+                translate: true,
+            }] : []),
+        ],
+    });
+
+    const merged = mergeCroppedFigureLayoutAudits(
+        sourcePage,
+        [audit([450, 450, 500, 590], true), audit([455, 448, 505, 588], false)],
+        [100, 100, 900, 900],
+        90,
+    );
+    const translatedLabels = merged.blocks.filter(block => block.kind === "figure_text" && block.translate);
+    assert.equal(translatedLabels.filter(block => block.text === "状态收集器").length, 1);
+    assert.equal(translatedLabels.filter(block => block.text === "传输2端口").length, 1);
+    assert.equal(translatedLabels.find(block => block.text === "传输2端口")?.rotation, 270);
+    assert.ok(translatedLabels.every(block => block.text !== "单次误识别"));
 });
 
 test("upright figure refinement replaces unreliable sideways OCR coordinates", () => {
