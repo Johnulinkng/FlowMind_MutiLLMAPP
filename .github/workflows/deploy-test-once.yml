@@ -1,359 +1,128 @@
-name: Deploy test once
-# trigger: keep current-turn translation attachments authoritative for layout hand-off
-# trigger: reserve per-page structural OCR for translation only
-# trigger: rebuild live table and header-footer translation structures
-# trigger: keep dense translated source pages within their original section
-# trigger: remove raster media from translated header and footer bands
-# trigger: preserve complete translated document layout and close OCR lifecycle
-# trigger: materialize translated figure overlays before API export composition
-# trigger: normalize translation margins, figure coordinates, and structured exports
-# trigger: keep figure-only translated pages on one exported page
-# trigger: infer whole-diagram orientation from physical glyph geometry
+name: Deploy test from prebuilt images
 
 on:
   push:
     branches: [dev]
     paths:
       - .github/workflows/deploy-test-once.yml
-      - .github/workflows/deploy-test-web-once.yml
-      - .github/workflows/deploy-test-agent-once.yml
-      - .github/workflows/deploy-test-acceptance-once.yml
-      - .github/workflows/deploy-test-diagnostic-once.yml
+      - deploy/deploy-prebuilt-test.sh
+      - deploy/docker-compose.yml
+  workflow_dispatch:
 
 permissions:
   contents: write
+  packages: write
+
+concurrency:
+  group: flowmind-test-prebuilt-deploy
+  cancel-in-progress: false
+
+env:
+  IMAGE_PREFIX: ghcr.io/johnulinkng/flowmind
 
 jobs:
-  web:
-    if: ${{ !contains(github.event.head_commit.message, '[deploy-api-only]') && !contains(github.event.head_commit.message, '[acceptance-only]') && !contains(github.event.head_commit.message, '[diagnostic-only]') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-agent-once.yml') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-acceptance-once.yml') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-diagnostic-once.yml') }}
+  build-images:
+    name: build-${{ matrix.service }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: web
+            dockerfile: frontend/web/Dockerfile
+          - service: agent
+            dockerfile: backend/services/agent-orchestrator/Dockerfile
+          - service: api
+            dockerfile: backend/services/api-gateway/Dockerfile
     steps:
       - uses: actions/checkout@v4
-      - name: Build and restart test web
-        uses: appleboy/ssh-action@master
-        with:
-          host: 47.237.195.61
-          username: root
-          key: ${{ secrets.ALIYUN_SSH_KEY }}
-          command_timeout: 50m
-          script: |
-            set -e
-            cd /root/FlowMind
-            git fetch origin dev
-            git pull --ff-only origin dev
-            cd deploy
-            bash ./sync-test-runtime-tuning.sh .env
-            export COMPOSE_PARALLEL_LIMIT=1
-            docker system prune -f
-            restore_web() {
-              status=$?
-              if [ "$status" -ne 0 ]; then
-                docker compose up -d redis mongodb qdrant || true
-                docker compose up -d litellm || true
-                docker compose up -d --no-deps agent-orchestrator || true
-                docker compose up -d --no-deps api-gateway || true
-                docker compose up -d --no-deps web caddy || true
-              fi
-              exit "$status"
-            }
-            trap restore_web EXIT
-            # Leave storage online, but free model and Node service memory before
-            # the Next.js production build on the small test host.
-            docker compose stop web api-gateway agent-orchestrator litellm qdrant
-            docker compose build web
-            docker compose up -d --no-deps web
-            docker compose up -d --no-deps caddy
-            sleep 30
-            docker compose ps web caddy
-            trap - EXIT
 
-  agent:
-    if: ${{ always() && !contains(github.event.head_commit.message, '[deploy-api-only]') && !contains(github.event.head_commit.message, '[acceptance-only]') && !contains(github.event.head_commit.message, '[diagnostic-only]') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-web-once.yml') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-acceptance-once.yml') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-diagnostic-once.yml') && (contains(toJSON(github.event.commits), '.github/workflows/deploy-test-agent-once.yml') || needs.web.result == 'success') }}
-    needs: web
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build and restart test agent
-        uses: appleboy/ssh-action@master
-        with:
-          host: 47.237.195.61
-          username: root
-          key: ${{ secrets.ALIYUN_SSH_KEY }}
-          command_timeout: 50m
-          script: |
-            set -e
-            cd /root/FlowMind
-            git fetch origin dev
-            git pull --ff-only origin dev
-            cd deploy
-            bash ./sync-test-runtime-tuning.sh .env
-            export COMPOSE_PARALLEL_LIMIT=1
-            restore_agent() {
-              status=$?
-              if [ "$status" -ne 0 ]; then docker compose up -d agent-orchestrator || true; fi
-              exit "$status"
-            }
-            trap restore_agent EXIT
-            docker compose stop agent-orchestrator
-            docker compose build agent-orchestrator
-            docker compose up -d qdrant
-            docker compose up -d --no-deps agent-orchestrator
-            sleep 30
-            docker compose ps qdrant agent-orchestrator
-            trap - EXIT
+      - uses: docker/setup-buildx-action@v3
 
-  api:
-    if: ${{ always() && !contains(github.event.head_commit.message, '[acceptance-only]') && !contains(github.event.head_commit.message, '[diagnostic-only]') && (contains(github.event.head_commit.message, '[deploy-api-only]') || needs.agent.result == 'success') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-agent-once.yml') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-acceptance-once.yml') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-diagnostic-once.yml') }}
-    needs: agent
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push ${{ matrix.service }} image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          push: true
+          tags: |
+            ${{ env.IMAGE_PREFIX }}-${{ matrix.service }}:${{ github.sha }}
+            ${{ env.IMAGE_PREFIX }}-${{ matrix.service }}:dev
+          build-args: |
+            VCS_REF=${{ github.sha }}
+            BUILD_DATE=${{ github.event.repository.updated_at }}
+          cache-from: type=gha,scope=test-${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=test-${{ matrix.service }}
+
+  deploy:
+    needs: build-images
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Build and restart test API
-        uses: appleboy/ssh-action@master
-        with:
-          host: 47.237.195.61
-          username: root
-          key: ${{ secrets.ALIYUN_SSH_KEY }}
-          command_timeout: 50m
-          script: |
-            set -e
-            cd /root/FlowMind
-            git fetch origin dev
-            git pull --ff-only origin dev
-            cd deploy
-            bash ./sync-test-runtime-tuning.sh .env
-            export COMPOSE_PARALLEL_LIMIT=1
-            restore_api() {
-              status=$?
-              if [ "$status" -ne 0 ]; then docker compose up -d api-gateway litellm caddy || true; fi
-              exit "$status"
-            }
-            trap restore_api EXIT
-            docker compose stop api-gateway
-            docker compose build api-gateway
-            docker compose up -d litellm
-            sleep 30
-            docker compose up -d --no-deps api-gateway
-            docker compose up -d --no-deps caddy
-            sleep 30
-            docker compose ps api-gateway agent-orchestrator litellm web caddy
-            curl -sf --max-time 20 http://localhost:4300/api/health
-            trap - EXIT
+
+      - name: Pull immutable images and restart test services
+        shell: bash
+        env:
+          SSH_KEY: ${{ secrets.ALIYUN_SSH_KEY }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/flowmind-test
+          chmod 600 ~/.ssh/flowmind-test
+
+          deployed=0
+          for attempt in 1 2 3 4 5; do
+            if timeout 600s ssh -T \
+              -i ~/.ssh/flowmind-test \
+              -o BatchMode=yes \
+              -o StrictHostKeyChecking=accept-new \
+              -o ConnectTimeout=15 \
+              -o ServerAliveInterval=10 \
+              -o ServerAliveCountMax=3 \
+              root@47.237.195.61 \
+              "FLOWMIND_DEPLOY_SHA='${GITHUB_SHA}' FLOWMIND_GHCR_USER='${GITHUB_ACTOR}' FLOWMIND_GHCR_TOKEN='${GHCR_TOKEN}' FLOWMIND_IMAGE_PREFIX='${IMAGE_PREFIX}' bash -s" \
+              < deploy/deploy-prebuilt-test.sh; then
+              deployed=1
+              break
+            fi
+            echo "SSH deploy attempt ${attempt}/5 failed; retrying after 15 seconds."
+            sleep 15
+          done
+          test "$deployed" -eq 1
+
+      - name: Verify public test health
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent --show-error --max-time 15 https://test.flowmind.love/api/health > health.json; then
+              node -e 'const h=require("./health.json"); if(!h.ok) process.exit(1); console.log(JSON.stringify(h,null,2))'
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
 
   marker:
-    if: ${{ always() && !contains(github.event.head_commit.message, '[acceptance-only]') && !contains(github.event.head_commit.message, '[diagnostic-only]') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-acceptance-once.yml') && !contains(toJSON(github.event.commits), '.github/workflows/deploy-test-diagnostic-once.yml') }}
-    needs: [web, agent, api]
+    if: always()
+    needs: [build-images, deploy]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Publish deployment marker
-        run: |
-          if { \
-            [ "${{ needs.web.result }}" = "success" ] \
-              && [ "${{ needs.agent.result }}" = "success" ] \
-              && [ "${{ needs.api.result }}" = "success" ]; \
-            } || { \
-              [ "${{ needs.web.result }}" = "success" ] \
-              && [ "${{ needs.agent.result }}" = "skipped" ] \
-              && [ "${{ needs.api.result }}" = "skipped" ]; \
-            } || { \
-              [ "${{ needs.web.result }}" = "skipped" ] \
-              && [ "${{ needs.agent.result }}" = "success" ] \
-              && [ "${{ needs.api.result }}" = "skipped" ]; \
-            } || { \
-              [ "${{ needs.web.result }}" = "skipped" ] \
-              && [ "${{ needs.agent.result }}" = "skipped" ] \
-              && [ "${{ needs.api.result }}" = "success" ]; \
-            }; then
-            suffix=success
-          else
-            suffix=failed
-          fi
-          git tag "test-deploy-${GITHUB_SHA}-${suffix}"
-          git push origin "test-deploy-${GITHUB_SHA}-${suffix}"
-
-  full-layout-acceptance:
-    if: ${{ contains(github.event.head_commit.message, '[acceptance-only]') || contains(toJSON(github.event.commits), '.github/workflows/deploy-test-acceptance-once.yml') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: dev
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install benchmark dependencies
-        shell: bash
-        run: npm ci --ignore-scripts
-
-      - name: Capture OCR log window
-        shell: bash
-        run: echo "OCR_LOG_SINCE=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
-
-      - name: Run full scanned patent translation
-        shell: bash
-        env:
-          FLOWMIND_BENCH_IDENTIFIER: ${{ secrets.ADMIN_EMAIL }}
-          FLOWMIND_BENCH_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
-        run: |
-          mkdir -p benchmarks/results
-          set +e
-          node scripts/benchmark-flowmind.mjs \
-            --no-docker-up \
-            --scenarios translation \
-            --api-base-url https://test.flowmind.love \
-            --attachments benchmarks/fixtures/scanned-patent/S003_US20040267698A1.pdf \
-            --output benchmarks/results/full-translation-layout-acceptance.json \
-            --stream-timeout-ms 3600000 \
-            --fresh-extraction 2>&1 | tee benchmarks/results/full-translation-layout-acceptance.log
-          status=${PIPESTATUS[0]}
-          exit "$status"
-
-      - name: Verify complete layout translation
-        shell: pwsh
-        run: |
-          $report = Get-Content -Raw "benchmarks/results/full-translation-layout-acceptance.json" | ConvertFrom-Json
-          $scenario = $report.scenarios | Where-Object { $_.id -eq "translation" } | Select-Object -First 1
-          if (-not $scenario) { throw "Translation scenario missing" }
-          $data = $scenario.data
-          if ($data.canvasAudit.reconciliation.status -ne "passed") { throw "Segment reconciliation failed" }
-          if ($data.canvasAudit.sourceSegmentCount -lt 1) { throw "No source segments were extracted" }
-          if ($data.canvasAudit.outputSegmentCount -ne $data.canvasAudit.sourceSegmentCount) { throw "Source and translated segment counts differ" }
-          if ($data.canvasAudit.missingOutputSegmentIds.Count -ne 0) { throw "Translated segment coverage is incomplete" }
-          if (-not $data.canvasAudit.layout.present) { throw "translation_layout.json is missing" }
-          if ($data.canvasAudit.layout.pageCount -ne 26) { throw "Expected 26 layout pages" }
-          if ($data.canvasAudit.layout.translatedBlockCount -ne $data.canvasAudit.sourceSegmentCount) { throw "Not every translated segment is linked to a layout block" }
-          if ($data.canvasAudit.layout.preservedVisualBlockCount -lt 1) { throw "No figure, formula, or barcode block was preserved" }
-          if ($data.canvasAudit.layout.rotatedBlockCount -lt 1) { throw "No rotated text block was detected" }
-          if ($data.canvasAudit.layout.boldBlockCount -lt 1) { throw "No bold block was detected" }
-          if ($data.canvasAudit.layout.titleOrHeadingBlockCount -lt 1) { throw "No title or heading block was detected" }
-          if (-not $data.canvasAudit.mediaDelivery.checked) { throw "Preserved media delivery was not checked" }
-          if (-not $data.canvasAudit.mediaDelivery.imageEndpointPng) { throw "Layout media endpoint did not return a PNG" }
-          if (-not $data.canvasAudit.mediaDelivery.translatedImageEndpointPng) { throw "Translated layout media endpoint did not return a PNG" }
-          if (-not $data.canvasAudit.mediaDelivery.translatedImageDiffers) { throw "Translated layout media did not replace the source labels" }
-          if (-not $data.canvasAudit.mediaDelivery.headerBandEndpointPng) { throw "Translated page header band is missing" }
-          if (-not $data.canvasAudit.mediaDelivery.footerBandEndpointPng) { throw "Translated page footer band is missing" }
-          if (-not $data.canvasAudit.mediaDelivery.docxSignature) { throw "Structured translation DOCX export is invalid" }
-          if (-not $data.canvasAudit.mediaDelivery.docxHasMediaEntry) { throw "Structured translation DOCX export has no embedded image" }
-          if (-not $data.canvasAudit.mediaDelivery.pdfSignature) { throw "Structured translation PDF export is invalid" }
-
-      - name: Verify OCR latency guardrails
-        shell: bash
-        env:
-          SSH_KEY: ${{ secrets.ALIYUN_SSH_KEY }}
-        run: |
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/flowmind-test
-          chmod 600 ~/.ssh/flowmind-test
-          ssh -i ~/.ssh/flowmind-test \
-            -o BatchMode=yes \
-            -o StrictHostKeyChecking=accept-new \
-            -o ConnectTimeout=20 \
-            root@47.237.195.61 \
-            "cd /root/FlowMind/deploy && docker compose logs --since='$OCR_LOG_SINCE' api-gateway" \
-            > benchmarks/results/full-translation-layout-api.log
-          layout_lines="$(grep -F '[GeminiFile] Layout batch extracted' benchmarks/results/full-translation-layout-api.log || true)"
-          if [ -z "$layout_lines" ]; then
-            echo "No layout OCR completion logs were found."
-            exit 1
-          fi
-          if printf '%s\n' "$layout_lines" | grep -Fv 'thoughtsTokens=0' >/dev/null; then
-            echo "A layout OCR request used an unexpected thinking budget."
-            printf '%s\n' "$layout_lines"
-            exit 1
-          fi
-          timeout_count="$(grep -Fc 'Batch inline generateContent timed out' benchmarks/results/full-translation-layout-api.log || true)"
-          if [ "$timeout_count" -gt 1 ]; then
-            echo "$timeout_count layout OCR requests reached their deadline; more than one recovered tail retry is not acceptable."
-            exit 1
-          fi
-          if [ "$timeout_count" -eq 1 ]; then
-            echo "One layout OCR request reached its deadline and recovered; complete layout reconciliation already passed."
-          fi
-          if grep -F '[ExportService] Failed to preserve' benchmarks/results/full-translation-layout-api.log >/dev/null; then
-            echo "A translated visual was omitted from a structured export."
-            grep -F '[ExportService] Failed to preserve' benchmarks/results/full-translation-layout-api.log
-            exit 1
-          fi
-
-      - name: Publish acceptance marker
-        if: always()
+      - name: Record deploy outcome
         shell: bash
         run: |
+          marker="test-prebuilt-${GITHUB_SHA}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ "${{ job.status }}" = "success" ]; then
-            suffix=success
-            details="$(node -e '
-              const fs = require("fs");
-              const report = JSON.parse(fs.readFileSync("benchmarks/results/full-translation-layout-acceptance.json", "utf8"));
-              const scenario = report.scenarios.find(item => item.id === "translation");
-              const data = scenario.data;
-              console.log(JSON.stringify({
-                durationMs: scenario.durationMs,
-                sourceSegmentCount: data.canvasAudit.sourceSegmentCount,
-                outputSegmentCount: data.canvasAudit.outputSegmentCount,
-                reconciliation: data.canvasAudit.reconciliation,
-                layout: data.canvasAudit.layout,
-                exactLayout: data.uploadedDocuments[0].exactLayout
-              }, null, 2));
-            ')"
-          else
-            suffix=failure
-            details="$(
-              tail -c 12000 benchmarks/results/full-translation-layout-acceptance.log 2>/dev/null || true
-              tail -c 4000 benchmarks/results/full-translation-layout-api.log 2>/dev/null || true
-            )"
-            if [ -z "$details" ]; then details="Acceptance failed before producing a benchmark log."; fi
-          fi
-          marker="full-translation-layout-${GITHUB_SHA}-${suffix}"
-          git tag -fa "$marker" "$GITHUB_SHA" -m "$details"
+          git tag -fa "$marker" "$GITHUB_SHA" -m "build=${{ needs.build-images.result }} deploy=${{ needs.deploy.result }}"
           git push --force origin "refs/tags/$marker"
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: full-translation-layout-acceptance
-          path: |
-            benchmarks/results/full-translation-layout-acceptance.*
-            benchmarks/results/full-translation-layout-api.log
-          if-no-files-found: error
-
-  live-diagnostic:
-    if: ${{ contains(github.event.head_commit.message, '[diagnostic-only]') || contains(toJSON(github.event.commits), '.github/workflows/deploy-test-diagnostic-once.yml') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Read live test translation logs
-        shell: bash
-        env:
-          SSH_KEY: ${{ secrets.ALIYUN_SSH_KEY }}
-        run: |
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/flowmind-test
-          chmod 600 ~/.ssh/flowmind-test
-          set +e
-          ssh -i ~/.ssh/flowmind-test \
-            -o BatchMode=yes \
-            -o StrictHostKeyChecking=accept-new \
-            -o ConnectTimeout=20 \
-            root@47.237.195.61 \
-            'cd /root/FlowMind/deploy && docker compose ps && { docker compose logs --since=2h api-gateway | grep -E "Batch inline generateContent timed out|Layout batch extracted|Failed to preserve" || true; } && docker compose exec -T api-gateway node -e "eval(Buffer.from(process.argv[1],\"base64\").toString())" Y29uc3Qge01vbmdvQ2xpZW50fT1yZXF1aXJlKCJtb25nb2RiIik7IChhc3luYygpPT57Y29uc3QgYz1uZXcgTW9uZ29DbGllbnQocHJvY2Vzcy5lbnYuTU9OR09EQl9VUkkpOyBhd2FpdCBjLmNvbm5lY3QoKTsgY29uc3QgZD1jLmRiKHByb2Nlc3MuZW52Lk1PTkdPREJfREJfTkFNRSk7IGNvbnN0IHRhc2tzPWF3YWl0IGQuY29sbGVjdGlvbigid29ya2Zsb3dfdGFza3MiKS5maW5kKHtzdGF0dXM6ImRlZ3JhZGVkIn0se3Byb2plY3Rpb246e19pZDowLGlkOjEsc2Vzc2lvbklkOjEsdGhyZWFkSWQ6MSxpbnRlbnQ6MSxzdGF0dXM6MSxjdXJyZW50U3RhZ2U6MSxzdGFnZXM6MSxvdXRjb21lOjEsZXJyb3I6MSxhdWRpdDoxLGNyZWF0ZWRBdDoxLHVwZGF0ZWRBdDoxLGZpbmlzaGVkQXQ6MX19KS5zb3J0KHt1cGRhdGVkQXQ6LTF9KS5saW1pdCg2KS50b0FycmF5KCk7IHRhc2tzLnJldmVyc2UoKTsgY29uc3QgZXZlbnRUeXBlcz1bInRhc2tfb3V0Y29tZSIsInRhc2tfc3RhdHVzIiwidGFza19zdGFnZSIsInRyYW5zbGF0aW9uX3JlY29uY2lsaWF0aW9uIiwiZG9jdW1lbnRfcGFyc2VfbW9kZSIsImludGVudF9jbGFzc2lmaWNhdGlvbiJdOyBmb3IoY29uc3QgdGFzayBvZiB0YXNrcyl7dGFzay5ldmVudHM9YXdhaXQgZC5jb2xsZWN0aW9uKCJ3b3JrZmxvd190YXNrX2V2ZW50cyIpLmZpbmQoe3Rhc2tJZDp0YXNrLmlkLHR5cGU6eyRpbjpldmVudFR5cGVzfX0se3Byb2plY3Rpb246e19pZDowLHNlcToxLHR5cGU6MSxkYXRhOjEsY3JlYXRlZEF0OjF9fSkuc29ydCh7c2VxOjF9KS50b0FycmF5KCl9IGNvbnNvbGUubG9nKEpTT04uc3RyaW5naWZ5KHtsYXRlc3REZWdyYWRlZFRhc2tzOnRhc2tzfSxudWxsLDIpKTsgYXdhaXQgYy5jbG9zZSgpfSkoKS5jYXRjaChlcnJvcj0+e2NvbnNvbGUuZXJyb3IoZXJyb3IpO3Byb2Nlc3MuZXhpdCgxKX0p' \
-            > diagnostic.log 2>&1
-          status=$?
-          details="$(tail -c 30000 diagnostic.log)"
-          marker="full-translation-diagnostic-${GITHUB_SHA}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -fa "$marker" "$GITHUB_SHA" -m "ssh_status=$status
-          $details"
-          git push --force origin "refs/tags/$marker" || exit $?
-          exit "$status"

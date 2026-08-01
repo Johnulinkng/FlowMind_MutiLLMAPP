@@ -88,7 +88,7 @@ services:
       args:
         VCS_REF: ${FLOWMIND_COMMIT_SHA:-unknown}
         BUILD_DATE: ${FLOWMIND_BUILD_DATE:-unknown}
-    image: flowmind-agent:local
+    image: ${FLOWMIND_AGENT_IMAGE:-flowmind-agent:local}
     container_name: flowmind-agent-orchestrator
     restart: unless-stopped
     depends_on:
@@ -139,7 +139,7 @@ services:
       args:
         VCS_REF: ${FLOWMIND_COMMIT_SHA:-unknown}
         BUILD_DATE: ${FLOWMIND_BUILD_DATE:-unknown}
-    image: flowmind-api:local
+    image: ${FLOWMIND_API_IMAGE:-flowmind-api:local}
     container_name: flowmind-api-gateway
     restart: unless-stopped
     deploy:
@@ -227,7 +227,7 @@ services:
       args:
         VCS_REF: ${FLOWMIND_COMMIT_SHA:-unknown}
         BUILD_DATE: ${FLOWMIND_BUILD_DATE:-unknown}
-    image: flowmind-web:local
+    image: ${FLOWMIND_WEB_IMAGE:-flowmind-web:local}
     container_name: flowmind-web
     restart: unless-stopped
     deploy:
