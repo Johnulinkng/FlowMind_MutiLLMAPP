@@ -597,6 +597,59 @@ export function normalizeLayoutBlock(raw: any, inputId: string, index: number): 
     };
 }
 
+function hasBracketedPatentParagraphMarker(text: string): boolean {
+    const trimmed = text.trim();
+    const pairs: Array<[string, string]> = [["[", "]"], ["【", "】"], ["(", ")"], ["（", "）"]];
+    for (const [open, close] of pairs) {
+        if (!trimmed.startsWith(open)) continue;
+        const end = trimmed.indexOf(close, open.length);
+        if (end <= open.length || end > 8) continue;
+        const marker = trimmed.slice(open.length, end);
+        if (marker.length >= 3 && marker.length <= 6 && Array.from(marker).every(character => character >= "0" && character <= "9")) {
+            return true;
+        }
+    }
+    return false;
+}
+
+export function mergeLogicalLayoutTextBlocks(blocks: TranslationLayoutBlock[]): TranslationLayoutBlock[] {
+    const merged: TranslationLayoutBlock[] = [];
+    for (const block of blocks) {
+        const previous = merged[merged.length - 1];
+        if (!previous) {
+            merged.push(block);
+            continue;
+        }
+        const mergeableKind = block.kind === "list" || block.kind === "paragraph";
+        const sameTextFlow = mergeableKind
+            && previous.kind === block.kind
+            && previous.rotation === 0
+            && block.rotation === 0;
+        const verticalGap = block.box2d[0] - previous.box2d[2];
+        const adjacent = verticalGap >= -4 && verticalGap <= 36;
+        const indentedContinuation = block.box2d[1] >= previous.box2d[1] + 20;
+        const numberedParagraphContinuation = block.kind === "paragraph"
+            && hasBracketedPatentParagraphMarker(previous.text)
+            && !hasBracketedPatentParagraphMarker(block.text);
+        if (!sameTextFlow || !adjacent || (!indentedContinuation && !numberedParagraphContinuation)) {
+            merged.push(block);
+            continue;
+        }
+        merged[merged.length - 1] = {
+            ...previous,
+            text: `${previous.text}\n${block.text}`,
+            box2d: [
+                Math.min(previous.box2d[0], block.box2d[0]),
+                Math.min(previous.box2d[1], block.box2d[1]),
+                Math.max(previous.box2d[2], block.box2d[2]),
+                Math.max(previous.box2d[3], block.box2d[3]),
+            ],
+            translate: previous.translate || block.translate,
+        };
+    }
+    return merged;
+}
+
 function parseLayoutBatchOcrResponse(rawText: string, expectedIds: string[]): Record<string, TranslationLayoutPage> {
     let text = rawText.trim();
     if (text.startsWith("```")) {
@@ -615,12 +668,13 @@ function parseLayoutBatchOcrResponse(rawText: string, expectedIds: string[]): Re
     return Object.fromEntries(expectedIds.map((id, expectedIndex) => {
         const rawPage = pagesById.get(id);
         if (!rawPage) throw new Error(`[GeminiFile] Layout OCR response omitted ${id}`);
-        const blocks = Array.isArray(rawPage.blocks)
+        const normalizedBlocks = Array.isArray(rawPage.blocks)
             ? rawPage.blocks
                 .map((block: any, index: number) => normalizeLayoutBlock(block, id, index))
                 .filter((block: TranslationLayoutBlock | null): block is TranslationLayoutBlock => Boolean(block))
                 .sort((left: TranslationLayoutBlock, right: TranslationLayoutBlock) => left.readingOrder - right.readingOrder)
             : [];
+        const blocks = mergeLogicalLayoutTextBlocks(normalizedBlocks);
         if (blocks.length === 0) throw new Error(`[GeminiFile] Layout OCR response contained no blocks for ${id}`);
         const pageNumberMatch = id.match(/(\d+)$/);
         const pageNumber = pageNumberMatch ? Number(pageNumberMatch[1]) : expectedIndex + 1;
