@@ -416,6 +416,7 @@ test("enhanced audit variants do not overwrite native-audit label coordinates", 
         0,
     );
     assert.deepEqual(merged.blocks.find(block => block.id === "label")?.box2d, [100, 200, 150, 350]);
+    assert.equal(merged.blocks.filter(block => block.kind === "figure_text" && block.translate).length, 1);
 });
 
 test("upright figure refinement replaces unreliable sideways OCR coordinates", () => {

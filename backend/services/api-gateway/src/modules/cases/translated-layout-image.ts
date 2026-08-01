@@ -136,13 +136,10 @@ export function mergeCroppedFigureLayoutAudits(
             otherAuditIndex !== auditIndex
             && otherAudit.some(other =>
                 other.translate === candidate.translate
-                && (
-                    compactFigureLabel(other.text) === compactFigureLabel(candidate.text)
-                    || figureLabelsShareLocation(
-                        other.box2d,
-                        candidate.box2d,
-                        figureLabelCenterDistance(other.box2d, candidate.box2d),
-                    )
+                && figureLabelsShareLocation(
+                    other.box2d,
+                    candidate.box2d,
+                    figureLabelCenterDistance(other.box2d, candidate.box2d),
                 )
             )
         ))
