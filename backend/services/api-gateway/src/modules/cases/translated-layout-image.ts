@@ -135,7 +135,9 @@ export function buildTranslatedFigureOverlaySvg(
         const paddingX = rotated
             ? Math.max(4, Math.min(14, width * 0.08))
             : Math.max(6, Math.min(20, Math.max(width * 0.1, height * 0.8)));
-        const paddingY = Math.max(4, Math.min(14, height * 0.12));
+        const paddingY = rotated
+            ? Math.max(4, Math.min(14, height * 0.12))
+            : Math.max(6, Math.min(12, height * 0.8));
         const coverLeft = Math.max(0, left - paddingX);
         const coverTop = Math.max(0, top - paddingY);
         const coverWidth = Math.max(1, Math.min(imageWidth - coverLeft, width + paddingX * 2));
