@@ -151,7 +151,9 @@ export function resolveTranslatedFigureResidualCorrections(
                 const sourceIdentity = compactFigureLabel(source.block.text);
                 const textRank = residualIdentity === sourceIdentity
                     ? 0
-                    : residualIdentity.includes(sourceIdentity) || sourceIdentity.includes(residualIdentity)
+                    : residualIdentity.includes(sourceIdentity)
+                        || sourceIdentity.includes(residualIdentity)
+                        || (sharesLocation && figureLabelEditDistance(residualIdentity, sourceIdentity) <= 2)
                         ? 1
                         : 2;
                 if (!sharesLocation && textRank > 1) return undefined;
@@ -191,11 +193,14 @@ export function resolveTranslatedFigureResidualCorrections(
             if (replacement.length > existing.target.length) existing.target = replacement;
             continue;
         }
+        const matchedBox = matched.sharesLocation && matched.source.normalizedBox
+            ? unionFigureBoxes(matched.source.normalizedBox, residual.box2d)
+            : residual.box2d;
         grouped.set(relocatedKey, {
             source: matched.source,
-            box2d: matched.sharesLocation && matched.source.normalizedBox
-                ? unionFigureBoxes(matched.source.normalizedBox, residual.box2d)
-                : expandFigureBox(residual.box2d, 18),
+            box2d: normalizationRotation && matched.textRank === 1
+                ? expandFigureBoxDownward(matchedBox, 28)
+                : matchedBox,
             rotation: residual.rotation,
             target: replacement,
         });
@@ -346,12 +351,12 @@ function unionFigureBoxes(left: TranslationLayoutBox, right: TranslationLayoutBo
     ];
 }
 
-function expandFigureBox(box: TranslationLayoutBox, padding: number): TranslationLayoutBox {
+function expandFigureBoxDownward(box: TranslationLayoutBox, padding: number): TranslationLayoutBox {
     return [
-        Math.max(0, box[0] - padding),
-        Math.max(0, box[1] - padding),
+        box[0],
+        box[1],
         Math.min(1000, box[2] + padding),
-        Math.min(1000, box[3] + padding),
+        box[3],
     ];
 }
 

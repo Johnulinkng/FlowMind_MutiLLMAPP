@@ -393,6 +393,27 @@ test("translated figure source audit relocates known text and erases an unvalida
     assert.deepEqual(corrections.eraseBoxes, [[200, 300, 230, 350], [300, 700, 340, 820]]);
 });
 
+test("sideways residual fragments receive trailing-axis cover tolerance", () => {
+    const crop: TranslationLayoutBlock["box2d"] = [0, 0, 1000, 1000];
+    const sourceBox = mapCroppedFigureBoxToSourcePage([400, 500, 450, 650], crop, 90);
+    const corrections = resolveTranslatedFigureResidualCorrections(
+        [{
+            pageNumber: 1,
+            width: 1000,
+            height: 1000,
+            blocks: [
+                { id: "fragment", kind: "figure_text", text: "力控制", box2d: [410, 510, 450, 650], rotation: 0, readingOrder: 0, translate: true },
+            ],
+        }],
+        [{ id: "control", segmentId: "control-segment", kind: "figure_text", text: "移动控制", box2d: sourceBox, rotation: 270, readingOrder: 0, translate: true }],
+        { "control-segment": "Mobile control" },
+        {},
+        crop,
+        90,
+    );
+    assert.equal(corrections.blocks[0]?.box2d[2], 478);
+});
+
 test("translated figure renderer drops a shorter same-location title duplicate", () => {
     const blocks: TranslationLayoutBlock[] = [
         { id: "complete", segmentId: "complete-segment", kind: "figure_text", text: "图 7C", box2d: [470, 361, 491, 470], rotation: 0, readingOrder: 0, translate: true },
