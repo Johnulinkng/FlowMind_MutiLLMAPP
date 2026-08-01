@@ -180,6 +180,15 @@ test("translated figure renderer infers a sideways drawing from physical glyph b
         { id: "c", kind: "figure_text", text: "传输1监视器", box2d: [649, 334, 724, 352], rotation: 0, readingOrder: 2, translate: true, segmentId: "seg_c" },
         { id: "d", kind: "figure_text", text: "TLS/SSL", box2d: [284, 509, 350, 538], rotation: 0, readingOrder: 3, translate: false },
         { id: "e", kind: "figure_text", text: "移动控制", box2d: [149, 750, 176, 794], rotation: 0, readingOrder: 4, translate: true },
+        ...Array.from({ length: 24 }, (_, index) => ({
+            id: `reference-${index}`,
+            kind: "figure_text" as const,
+            text: String(660 + index),
+            box2d: [200 + index, 500, 212 + index, 540] as [number, number, number, number],
+            rotation: 0 as const,
+            readingOrder: 5 + index,
+            translate: false,
+        })),
     ];
     const normalizationRotation = resolveTranslatedFigureNormalizationRotation(blocks);
     assert.equal(normalizationRotation, 90);

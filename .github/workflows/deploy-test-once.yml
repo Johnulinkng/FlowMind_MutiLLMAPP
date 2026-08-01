@@ -73,7 +73,7 @@ jobs:
   deploy:
     needs: build-images
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -94,7 +94,7 @@ jobs:
 
           deployed=0
           for attempt in 1 2 3 4 5; do
-            if timeout 600s ssh -T \
+            if timeout 900s ssh -T \
               -i ~/.ssh/flowmind-test \
               -o BatchMode=yes \
               -o StrictHostKeyChecking=accept-new \

@@ -294,15 +294,19 @@ export function resolveTranslationLayoutFigureNormalizationRotation(
 ): TranslationLayoutNormalizationRotation {
   const figureTextBlocks = blocks.filter(block => block.kind === "figure_text");
   if (figureTextBlocks.length < 3) return 0;
+  const translatableLabels = figureTextBlocks.filter(block => block.translate && block.text.trim());
+  const orientationBlocks = translatableLabels.length >= 3
+    ? translatableLabels
+    : figureTextBlocks;
 
   const counts = new Map<90 | 270, number>([[90, 0], [270, 0]]);
-  for (const block of figureTextBlocks) {
+  for (const block of orientationBlocks) {
     if (block.rotation === 90 || block.rotation === 270) {
       counts.set(block.rotation, (counts.get(block.rotation) || 0) + 1);
     }
   }
   const dominant = [...counts.entries()].sort((left, right) => right[1] - left[1])[0];
-  if (dominant && dominant[1] / figureTextBlocks.length >= 0.65) {
+  if (dominant && dominant[1] / orientationBlocks.length >= 0.65) {
     return (360 - dominant[0]) as TranslationLayoutNormalizationRotation;
   }
 
@@ -313,7 +317,7 @@ export function resolveTranslationLayoutFigureNormalizationRotation(
   // boxes avoids rotating ordinary pages that contain a mix of short labels.
   let tall = 0;
   let wide = 0;
-  for (const block of figureTextBlocks) {
+  for (const block of orientationBlocks) {
     if (block.rotation !== 0) continue;
     const height = Math.max(1, block.box2d[2] - block.box2d[0]);
     const width = Math.max(1, block.box2d[3] - block.box2d[1]);
@@ -325,7 +329,7 @@ export function resolveTranslationLayoutFigureNormalizationRotation(
     tall >= 3
     && directional >= 3
     && tall / directional >= 0.72
-    && tall / figureTextBlocks.length >= 0.3
+    && tall / orientationBlocks.length >= 0.3
   ) {
     return 90;
   }

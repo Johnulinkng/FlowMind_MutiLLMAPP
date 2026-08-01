@@ -1050,7 +1050,7 @@ When the optional translation-layout fields are present, both DOCX and PDF rebui
 
 The translation acceptance path must verify structural output as well as signatures: translated tables remain bordered rows/cells, DOCX contains `word/header*.xml` and `word/footer*.xml` with selectable translated text rather than screenshots, preserved body media appears under `word/media/`, diagram labels are translated in place, duplicate OCR figure fragments do not create continuation pages, and the LibreOffice-rendered PDF visually matches the same page structure and source-page count.
 
-Test releases build immutable Web, Agent, and API images on GitHub Actions and push commit-SHA tags to GHCR. The test VPS only pulls those images and runs Compose with `--no-build`; the rollout records the previous image references and restores them if the internal API health check or revision-label verification fails. This keeps Next.js and NestJS compilation off the small test host while retaining the local `build` definitions as a developer fallback.
+Test releases build immutable Web, Agent, and API images on GitHub Actions and push commit-SHA tags to GHCR. The test VPS only pulls those images and runs Compose with `--no-build`; the rollout records the previous image references and restores them if the internal API health check or revision-label verification fails. This keeps Next.js and NestJS compilation off the small test host while retaining the local `build` definitions as a developer fallback. The deploy job allows a 30-minute outer window and up to ten minutes of bounded internal API warm-up checks because the LibreOffice/font-enabled gateway can initialize slowly on the small VPS after a cold image replacement.
 
 ---
 
