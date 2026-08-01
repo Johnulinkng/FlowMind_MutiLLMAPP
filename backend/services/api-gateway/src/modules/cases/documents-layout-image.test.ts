@@ -406,6 +406,19 @@ test("translated figure renderer drops a shorter same-location title duplicate",
     assert.deepEqual(deduped.map(block => block.id), ["complete"]);
 });
 
+test("translated figure renderer keeps the higher-quality near-identical OCR label", () => {
+    const blocks: TranslationLayoutBlock[] = [
+        { id: "good", segmentId: "good-segment", kind: "figure_text", text: "I/O装置A", box2d: [550, 540, 564, 610], rotation: 0, readingOrder: 0, translate: true },
+        { id: "ocr-error", segmentId: "error-segment", kind: "figure_text", text: "/0装置A", box2d: [551, 541, 564, 610], rotation: 0, readingOrder: 1, translate: true },
+    ];
+    const deduped = dedupeTranslatedFigureBlocks(
+        blocks,
+        { "good-segment": "I/O Device A", "error-segment": "/0 Device A" },
+        {},
+    );
+    assert.deepEqual(deduped.map(block => block.id), ["good"]);
+});
+
 test("cropped figure refinement updates matching labels without dropping unmatched labels", () => {
     const sourcePage: TranslationLayoutPage = {
         pageNumber: 1,

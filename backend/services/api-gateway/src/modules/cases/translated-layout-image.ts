@@ -195,7 +195,7 @@ export function resolveTranslatedFigureResidualCorrections(
             source: matched.source,
             box2d: matched.sharesLocation && matched.source.normalizedBox
                 ? unionFigureBoxes(matched.source.normalizedBox, residual.box2d)
-                : residual.box2d,
+                : expandFigureBox(residual.box2d, 18),
             rotation: residual.rotation,
             target: replacement,
         });
@@ -253,21 +253,59 @@ export function dedupeTranslatedFigureBlocks(
             if (other === block || other.kind !== "figure_text" || !other.translate) return false;
             const otherIdentity = compactFigureLabel(other.text);
             const otherTargetIdentity = compactFigureLabel(targetFor(other));
-            if (
-                otherIdentity.length <= identity.length
-                || otherTargetIdentity.length <= targetIdentity.length
-                || !otherIdentity.includes(identity)
-                || !otherTargetIdentity.includes(targetIdentity)
-            ) {
-                return false;
-            }
-            return figureLabelsShareLocation(
+            const nearby = figureLabelsShareLocation(
                 block.box2d,
                 other.box2d,
                 figureLabelCenterDistance(block.box2d, other.box2d),
             );
+            if (!nearby) return false;
+            if (
+                otherIdentity.length > identity.length
+                && otherTargetIdentity.length > targetIdentity.length
+                && otherIdentity.includes(identity)
+                && otherTargetIdentity.includes(targetIdentity)
+            ) {
+                return true;
+            }
+            if (
+                figureLabelEditDistance(targetIdentity, otherTargetIdentity) > 2
+            ) {
+                return false;
+            }
+            return figureLabelQuality(otherIdentity, otherTargetIdentity)
+                > figureLabelQuality(identity, targetIdentity);
         });
     });
+}
+
+function figureLabelEditDistance(left: string, right: string): number {
+    const previous = Array.from({ length: right.length + 1 }, (_, index) => index);
+    for (let leftIndex = 1; leftIndex <= left.length; leftIndex += 1) {
+        const current = [leftIndex];
+        for (let rightIndex = 1; rightIndex <= right.length; rightIndex += 1) {
+            current[rightIndex] = Math.min(
+                (current[rightIndex - 1] ?? 0) + 1,
+                (previous[rightIndex] ?? 0) + 1,
+                (previous[rightIndex - 1] ?? 0) + (left[leftIndex - 1] === right[rightIndex - 1] ? 0 : 1),
+            );
+        }
+        previous.splice(0, previous.length, ...current);
+    }
+    return previous[right.length] ?? Math.max(left.length, right.length);
+}
+
+function figureLabelQuality(sourceIdentity: string, targetIdentity: string): number {
+    let asciiLetters = 0;
+    for (const character of Array.from(targetIdentity)) {
+        const codePoint = character.codePointAt(0) ?? 0;
+        if (
+            (codePoint >= 65 && codePoint <= 90)
+            || (codePoint >= 97 && codePoint <= 122)
+        ) {
+            asciiLetters += 1;
+        }
+    }
+    return asciiLetters * 100 + targetIdentity.length * 10 + sourceIdentity.length;
 }
 
 export function buildTranslatedFigureCoverOverlaySvg(
@@ -305,6 +343,15 @@ function unionFigureBoxes(left: TranslationLayoutBox, right: TranslationLayoutBo
         Math.min(left[1], right[1]),
         Math.max(left[2], right[2]),
         Math.max(left[3], right[3]),
+    ];
+}
+
+function expandFigureBox(box: TranslationLayoutBox, padding: number): TranslationLayoutBox {
+    return [
+        Math.max(0, box[0] - padding),
+        Math.max(0, box[1] - padding),
+        Math.min(1000, box[2] + padding),
+        Math.min(1000, box[3] + padding),
     ];
 }
 
