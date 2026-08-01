@@ -3,11 +3,64 @@ import {
     resolveTranslationLayoutVisualBox,
     type TranslationLayoutBlock,
     type TranslationLayoutBox,
+    type TranslationLayoutNormalizationRotation,
+    type TranslationLayoutPage,
 } from "@flowmind/contracts";
 import sharp = require("sharp");
 
 export const resolveTranslatedFigureNormalizationRotation =
     resolveTranslationLayoutFigureNormalizationRotation;
+
+export function mapNormalizedFigureBoxToSource(
+    box: TranslationLayoutBox,
+    normalizationRotation: TranslationLayoutNormalizationRotation,
+): TranslationLayoutBox {
+    const [yMin, xMin, yMax, xMax] = box;
+    if (normalizationRotation === 90) {
+        return [1000 - xMax, yMin, 1000 - xMin, yMax];
+    }
+    if (normalizationRotation === 270) {
+        return [xMin, 1000 - yMax, xMax, 1000 - yMin];
+    }
+    if (normalizationRotation === 180) {
+        return [1000 - yMax, 1000 - xMax, 1000 - yMin, 1000 - xMin];
+    }
+    return [...box];
+}
+
+export function mergeNormalizedFigureLayout(
+    sourcePage: TranslationLayoutPage,
+    normalizedPage: TranslationLayoutPage,
+    normalizationRotation: TranslationLayoutNormalizationRotation,
+): TranslationLayoutPage {
+    if (!normalizationRotation) return sourcePage;
+    const normalizedFigureBlocks = normalizedPage.blocks.filter(block =>
+        block.kind === "figure" || block.kind === "figure_text"
+    );
+    const normalizedLabels = normalizedFigureBlocks.filter(block => block.kind === "figure_text");
+    const sourceLabels = sourcePage.blocks.filter(block => block.kind === "figure_text");
+    const normalizedMedia = normalizedFigureBlocks.filter(block => block.kind === "figure");
+    const minimumLabelCount = Math.max(3, Math.ceil(sourceLabels.length * 0.7));
+    if (normalizedMedia.length === 0 || normalizedLabels.length < minimumLabelCount) {
+        return sourcePage;
+    }
+
+    const sourceTextRotation = (360 - normalizationRotation) % 360 as 0 | 90 | 180 | 270;
+    const preservedBlocks = sourcePage.blocks.filter(block =>
+        block.kind !== "figure" && block.kind !== "figure_text"
+    );
+    const mappedBlocks = normalizedFigureBlocks.map((block, index) => ({
+        ...block,
+        id: `page-${sourcePage.pageNumber}-refined-figure-${String(index + 1).padStart(3, "0")}`,
+        box2d: mapNormalizedFigureBoxToSource(block.box2d, normalizationRotation),
+        rotation: block.kind === "figure_text" ? sourceTextRotation : 0,
+        readingOrder: preservedBlocks.length + index,
+    }));
+    return {
+        ...sourcePage,
+        blocks: [...preservedBlocks, ...mappedBlocks],
+    };
+}
 
 export async function compositeTranslatedFigureOverlay(
     sourceImage: Buffer,

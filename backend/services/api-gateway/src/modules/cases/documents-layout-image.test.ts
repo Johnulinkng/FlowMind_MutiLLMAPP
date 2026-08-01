@@ -4,10 +4,13 @@ import sharp = require("sharp");
 import {
     resolveTranslationLayoutVisualBox,
     type TranslationLayoutBlock,
+    type TranslationLayoutPage,
 } from "@flowmind/contracts";
 import {
     buildTranslatedFigureOverlaySvg,
     compositeTranslatedFigureOverlay,
+    mapNormalizedFigureBoxToSource,
+    mergeNormalizedFigureLayout,
     resolveTranslatedFigureNormalizationRotation,
 } from "./translated-layout-image";
 
@@ -192,6 +195,49 @@ test("translated figure renderer infers a sideways drawing from physical glyph b
     )!;
     assert.match(overlay, /rotate\(270 /);
     assert.match(overlay, /Transmission 1 port/);
+});
+
+test("upright figure refinement maps physical label boxes back to the source page", () => {
+    assert.deepEqual(
+        mapNormalizedFigureBoxToSource([100, 200, 140, 500], 90),
+        [500, 100, 800, 140],
+    );
+    assert.deepEqual(
+        mapNormalizedFigureBoxToSource([100, 200, 140, 500], 270),
+        [200, 860, 500, 900],
+    );
+});
+
+test("upright figure refinement replaces unreliable sideways OCR coordinates", () => {
+    const sourcePage: TranslationLayoutPage = {
+        pageNumber: 19,
+        width: 1000,
+        height: 1000,
+        blocks: [
+            { id: "header", kind: "header", text: "Drawings", box2d: [50, 400, 80, 600], rotation: 0, readingOrder: 0, translate: true },
+            { id: "figure", kind: "figure", text: "", box2d: [120, 150, 800, 950], rotation: 0, readingOrder: 1, translate: false },
+            { id: "wrong-a", kind: "figure_text", text: "状态收集器", box2d: [456, 468, 483, 520], rotation: 0, readingOrder: 2, translate: true },
+            { id: "wrong-b", kind: "figure_text", text: "移动控制", box2d: [149, 750, 176, 794], rotation: 0, readingOrder: 3, translate: true },
+            { id: "wrong-c", kind: "figure_text", text: "传输端口", box2d: [649, 263, 724, 281], rotation: 0, readingOrder: 4, translate: true },
+        ],
+    };
+    const normalizedPage: TranslationLayoutPage = {
+        pageNumber: 19,
+        width: 1000,
+        height: 1000,
+        blocks: [
+            { id: "upright-figure", kind: "figure", text: "", box2d: [120, 100, 850, 900], rotation: 0, readingOrder: 0, translate: false },
+            { id: "upright-a", kind: "figure_text", text: "状态收集器", box2d: [160, 410, 205, 550], rotation: 0, readingOrder: 1, translate: true },
+            { id: "upright-b", kind: "figure_text", text: "移动控制", box2d: [430, 780, 475, 900], rotation: 0, readingOrder: 2, translate: true },
+            { id: "upright-c", kind: "figure_text", text: "传输端口", box2d: [300, 180, 345, 330], rotation: 0, readingOrder: 3, translate: true },
+        ],
+    };
+
+    const merged = mergeNormalizedFigureLayout(sourcePage, normalizedPage, 90);
+    assert.equal(merged.blocks[0]?.id, "header");
+    assert.deepEqual(merged.blocks[2]?.box2d, [450, 160, 590, 205]);
+    assert.equal(merged.blocks[2]?.rotation, 270);
+    assert.ok(merged.blocks.every(block => block.id !== "wrong-a"));
 });
 
 test("translated figure overlay resolves persisted layout blocks by block id", () => {

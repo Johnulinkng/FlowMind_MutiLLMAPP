@@ -45,6 +45,7 @@ import { assessCatalogSourceQuality } from "./catalog-source-quality";
 import {
     buildTranslatedFigureOverlaySvg,
     compositeTranslatedFigureOverlay,
+    mergeNormalizedFigureLayout,
     resolveTranslatedFigureNormalizationRotation,
 } from "./translated-layout-image";
 const DOCUMENT_READY_TIMEOUT_MS = 1_800_000;
@@ -294,7 +295,7 @@ export async function extractCompletePdfLayoutPages(
 const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
 const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
 const CASES_COLLECTION = "cases_collection";
-const EXACT_TEXT_STRUCTURE_VERSION = "pdf-layout-blocks-v17";
+const EXACT_TEXT_STRUCTURE_VERSION = "pdf-layout-blocks-v18";
 export const OFFICE_TRANSLATION_STYLE_MAP = [
     "p[style-name='Spec Title'] => h1:fresh",
     "p[style-name='Spec Heading'] => h2:fresh",
@@ -2189,6 +2190,107 @@ export class DocumentsService {
         };
     }
 
+    private async refineSidewaysFigureLayoutPages(
+        docId: string,
+        pagePdfs: string[],
+        pages: TranslationLayoutPage[],
+        layoutPrompt: string,
+        parseMode: ParseMode,
+    ): Promise<{
+        pages: TranslationLayoutPage[];
+        requestCount: number;
+        inputDurationMs: Record<string, number>;
+    }> {
+        const candidates = pages
+            .map((page, index) => ({
+                page,
+                pageIndex: index,
+                normalizationRotation: resolveTranslatedFigureNormalizationRotation(page.blocks),
+            }))
+            .filter(candidate => {
+                if (!candidate.normalizationRotation) return false;
+                const labels = candidate.page.blocks.filter(block => block.kind === "figure_text");
+                return labels.length >= 3
+                    && !labels.some(block => block.rotation === 90 || block.rotation === 270);
+            });
+        if (candidates.length === 0) {
+            return { pages, requestCount: 0, inputDurationMs: {} };
+        }
+
+        const refinedPages = [...pages];
+        const inputDurationMs: Record<string, number> = {};
+        let requestCount = 0;
+        let nextCandidateIndex = 0;
+        const workers = Array.from(
+            { length: Math.min(2, candidates.length) },
+            async () => {
+                while (true) {
+                    const candidateIndex = nextCandidateIndex;
+                    nextCandidateIndex += 1;
+                    if (candidateIndex >= candidates.length) return;
+                    const candidate = candidates[candidateIndex]!;
+                    const inputId = `page-${candidate.pageIndex + 1}`;
+                    const startedAt = Date.now();
+                    const pagePdf = pagePdfs[candidate.pageIndex]!;
+                    const refinementPrefix = path.join(
+                        path.dirname(pagePdf),
+                        `figure-refinement-${candidate.pageIndex + 1}`,
+                    );
+                    const sourcePng = `${refinementPrefix}.png`;
+                    const normalizedPng = `${refinementPrefix}-normalized.png`;
+                    try {
+                        await this.throwIfCancelled(docId, parseMode);
+                        await this.runCommand(
+                            "pdftoppm",
+                            ["-png", "-singlefile", "-r", "180", pagePdf, refinementPrefix],
+                            `Sideways figure render page ${candidate.pageIndex + 1}`,
+                        );
+                        await sharp(sourcePng)
+                            .rotate(candidate.normalizationRotation, { background: "#ffffff" })
+                            .png()
+                            .toFile(normalizedPng);
+                        requestCount += 1;
+                        const extracted = await extractLayoutWithDocumentOcrBatch([{
+                            id: inputId,
+                            localPath: normalizedPng,
+                            filename: path.basename(normalizedPng),
+                        }], layoutPrompt, {
+                            cancellationCheck: async () => this.isCancellationRequested(docId, parseMode),
+                        });
+                        const normalizedPage = extracted?.[inputId];
+                        if (!normalizedPage) throw new Error("Normalized figure OCR returned no page");
+                        const merged = mergeNormalizedFigureLayout(
+                            candidate.page,
+                            normalizedPage,
+                            candidate.normalizationRotation,
+                        );
+                        if (merged === candidate.page) {
+                            throw new Error("Normalized figure OCR omitted too many labels");
+                        }
+                        refinedPages[candidate.pageIndex] = merged;
+                        console.log(
+                            `[DocumentLayout] sideways_figure_refined docId=${docId} `
+                            + `page=${candidate.pageIndex + 1} rotation=${candidate.normalizationRotation} `
+                            + `labels=${normalizedPage.blocks.filter(block => block.kind === "figure_text").length}`,
+                        );
+                    } catch (error: any) {
+                        if (error instanceof DocumentProcessingCancelledError || error?.message?.includes("cancelled")) {
+                            throw error;
+                        }
+                        console.warn(
+                            `[DocumentLayout] sideways_figure_refinement_failed docId=${docId} `
+                            + `page=${candidate.pageIndex + 1} error=${String(error?.message || error).slice(0, 500)}`,
+                        );
+                    } finally {
+                        inputDurationMs[inputId] = Date.now() - startedAt;
+                    }
+                }
+            },
+        );
+        await Promise.all(workers);
+        return { pages: refinedPages, requestCount, inputDurationMs };
+    }
+
     private async extractScannedPdfInBatches(
         docId: string,
         filename: string,
@@ -2388,6 +2490,22 @@ export class DocumentsService {
             layoutPages,
             layoutPrompt,
         );
+        if (layoutResult.layout && layoutPrompt) {
+            const refinement = await this.refineSidewaysFigureLayoutPages(
+                docId,
+                pagePdfs,
+                layoutResult.layout.pages,
+                layoutPrompt,
+                parseMode,
+            );
+            layoutResult.layout.pages = refinement.pages;
+            layoutResult.requestCount += refinement.requestCount;
+            for (const [inputId, durationMs] of Object.entries(refinement.inputDurationMs)) {
+                layoutResult.inputDurationMs[inputId] = (
+                    layoutResult.inputDurationMs[inputId] || 0
+                ) + durationMs;
+            }
+        }
         for (const layoutFailure of layoutResult.failures) {
             if (!failures.some(failure => failure.objectId === layoutFailure.objectId)) {
                 failures.push(layoutFailure);
