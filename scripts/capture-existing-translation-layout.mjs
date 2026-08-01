@@ -98,15 +98,21 @@ for (const pageNumber of requestedPages) {
   const figure = figures[0];
   if (!figure) continue;
   const payload = { translationTargets, translationBlockTargets };
-  await Promise.all([
-    requestBuffer(
-      `/api/v1/documents/${encodeURIComponent(layout.docId)}/pages/${pageNumber}/blocks/${encodeURIComponent(figure.id)}/image`,
-    ).then(buffer => fs.writeFile(path.join(outputDir, `page-${pageNumber}-figure-source.png`), buffer)),
-    requestBuffer(
-      `/api/v1/documents/${encodeURIComponent(layout.docId)}/pages/${pageNumber}/blocks/${encodeURIComponent(figure.id)}/translated-image`,
-      { method: "POST", body: payload },
-    ).then(buffer => fs.writeFile(path.join(outputDir, `page-${pageNumber}-figure-translated.png`), buffer)),
-  ]);
+  try {
+    await Promise.all([
+      requestBuffer(
+        `/api/v1/documents/${encodeURIComponent(layout.docId)}/pages/${pageNumber}/blocks/${encodeURIComponent(figure.id)}/image`,
+      ).then(buffer => fs.writeFile(path.join(outputDir, `page-${pageNumber}-figure-source.png`), buffer)),
+      requestBuffer(
+        `/api/v1/documents/${encodeURIComponent(layout.docId)}/pages/${pageNumber}/blocks/${encodeURIComponent(figure.id)}/translated-image`,
+        { method: "POST", body: payload },
+      ).then(buffer => fs.writeFile(path.join(outputDir, `page-${pageNumber}-figure-translated.png`), buffer)),
+    ]);
+  } catch (error) {
+    console.warn(
+      `[capture-layout] skipped stale figure block page=${pageNumber} block=${figure.id}: ${error?.message || error}`,
+    );
+  }
 }
 
 console.log(JSON.stringify({
