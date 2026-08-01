@@ -10,7 +10,9 @@ import {
 import {
     buildTranslatedFigureOverlaySvg,
     compositeTranslatedFigureOverlay,
+    mapCroppedFigureBoxToSourcePage,
     mapNormalizedFigureBoxToSource,
+    mergeCroppedFigureLayout,
     mergeNormalizedFigureLayout,
     resolveTranslatedFigureNormalizationRotation,
 } from "./translated-layout-image";
@@ -261,6 +263,52 @@ test("upright figure refinement maps physical label boxes back to the source pag
         mapNormalizedFigureBoxToSource([100, 200, 140, 500], 270),
         [200, 860, 500, 900],
     );
+});
+
+test("cropped figure refinement maps label coordinates back into the full page", () => {
+    assert.deepEqual(
+        mapCroppedFigureBoxToSourcePage(
+            [100, 200, 300, 500],
+            [600, 500, 800, 900],
+            0,
+        ),
+        [620, 580, 660, 700],
+    );
+    assert.deepEqual(
+        mapCroppedFigureBoxToSourcePage(
+            [100, 200, 300, 500],
+            [100, 200, 900, 800],
+            90,
+        ),
+        [500, 260, 740, 380],
+    );
+});
+
+test("cropped figure refinement updates matching labels without dropping unmatched labels", () => {
+    const sourcePage: TranslationLayoutPage = {
+        pageNumber: 1,
+        width: 1000,
+        height: 1000,
+        blocks: [
+            { id: "figure", kind: "figure", text: "", box2d: [600, 500, 800, 900], rotation: 0, readingOrder: 0, translate: false },
+            { id: "tower", kind: "figure_text", text: "发射塔", box2d: [620, 520, 640, 580], rotation: 0, readingOrder: 1, translate: true },
+            { id: "firewall", kind: "figure_text", text: "防火墙", box2d: [700, 700, 720, 760], rotation: 0, readingOrder: 2, translate: true },
+        ],
+    };
+    const croppedPage: TranslationLayoutPage = {
+        pageNumber: 1,
+        width: 1000,
+        height: 1000,
+        blocks: [
+            { id: "cropped-figure", kind: "figure", text: "", box2d: [0, 0, 1000, 1000], rotation: 0, readingOrder: 0, translate: false },
+            { id: "cropped-tower", kind: "figure_text", text: "发射塔", box2d: [200, 300, 260, 460], rotation: 0, readingOrder: 1, translate: true },
+        ],
+    };
+
+    const merged = mergeCroppedFigureLayout(sourcePage, croppedPage, [580, 480, 820, 920], 0);
+    assert.deepEqual(merged.blocks.find(block => block.id === "tower")?.box2d, [628, 612, 642, 682]);
+    assert.deepEqual(merged.blocks.find(block => block.id === "firewall")?.box2d, [700, 700, 720, 760]);
+    assert.equal(merged.blocks.filter(block => block.kind === "figure_text").length, 2);
 });
 
 test("upright figure refinement replaces unreliable sideways OCR coordinates", () => {

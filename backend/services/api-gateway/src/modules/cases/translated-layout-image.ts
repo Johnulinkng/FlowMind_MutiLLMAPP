@@ -28,6 +28,92 @@ export function mapNormalizedFigureBoxToSource(
     return [...box];
 }
 
+export function mapCroppedFigureBoxToSourcePage(
+    box: TranslationLayoutBox,
+    cropBox2d: TranslationLayoutBox,
+    normalizationRotation: TranslationLayoutNormalizationRotation,
+): TranslationLayoutBox {
+    const relative = mapNormalizedFigureBoxToSource(box, normalizationRotation);
+    const cropHeight = Math.max(1, cropBox2d[2] - cropBox2d[0]);
+    const cropWidth = Math.max(1, cropBox2d[3] - cropBox2d[1]);
+    return [
+        Math.round(cropBox2d[0] + (relative[0] / 1000) * cropHeight),
+        Math.round(cropBox2d[1] + (relative[1] / 1000) * cropWidth),
+        Math.round(cropBox2d[0] + (relative[2] / 1000) * cropHeight),
+        Math.round(cropBox2d[1] + (relative[3] / 1000) * cropWidth),
+    ];
+}
+
+export function mergeCroppedFigureLayout(
+    sourcePage: TranslationLayoutPage,
+    croppedPage: TranslationLayoutPage,
+    cropBox2d: TranslationLayoutBox,
+    normalizationRotation: TranslationLayoutNormalizationRotation,
+): TranslationLayoutPage {
+    const croppedLabels = croppedPage.blocks.filter(block => block.kind === "figure_text");
+    if (croppedLabels.length === 0) return sourcePage;
+
+    const sourceLabels = sourcePage.blocks.filter(block =>
+        block.kind === "figure_text" && figureBoxCenterFallsInside(block.box2d, cropBox2d)
+    );
+    if (sourceLabels.length === 0) return sourcePage;
+
+    const sourceTextRotation = (360 - normalizationRotation) % 360 as 0 | 90 | 180 | 270;
+    const mappedLabels = croppedLabels.map((block, index) => ({
+        ...block,
+        id: `page-${sourcePage.pageNumber}-crop-refined-${String(index + 1).padStart(3, "0")}`,
+        box2d: mapCroppedFigureBoxToSourcePage(block.box2d, cropBox2d, normalizationRotation),
+        rotation: normalizationRotation ? sourceTextRotation : block.rotation,
+    }));
+    const unusedMapped = new Set(mappedLabels.map((_, index) => index));
+    let matchedCount = 0;
+    const refinedBlocks = sourcePage.blocks.map(block => {
+        if (!sourceLabels.some(label => label.id === block.id)) return block;
+        const identity = compactFigureLabel(block.text);
+        const matchIndex = mappedLabels.findIndex((candidate, index) =>
+            unusedMapped.has(index) && compactFigureLabel(candidate.text) === identity
+        );
+        if (matchIndex < 0) return block;
+        unusedMapped.delete(matchIndex);
+        matchedCount += 1;
+        const matched = mappedLabels[matchIndex]!;
+        return {
+            ...block,
+            box2d: matched.box2d,
+            rotation: matched.rotation,
+            style: matched.style ?? block.style,
+        };
+    });
+    if (matchedCount === 0) return sourcePage;
+
+    let readingOrder = refinedBlocks.reduce(
+        (highest, block) => Math.max(highest, block.readingOrder),
+        -1,
+    ) + 1;
+    for (const index of unusedMapped) {
+        const block = mappedLabels[index]!;
+        refinedBlocks.push({ ...block, readingOrder });
+        readingOrder += 1;
+    }
+    return { ...sourcePage, blocks: refinedBlocks };
+}
+
+function figureBoxCenterFallsInside(
+    box: TranslationLayoutBox,
+    cropBox2d: TranslationLayoutBox,
+): boolean {
+    const centerY = (box[0] + box[2]) / 2;
+    const centerX = (box[1] + box[3]) / 2;
+    return centerY >= cropBox2d[0]
+        && centerY <= cropBox2d[2]
+        && centerX >= cropBox2d[1]
+        && centerX <= cropBox2d[3];
+}
+
+function compactFigureLabel(value: string): string {
+    return Array.from(value.trim().toLocaleLowerCase()).filter(character => character.trim()).join("");
+}
+
 export function mergeNormalizedFigureLayout(
     sourcePage: TranslationLayoutPage,
     normalizedPage: TranslationLayoutPage,

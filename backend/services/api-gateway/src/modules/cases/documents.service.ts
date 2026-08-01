@@ -45,7 +45,7 @@ import { assessCatalogSourceQuality } from "./catalog-source-quality";
 import {
     buildTranslatedFigureOverlaySvg,
     compositeTranslatedFigureOverlay,
-    mergeNormalizedFigureLayout,
+    mergeCroppedFigureLayout,
     resolveTranslatedFigureNormalizationRotation,
 } from "./translated-layout-image";
 const DOCUMENT_READY_TIMEOUT_MS = 1_800_000;
@@ -295,7 +295,7 @@ export async function extractCompletePdfLayoutPages(
 const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
 const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
 const CASES_COLLECTION = "cases_collection";
-const EXACT_TEXT_STRUCTURE_VERSION = "pdf-layout-blocks-v20";
+const EXACT_TEXT_STRUCTURE_VERSION = "pdf-layout-blocks-v21";
 export const OFFICE_TRANSLATION_STYLE_MAP = [
     "p[style-name='Spec Title'] => h1:fresh",
     "p[style-name='Spec Heading'] => h2:fresh",
@@ -2202,17 +2202,34 @@ export class DocumentsService {
         inputDurationMs: Record<string, number>;
     }> {
         const candidates = pages
-            .map((page, index) => ({
-                page,
-                pageIndex: index,
-                normalizationRotation: resolveTranslatedFigureNormalizationRotation(page.blocks),
-            }))
+            .map((page, index) => {
+                const figureBlocks = page.blocks.filter(block => block.kind === "figure");
+                const figureTop = Math.min(...figureBlocks.map(block => block.box2d[0]));
+                const figureLeft = Math.min(...figureBlocks.map(block => block.box2d[1]));
+                const figureBottom = Math.max(...figureBlocks.map(block => block.box2d[2]));
+                const figureRight = Math.max(...figureBlocks.map(block => block.box2d[3]));
+                const cropPadding = 70;
+                const refinementCropBox: TranslationLayoutBox = figureBlocks.length > 0
+                    ? [
+                        Math.max(0, figureTop - cropPadding),
+                        Math.max(0, figureLeft - cropPadding),
+                        Math.min(1000, figureBottom + cropPadding),
+                        Math.min(1000, figureRight + cropPadding),
+                    ]
+                    : [0, 0, 1000, 1000];
+                return {
+                    page,
+                    pageIndex: index,
+                    figureBlocks,
+                    refinementCropBox,
+                    normalizationRotation: resolveTranslatedFigureNormalizationRotation(page.blocks),
+                };
+            })
             .filter(candidate => {
-                const hasFigure = candidate.page.blocks.some(block => block.kind === "figure");
                 const labels = candidate.page.blocks.filter(block =>
                     block.kind === "figure_text" && block.translate
                 );
-                return hasFigure && labels.length >= 3;
+                return candidate.figureBlocks.length > 0 && labels.length >= 3;
             });
         if (candidates.length === 0) {
             return { pages, requestCount: 0, inputDurationMs: {} };
@@ -2246,37 +2263,52 @@ export class DocumentsService {
                             ["-png", "-singlefile", "-r", "180", pagePdf, refinementPrefix],
                             `Figure coordinate audit render page ${candidate.pageIndex + 1}`,
                         );
-                        const layoutInputPng = candidate.normalizationRotation
-                            ? normalizedPng
-                            : sourcePng;
-                        if (candidate.normalizationRotation) {
-                            await sharp(sourcePng)
-                                .rotate(candidate.normalizationRotation, { background: "#ffffff" })
-                                .png()
-                                .toFile(normalizedPng);
+                        const metadata = await sharp(sourcePng).metadata();
+                        if (!metadata.width || !metadata.height) {
+                            throw new Error("Figure coordinate audit render has no readable dimensions");
                         }
+                        const [cropYMin, cropXMin, cropYMax, cropXMax] = candidate.refinementCropBox;
+                        const cropLeft = Math.max(0, Math.floor((cropXMin / 1000) * metadata.width));
+                        const cropTop = Math.max(0, Math.floor((cropYMin / 1000) * metadata.height));
+                        const cropRight = Math.min(metadata.width, Math.ceil((cropXMax / 1000) * metadata.width));
+                        const cropBottom = Math.min(metadata.height, Math.ceil((cropYMax / 1000) * metadata.height));
+                        let refinementImage = sharp(sourcePng).extract({
+                            left: cropLeft,
+                            top: cropTop,
+                            width: cropRight - cropLeft,
+                            height: cropBottom - cropTop,
+                        });
+                        if (candidate.normalizationRotation) {
+                            refinementImage = refinementImage.rotate(
+                                candidate.normalizationRotation,
+                                { background: "#ffffff" },
+                            );
+                        }
+                        await refinementImage.png().toFile(normalizedPng);
                         requestCount += 1;
                         const extracted = await extractLayoutWithDocumentOcrBatch([{
                             id: inputId,
-                            localPath: layoutInputPng,
-                            filename: path.basename(layoutInputPng),
+                            localPath: normalizedPng,
+                            filename: path.basename(normalizedPng),
                         }], layoutPrompt, {
                             cancellationCheck: async () => this.isCancellationRequested(docId, parseMode),
                         });
                         const normalizedPage = extracted?.[inputId];
                         if (!normalizedPage) throw new Error("Normalized figure OCR returned no page");
-                        const merged = mergeNormalizedFigureLayout(
+                        const merged = mergeCroppedFigureLayout(
                             candidate.page,
                             normalizedPage,
+                            candidate.refinementCropBox,
                             candidate.normalizationRotation,
                         );
                         if (merged === candidate.page) {
-                            throw new Error("Normalized figure OCR omitted too many labels");
+                            throw new Error("Cropped figure OCR did not match any source labels");
                         }
                         refinedPages[candidate.pageIndex] = merged;
                         console.log(
                             `[DocumentLayout] figure_coordinates_refined docId=${docId} `
                             + `page=${candidate.pageIndex + 1} rotation=${candidate.normalizationRotation} `
+                            + `crop=${candidate.refinementCropBox.join(",")} `
                             + `labels=${normalizedPage.blocks.filter(block => block.kind === "figure_text").length}`,
                         );
                     } catch (error: any) {
@@ -3892,11 +3924,16 @@ export class DocumentsService {
         const cropSignature = crypto
             .createHash("sha256")
             .update(JSON.stringify({
-                rendererVersion: "translated-layout-v6",
+                rendererVersion: "translated-layout-v7",
                 page: page.pageNumber,
                 regionKey,
                 cropBox2d,
                 normalizationRotation,
+                translatedBlockGeometry: translatedBlocks.map(block => ({
+                    id: block.id,
+                    box2d: block.box2d,
+                    rotation: block.rotation,
+                })),
                 translatedPayload,
             }))
             .digest("hex")
