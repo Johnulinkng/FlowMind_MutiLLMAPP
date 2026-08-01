@@ -2,6 +2,7 @@ import assert = require("node:assert/strict");
 import test = require("node:test");
 import sharp = require("sharp");
 import {
+    resolveTranslationLayoutMediaGroup,
     resolveTranslationLayoutVisualBox,
     type TranslationLayoutBlock,
     type TranslationLayoutPage,
@@ -13,6 +14,28 @@ import {
     mergeNormalizedFigureLayout,
     resolveTranslatedFigureNormalizationRotation,
 } from "./translated-layout-image";
+
+test("a prose-page figure crop does not absorb adjacent translated text", () => {
+    const page: TranslationLayoutPage = {
+        pageNumber: 1,
+        width: 1000,
+        height: 1000,
+        blocks: [
+            { id: "abstract", kind: "paragraph", text: "Abstract", box2d: [500, 80, 550, 500], rotation: 0, readingOrder: 0, translate: true },
+            { id: "adjacent-footer", kind: "footer", text: "Claims 3 pages", box2d: [564, 580, 577, 860], rotation: 0, readingOrder: 1, translate: true },
+            { id: "figure", kind: "figure", text: "", box2d: [633, 595, 738, 901], rotation: 0, readingOrder: 2, translate: false },
+            { id: "label-a", kind: "figure_text", text: "Label A", box2d: [606, 620, 620, 680], rotation: 0, readingOrder: 3, translate: true },
+            { id: "label-b", kind: "figure_text", text: "Label B", box2d: [680, 700, 694, 760], rotation: 0, readingOrder: 4, translate: true },
+            { id: "label-c", kind: "figure_text", text: "Label C", box2d: [710, 800, 724, 860], rotation: 0, readingOrder: 5, translate: true },
+            { id: "side-code", kind: "footer", text: "ISSN", box2d: [680, 966, 880, 985], rotation: 0, readingOrder: 6, translate: false },
+        ],
+    };
+
+    const group = resolveTranslationLayoutMediaGroup(page, "figure")!;
+    assert.equal(group.cropBox2d[0], 583);
+    assert.equal(group.cropBox2d[3], 960);
+    assert.ok(group.cropBox2d[0] > page.blocks[1]!.box2d[2]);
+});
 
 test("translated figure overlay replaces source labels inside the raster image", async () => {
     const label: TranslationLayoutBlock = {

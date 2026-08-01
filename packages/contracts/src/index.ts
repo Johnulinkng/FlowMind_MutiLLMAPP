@@ -510,11 +510,41 @@ export function resolveTranslationLayoutMediaGroup(
   const paddingRatio = selected.kind === "figure" ? 0.22 : 0.08;
   const paddingX = Math.min(200, Math.max(selected.kind === "figure" ? 40 : 18, contentWidth * paddingRatio));
   const paddingY = Math.min(200, Math.max(selected.kind === "figure" ? 40 : 18, contentHeight * paddingRatio));
-  const cropBox2d: TranslationLayoutBox = [
+  const paddedCropBox: TranslationLayoutBox = [
     clampTranslationLayoutCoordinate(contentBox[0] - paddingY),
     clampTranslationLayoutCoordinate(contentBox[1] - paddingX),
     clampTranslationLayoutCoordinate(contentBox[2] + paddingY),
     clampTranslationLayoutCoordinate(contentBox[3] + paddingX),
+  ];
+  const unrelatedTextBoxes = page.blocks
+    .filter(block =>
+      !TRANSLATION_LAYOUT_MEDIA_KINDS.has(block.kind)
+      && block.kind !== "figure_text"
+      && Boolean(block.text.trim())
+    )
+    .map(block => resolveTranslationLayoutVisualBox(block));
+  const overlapsHorizontally = (box: TranslationLayoutBox) =>
+    Math.min(box[3], contentBox[3]) > Math.max(box[1], contentBox[1]);
+  const overlapsVertically = (box: TranslationLayoutBox) =>
+    Math.min(box[2], contentBox[2]) > Math.max(box[0], contentBox[0]);
+  const nearestAbove = unrelatedTextBoxes
+    .filter(box => overlapsHorizontally(box) && box[2] <= contentBox[0])
+    .reduce((nearest, box) => Math.max(nearest, box[2]), 0);
+  const nearestBelow = unrelatedTextBoxes
+    .filter(box => overlapsHorizontally(box) && box[0] >= contentBox[2])
+    .reduce((nearest, box) => Math.min(nearest, box[0]), 1000);
+  const nearestLeft = unrelatedTextBoxes
+    .filter(box => overlapsVertically(box) && box[3] <= contentBox[1])
+    .reduce((nearest, box) => Math.max(nearest, box[3]), 0);
+  const nearestRight = unrelatedTextBoxes
+    .filter(box => overlapsVertically(box) && box[1] >= contentBox[3])
+    .reduce((nearest, box) => Math.min(nearest, box[1]), 1000);
+  const separation = 6;
+  const cropBox2d: TranslationLayoutBox = [
+    Math.max(paddedCropBox[0], nearestAbove > 0 ? nearestAbove + separation : 0),
+    Math.max(paddedCropBox[1], nearestLeft > 0 ? nearestLeft + separation : 0),
+    Math.min(paddedCropBox[2], nearestBelow < 1000 ? nearestBelow - separation : 1000),
+    Math.min(paddedCropBox[3], nearestRight < 1000 ? nearestRight - separation : 1000),
   ];
 
   return {
