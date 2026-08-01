@@ -70,31 +70,37 @@ export function mergeCroppedFigureLayout(
     const refinedBlocks = sourcePage.blocks.map(block => {
         if (!sourceLabels.some(label => label.id === block.id)) return block;
         const identity = compactFigureLabel(block.text);
-        const matchIndex = mappedLabels.findIndex((candidate, index) =>
+        let matchIndex = mappedLabels.findIndex((candidate, index) =>
             unusedMapped.has(index) && compactFigureLabel(candidate.text) === identity
         );
+        let exactTextMatch = matchIndex >= 0;
+        if (matchIndex < 0) {
+            const nearest = mappedLabels
+                .map((candidate, index) => ({
+                    candidate,
+                    index,
+                    distance: figureLabelCenterDistance(block.box2d, candidate.box2d),
+                }))
+                .filter(entry => unusedMapped.has(entry.index) && entry.candidate.translate === block.translate)
+                .sort((left, right) => left.distance - right.distance)[0];
+            if (nearest && figureLabelsShareLocation(block.box2d, nearest.candidate.box2d, nearest.distance)) {
+                matchIndex = nearest.index;
+                exactTextMatch = false;
+            }
+        }
         if (matchIndex < 0) return block;
         unusedMapped.delete(matchIndex);
         matchedCount += 1;
         const matched = mappedLabels[matchIndex]!;
         return {
             ...block,
+            text: exactTextMatch ? block.text : matched.text,
             box2d: matched.box2d,
             rotation: matched.rotation,
             style: matched.style ?? block.style,
         };
     });
     if (matchedCount === 0) return sourcePage;
-
-    let readingOrder = refinedBlocks.reduce(
-        (highest, block) => Math.max(highest, block.readingOrder),
-        -1,
-    ) + 1;
-    for (const index of unusedMapped) {
-        const block = mappedLabels[index]!;
-        refinedBlocks.push({ ...block, readingOrder });
-        readingOrder += 1;
-    }
     return { ...sourcePage, blocks: refinedBlocks };
 }
 
@@ -112,6 +118,34 @@ function figureBoxCenterFallsInside(
 
 function compactFigureLabel(value: string): string {
     return Array.from(value.trim().toLocaleLowerCase()).filter(character => character.trim()).join("");
+}
+
+function figureLabelCenterDistance(
+    left: TranslationLayoutBox,
+    right: TranslationLayoutBox,
+): number {
+    const leftCenterY = (left[0] + left[2]) / 2;
+    const leftCenterX = (left[1] + left[3]) / 2;
+    const rightCenterY = (right[0] + right[2]) / 2;
+    const rightCenterX = (right[1] + right[3]) / 2;
+    return Math.hypot(leftCenterY - rightCenterY, leftCenterX - rightCenterX);
+}
+
+function figureLabelsShareLocation(
+    left: TranslationLayoutBox,
+    right: TranslationLayoutBox,
+    centerDistance: number,
+): boolean {
+    const overlapWidth = Math.max(0, Math.min(left[3], right[3]) - Math.max(left[1], right[1]));
+    const overlapHeight = Math.max(0, Math.min(left[2], right[2]) - Math.max(left[0], right[0]));
+    if (overlapWidth > 0 && overlapHeight > 0) return true;
+    const largestSpan = Math.max(
+        left[2] - left[0],
+        left[3] - left[1],
+        right[2] - right[0],
+        right[3] - right[1],
+    );
+    return centerDistance <= Math.max(24, largestSpan * 0.75);
 }
 
 export function mergeNormalizedFigureLayout(
@@ -218,15 +252,22 @@ export function buildTranslatedFigureOverlaySvg(
         const rotation = effectiveRotation
             ? ` transform="rotate(${effectiveRotation} ${centerX.toFixed(2)} ${centerY.toFixed(2)})"`
             : "";
-        const paddingX = rotated
-            ? Math.max(4, Math.min(14, width * 0.08))
-            : Math.max(6, Math.min(20, Math.max(width * 0.1, height * 0.8)));
+        const paddingX = Math.max(6, Math.min(20, Math.max(width * 0.1, height * 0.8)));
+        const paddingBeforeX = rotated
+            ? Math.max(8, Math.min(12, Math.max(width * 0.3, height * 0.08)))
+            : paddingX;
+        const paddingAfterX = rotated
+            ? Math.max(12, Math.min(26, Math.max(width * 0.45, height * 0.22)))
+            : paddingX;
         const paddingY = rotated
             ? Math.max(4, Math.min(14, height * 0.12))
             : Math.max(6, Math.min(12, height * 0.8));
-        const coverLeft = Math.max(0, left - paddingX);
+        const coverLeft = Math.max(0, left - paddingBeforeX);
         const coverTop = Math.max(0, top - paddingY);
-        const coverWidth = Math.max(1, Math.min(imageWidth - coverLeft, width + paddingX * 2));
+        const coverWidth = Math.max(1, Math.min(
+            imageWidth - coverLeft,
+            width + paddingBeforeX + paddingAfterX,
+        ));
         const coverHeight = Math.max(1, Math.min(imageHeight - coverTop, height + paddingY * 2));
 
         return [

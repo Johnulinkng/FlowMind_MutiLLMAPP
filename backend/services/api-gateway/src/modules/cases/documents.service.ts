@@ -295,7 +295,7 @@ export async function extractCompletePdfLayoutPages(
 const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
 const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
 const CASES_COLLECTION = "cases_collection";
-const EXACT_TEXT_STRUCTURE_VERSION = "pdf-layout-blocks-v21";
+const EXACT_TEXT_STRUCTURE_VERSION = "pdf-layout-blocks-v22";
 export const OFFICE_TRANSLATION_STYLE_MAP = [
     "p[style-name='Spec Title'] => h1:fresh",
     "p[style-name='Spec Heading'] => h2:fresh",
@@ -3924,7 +3924,7 @@ export class DocumentsService {
         const cropSignature = crypto
             .createHash("sha256")
             .update(JSON.stringify({
-                rendererVersion: "translated-layout-v7",
+                rendererVersion: "translated-layout-v8",
                 page: page.pageNumber,
                 regionKey,
                 cropBox2d,

@@ -165,7 +165,7 @@ test("rotated figure labels cover the source box instead of landing beside it", 
     )!;
 
     assert.match(overlay, /rotate\(270 /);
-    assert.match(overlay, /x="82\.00" y="518\.36"/);
+    assert.match(overlay, /x="78\.00" y="518\.36" width="32\.00"/);
     assert.doesNotMatch(overlay, /x="147\.00" y="501\.36"/);
 });
 
@@ -293,6 +293,7 @@ test("cropped figure refinement updates matching labels without dropping unmatch
             { id: "figure", kind: "figure", text: "", box2d: [600, 500, 800, 900], rotation: 0, readingOrder: 0, translate: false },
             { id: "tower", kind: "figure_text", text: "发射塔", box2d: [620, 520, 640, 580], rotation: 0, readingOrder: 1, translate: true },
             { id: "firewall", kind: "figure_text", text: "防火墙", box2d: [700, 700, 720, 760], rotation: 0, readingOrder: 2, translate: true },
+            { id: "caption", kind: "figure_text", text: "冬", box2d: [760, 780, 785, 810], rotation: 0, readingOrder: 3, translate: true },
         ],
     };
     const croppedPage: TranslationLayoutPage = {
@@ -302,13 +303,17 @@ test("cropped figure refinement updates matching labels without dropping unmatch
         blocks: [
             { id: "cropped-figure", kind: "figure", text: "", box2d: [0, 0, 1000, 1000], rotation: 0, readingOrder: 0, translate: false },
             { id: "cropped-tower", kind: "figure_text", text: "发射塔", box2d: [200, 300, 260, 460], rotation: 0, readingOrder: 1, translate: true },
+            { id: "cropped-caption", kind: "figure_text", text: "图 6A", box2d: [750, 700, 850, 840], rotation: 0, readingOrder: 2, translate: true },
+            { id: "cropped-unmatched", kind: "figure_text", text: "额外标签", box2d: [50, 50, 100, 200], rotation: 0, readingOrder: 3, translate: true },
         ],
     };
 
     const merged = mergeCroppedFigureLayout(sourcePage, croppedPage, [580, 480, 820, 920], 0);
     assert.deepEqual(merged.blocks.find(block => block.id === "tower")?.box2d, [628, 612, 642, 682]);
     assert.deepEqual(merged.blocks.find(block => block.id === "firewall")?.box2d, [700, 700, 720, 760]);
-    assert.equal(merged.blocks.filter(block => block.kind === "figure_text").length, 2);
+    assert.equal(merged.blocks.find(block => block.id === "caption")?.text, "图 6A");
+    assert.equal(merged.blocks.filter(block => block.kind === "figure_text").length, 3);
+    assert.ok(merged.blocks.every(block => block.text !== "额外标签"));
 });
 
 test("upright figure refinement replaces unreliable sideways OCR coordinates", () => {
