@@ -45,7 +45,9 @@ import { assessCatalogSourceQuality } from "./catalog-source-quality";
 import {
     buildTranslatedFigureOverlaySvg,
     compositeTranslatedFigureOverlay,
+    containsCjkText,
     mergeCroppedFigureLayoutAudits,
+    resolveTranslatedFigureResidualCorrections,
     resolveTranslatedFigureNormalizationRotation,
 } from "./translated-layout-image";
 const DOCUMENT_READY_TIMEOUT_MS = 1_800_000;
@@ -3977,7 +3979,7 @@ export class DocumentsService {
         const cropSignature = crypto
             .createHash("sha256")
             .update(JSON.stringify({
-                rendererVersion: "translated-layout-v11",
+                rendererVersion: "translated-layout-v12",
                 page: page.pageNumber,
                 regionKey,
                 cropBox2d,
@@ -4049,7 +4051,25 @@ export class DocumentsService {
                 if (normalizationRotation) {
                     pipeline = pipeline.rotate(normalizationRotation, { background: "#ffffff" });
                 }
-                await pipeline.png().toFile(outputPath);
+                renderedRegion = await pipeline.png().toBuffer();
+                if (overlay && translatedBlocks.some(block =>
+                    block.kind === "figure_text"
+                    && block.translate
+                    && containsCjkText(block.text)
+                    && Boolean(translatedPayload[block.id])
+                )) {
+                    renderedRegion = await this.repairTranslatedFigureResiduals(
+                        renderedRegion,
+                        blockDir,
+                        cropSignature,
+                        translatedBlocks,
+                        translationTargets,
+                        translationBlockTargets,
+                        cropBox2d,
+                        normalizationRotation,
+                    );
+                }
+                await fs.writeFile(outputPath, renderedRegion);
                 await fs.access(outputPath);
                 return outputPath;
             })();
@@ -4059,6 +4079,81 @@ export class DocumentsService {
             return await render;
         } finally {
             this.layoutBlockImageRenders.delete(renderKey);
+        }
+    }
+
+    private async repairTranslatedFigureResiduals(
+        renderedRegion: Buffer,
+        blockDir: string,
+        cropSignature: string,
+        translatedBlocks: TranslationLayoutBlock[],
+        translationTargets: Readonly<Record<string, string>>,
+        translationBlockTargets: Readonly<Record<string, string>>,
+        cropBox2d: TranslationLayoutBox,
+        normalizationRotation: 0 | 90 | 180 | 270,
+    ): Promise<Buffer> {
+        const layoutPrompt = await this.getDocumentLayoutOcrPrompt();
+        if (!layoutPrompt || getDocumentOcrProvider() !== "gemini") return renderedRegion;
+
+        const nativePath = path.join(blockDir, `residual-native-${cropSignature}.png`);
+        const enhancedPath = path.join(blockDir, `residual-enhanced-${cropSignature}.png`);
+        try {
+            await fs.writeFile(nativePath, renderedRegion);
+            const metadata = await sharp(renderedRegion).metadata();
+            if (!metadata.width || !metadata.height) return renderedRegion;
+            await sharp(renderedRegion)
+                .resize({
+                    width: Math.max(1, Math.round(metadata.width * 1.6)),
+                    height: Math.max(1, Math.round(metadata.height * 1.6)),
+                    fit: "fill",
+                    kernel: sharp.kernel.lanczos3,
+                })
+                .grayscale()
+                .normalize()
+                .sharpen()
+                .png()
+                .toFile(enhancedPath);
+
+            const nativeId = `residual-native-${cropSignature}`;
+            const enhancedId = `residual-enhanced-${cropSignature}`;
+            const extracted = await extractLayoutWithDocumentOcrBatch([
+                { id: nativeId, localPath: nativePath, filename: path.basename(nativePath) },
+                { id: enhancedId, localPath: enhancedPath, filename: path.basename(enhancedPath) },
+            ], layoutPrompt);
+            const residualPages = [extracted?.[nativeId], extracted?.[enhancedId]]
+                .filter((page): page is TranslationLayoutPage => Boolean(page));
+            const corrections = resolveTranslatedFigureResidualCorrections(
+                residualPages,
+                translatedBlocks,
+                translationTargets,
+                translationBlockTargets,
+                cropBox2d,
+                normalizationRotation,
+            );
+            const correctionOverlay = buildTranslatedFigureOverlaySvg(
+                corrections.blocks,
+                corrections.targets,
+                [0, 0, 1000, 1000],
+                metadata.width,
+                metadata.height,
+            );
+            if (!correctionOverlay) return renderedRegion;
+            console.log(
+                `[DocumentLayout] translated_figure_residuals_repaired `
+                + `signature=${cropSignature} corrections=${corrections.blocks.length}`,
+            );
+            return compositeTranslatedFigureOverlay(renderedRegion, correctionOverlay);
+        } catch (error: any) {
+            console.warn(
+                `[DocumentLayout] translated_figure_residual_audit_failed signature=${cropSignature} `
+                + `error=${String(error?.message || error).slice(0, 500)}`,
+            );
+            return renderedRegion;
+        } finally {
+            await Promise.all([
+                fs.rm(nativePath, { force: true }),
+                fs.rm(enhancedPath, { force: true }),
+            ]).catch(() => undefined);
         }
     }
 

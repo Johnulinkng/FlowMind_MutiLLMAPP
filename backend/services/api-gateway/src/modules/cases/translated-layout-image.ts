@@ -44,6 +44,152 @@ export function mapCroppedFigureBoxToSourcePage(
     ];
 }
 
+export function mapSourceFigureBoxToNormalizedCrop(
+    box: TranslationLayoutBox,
+    cropBox2d: TranslationLayoutBox,
+    normalizationRotation: TranslationLayoutNormalizationRotation,
+): TranslationLayoutBox {
+    const cropHeight = Math.max(1, cropBox2d[2] - cropBox2d[0]);
+    const cropWidth = Math.max(1, cropBox2d[3] - cropBox2d[1]);
+    const relative: TranslationLayoutBox = [
+        Math.round(((box[0] - cropBox2d[0]) / cropHeight) * 1000),
+        Math.round(((box[1] - cropBox2d[1]) / cropWidth) * 1000),
+        Math.round(((box[2] - cropBox2d[0]) / cropHeight) * 1000),
+        Math.round(((box[3] - cropBox2d[1]) / cropWidth) * 1000),
+    ];
+    const inverseRotation = (
+        normalizationRotation === 90
+            ? 270
+            : normalizationRotation === 270
+                ? 90
+                : normalizationRotation
+    ) as TranslationLayoutNormalizationRotation;
+    return mapNormalizedFigureBoxToSource(relative, inverseRotation);
+}
+
+export function containsCjkText(value: string): boolean {
+    for (const character of Array.from(value)) {
+        const codePoint = character.codePointAt(0) ?? 0;
+        if (
+            (codePoint >= 0x3400 && codePoint <= 0x4dbf)
+            || (codePoint >= 0x4e00 && codePoint <= 0x9fff)
+            || (codePoint >= 0xf900 && codePoint <= 0xfaff)
+        ) {
+            return true;
+        }
+    }
+    return false;
+}
+
+export interface TranslatedFigureResidualCorrections {
+    blocks: TranslationLayoutBlock[];
+    targets: Record<string, string>;
+}
+
+export function resolveTranslatedFigureResidualCorrections(
+    residualPages: TranslationLayoutPage[],
+    sourceBlocks: TranslationLayoutBlock[],
+    translationTargets: Readonly<Record<string, string>>,
+    translationBlockTargets: Readonly<Record<string, string>>,
+    cropBox2d: TranslationLayoutBox,
+    normalizationRotation: TranslationLayoutNormalizationRotation,
+): TranslatedFigureResidualCorrections {
+    const sourceCandidates = sourceBlocks.flatMap(block => {
+        if (block.kind !== "figure_text" || !block.translate || !containsCjkText(block.text)) return [];
+        const target = String(
+            (block.segmentId ? translationTargets[block.segmentId] : undefined)
+            ?? translationBlockTargets[block.id]
+            ?? "",
+        ).trim();
+        if (!target) return [];
+        return [{
+            block,
+            target,
+            normalizedBox: mapSourceFigureBoxToNormalizedCrop(
+                resolveTranslationLayoutVisualBox(block),
+                cropBox2d,
+                normalizationRotation,
+            ),
+        }];
+    });
+    if (sourceCandidates.length === 0) return { blocks: [], targets: {} };
+
+    const grouped = new Map<string, {
+        source: (typeof sourceCandidates)[number];
+        box2d: TranslationLayoutBox;
+        rotation: 0 | 90 | 180 | 270;
+        target: string;
+    }>();
+    for (const residual of residualPages.flatMap(page => page.blocks)) {
+        if (residual.kind !== "figure_text" || !containsCjkText(residual.text)) continue;
+        const residualIdentity = compactFigureLabel(residual.text);
+        const matched = sourceCandidates
+            .map(source => {
+                const distance = figureLabelCenterDistance(source.normalizedBox, residual.box2d);
+                if (!figureLabelsShareLocation(source.normalizedBox, residual.box2d, distance)) return undefined;
+                const sourceIdentity = compactFigureLabel(source.block.text);
+                const textRank = residualIdentity === sourceIdentity
+                    ? 0
+                    : residualIdentity.includes(sourceIdentity) || sourceIdentity.includes(residualIdentity)
+                        ? 1
+                        : 2;
+                return { source, distance, textRank };
+            })
+            .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry))
+            .sort((left, right) => left.textRank - right.textRank || left.distance - right.distance)[0];
+        if (!matched) continue;
+
+        const replacement = replaceSourceTextWithTarget(
+            residual.text,
+            matched.source.block.text,
+            matched.source.target,
+        );
+        const existing = grouped.get(matched.source.block.id);
+        if (existing) {
+            existing.box2d = unionFigureBoxes(existing.box2d, residual.box2d);
+            if (replacement.length > existing.target.length) existing.target = replacement;
+            continue;
+        }
+        grouped.set(matched.source.block.id, {
+            source: matched.source,
+            box2d: unionFigureBoxes(matched.source.normalizedBox, residual.box2d),
+            rotation: residual.rotation,
+            target: replacement,
+        });
+    }
+
+    const blocks: TranslationLayoutBlock[] = [];
+    const targets: Record<string, string> = {};
+    for (const [sourceId, correction] of grouped) {
+        const id = `residual-repair-${sourceId}`;
+        blocks.push({
+            ...correction.source.block,
+            id,
+            segmentId: id,
+            box2d: correction.box2d,
+            rotation: correction.rotation,
+            readingOrder: blocks.length,
+        });
+        targets[id] = correction.target;
+    }
+    return { blocks, targets };
+}
+
+function replaceSourceTextWithTarget(residual: string, source: string, target: string): string {
+    const sourceOffset = residual.indexOf(source);
+    if (sourceOffset < 0) return target;
+    return residual.slice(0, sourceOffset) + target + residual.slice(sourceOffset + source.length);
+}
+
+function unionFigureBoxes(left: TranslationLayoutBox, right: TranslationLayoutBox): TranslationLayoutBox {
+    return [
+        Math.min(left[0], right[0]),
+        Math.min(left[1], right[1]),
+        Math.max(left[2], right[2]),
+        Math.max(left[3], right[3]),
+    ];
+}
+
 export function mergeCroppedFigureLayout(
     sourcePage: TranslationLayoutPage,
     croppedPage: TranslationLayoutPage,

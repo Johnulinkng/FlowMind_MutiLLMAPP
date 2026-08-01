@@ -10,11 +10,14 @@ import {
 import {
     buildTranslatedFigureOverlaySvg,
     compositeTranslatedFigureOverlay,
+    containsCjkText,
     mapCroppedFigureBoxToSourcePage,
     mapNormalizedFigureBoxToSource,
+    mapSourceFigureBoxToNormalizedCrop,
     mergeCroppedFigureLayout,
     mergeCroppedFigureLayoutAudits,
     mergeNormalizedFigureLayout,
+    resolveTranslatedFigureResidualCorrections,
     resolveTranslatedFigureNormalizationRotation,
 } from "./translated-layout-image";
 
@@ -283,6 +286,61 @@ test("cropped figure refinement maps label coordinates back into the full page",
         ),
         [500, 260, 740, 380],
     );
+});
+
+test("source figure coordinates map into the normalized crop as the inverse transform", () => {
+    const crop: TranslationLayoutBlock["box2d"] = [100, 200, 900, 800];
+    const source = mapCroppedFigureBoxToSourcePage([100, 200, 300, 500], crop, 90);
+    assert.deepEqual(mapSourceFigureBoxToNormalizedCrop(source, crop, 90), [100, 200, 300, 500]);
+});
+
+test("translated figure residual repair reuses only spatially matched source translations", () => {
+    const sourceBlocks: TranslationLayoutBlock[] = [
+        {
+            id: "application-port",
+            segmentId: "segment-port",
+            kind: "figure_text",
+            text: "应用程序端口2",
+            box2d: [200, 300, 260, 500],
+            rotation: 0,
+            readingOrder: 0,
+            translate: true,
+        },
+        {
+            id: "caption",
+            segmentId: "segment-caption",
+            kind: "figure_text",
+            text: "图",
+            box2d: [700, 600, 740, 680],
+            rotation: 0,
+            readingOrder: 1,
+            translate: true,
+        },
+    ];
+    const residualPage: TranslationLayoutPage = {
+        pageNumber: 1,
+        width: 1000,
+        height: 1000,
+        blocks: [
+            { id: "port-residual", kind: "figure_text", text: "应用程序端口2", box2d: [200, 300, 265, 510], rotation: 0, readingOrder: 0, translate: true },
+            { id: "caption-residual", kind: "figure_text", text: "图 7C", box2d: [700, 600, 745, 700], rotation: 0, readingOrder: 1, translate: true },
+            { id: "unrelated", kind: "figure_text", text: "不应覆盖", box2d: [20, 20, 50, 100], rotation: 0, readingOrder: 2, translate: true },
+        ],
+    };
+    const corrections = resolveTranslatedFigureResidualCorrections(
+        [residualPage, residualPage],
+        sourceBlocks,
+        { "segment-port": "Application port 2", "segment-caption": "Figure" },
+        {},
+        [0, 0, 1000, 1000],
+        0,
+    );
+    assert.equal(corrections.blocks.length, 2);
+    assert.equal(corrections.targets["residual-repair-application-port"], "Application port 2");
+    assert.equal(corrections.targets["residual-repair-caption"], "Figure 7C");
+    assert.ok(corrections.blocks.every(block => block.id !== "residual-repair-unrelated"));
+    assert.equal(containsCjkText("Application port 2"), false);
+    assert.equal(containsCjkText("应用程序端口2"), true);
 });
 
 test("cropped figure refinement updates matching labels without dropping unmatched labels", () => {
