@@ -166,7 +166,7 @@ test("rotated figure labels cover the source box instead of landing beside it", 
     )!;
 
     assert.match(overlay, /rotate\(270 /);
-    assert.match(overlay, /x="78\.00" y="518\.36" width="32\.00"/);
+    assert.match(overlay, /x="70\.00" y="518\.36" width="46\.00"/);
     assert.doesNotMatch(overlay, /x="147\.00" y="501\.36"/);
 });
 
@@ -331,6 +331,7 @@ test("repeated cropped audits append only corroborated missing labels and remove
     const audit = (
         statusBox: TranslationLayoutBlock["box2d"],
         includeOneOff: boolean,
+        includeStatus = true,
     ): TranslationLayoutPage => ({
         pageNumber: 19,
         width: 1000,
@@ -338,7 +339,15 @@ test("repeated cropped audits append only corroborated missing labels and remove
         blocks: [
             { id: "audit-figure", kind: "figure", text: "", box2d: [0, 0, 1000, 1000], rotation: 0, readingOrder: 0, translate: false },
             { id: "audit-port", kind: "figure_text", text: "传输2端口", box2d: [250, 688, 363, 750], rotation: 0, readingOrder: 1, translate: true },
-            { id: "audit-status", kind: "figure_text", text: "状态收集器", box2d: statusBox, rotation: 0, readingOrder: 2, translate: true },
+            ...(includeStatus ? [{
+                id: "audit-status",
+                kind: "figure_text" as const,
+                text: "状态收集器",
+                box2d: statusBox,
+                rotation: 0 as const,
+                readingOrder: 2,
+                translate: true,
+            }] : []),
             ...(includeOneOff ? [{
                 id: "audit-one-off",
                 kind: "figure_text" as const,
@@ -353,7 +362,11 @@ test("repeated cropped audits append only corroborated missing labels and remove
 
     const merged = mergeCroppedFigureLayoutAudits(
         sourcePage,
-        [audit([450, 450, 500, 590], true), audit([455, 448, 505, 588], false)],
+        [
+            audit([450, 450, 500, 590], true, false),
+            audit([455, 448, 505, 588], false),
+            audit([452, 451, 502, 591], false),
+        ],
         [100, 100, 900, 900],
         90,
     );

@@ -295,7 +295,7 @@ export async function extractCompletePdfLayoutPages(
 const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
 const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
 const CASES_COLLECTION = "cases_collection";
-const EXACT_TEXT_STRUCTURE_VERSION = "pdf-layout-blocks-v23";
+const EXACT_TEXT_STRUCTURE_VERSION = "pdf-layout-blocks-v24";
 export const OFFICE_TRANSLATION_STYLE_MAP = [
     "p[style-name='Spec Title'] => h1:fresh",
     "p[style-name='Spec Heading'] => h2:fresh",
@@ -2257,6 +2257,7 @@ export class DocumentsService {
                     const sourcePng = `${refinementPrefix}.png`;
                     const normalizedPng = `${refinementPrefix}-normalized.png`;
                     const enlargedPng = `${refinementPrefix}-normalized-enlarged.png`;
+                    const enhancedPng = `${refinementPrefix}-normalized-enhanced.png`;
                     try {
                         await this.throwIfCancelled(docId, parseMode);
                         await this.runCommand(
@@ -2300,9 +2301,21 @@ export class DocumentsService {
                             .sharpen()
                             .png()
                             .toFile(enlargedPng);
+                        await sharp(normalizedPng)
+                            .resize({
+                                width: Math.max(1, Math.round(normalizedMetadata.width * 1.7)),
+                                height: Math.max(1, Math.round(normalizedMetadata.height * 1.7)),
+                                fit: "fill",
+                                kernel: sharp.kernel.lanczos3,
+                            })
+                            .grayscale()
+                            .normalize()
+                            .sharpen()
+                            .png()
+                            .toFile(enhancedPng);
 
                         const auditedPages: TranslationLayoutPage[] = [];
-                        const auditInputs = [normalizedPng, enlargedPng];
+                        const auditInputs = [normalizedPng, enlargedPng, enhancedPng];
                         for (const [auditIndex, localPath] of auditInputs.entries()) {
                             await this.throwIfCancelled(docId, parseMode);
                             const auditInputId = `${inputId}-audit-${auditIndex + 1}`;
@@ -3964,7 +3977,7 @@ export class DocumentsService {
         const cropSignature = crypto
             .createHash("sha256")
             .update(JSON.stringify({
-                rendererVersion: "translated-layout-v9",
+                rendererVersion: "translated-layout-v10",
                 page: page.pageNumber,
                 regionKey,
                 cropBox2d,

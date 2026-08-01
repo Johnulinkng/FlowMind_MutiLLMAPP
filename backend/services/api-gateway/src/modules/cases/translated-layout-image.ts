@@ -132,15 +132,18 @@ export function mergeCroppedFigureLayoutAudits(
                 rotation: normalizationRotation ? sourceTextRotation : block.rotation,
             }))
     );
-    const corroborated = mappedAudits[0]!.filter(candidate =>
-        mappedAudits.slice(1).some(audit => audit.some(other =>
-            other.translate === candidate.translate
-            && (
-                compactFigureLabel(other.text) === compactFigureLabel(candidate.text)
-                || figureLabelsShareLocation(
-                    other.box2d,
-                    candidate.box2d,
-                    figureLabelCenterDistance(other.box2d, candidate.box2d),
+    const corroborated = mappedAudits.flatMap((audit, auditIndex) =>
+        audit.filter(candidate => mappedAudits.some((otherAudit, otherAuditIndex) =>
+            otherAuditIndex !== auditIndex
+            && otherAudit.some(other =>
+                other.translate === candidate.translate
+                && (
+                    compactFigureLabel(other.text) === compactFigureLabel(candidate.text)
+                    || figureLabelsShareLocation(
+                        other.box2d,
+                        candidate.box2d,
+                        figureLabelCenterDistance(other.box2d, candidate.box2d),
+                    )
                 )
             )
         ))
@@ -348,10 +351,10 @@ export function buildTranslatedFigureOverlaySvg(
             : "";
         const paddingX = Math.max(6, Math.min(20, Math.max(width * 0.1, height * 0.8)));
         const paddingBeforeX = rotated
-            ? Math.max(8, Math.min(12, Math.max(width * 0.3, height * 0.08)))
+            ? Math.max(16, Math.min(22, Math.max(width * 0.4, height * 0.14)))
             : paddingX;
         const paddingAfterX = rotated
-            ? Math.max(12, Math.min(26, Math.max(width * 0.45, height * 0.22)))
+            ? Math.max(18, Math.min(32, Math.max(width * 0.55, height * 0.26)))
             : paddingX;
         const paddingY = rotated
             ? Math.max(4, Math.min(14, height * 0.12))
