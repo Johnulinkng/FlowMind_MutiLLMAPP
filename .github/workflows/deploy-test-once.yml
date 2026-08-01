@@ -73,7 +73,7 @@ jobs:
   deploy:
     needs: build-images
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -93,8 +93,8 @@ jobs:
           chmod 600 ~/.ssh/flowmind-test
 
           deployed=0
-          for attempt in 1 2 3 4 5; do
-            if timeout 900s ssh -T \
+          for attempt in 1 2 3; do
+            if timeout 840s ssh -T \
               -i ~/.ssh/flowmind-test \
               -o BatchMode=yes \
               -o StrictHostKeyChecking=accept-new \
@@ -107,8 +107,8 @@ jobs:
               deployed=1
               break
             fi
-            if [ "$attempt" -lt 5 ]; then
-              echo "SSH deploy attempt ${attempt}/5 failed; retrying after 15 seconds."
+            if [ "$attempt" -lt 3 ]; then
+              echo "SSH deploy attempt ${attempt}/3 failed; retrying after 15 seconds."
               sleep 15
             fi
           done
@@ -119,7 +119,7 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in $(seq 1 20); do
-            if curl --fail --silent --show-error --max-time 15 https://test.flowmind.love/api/health > health.json; then
+            if curl --fail --silent --show-error --max-time 25 https://test.flowmind.love/api/health > health.json; then
               node -e 'const h=require("./health.json"); if(!h.ok) process.exit(1); console.log(JSON.stringify(h,null,2))'
               exit 0
             fi

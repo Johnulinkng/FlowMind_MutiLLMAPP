@@ -57,12 +57,15 @@ docker compose up -d --no-deps --no-build caddy
 docker compose up -d --no-deps --no-build agent-orchestrator
 docker compose up -d --no-deps --no-build api-gateway
 
-for attempt in $(seq 1 60); do
-  if curl --fail --silent --show-error --max-time 5 http://127.0.0.1:4300/api/health >/tmp/flowmind-test-health.json; then
+for attempt in $(seq 1 30); do
+  if curl --fail --silent --show-error --max-time 20 http://127.0.0.1:4300/api/health >/tmp/flowmind-test-health.json; then
     break
   fi
-  if [ "$attempt" -eq 60 ]; then
+  if [ "$attempt" -eq 30 ]; then
     echo "API health did not recover after prebuilt rollout."
+    docker compose ps web agent-orchestrator api-gateway caddy || true
+    docker logs --tail 200 flowmind-api-gateway || true
+    docker logs --tail 120 flowmind-agent-orchestrator || true
     exit 1
   fi
   sleep 5
