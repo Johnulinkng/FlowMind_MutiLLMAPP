@@ -16,6 +16,11 @@ on:
         required: true
         default: "2,14,19"
         type: string
+      fresh_rerun:
+        description: Re-run the captured source through fresh exact extraction and translation
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -28,6 +33,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: dev
+
+      - uses: actions/setup-node@v4
+        if: ${{ inputs.fresh_rerun }}
+        with:
+          node-version: 22
+
+      - name: Install benchmark dependencies
+        if: ${{ inputs.fresh_rerun }}
+        run: npm ci --ignore-scripts
 
       - name: Capture the persisted Canvas, translated figures, DOCX, and PDF
         env:
@@ -44,9 +58,50 @@ jobs:
             --pages "$CAPTURE_PAGES" \
             --output-dir benchmarks/results/existing-translation-layout
 
+      - name: Re-run the captured source with fresh exact extraction
+        if: ${{ inputs.fresh_rerun }}
+        env:
+          FLOWMIND_BENCH_IDENTIFIER: ${{ secrets.ADMIN_EMAIL }}
+          FLOWMIND_BENCH_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+        run: |
+          set -o pipefail
+          node scripts/benchmark-flowmind.mjs \
+            --no-docker-up \
+            --scenarios translation \
+            --api-base-url https://test.flowmind.love \
+            --attachments benchmarks/results/existing-translation-layout/source.pdf \
+            --translation-target-language English \
+            --output benchmarks/results/fresh-translation.json \
+            --artifact-output-dir benchmarks/results/fresh-artifacts \
+            --stream-timeout-ms 3600000 \
+            --fresh-extraction 2>&1 | tee benchmarks/results/fresh-translation.log
+
+      - name: Capture fresh page renderings
+        if: ${{ inputs.fresh_rerun }}
+        env:
+          FLOWMIND_BENCH_IDENTIFIER: ${{ secrets.ADMIN_EMAIL }}
+          FLOWMIND_BENCH_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+        shell: pwsh
+        run: |
+          $report = Get-Content -Raw benchmarks/results/fresh-translation.json | ConvertFrom-Json
+          $scenario = $report.scenarios | Where-Object { $_.id -eq "translation" } | Select-Object -First 1
+          if (-not $scenario.ok) { throw "Fresh translation benchmark failed" }
+          if ($scenario.data.canvasAudit.reconciliation.status -ne "passed") { throw "Fresh reconciliation failed" }
+          node scripts/capture-existing-translation-layout.mjs `
+            --api-base-url https://test.flowmind.love `
+            --session-id $scenario.data.sessionId `
+            --case-id $scenario.data.caseId `
+            --pages "1,2,3,16,19,23" `
+            --output-dir benchmarks/results/fresh-capture
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: existing-translation-layout-${{ github.run_id }}
-          path: benchmarks/results/existing-translation-layout
+          path: |
+            benchmarks/results/existing-translation-layout
+            benchmarks/results/fresh-translation.*
+            benchmarks/results/fresh-translation-*.rendered.md
+            benchmarks/results/fresh-artifacts
+            benchmarks/results/fresh-capture
           if-no-files-found: error
