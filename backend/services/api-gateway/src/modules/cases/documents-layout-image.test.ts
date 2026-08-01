@@ -170,6 +170,30 @@ test("translated figure renderer normalizes a diagram whose labels share one sid
     assert.equal(resolveTranslatedFigureNormalizationRotation(blocks.slice(0, 2)), 0);
 });
 
+test("translated figure renderer infers a sideways drawing from physical glyph boxes", () => {
+    const blocks: TranslationLayoutBlock[] = [
+        { id: "a", kind: "figure_text", text: "传输1端口", box2d: [649, 263, 724, 281], rotation: 0, readingOrder: 0, translate: true, segmentId: "seg_a" },
+        { id: "b", kind: "figure_text", text: "向外溢出缓存器", box2d: [504, 296, 613, 314], rotation: 0, readingOrder: 1, translate: true, segmentId: "seg_b" },
+        { id: "c", kind: "figure_text", text: "传输1监视器", box2d: [649, 334, 724, 352], rotation: 0, readingOrder: 2, translate: true, segmentId: "seg_c" },
+        { id: "d", kind: "figure_text", text: "TLS/SSL", box2d: [284, 509, 350, 538], rotation: 0, readingOrder: 3, translate: false },
+        { id: "e", kind: "figure_text", text: "移动控制", box2d: [149, 750, 176, 794], rotation: 0, readingOrder: 4, translate: true },
+    ];
+    const normalizationRotation = resolveTranslatedFigureNormalizationRotation(blocks);
+    assert.equal(normalizationRotation, 90);
+
+    const overlay = buildTranslatedFigureOverlaySvg(
+        blocks,
+        { seg_a: "Transmission 1 port", seg_b: "Outward overflow buffer", seg_c: "Transmission 1 monitor" },
+        [100, 0, 900, 1000],
+        1000,
+        800,
+        {},
+        normalizationRotation,
+    )!;
+    assert.match(overlay, /rotate\(270 /);
+    assert.match(overlay, /Transmission 1 port/);
+});
+
 test("translated figure overlay resolves persisted layout blocks by block id", () => {
     const cachedLabel: TranslationLayoutBlock = {
         id: "page-3-block-007",

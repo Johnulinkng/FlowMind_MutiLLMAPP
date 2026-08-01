@@ -8,6 +8,7 @@ name: Deploy test once
 # trigger: materialize translated figure overlays before API export composition
 # trigger: normalize translation margins, figure coordinates, and structured exports
 # trigger: keep figure-only translated pages on one exported page
+# trigger: infer whole-diagram orientation from physical glyph geometry
 
 on:
   push:

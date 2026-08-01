@@ -302,8 +302,35 @@ export function resolveTranslationLayoutFigureNormalizationRotation(
     }
   }
   const dominant = [...counts.entries()].sort((left, right) => right[1] - left[1])[0];
-  if (!dominant || dominant[1] / figureTextBlocks.length < 0.65) return 0;
-  return (360 - dominant[0]) as TranslationLayoutNormalizationRotation;
+  if (dominant && dominant[1] / figureTextBlocks.length >= 0.65) {
+    return (360 - dominant[0]) as TranslationLayoutNormalizationRotation;
+  }
+
+  // A layout provider can return the physical visible-glyph boxes correctly
+  // while omitting rotation metadata for an entire sideways patent drawing.
+  // Treat a strong page-level majority of tall, narrow text runs as the same
+  // clockwise quarter-turn used by the source scan. Comparing only directional
+  // boxes avoids rotating ordinary pages that contain a mix of short labels.
+  let tall = 0;
+  let wide = 0;
+  for (const block of figureTextBlocks) {
+    if (block.rotation !== 0) continue;
+    const height = Math.max(1, block.box2d[2] - block.box2d[0]);
+    const width = Math.max(1, block.box2d[3] - block.box2d[1]);
+    if (height >= width * 1.35) tall += 1;
+    if (width >= height * 1.35) wide += 1;
+  }
+  const directional = tall + wide;
+  if (
+    tall >= 3
+    && directional >= 3
+    && tall / directional >= 0.72
+    && tall / figureTextBlocks.length >= 0.3
+  ) {
+    return 90;
+  }
+
+  return 0;
 }
 
 const TRANSLATION_LAYOUT_MEDIA_KINDS = new Set<TranslationLayoutBlockKind>([

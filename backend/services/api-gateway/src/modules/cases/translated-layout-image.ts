@@ -38,6 +38,7 @@ export function buildTranslatedFigureOverlaySvg(
     imageWidth: number,
     imageHeight: number,
     translationBlockTargets: Readonly<Record<string, string>> = {},
+    normalizationRotation: 0 | 90 | 180 | 270 = 0,
 ): string | null {
     const cropHeight = Math.max(1, cropBox2d[2] - cropBox2d[0]);
     const cropWidth = Math.max(1, cropBox2d[3] - cropBox2d[1]);
@@ -55,7 +56,14 @@ export function buildTranslatedFigureOverlaySvg(
         const top = ((visualBox[0] - cropBox2d[0]) / cropHeight) * imageHeight;
         const width = Math.max(8, ((visualBox[3] - visualBox[1]) / cropWidth) * imageWidth);
         const height = Math.max(8, ((visualBox[2] - visualBox[0]) / cropHeight) * imageHeight);
-        const rotated = block.rotation === 90 || block.rotation === 270;
+        const effectiveRotation = block.rotation || (
+            normalizationRotation === 90
+                ? 270
+                : normalizationRotation === 270
+                    ? 90
+                    : normalizationRotation
+        );
+        const rotated = effectiveRotation === 90 || effectiveRotation === 270;
         const drawWidth = rotated ? height : width;
         const drawHeight = rotated ? width : height;
         const { lines, fontSize, lineHeight } = fitTranslatedFigureText(
@@ -69,8 +77,8 @@ export function buildTranslatedFigureOverlaySvg(
         const tspans = lines.map((line, index) =>
             `<tspan x="${centerX.toFixed(2)}" y="${(textTop + index * lineHeight).toFixed(2)}">${escapeSvgText(line)}</tspan>`
         ).join("");
-        const rotation = block.rotation
-            ? ` transform="rotate(${block.rotation} ${centerX.toFixed(2)} ${centerY.toFixed(2)})"`
+        const rotation = effectiveRotation
+            ? ` transform="rotate(${effectiveRotation} ${centerX.toFixed(2)} ${centerY.toFixed(2)})"`
             : "";
         const paddingX = Math.max(4, Math.min(14, width * 0.08));
         const paddingY = Math.max(4, Math.min(14, height * 0.12));

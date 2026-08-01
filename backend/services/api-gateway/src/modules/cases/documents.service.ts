@@ -3768,7 +3768,7 @@ export class DocumentsService {
         const cropSignature = crypto
             .createHash("sha256")
             .update(JSON.stringify({
-                rendererVersion: "translated-layout-v3",
+                rendererVersion: "translated-layout-v4",
                 page: page.pageNumber,
                 regionKey,
                 cropBox2d,
@@ -3826,6 +3826,7 @@ export class DocumentsService {
                     right - left,
                     bottom - top,
                     translationBlockTargets,
+                    normalizationRotation,
                 );
                 if (overlay) {
                     renderedRegion = await compositeTranslatedFigureOverlay(renderedRegion, overlay);
