@@ -645,18 +645,21 @@ export function buildTranslatedFigureOverlaySvg(
         ));
         const coverHeight = Math.max(1, Math.min(imageHeight - coverTop, height + paddingY * 2));
 
-        return [
-            `<rect x="${coverLeft.toFixed(2)}" y="${coverTop.toFixed(2)}" `
+        return [{
+            cover: `<rect x="${coverLeft.toFixed(2)}" y="${coverTop.toFixed(2)}" `
                 + `width="${coverWidth.toFixed(2)}" `
                 + `height="${coverHeight.toFixed(2)}" `
-                + `rx="1.5" fill="#ffffff"/>`
-                + `<text${rotation} x="${centerX.toFixed(2)}" y="${centerY.toFixed(2)}" `
+                + `rx="1.5" fill="#ffffff"/>`,
+            text: `<text${rotation} x="${centerX.toFixed(2)}" y="${centerY.toFixed(2)}" `
                 + `fill="#111111" font-family="Noto Sans CJK SC, WenQuanYi Zen Hei, Droid Sans Fallback, sans-serif" `
                 + `font-size="${fontSize.toFixed(2)}" font-weight="500" text-anchor="middle" dominant-baseline="middle">${tspans}</text>`,
-        ];
+        }];
     });
     if (overlays.length === 0) return null;
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${imageWidth}" height="${imageHeight}" viewBox="0 0 ${imageWidth} ${imageHeight}">${overlays.join("")}</svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${imageWidth}" height="${imageHeight}" viewBox="0 0 ${imageWidth} ${imageHeight}">`
+        + overlays.map(overlay => overlay.cover).join("")
+        + overlays.map(overlay => overlay.text).join("")
+        + `</svg>`;
 }
 
 function fitTranslatedFigureText(

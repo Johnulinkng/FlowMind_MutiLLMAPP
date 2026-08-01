@@ -3998,7 +3998,7 @@ export class DocumentsService {
         const cropSignature = crypto
             .createHash("sha256")
             .update(JSON.stringify({
-                rendererVersion: "translated-layout-v14",
+                rendererVersion: "translated-layout-v15",
                 page: page.pageNumber,
                 regionKey,
                 cropBox2d,
@@ -4178,13 +4178,51 @@ export class DocumentsService {
                 normalizationRotation,
                 fallbackTranslatedBlocks,
             );
-            const correctionBlocks = new Map<string, TranslationLayoutBlock>();
+            const correctionBlocks: TranslationLayoutBlock[] = [];
+            const correctionTargets: Record<string, string> = {};
+            const allCorrectionTargets = { ...sourceCorrections.targets, ...residualCorrections.targets };
             for (const block of [...sourceCorrections.blocks, ...residualCorrections.blocks]) {
-                correctionBlocks.set(block.id, block);
+                const target = allCorrectionTargets[block.id];
+                if (!target) continue;
+                const existingIndex = correctionBlocks.findIndex(existing => {
+                    if (correctionTargets[existing.id] !== target) return false;
+                    const overlapWidth = Math.max(
+                        0,
+                        Math.min(existing.box2d[3], block.box2d[3]) - Math.max(existing.box2d[1], block.box2d[1]),
+                    );
+                    const overlapHeight = Math.max(
+                        0,
+                        Math.min(existing.box2d[2], block.box2d[2]) - Math.max(existing.box2d[0], block.box2d[0]),
+                    );
+                    if (overlapWidth > 0 && overlapHeight > 0) return true;
+                    const distance = Math.hypot(
+                        (existing.box2d[0] + existing.box2d[2] - block.box2d[0] - block.box2d[2]) / 2,
+                        (existing.box2d[1] + existing.box2d[3] - block.box2d[1] - block.box2d[3]) / 2,
+                    );
+                    return distance <= 40;
+                });
+                if (existingIndex < 0) {
+                    const uniqueId = correctionTargets[block.id]
+                        ? `${block.id}-${correctionBlocks.length + 1}`
+                        : block.id;
+                    correctionBlocks.push({ ...block, id: uniqueId, segmentId: uniqueId });
+                    correctionTargets[uniqueId] = target;
+                    continue;
+                }
+                const existing = correctionBlocks[existingIndex]!;
+                correctionBlocks[existingIndex] = {
+                    ...existing,
+                    box2d: [
+                        Math.min(existing.box2d[0], block.box2d[0]),
+                        Math.min(existing.box2d[1], block.box2d[1]),
+                        Math.max(existing.box2d[2], block.box2d[2]),
+                        Math.max(existing.box2d[3], block.box2d[3]),
+                    ],
+                };
             }
             const corrections = {
-                blocks: Array.from(correctionBlocks.values()),
-                targets: { ...sourceCorrections.targets, ...residualCorrections.targets },
+                blocks: correctionBlocks,
+                targets: correctionTargets,
                 eraseBoxes: [...sourceCorrections.eraseBoxes, ...residualCorrections.eraseBoxes],
             };
             const coverOverlay = buildTranslatedFigureCoverOverlaySvg(

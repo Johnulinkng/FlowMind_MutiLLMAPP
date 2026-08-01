@@ -84,6 +84,21 @@ test("translated figure overlay replaces source labels inside the raster image",
     assert.notDeepEqual(translated, source);
 });
 
+test("translated figure overlay draws every cover before any translated text", () => {
+    const blocks: TranslationLayoutBlock[] = [
+        { id: "a", segmentId: "a", kind: "figure_text", text: "甲", box2d: [100, 100, 150, 250], rotation: 0, readingOrder: 0, translate: true },
+        { id: "b", segmentId: "b", kind: "figure_text", text: "乙", box2d: [140, 220, 190, 370], rotation: 0, readingOrder: 1, translate: true },
+    ];
+    const overlay = buildTranslatedFigureOverlaySvg(
+        blocks,
+        { a: "First label", b: "Second label" },
+        [0, 0, 1000, 1000],
+        1000,
+        1000,
+    )!;
+    assert.ok(overlay.lastIndexOf("<rect") < overlay.indexOf("<text"));
+});
+
 test("translated figure overlay preserves rotated label orientation", () => {
     const label: TranslationLayoutBlock = {
         id: "rotated-label",
