@@ -199,7 +199,7 @@ export function resolveTranslatedFigureResidualCorrections(
         grouped.set(relocatedKey, {
             source: matched.source,
             box2d: normalizationRotation && matched.textRank === 1
-                ? expandFigureBoxDownward(matchedBox, 28)
+                ? expandFigureBoxTrailingAxis(matchedBox, 28)
                 : matchedBox,
             rotation: residual.rotation,
             target: replacement,
@@ -351,12 +351,12 @@ function unionFigureBoxes(left: TranslationLayoutBox, right: TranslationLayoutBo
     ];
 }
 
-function expandFigureBoxDownward(box: TranslationLayoutBox, padding: number): TranslationLayoutBox {
+function expandFigureBoxTrailingAxis(box: TranslationLayoutBox, padding: number): TranslationLayoutBox {
     return [
         box[0],
         box[1],
-        Math.min(1000, box[2] + padding),
-        box[3],
+        box[2],
+        Math.min(1000, box[3] + padding),
     ];
 }
 

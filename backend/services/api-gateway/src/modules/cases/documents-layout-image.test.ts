@@ -411,7 +411,8 @@ test("sideways residual fragments receive trailing-axis cover tolerance", () => 
         crop,
         90,
     );
-    assert.equal(corrections.blocks[0]?.box2d[2], 478);
+    assert.equal(corrections.blocks[0]?.box2d[2], 450);
+    assert.equal(corrections.blocks[0]?.box2d[3], 678);
 });
 
 test("translated figure renderer drops a shorter same-location title duplicate", () => {
