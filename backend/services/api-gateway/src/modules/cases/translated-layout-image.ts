@@ -132,7 +132,9 @@ export function buildTranslatedFigureOverlaySvg(
         const rotation = effectiveRotation
             ? ` transform="rotate(${effectiveRotation} ${centerX.toFixed(2)} ${centerY.toFixed(2)})"`
             : "";
-        const paddingX = Math.max(4, Math.min(14, width * 0.08));
+        const paddingX = rotated
+            ? Math.max(4, Math.min(14, width * 0.08))
+            : Math.max(6, Math.min(20, Math.max(width * 0.1, height * 0.8)));
         const paddingY = Math.max(4, Math.min(14, height * 0.12));
         const coverLeft = Math.max(0, left - paddingX);
         const coverTop = Math.max(0, top - paddingY);
@@ -159,7 +161,7 @@ function fitTranslatedFigureText(
     height: number,
 ): { lines: string[]; fontSize: number; lineHeight: number } {
     const words = text.split(/\s+/).filter(Boolean);
-    const units = words.length > 1 ? words : Array.from(text);
+    const units = words.length > 1 ? words : [text];
     const maxLines = Math.max(1, Math.min(4, Math.floor(height / 8)));
     let best = { lines: [text], fontSize: 5, lineHeight: 6 };
 

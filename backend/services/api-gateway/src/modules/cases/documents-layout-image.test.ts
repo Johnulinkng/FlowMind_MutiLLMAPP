@@ -77,6 +77,29 @@ test("translated figure overlay preserves rotated label orientation", () => {
     assert.ok(overlay.replace(/<[^>]+>/g, "").includes("Firewall"));
 });
 
+test("a single translated word remains on one line in a narrow figure label", () => {
+    const block: TranslationLayoutBlock = {
+        id: "figure-caption",
+        kind: "figure_text",
+        text: "图",
+        box2d: [300, 400, 330, 430],
+        rotation: 0,
+        readingOrder: 0,
+        translate: true,
+        segmentId: "caption",
+    };
+    const overlay = buildTranslatedFigureOverlaySvg(
+        [block],
+        { caption: "Figure" },
+        [100, 0, 900, 1000],
+        1000,
+        800,
+    )!;
+
+    assert.match(overlay, />Figure<\/tspan>/);
+    assert.doesNotMatch(overlay, />Figur<\/tspan>/);
+});
+
 test("legacy quarter-turned OCR runs shift back over their visible glyphs", () => {
     assert.deepEqual(
         resolveTranslationLayoutVisualBox({
