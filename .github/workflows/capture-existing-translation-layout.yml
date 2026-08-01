@@ -1,11 +1,6 @@
 name: Capture existing translation layout
-# capture: fresh v17 verification for the reported Chinese patent
 
 on:
-  push:
-    branches: [dev]
-    paths:
-      - .github/workflows/capture-existing-translation-layout.yml
   workflow_dispatch:
     inputs:
       session_id:
@@ -28,26 +23,19 @@ permissions:
 jobs:
   capture:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           ref: dev
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install benchmark dependencies
-        run: npm ci --ignore-scripts
-
       - name: Capture the persisted Canvas, translated figures, DOCX, and PDF
         env:
           FLOWMIND_BENCH_IDENTIFIER: ${{ secrets.ADMIN_EMAIL }}
           FLOWMIND_BENCH_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
-          CAPTURE_SESSION_ID: ${{ inputs.session_id || 'session_aef520117e084d2ea6cd3aaee59cc094' }}
-          CAPTURE_CASE_ID: ${{ inputs.case_id || 'temp_benchmark_translation_1785502403021' }}
-          CAPTURE_PAGES: ${{ inputs.pages || '2,14,19' }}
+          CAPTURE_SESSION_ID: ${{ inputs.session_id }}
+          CAPTURE_CASE_ID: ${{ inputs.case_id }}
+          CAPTURE_PAGES: ${{ inputs.pages }}
         run: |
           node scripts/capture-existing-translation-layout.mjs \
             --api-base-url https://test.flowmind.love \
@@ -56,49 +44,9 @@ jobs:
             --pages "$CAPTURE_PAGES" \
             --output-dir benchmarks/results/existing-translation-layout
 
-      - name: Re-run the same source with fresh v17 exact extraction
-        env:
-          FLOWMIND_BENCH_IDENTIFIER: ${{ secrets.ADMIN_EMAIL }}
-          FLOWMIND_BENCH_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
-        run: |
-          set -o pipefail
-          node scripts/benchmark-flowmind.mjs \
-            --no-docker-up \
-            --scenarios translation \
-            --api-base-url https://test.flowmind.love \
-            --attachments benchmarks/results/existing-translation-layout/source.pdf \
-            --translation-target-language English \
-            --output benchmarks/results/fresh-v17-translation.json \
-            --artifact-output-dir benchmarks/results/fresh-v17-artifacts \
-            --stream-timeout-ms 3600000 \
-            --fresh-extraction 2>&1 | tee benchmarks/results/fresh-v17-translation.log
-
-      - name: Capture fresh v17 page renderings
-        env:
-          FLOWMIND_BENCH_IDENTIFIER: ${{ secrets.ADMIN_EMAIL }}
-          FLOWMIND_BENCH_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
-        shell: pwsh
-        run: |
-          $report = Get-Content -Raw benchmarks/results/fresh-v17-translation.json | ConvertFrom-Json
-          $scenario = $report.scenarios | Where-Object { $_.id -eq "translation" } | Select-Object -First 1
-          if (-not $scenario.ok) { throw "Fresh v17 translation benchmark failed" }
-          if ($scenario.data.canvasAudit.reconciliation.status -ne "passed") { throw "Fresh v17 reconciliation failed" }
-          if ($scenario.data.canvasAudit.layout.pageCount -ne 23) { throw "Expected 23 translated layout pages" }
-          node scripts/capture-existing-translation-layout.mjs `
-            --api-base-url https://test.flowmind.love `
-            --session-id $scenario.data.sessionId `
-            --case-id $scenario.data.caseId `
-            --pages "1,2,3,16,19,23" `
-            --output-dir benchmarks/results/fresh-v17-capture
-
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: existing-translation-layout-${{ github.run_id }}
-          path: |
-            benchmarks/results/existing-translation-layout
-            benchmarks/results/fresh-v17-translation.*
-            benchmarks/results/fresh-v17-translation-*.rendered.md
-            benchmarks/results/fresh-v17-artifacts
-            benchmarks/results/fresh-v17-capture
+          path: benchmarks/results/existing-translation-layout
           if-no-files-found: error

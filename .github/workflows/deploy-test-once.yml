@@ -5,8 +5,17 @@ on:
     branches: [dev]
     paths:
       - .github/workflows/deploy-test-once.yml
+      - backend/services/agent-orchestrator/**
+      - backend/services/api-gateway/**
+      - data/translation-standards/**
       - deploy/deploy-prebuilt-test.sh
       - deploy/docker-compose.yml
+      - frontend/pretext/**
+      - frontend/web/**
+      - package-lock.json
+      - package.json
+      - packages/contracts/**
+      - tsconfig.base.json
   workflow_dispatch:
 
 permissions:
@@ -68,6 +77,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Validate Compose configuration
+        shell: bash
+        run: docker compose --env-file deploy/.env.example -f deploy/docker-compose.yml config --quiet
+
       - name: Pull immutable images and restart test services
         shell: bash
         env:
@@ -94,8 +107,10 @@ jobs:
               deployed=1
               break
             fi
-            echo "SSH deploy attempt ${attempt}/5 failed; retrying after 15 seconds."
-            sleep 15
+            if [ "$attempt" -lt 5 ]; then
+              echo "SSH deploy attempt ${attempt}/5 failed; retrying after 15 seconds."
+              sleep 15
+            fi
           done
           test "$deployed" -eq 1
 
