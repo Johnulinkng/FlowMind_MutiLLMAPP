@@ -44,8 +44,10 @@ import {
 import { assessCatalogSourceQuality } from "./catalog-source-quality";
 import {
     buildTranslatedFigureOverlaySvg,
+    buildTranslatedFigureCoverOverlaySvg,
     compositeTranslatedFigureOverlay,
     containsCjkText,
+    dedupeTranslatedFigureBlocks,
     mergeCroppedFigureLayoutAudits,
     resolveTranslatedFigureResidualCorrections,
     resolveTranslatedFigureNormalizationRotation,
@@ -3912,6 +3914,7 @@ export class DocumentsService {
             figureTextBlocks,
             translationTargets,
             translationBlockTargets,
+            layout?.pages.flatMap(layoutPage => layoutPage.blocks) ?? [],
         );
     }
 
@@ -3936,6 +3939,7 @@ export class DocumentsService {
             page.blocks.filter(block => block.kind === "figure_text"),
             translationTargets,
             translationBlockTargets,
+            layout?.pages.flatMap(layoutPage => layoutPage.blocks) ?? [],
         );
     }
 
@@ -3965,10 +3969,16 @@ export class DocumentsService {
         translatedBlocks: TranslationLayoutBlock[] = [],
         translationTargets: Readonly<Record<string, string>> = {},
         translationBlockTargets: Readonly<Record<string, string>> = {},
+        fallbackTranslatedBlocks: TranslationLayoutBlock[] = [],
     ): Promise<string> {
-        const normalizationRotation = resolveTranslatedFigureNormalizationRotation(translatedBlocks);
+        const effectiveTranslatedBlocks = dedupeTranslatedFigureBlocks(
+            translatedBlocks,
+            translationTargets,
+            translationBlockTargets,
+        );
+        const normalizationRotation = resolveTranslatedFigureNormalizationRotation(effectiveTranslatedBlocks);
         const translatedPayload: Record<string, string> = {};
-        for (const block of translatedBlocks) {
+        for (const block of effectiveTranslatedBlocks) {
             const target = String(
                 (block.segmentId ? translationTargets[block.segmentId] : undefined)
                 ?? translationBlockTargets[block.id]
@@ -3976,20 +3986,30 @@ export class DocumentsService {
             );
             if (target.trim()) translatedPayload[block.id] = target;
         }
+        const fallbackTranslationDictionary = fallbackTranslatedBlocks.flatMap(block => {
+            if (block.kind !== "figure_text" || !block.translate || !containsCjkText(block.text)) return [];
+            const target = String(
+                (block.segmentId ? translationTargets[block.segmentId] : undefined)
+                ?? translationBlockTargets[block.id]
+                ?? "",
+            ).trim();
+            return target ? [[block.text, target]] : [];
+        });
         const cropSignature = crypto
             .createHash("sha256")
             .update(JSON.stringify({
-                rendererVersion: "translated-layout-v12",
+                rendererVersion: "translated-layout-v13",
                 page: page.pageNumber,
                 regionKey,
                 cropBox2d,
                 normalizationRotation,
-                translatedBlockGeometry: translatedBlocks.map(block => ({
+                translatedBlockGeometry: effectiveTranslatedBlocks.map(block => ({
                     id: block.id,
                     box2d: block.box2d,
                     rotation: block.rotation,
                 })),
                 translatedPayload,
+                fallbackTranslationDictionary,
             }))
             .digest("hex")
             .slice(0, 20);
@@ -4027,7 +4047,7 @@ export class DocumentsService {
                 }
 
                 await fs.mkdir(blockDir, { recursive: true });
-                let renderedRegion = await sharp(pageImagePath).extract({
+                const sourceRegion = await sharp(pageImagePath).extract({
                         left,
                         top,
                         width: right - left,
@@ -4035,8 +4055,17 @@ export class DocumentsService {
                     })
                     .png()
                     .toBuffer();
+                let normalizedSourcePipeline = sharp(sourceRegion);
+                if (normalizationRotation) {
+                    normalizedSourcePipeline = normalizedSourcePipeline.rotate(
+                        normalizationRotation,
+                        { background: "#ffffff" },
+                    );
+                }
+                const normalizedSourceRegion = await normalizedSourcePipeline.png().toBuffer();
+                let renderedRegion = sourceRegion;
                 const overlay = buildTranslatedFigureOverlaySvg(
-                    translatedBlocks,
+                    effectiveTranslatedBlocks,
                     translationTargets,
                     cropBox2d,
                     right - left,
@@ -4052,7 +4081,7 @@ export class DocumentsService {
                     pipeline = pipeline.rotate(normalizationRotation, { background: "#ffffff" });
                 }
                 renderedRegion = await pipeline.png().toBuffer();
-                if (overlay && translatedBlocks.some(block =>
+                if (overlay && effectiveTranslatedBlocks.some(block =>
                     block.kind === "figure_text"
                     && block.translate
                     && containsCjkText(block.text)
@@ -4060,13 +4089,15 @@ export class DocumentsService {
                 )) {
                     renderedRegion = await this.repairTranslatedFigureResiduals(
                         renderedRegion,
+                        normalizedSourceRegion,
                         blockDir,
                         cropSignature,
-                        translatedBlocks,
+                        effectiveTranslatedBlocks,
                         translationTargets,
                         translationBlockTargets,
                         cropBox2d,
                         normalizationRotation,
+                        fallbackTranslatedBlocks,
                     );
                 }
                 await fs.writeFile(outputPath, renderedRegion);
@@ -4084,6 +4115,7 @@ export class DocumentsService {
 
     private async repairTranslatedFigureResiduals(
         renderedRegion: Buffer,
+        sourceRegion: Buffer,
         blockDir: string,
         cropSignature: string,
         translatedBlocks: TranslationLayoutBlock[],
@@ -4091,6 +4123,7 @@ export class DocumentsService {
         translationBlockTargets: Readonly<Record<string, string>>,
         cropBox2d: TranslationLayoutBox,
         normalizationRotation: 0 | 90 | 180 | 270,
+        fallbackTranslatedBlocks: TranslationLayoutBlock[],
     ): Promise<Buffer> {
         const layoutPrompt = await this.getDocumentLayoutOcrPrompt();
         if (!layoutPrompt || getDocumentOcrProvider() !== "gemini") return renderedRegion;
@@ -4098,10 +4131,10 @@ export class DocumentsService {
         const nativePath = path.join(blockDir, `residual-native-${cropSignature}.png`);
         const enhancedPath = path.join(blockDir, `residual-enhanced-${cropSignature}.png`);
         try {
-            await fs.writeFile(nativePath, renderedRegion);
-            const metadata = await sharp(renderedRegion).metadata();
+            await fs.writeFile(nativePath, sourceRegion);
+            const metadata = await sharp(sourceRegion).metadata();
             if (!metadata.width || !metadata.height) return renderedRegion;
-            await sharp(renderedRegion)
+            await sharp(sourceRegion)
                 .resize({
                     width: Math.max(1, Math.round(metadata.width * 1.6)),
                     height: Math.max(1, Math.round(metadata.height * 1.6)),
@@ -4129,7 +4162,16 @@ export class DocumentsService {
                 translationBlockTargets,
                 cropBox2d,
                 normalizationRotation,
+                fallbackTranslatedBlocks,
             );
+            const coverOverlay = buildTranslatedFigureCoverOverlaySvg(
+                corrections.eraseBoxes,
+                metadata.width,
+                metadata.height,
+            );
+            if (coverOverlay) {
+                renderedRegion = await compositeTranslatedFigureOverlay(renderedRegion, coverOverlay);
+            }
             const correctionOverlay = buildTranslatedFigureOverlaySvg(
                 corrections.blocks,
                 corrections.targets,

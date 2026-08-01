@@ -84,6 +84,7 @@ export function containsCjkText(value: string): boolean {
 export interface TranslatedFigureResidualCorrections {
     blocks: TranslationLayoutBlock[];
     targets: Record<string, string>;
+    eraseBoxes: TranslationLayoutBox[];
 }
 
 export function resolveTranslatedFigureResidualCorrections(
@@ -93,8 +94,9 @@ export function resolveTranslatedFigureResidualCorrections(
     translationBlockTargets: Readonly<Record<string, string>>,
     cropBox2d: TranslationLayoutBox,
     normalizationRotation: TranslationLayoutNormalizationRotation,
+    fallbackSourceBlocks: TranslationLayoutBlock[] = [],
 ): TranslatedFigureResidualCorrections {
-    const sourceCandidates = sourceBlocks.flatMap(block => {
+    const buildSourceCandidate = (block: TranslationLayoutBlock, currentCrop: boolean) => {
         if (block.kind !== "figure_text" || !block.translate || !containsCjkText(block.text)) return [];
         const target = String(
             (block.segmentId ? translationTargets[block.segmentId] : undefined)
@@ -105,14 +107,24 @@ export function resolveTranslatedFigureResidualCorrections(
         return [{
             block,
             target,
-            normalizedBox: mapSourceFigureBoxToNormalizedCrop(
-                resolveTranslationLayoutVisualBox(block),
-                cropBox2d,
-                normalizationRotation,
-            ),
+            normalizedBox: currentCrop
+                ? mapSourceFigureBoxToNormalizedCrop(
+                    resolveTranslationLayoutVisualBox(block),
+                    cropBox2d,
+                    normalizationRotation,
+                )
+                : undefined,
         }];
-    });
-    if (sourceCandidates.length === 0) return { blocks: [], targets: {} };
+    };
+    const currentCandidates = sourceBlocks.flatMap(block => buildSourceCandidate(block, true));
+    const currentIds = new Set(currentCandidates.map(candidate => candidate.block.id));
+    const sourceCandidates = [
+        ...currentCandidates,
+        ...fallbackSourceBlocks
+            .filter(block => !currentIds.has(block.id))
+            .flatMap(block => buildSourceCandidate(block, false)),
+    ];
+    if (sourceCandidates.length === 0) return { blocks: [], targets: {}, eraseBoxes: [] };
 
     const grouped = new Map<string, {
         source: (typeof sourceCandidates)[number];
@@ -120,39 +132,68 @@ export function resolveTranslatedFigureResidualCorrections(
         rotation: 0 | 90 | 180 | 270;
         target: string;
     }>();
+    const validatedCurrentIds = new Set<string>();
+    const relocatedCurrentIds = new Set<string>();
+    let relocatedIndex = 0;
     for (const residual of residualPages.flatMap(page => page.blocks)) {
         if (residual.kind !== "figure_text" || !containsCjkText(residual.text)) continue;
         const residualIdentity = compactFigureLabel(residual.text);
         const matched = sourceCandidates
             .map(source => {
-                const distance = figureLabelCenterDistance(source.normalizedBox, residual.box2d);
-                if (!figureLabelsShareLocation(source.normalizedBox, residual.box2d, distance)) return undefined;
+                const distance = source.normalizedBox
+                    ? figureLabelCenterDistance(source.normalizedBox, residual.box2d)
+                    : Number.POSITIVE_INFINITY;
+                const sharesLocation = Boolean(
+                    source.normalizedBox
+                    && figureLabelsShareLocation(source.normalizedBox, residual.box2d, distance)
+                );
                 const sourceIdentity = compactFigureLabel(source.block.text);
                 const textRank = residualIdentity === sourceIdentity
                     ? 0
                     : residualIdentity.includes(sourceIdentity) || sourceIdentity.includes(residualIdentity)
                         ? 1
                         : 2;
-                return { source, distance, textRank };
+                if (!sharesLocation && textRank > 1) return undefined;
+                return { source, distance, textRank, sharesLocation };
             })
             .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry))
-            .sort((left, right) => left.textRank - right.textRank || left.distance - right.distance)[0];
+            .sort((left, right) =>
+                left.textRank - right.textRank
+                || Number(right.sharesLocation) - Number(left.sharesLocation)
+                || left.distance - right.distance
+            )[0];
         if (!matched) continue;
+        if (matched.sharesLocation && matched.source.normalizedBox) {
+            validatedCurrentIds.add(matched.source.block.id);
+        } else if (matched.source.normalizedBox) {
+            relocatedCurrentIds.add(matched.source.block.id);
+        }
 
         const replacement = replaceSourceTextWithTarget(
             residual.text,
             matched.source.block.text,
             matched.source.target,
         );
-        const existing = grouped.get(matched.source.block.id);
+        const spatialKey = matched.sharesLocation ? matched.source.block.id : undefined;
+        const relocatedKey = spatialKey ?? Array.from(grouped.entries()).find(([, existing]) =>
+            existing.target === replacement
+            && figureLabelsShareLocation(
+                existing.box2d,
+                residual.box2d,
+                figureLabelCenterDistance(existing.box2d, residual.box2d),
+            )
+        )?.[0] ?? `${matched.source.block.id}-relocated-${relocatedIndex += 1}`;
+        const existing = grouped.get(relocatedKey);
         if (existing) {
             existing.box2d = unionFigureBoxes(existing.box2d, residual.box2d);
             if (replacement.length > existing.target.length) existing.target = replacement;
             continue;
         }
-        grouped.set(matched.source.block.id, {
+        grouped.set(relocatedKey, {
             source: matched.source,
-            box2d: unionFigureBoxes(matched.source.normalizedBox, residual.box2d),
+            box2d: matched.sharesLocation && matched.source.normalizedBox
+                ? unionFigureBoxes(matched.source.normalizedBox, residual.box2d)
+                : residual.box2d,
             rotation: residual.rotation,
             target: replacement,
         });
@@ -172,7 +213,82 @@ export function resolveTranslatedFigureResidualCorrections(
         });
         targets[id] = correction.target;
     }
-    return { blocks, targets };
+    const eraseBoxes = currentCandidates.flatMap(candidate => {
+        if (validatedCurrentIds.has(candidate.block.id) || !candidate.normalizedBox) return [];
+        if (relocatedCurrentIds.has(candidate.block.id)) return [candidate.normalizedBox];
+        const identity = compactFigureLabel(candidate.block.text);
+        const matchingGroup = currentCandidates.filter(other =>
+            compactFigureLabel(other.block.text) === identity
+            && other.target === candidate.target
+        );
+        if (
+            matchingGroup.length < 2
+            || !matchingGroup.some(other => validatedCurrentIds.has(other.block.id))
+        ) {
+            return [];
+        }
+        return [candidate.normalizedBox];
+    });
+    return { blocks, targets, eraseBoxes };
+}
+
+export function dedupeTranslatedFigureBlocks(
+    blocks: TranslationLayoutBlock[],
+    translationTargets: Readonly<Record<string, string>>,
+    translationBlockTargets: Readonly<Record<string, string>>,
+): TranslationLayoutBlock[] {
+    const targetFor = (block: TranslationLayoutBlock) => String(
+        (block.segmentId ? translationTargets[block.segmentId] : undefined)
+        ?? translationBlockTargets[block.id]
+        ?? "",
+    ).trim();
+    return blocks.filter(block => {
+        if (block.kind !== "figure_text" || !block.translate) return true;
+        const identity = compactFigureLabel(block.text);
+        const targetIdentity = compactFigureLabel(targetFor(block));
+        if (!identity || !targetIdentity) return true;
+        return !blocks.some(other => {
+            if (other === block || other.kind !== "figure_text" || !other.translate) return false;
+            const otherIdentity = compactFigureLabel(other.text);
+            const otherTargetIdentity = compactFigureLabel(targetFor(other));
+            if (
+                otherIdentity.length <= identity.length
+                || otherTargetIdentity.length <= targetIdentity.length
+                || !otherIdentity.includes(identity)
+                || !otherTargetIdentity.includes(targetIdentity)
+            ) {
+                return false;
+            }
+            return figureLabelsShareLocation(
+                block.box2d,
+                other.box2d,
+                figureLabelCenterDistance(block.box2d, other.box2d),
+            );
+        });
+    });
+}
+
+export function buildTranslatedFigureCoverOverlaySvg(
+    boxes: TranslationLayoutBox[],
+    imageWidth: number,
+    imageHeight: number,
+): string | null {
+    if (boxes.length === 0) return null;
+    const rectangles = boxes.map(box => {
+        const left = (box[1] / 1000) * imageWidth;
+        const top = (box[0] / 1000) * imageHeight;
+        const width = Math.max(8, ((box[3] - box[1]) / 1000) * imageWidth);
+        const height = Math.max(8, ((box[2] - box[0]) / 1000) * imageHeight);
+        const paddingX = Math.max(14, Math.min(36, width * 0.8));
+        const paddingY = Math.max(8, Math.min(24, height * 0.8));
+        const coverLeft = Math.max(0, left - paddingX);
+        const coverTop = Math.max(0, top - paddingY);
+        const coverWidth = Math.min(imageWidth - coverLeft, width + paddingX * 2);
+        const coverHeight = Math.min(imageHeight - coverTop, height + paddingY * 2);
+        return `<rect x="${coverLeft.toFixed(2)}" y="${coverTop.toFixed(2)}" `
+            + `width="${coverWidth.toFixed(2)}" height="${coverHeight.toFixed(2)}" fill="#ffffff"/>`;
+    });
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${imageWidth}" height="${imageHeight}" viewBox="0 0 ${imageWidth} ${imageHeight}">${rectangles.join("")}</svg>`;
 }
 
 function replaceSourceTextWithTarget(residual: string, source: string, target: string): string {

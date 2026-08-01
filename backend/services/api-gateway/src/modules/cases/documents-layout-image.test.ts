@@ -11,6 +11,7 @@ import {
     buildTranslatedFigureOverlaySvg,
     compositeTranslatedFigureOverlay,
     containsCjkText,
+    dedupeTranslatedFigureBlocks,
     mapCroppedFigureBoxToSourcePage,
     mapNormalizedFigureBoxToSource,
     mapSourceFigureBoxToNormalizedCrop,
@@ -341,6 +342,52 @@ test("translated figure residual repair reuses only spatially matched source tra
     assert.ok(corrections.blocks.every(block => block.id !== "residual-repair-unrelated"));
     assert.equal(containsCjkText("Application port 2"), false);
     assert.equal(containsCjkText("应用程序端口2"), true);
+});
+
+test("translated figure source audit relocates known text and erases an unvalidated duplicate", () => {
+    const currentBlocks: TranslationLayoutBlock[] = [
+        { id: "wrong-caption", segmentId: "wrong", kind: "figure_text", text: "图", box2d: [200, 300, 230, 350], rotation: 0, readingOrder: 0, translate: true },
+        { id: "right-caption", segmentId: "right", kind: "figure_text", text: "图", box2d: [700, 300, 730, 350], rotation: 0, readingOrder: 1, translate: true },
+        { id: "shifted-control", segmentId: "control", kind: "figure_text", text: "移动控制", box2d: [300, 700, 340, 820], rotation: 0, readingOrder: 2, translate: true },
+    ];
+    const fallbackBlocks: TranslationLayoutBlock[] = [
+        { id: "known-status", segmentId: "status", kind: "figure_text", text: "状态收集器", box2d: [0, 0, 10, 10], rotation: 0, readingOrder: 0, translate: true },
+    ];
+    const auditPage: TranslationLayoutPage = {
+        pageNumber: 1,
+        width: 1000,
+        height: 1000,
+        blocks: [
+            { id: "actual-caption", kind: "figure_text", text: "图 2", box2d: [700, 300, 730, 380], rotation: 0, readingOrder: 0, translate: true },
+            { id: "actual-status", kind: "figure_text", text: "状态收集器", box2d: [100, 100, 140, 260], rotation: 0, readingOrder: 1, translate: true },
+            { id: "actual-control", kind: "figure_text", text: "移动控制", box2d: [500, 700, 540, 820], rotation: 0, readingOrder: 2, translate: true },
+        ],
+    };
+    const corrections = resolveTranslatedFigureResidualCorrections(
+        [auditPage],
+        currentBlocks,
+        { wrong: "Figure", right: "Figure", control: "Mobile control", status: "Status collector" },
+        {},
+        [0, 0, 1000, 1000],
+        0,
+        fallbackBlocks,
+    );
+    assert.equal(corrections.targets["residual-repair-right-caption"], "Figure 2");
+    assert.ok(Object.values(corrections.targets).includes("Status collector"));
+    assert.deepEqual(corrections.eraseBoxes, [[200, 300, 230, 350], [300, 700, 340, 820]]);
+});
+
+test("translated figure renderer drops a shorter same-location title duplicate", () => {
+    const blocks: TranslationLayoutBlock[] = [
+        { id: "complete", segmentId: "complete-segment", kind: "figure_text", text: "图 7C", box2d: [470, 361, 491, 470], rotation: 0, readingOrder: 0, translate: true },
+        { id: "short", segmentId: "short-segment", kind: "figure_text", text: "图", box2d: [470, 362, 491, 389], rotation: 0, readingOrder: 1, translate: true },
+    ];
+    const deduped = dedupeTranslatedFigureBlocks(
+        blocks,
+        { "complete-segment": "FIG. 7C", "short-segment": "FIG." },
+        {},
+    );
+    assert.deepEqual(deduped.map(block => block.id), ["complete"]);
 });
 
 test("cropped figure refinement updates matching labels without dropping unmatched labels", () => {
