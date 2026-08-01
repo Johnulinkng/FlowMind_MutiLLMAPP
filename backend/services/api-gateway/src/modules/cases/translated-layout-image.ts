@@ -33,7 +33,6 @@ export function mergeNormalizedFigureLayout(
     normalizedPage: TranslationLayoutPage,
     normalizationRotation: TranslationLayoutNormalizationRotation,
 ): TranslationLayoutPage {
-    if (!normalizationRotation) return sourcePage;
     const normalizedFigureBlocks = normalizedPage.blocks.filter(block =>
         block.kind === "figure" || block.kind === "figure_text"
     );

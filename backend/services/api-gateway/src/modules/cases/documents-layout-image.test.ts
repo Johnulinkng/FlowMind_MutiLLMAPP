@@ -249,6 +249,38 @@ test("upright figure refinement replaces unreliable sideways OCR coordinates", (
     assert.ok(merged.blocks.every(block => block.id !== "wrong-a"));
 });
 
+test("raster figure refinement also replaces shifted coordinates on an upright page", () => {
+    const sourcePage: TranslationLayoutPage = {
+        pageNumber: 23,
+        width: 1000,
+        height: 1000,
+        blocks: [
+            { id: "body", kind: "paragraph", text: "Drawings", box2d: [50, 100, 80, 300], rotation: 0, readingOrder: 0, translate: true },
+            { id: "figure", kind: "figure", text: "", box2d: [100, 200, 500, 800], rotation: 0, readingOrder: 1, translate: false },
+            { id: "shifted-a", kind: "figure_text", text: "Label A", box2d: [160, 400, 180, 520], rotation: 0, readingOrder: 2, translate: true },
+            { id: "shifted-b", kind: "figure_text", text: "Label B", box2d: [260, 400, 280, 520], rotation: 0, readingOrder: 3, translate: true },
+            { id: "shifted-c", kind: "figure_text", text: "Label C", box2d: [360, 400, 380, 520], rotation: 0, readingOrder: 4, translate: true },
+        ],
+    };
+    const rasterPage: TranslationLayoutPage = {
+        pageNumber: 23,
+        width: 1000,
+        height: 1000,
+        blocks: [
+            { id: "raster-figure", kind: "figure", text: "", box2d: [100, 200, 500, 800], rotation: 0, readingOrder: 0, translate: false },
+            { id: "raster-a", kind: "figure_text", text: "Label A", box2d: [160, 300, 180, 420], rotation: 0, readingOrder: 1, translate: true },
+            { id: "raster-b", kind: "figure_text", text: "Label B", box2d: [260, 300, 280, 420], rotation: 0, readingOrder: 2, translate: true },
+            { id: "raster-c", kind: "figure_text", text: "Label C", box2d: [360, 300, 380, 420], rotation: 0, readingOrder: 3, translate: true },
+        ],
+    };
+
+    const merged = mergeNormalizedFigureLayout(sourcePage, rasterPage, 0);
+    assert.equal(merged.blocks[0]?.id, "body");
+    assert.deepEqual(merged.blocks[2]?.box2d, [160, 300, 180, 420]);
+    assert.equal(merged.blocks[2]?.rotation, 0);
+    assert.ok(merged.blocks.every(block => block.id !== "shifted-a"));
+});
+
 test("translated figure overlay resolves persisted layout blocks by block id", () => {
     const cachedLabel: TranslationLayoutBlock = {
         id: "page-3-block-007",

@@ -295,7 +295,7 @@ export async function extractCompletePdfLayoutPages(
 const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || "openai-embedding";
 const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 1536) || 1536;
 const CASES_COLLECTION = "cases_collection";
-const EXACT_TEXT_STRUCTURE_VERSION = "pdf-layout-blocks-v18";
+const EXACT_TEXT_STRUCTURE_VERSION = "pdf-layout-blocks-v19";
 export const OFFICE_TRANSLATION_STYLE_MAP = [
     "p[style-name='Spec Title'] => h1:fresh",
     "p[style-name='Spec Heading'] => h2:fresh",
@@ -2190,7 +2190,7 @@ export class DocumentsService {
         };
     }
 
-    private async refineSidewaysFigureLayoutPages(
+    private async refineFigureLayoutPages(
         docId: string,
         pagePdfs: string[],
         pages: TranslationLayoutPage[],
@@ -2208,10 +2208,11 @@ export class DocumentsService {
                 normalizationRotation: resolveTranslatedFigureNormalizationRotation(page.blocks),
             }))
             .filter(candidate => {
-                if (!candidate.normalizationRotation) return false;
-                const labels = candidate.page.blocks.filter(block => block.kind === "figure_text");
-                return labels.length >= 3
-                    && !labels.some(block => block.rotation === 90 || block.rotation === 270);
+                const hasFigure = candidate.page.blocks.some(block => block.kind === "figure");
+                const labels = candidate.page.blocks.filter(block =>
+                    block.kind === "figure_text" && block.translate
+                );
+                return hasFigure && labels.length >= 3;
             });
         if (candidates.length === 0) {
             return { pages, requestCount: 0, inputDurationMs: {} };
@@ -2243,17 +2244,22 @@ export class DocumentsService {
                         await this.runCommand(
                             "pdftoppm",
                             ["-png", "-singlefile", "-r", "180", pagePdf, refinementPrefix],
-                            `Sideways figure render page ${candidate.pageIndex + 1}`,
+                            `Figure coordinate audit render page ${candidate.pageIndex + 1}`,
                         );
-                        await sharp(sourcePng)
-                            .rotate(candidate.normalizationRotation, { background: "#ffffff" })
-                            .png()
-                            .toFile(normalizedPng);
+                        const layoutInputPng = candidate.normalizationRotation
+                            ? normalizedPng
+                            : sourcePng;
+                        if (candidate.normalizationRotation) {
+                            await sharp(sourcePng)
+                                .rotate(candidate.normalizationRotation, { background: "#ffffff" })
+                                .png()
+                                .toFile(normalizedPng);
+                        }
                         requestCount += 1;
                         const extracted = await extractLayoutWithDocumentOcrBatch([{
                             id: inputId,
-                            localPath: normalizedPng,
-                            filename: path.basename(normalizedPng),
+                            localPath: layoutInputPng,
+                            filename: path.basename(layoutInputPng),
                         }], layoutPrompt, {
                             cancellationCheck: async () => this.isCancellationRequested(docId, parseMode),
                         });
@@ -2269,7 +2275,7 @@ export class DocumentsService {
                         }
                         refinedPages[candidate.pageIndex] = merged;
                         console.log(
-                            `[DocumentLayout] sideways_figure_refined docId=${docId} `
+                            `[DocumentLayout] figure_coordinates_refined docId=${docId} `
                             + `page=${candidate.pageIndex + 1} rotation=${candidate.normalizationRotation} `
                             + `labels=${normalizedPage.blocks.filter(block => block.kind === "figure_text").length}`,
                         );
@@ -2278,7 +2284,7 @@ export class DocumentsService {
                             throw error;
                         }
                         console.warn(
-                            `[DocumentLayout] sideways_figure_refinement_failed docId=${docId} `
+                            `[DocumentLayout] figure_coordinate_refinement_failed docId=${docId} `
                             + `page=${candidate.pageIndex + 1} error=${String(error?.message || error).slice(0, 500)}`,
                         );
                     } finally {
@@ -2491,7 +2497,7 @@ export class DocumentsService {
             layoutPrompt,
         );
         if (layoutResult.layout && layoutPrompt) {
-            const refinement = await this.refineSidewaysFigureLayoutPages(
+            const refinement = await this.refineFigureLayoutPages(
                 docId,
                 pagePdfs,
                 layoutResult.layout.pages,
