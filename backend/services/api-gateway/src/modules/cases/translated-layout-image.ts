@@ -110,15 +110,14 @@ export function mergeCroppedFigureLayoutAudits(
     cropBox2d: TranslationLayoutBox,
     normalizationRotation: TranslationLayoutNormalizationRotation,
 ): TranslationLayoutPage {
-    let merged = sourcePage;
-    for (const croppedPage of croppedPages) {
-        merged = mergeCroppedFigureLayout(
-            merged,
-            croppedPage,
+    const merged = croppedPages[0]
+        ? mergeCroppedFigureLayout(
+            sourcePage,
+            croppedPages[0],
             cropBox2d,
             normalizationRotation,
-        );
-    }
+        )
+        : sourcePage;
     if (croppedPages.length < 2) return merged;
 
     const sourceTextRotation = (360 - normalizationRotation) % 360 as 0 | 90 | 180 | 270;
@@ -154,7 +153,7 @@ export function mergeCroppedFigureLayoutAudits(
     ) + 1;
     const withCorroborated = [...merged.blocks];
     for (const candidate of corroborated) {
-        const alreadyPresent = withCorroborated.some(block =>
+        const sameLocationIndex = withCorroborated.findIndex(block =>
             block.kind === "figure_text"
             && block.translate === candidate.translate
             && figureLabelsShareLocation(
@@ -163,7 +162,24 @@ export function mergeCroppedFigureLayoutAudits(
                 figureLabelCenterDistance(block.box2d, candidate.box2d),
             )
         );
-        if (alreadyPresent) continue;
+        if (sameLocationIndex >= 0) {
+            const existing = withCorroborated[sameLocationIndex]!;
+            const existingIdentity = compactFigureLabel(existing.text);
+            const candidateIdentity = compactFigureLabel(candidate.text);
+            if (existingIdentity === candidateIdentity || existingIdentity.includes(candidateIdentity)) {
+                continue;
+            }
+            if (candidateIdentity.includes(existingIdentity)) {
+                withCorroborated[sameLocationIndex] = {
+                    ...existing,
+                    text: candidate.text,
+                    box2d: candidate.box2d,
+                    rotation: candidate.rotation,
+                    style: candidate.style ?? existing.style,
+                };
+                continue;
+            }
+        }
         withCorroborated.push({ ...candidate, readingOrder });
         readingOrder += 1;
     }
@@ -181,6 +197,7 @@ export function mergeCroppedFigureLayoutAudits(
         const duplicateIndex = accepted.findIndex(candidate =>
             candidate.kind === "figure_text"
             && candidate.translate
+            && compactFigureLabel(candidate.text) === compactFigureLabel(block.text)
             && figureLabelsShareLocation(
                 candidate.box2d,
                 block.box2d,
@@ -349,7 +366,7 @@ export function buildTranslatedFigureOverlaySvg(
         const rotation = effectiveRotation
             ? ` transform="rotate(${effectiveRotation} ${centerX.toFixed(2)} ${centerY.toFixed(2)})"`
             : "";
-        const paddingX = Math.max(6, Math.min(20, Math.max(width * 0.1, height * 0.8)));
+        const paddingX = Math.max(10, Math.min(32, Math.max(width * 0.16, height * 1.1)));
         const paddingBeforeX = rotated
             ? Math.max(16, Math.min(22, Math.max(width * 0.4, height * 0.14)))
             : paddingX;
@@ -358,7 +375,7 @@ export function buildTranslatedFigureOverlaySvg(
             : paddingX;
         const paddingY = rotated
             ? Math.max(4, Math.min(14, height * 0.12))
-            : Math.max(6, Math.min(12, height * 0.8));
+            : Math.max(8, Math.min(18, height * 1.1));
         const coverLeft = Math.max(0, left - paddingBeforeX);
         const coverTop = Math.max(0, top - paddingY);
         const coverWidth = Math.max(1, Math.min(

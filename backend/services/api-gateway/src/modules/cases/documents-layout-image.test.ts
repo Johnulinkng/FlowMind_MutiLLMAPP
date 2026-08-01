@@ -326,12 +326,14 @@ test("repeated cropped audits append only corroborated missing labels and remove
             { id: "figure", kind: "figure", text: "", box2d: [100, 100, 900, 900], rotation: 0, readingOrder: 0, translate: false },
             { id: "port-flat", kind: "figure_text", text: "传输2端口", box2d: [300, 300, 350, 390], rotation: 0, readingOrder: 1, translate: true },
             { id: "port-sideways", kind: "figure_text", text: "传输2端口", box2d: [302, 302, 352, 392], rotation: 270, readingOrder: 2, translate: true },
+            { id: "system-short", kind: "figure_text", text: "系统", box2d: [500, 500, 530, 570], rotation: 270, readingOrder: 3, translate: true },
         ],
     };
     const audit = (
         statusBox: TranslationLayoutBlock["box2d"],
         includeOneOff: boolean,
         includeStatus = true,
+        includeCompleteSystem = true,
     ): TranslationLayoutPage => ({
         pageNumber: 19,
         width: 1000,
@@ -348,13 +350,22 @@ test("repeated cropped audits append only corroborated missing labels and remove
                 readingOrder: 2,
                 translate: true,
             }] : []),
+            ...(includeCompleteSystem ? [{
+                id: "audit-system",
+                kind: "figure_text" as const,
+                text: "系统存储器",
+                box2d: [500, 463, 588, 500] as TranslationLayoutBlock["box2d"],
+                rotation: 0 as const,
+                readingOrder: 3,
+                translate: true,
+            }] : []),
             ...(includeOneOff ? [{
                 id: "audit-one-off",
                 kind: "figure_text" as const,
                 text: "单次误识别",
                 box2d: [100, 100, 140, 240] as TranslationLayoutBlock["box2d"],
                 rotation: 0 as const,
-                readingOrder: 3,
+                readingOrder: 4,
                 translate: true,
             }] : []),
         ],
@@ -363,7 +374,7 @@ test("repeated cropped audits append only corroborated missing labels and remove
     const merged = mergeCroppedFigureLayoutAudits(
         sourcePage,
         [
-            audit([450, 450, 500, 590], true, false),
+            audit([450, 450, 500, 590], true, false, false),
             audit([455, 448, 505, 588], false),
             audit([452, 451, 502, 591], false),
         ],
@@ -374,7 +385,37 @@ test("repeated cropped audits append only corroborated missing labels and remove
     assert.equal(translatedLabels.filter(block => block.text === "状态收集器").length, 1);
     assert.equal(translatedLabels.filter(block => block.text === "传输2端口").length, 1);
     assert.equal(translatedLabels.find(block => block.text === "传输2端口")?.rotation, 270);
+    assert.equal(translatedLabels.filter(block => block.text === "系统存储器").length, 1);
+    assert.ok(translatedLabels.every(block => block.text !== "系统"));
     assert.ok(translatedLabels.every(block => block.text !== "单次误识别"));
+});
+
+test("enhanced audit variants do not overwrite native-audit label coordinates", () => {
+    const sourcePage: TranslationLayoutPage = {
+        pageNumber: 1,
+        width: 1000,
+        height: 1000,
+        blocks: [
+            { id: "figure", kind: "figure", text: "", box2d: [0, 0, 1000, 1000], rotation: 0, readingOrder: 0, translate: false },
+            { id: "label", kind: "figure_text", text: "状态", box2d: [50, 50, 100, 200], rotation: 0, readingOrder: 1, translate: true },
+        ],
+    };
+    const audit = (box2d: TranslationLayoutBlock["box2d"]): TranslationLayoutPage => ({
+        pageNumber: 1,
+        width: 1000,
+        height: 1000,
+        blocks: [
+            { id: "audit-label", kind: "figure_text", text: "状态", box2d, rotation: 0, readingOrder: 0, translate: true },
+        ],
+    });
+
+    const merged = mergeCroppedFigureLayoutAudits(
+        sourcePage,
+        [audit([100, 200, 150, 350]), audit([300, 400, 350, 550]), audit([500, 600, 550, 750])],
+        [0, 0, 1000, 1000],
+        0,
+    );
+    assert.deepEqual(merged.blocks.find(block => block.id === "label")?.box2d, [100, 200, 150, 350]);
 });
 
 test("upright figure refinement replaces unreliable sideways OCR coordinates", () => {
