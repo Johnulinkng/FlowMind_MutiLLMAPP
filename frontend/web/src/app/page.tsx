@@ -2393,6 +2393,7 @@ export default function WorkbenchPage() {
   const didInitialActiveSessionSelectRef = useRef(false);
   const pendingSessionIdRef = useRef<string | null>(null);
   const canvasSaveRequestRef = useRef(0);
+  const canvasSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const adoptedPromotedCaseRef = useRef<string | null>(null);
 
   const navigateToShell = useCallback((view: ShellView) => {
@@ -3692,32 +3693,54 @@ export default function WorkbenchPage() {
 
     const requestId = ++canvasSaveRequestRef.current;
     setCanvasSaveStatus("saving");
-    try {
-      const res = await fetch(`/api/v1/sessions/${encodeURIComponent(sessionIdForPatch)}/canvas`, {
-        method: "PATCH",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          messageId: currentCanvasMessage?.persistedMessageId,
-          intent: canvasPanelContent.intent,
-          draft: patch.draft,
-          vfsFiles: patch.vfsFiles,
-        }),
-      });
-      if (!res.ok) throw new Error(`canvas_save_${res.status}`);
-      const payload = await res.json() as { messageId?: string };
-      const persistedMessageId = payload?.messageId;
-      if (persistedMessageId && currentCanvasKey) {
-        setChatMessages(prev => prev.map((message) =>
-          message.id === currentCanvasKey ? { ...message, persistedMessageId } : message
-        ));
+    const requestBody = JSON.stringify({
+      messageId: currentCanvasMessage?.persistedMessageId,
+      intent: canvasPanelContent.intent,
+      draft: patch.draft,
+      vfsFiles: patch.vfsFiles,
+    });
+    const persistPatch = async (): Promise<boolean> => {
+      const retryDelays = [350, 1000, 2200];
+      try {
+        for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
+          const res = await fetch(`/api/v1/sessions/${encodeURIComponent(sessionIdForPatch)}/canvas`, {
+            method: "PATCH",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: requestBody,
+          });
+          if (res.ok) {
+            const payload = await res.json() as { messageId?: string };
+            const persistedMessageId = payload?.messageId;
+            if (persistedMessageId && currentCanvasKey) {
+              setChatMessages(prev => prev.map((message) =>
+                message.id === currentCanvasKey ? { ...message, persistedMessageId } : message
+              ));
+            }
+            if (requestId === canvasSaveRequestRef.current) setCanvasSaveStatus("saved");
+            return true;
+          }
+
+          const retryable = res.status === 404
+            || res.status === 409
+            || res.status === 425
+            || res.status === 429
+            || res.status >= 500;
+          if (!retryable || attempt === retryDelays.length) {
+            throw new Error(`canvas_save_${res.status}`);
+          }
+          await new Promise<void>(resolve => window.setTimeout(resolve, retryDelays[attempt]));
+        }
+        return false;
+      } catch {
+        if (requestId === canvasSaveRequestRef.current) setCanvasSaveStatus("error");
+        return false;
       }
-      if (requestId === canvasSaveRequestRef.current) setCanvasSaveStatus("saved");
-      return true;
-    } catch {
-      if (requestId === canvasSaveRequestRef.current) setCanvasSaveStatus("error");
-      return false;
-    }
+    };
+
+    const queuedSave = canvasSaveQueueRef.current.then(persistPatch, persistPatch);
+    canvasSaveQueueRef.current = queuedSave.then(() => undefined, () => undefined);
+    return queuedSave;
   }, [activeSessionId, state.sessionId, currentCanvasKey, canvasStorageKey, canvasPanelContent, currentCanvasMessage?.persistedMessageId]);
 
   const handleCloseCanvas = collapseCanvas;
@@ -4026,9 +4049,9 @@ export default function WorkbenchPage() {
             <span className={`fm-status-pill ${caseTone(activeCase)}`}>{caseWorkflowLabel(activeCase)}</span>
             <button className="fm-case-command" onClick={handleNewChat}><Plus size={14} /> 新会话</button>
             {hasCanvasAvailable && (
-              <span className={`fm-save-state ${canvasSaveStatus}`}>
+              <span className={`fm-save-state ${canvasSaveStatus}`} title={canvasSaveStatus === "error" ? "草稿仍保留在当前页面；再次编辑会自动重试同步" : undefined}>
                 <Save size={13} />
-                {canvasSaveStatus === "saving" ? "正在保存" : canvasSaveStatus === "error" ? "保存失败" : canvasSaveStatus === "saved" ? "已保存" : "自动保存"}
+                {canvasSaveStatus === "saving" ? "草稿同步中" : canvasSaveStatus === "error" ? "草稿未同步" : canvasSaveStatus === "saved" ? "草稿已同步" : "草稿自动同步"}
               </span>
             )}
           </div>

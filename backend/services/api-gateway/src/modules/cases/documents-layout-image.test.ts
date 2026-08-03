@@ -66,6 +66,7 @@ test("translated figure overlay replaces source labels inside the raster image",
     assert.match(overlay, /Application program port control/);
     assert.doesNotMatch(overlay, /应用程序端口控制/);
     assert.match(overlay, /<rect /);
+    assert.match(overlay, /<rect x="194\.00" y="196\.00" width="432\.00" height="88\.00"/);
 
     const source = await sharp({
         create: {

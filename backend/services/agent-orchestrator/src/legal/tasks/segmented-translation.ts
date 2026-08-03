@@ -8,6 +8,7 @@ import type {
     TranslationSegmentMeta,
     TranslationSourceExtractionAudit,
 } from "@flowmind/contracts";
+import { resolveTranslationLayoutColumnPlan } from "@flowmind/contracts";
 import * as crypto from "node:crypto";
 import { chatCompletion, isNonRetryableLLMError, type LLMMessage } from "../llm/client";
 import { resolveModelByRole } from "../llm/model-routing";
@@ -759,9 +760,7 @@ export function buildSegmentsFromLayout(
         .map(page => ({
             ...page,
             blocks: mergeWrappedLayoutParagraphBlocks(
-                page.blocks
-                    .slice()
-                    .sort((left, right) => left.readingOrder - right.readingOrder),
+                resolveTranslationLayoutColumnPlan(page.blocks).orderedBlocks,
             )
                 .map(block => {
                     if (!block.translate || !block.text.trim()) return { ...block, segmentId: undefined };

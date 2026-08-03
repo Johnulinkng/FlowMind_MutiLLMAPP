@@ -134,6 +134,53 @@ test("DOCX export keeps translated tables and live header/footer text as Word st
     assert.doesNotMatch(footerXml, /<w:drawing>/);
 });
 
+test("DOCX export restores two patent columns and geometric heading order", async () => {
+    const layout: TranslationLayoutDocument = {
+        version: 1,
+        docId: "doc-two-column",
+        source: "gemini_layout",
+        pages: [{
+            pageNumber: 15,
+            width: 1000,
+            height: 1000,
+            blocks: [
+                { id: "right-1", kind: "paragraph", text: "[0010] Right one.", box2d: [80, 530, 150, 920], rotation: 0, readingOrder: 0, translate: true, segmentId: "seg_right_1" },
+                { id: "right-2", kind: "paragraph", text: "[0011] Right two.", box2d: [180, 530, 250, 920], rotation: 0, readingOrder: 1, translate: true, segmentId: "seg_right_2" },
+                { id: "right-3", kind: "paragraph", text: "[0012] Right three.", box2d: [280, 530, 350, 920], rotation: 0, readingOrder: 2, translate: true, segmentId: "seg_right_3" },
+                { id: "left-1", kind: "paragraph", text: "[0001] Left one.", box2d: [250, 80, 320, 470], rotation: 0, readingOrder: 3, translate: true, segmentId: "seg_left_1" },
+                { id: "left-2", kind: "paragraph", text: "[0002] Left two.", box2d: [350, 80, 420, 470], rotation: 0, readingOrder: 4, translate: true, segmentId: "seg_left_2" },
+                { id: "summary", kind: "heading", text: "SUMMARY OF THE INVENTION", box2d: [480, 120, 535, 430], rotation: 0, readingOrder: 16, translate: true, segmentId: "seg_summary" },
+                { id: "title", kind: "title", text: "INFORMATION PROCESSING APPARATUS", box2d: [35, 95, 110, 455], rotation: 0, readingOrder: 17, translate: true, segmentId: "seg_title", style: { bold: true, fontScale: "xl", align: "center" } },
+                { id: "background", kind: "heading", text: "BACKGROUND OF THE INVENTION", box2d: [145, 125, 200, 425], rotation: 0, readingOrder: 18, translate: true, segmentId: "seg_background", style: { bold: true, align: "center" } },
+            ],
+        }],
+    };
+    const documentsService = { getDocumentTranslationLayout: async () => layout };
+    const service = new ExportService(documentsService as any);
+    const buffer = await service.exportDocx("case-two-column", "", {
+        translationLayoutDocId: layout.docId,
+        translationTargets: {
+            seg_title: "信息处理设备",
+            seg_background: "背景技术",
+            seg_left_1: "[0001] 左栏第一段。",
+            seg_left_2: "[0002] 左栏第二段。",
+            seg_summary: "发明内容",
+            seg_right_1: "[0010] 右栏第一段。",
+            seg_right_2: "[0011] 右栏第二段。",
+            seg_right_3: "[0012] 右栏第三段。",
+        },
+    });
+    const documentXml = new PizZip(buffer).file("word/document.xml")?.asText() || "";
+
+    assert.match(documentXml, /<w:cols[^>]*w:num="2"/);
+    assert.match(documentXml, /<w:br w:type="column"\/>/);
+    assert.ok(documentXml.indexOf("信息处理设备") < documentXml.indexOf("背景技术"));
+    assert.ok(documentXml.indexOf("背景技术") < documentXml.indexOf("[0001] 左栏第一段。"));
+    assert.ok(documentXml.indexOf("发明内容") < documentXml.indexOf("[0010] 右栏第一段。"));
+    assert.match(documentXml, /信息处理设备/);
+    assert.match(documentXml, /<w:b\/>/);
+});
+
 test("DOCX export emits an enclosing diagram once when OCR also returns tiny figure fragments", async () => {
     const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "flowmind-export-test-"));
     const imagePath = path.join(tempDir, "figure.png");

@@ -679,7 +679,14 @@ export function buildTranslatedFigureOverlaySvg(
         const rotation = effectiveRotation
             ? ` transform="rotate(${effectiveRotation} ${centerX.toFixed(2)} ${centerY.toFixed(2)})"`
             : "";
-        const paddingX = Math.max(10, Math.min(32, Math.max(width * 0.16, height * 1.1)));
+        // Horizontal labels usually sit inside flowchart cells. A generous
+        // white rectangle removes the cell border and connector lines along
+        // with the source glyphs, so keep ordinary covers tight to the OCR
+        // glyph box. Quarter-turned patent labels retain their asymmetric
+        // tolerance because those providers report a shifted pre-rotation box.
+        const paddingX = rotated
+            ? Math.max(10, Math.min(32, Math.max(width * 0.16, height * 1.1)))
+            : Math.max(2, Math.min(6, Math.max(width * 0.035, height * 0.2)));
         const paddingBeforeX = rotated
             ? Math.max(16, Math.min(22, Math.max(width * 0.4, height * 0.14)))
             : paddingX;
@@ -688,7 +695,7 @@ export function buildTranslatedFigureOverlaySvg(
             : paddingX;
         const paddingY = rotated
             ? Math.max(4, Math.min(14, height * 0.12))
-            : Math.max(8, Math.min(18, height * 1.1));
+            : Math.max(1.5, Math.min(4, height * 0.18));
         const coverLeft = Math.max(0, left - paddingBeforeX);
         const coverTop = Math.max(0, top - paddingY);
         const coverWidth = Math.max(1, Math.min(

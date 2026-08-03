@@ -602,6 +602,12 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
     const [openSuggestionIndex, setOpenSuggestionIndex] = useState<number | null>(null);
     const [savedTermParaIndices, setSavedTermParaIndices] = useState<Set<number>>(new Set());
     const [bulkSavingTerms, setBulkSavingTerms] = useState(false);
+    const [terminologyAutoSave, setTerminologyAutoSave] = useState(false);
+    const [terminologySaveError, setTerminologySaveError] = useState<string | null>(null);
+    const [savingTermCandidateIds, setSavingTermCandidateIds] = useState<Set<string>>(new Set());
+    const savingTermCandidateIdsRef = useRef<Set<string>>(new Set());
+    const autoSavingTermParagraphsRef = useRef<Set<number>>(new Set());
+    const failedAutoSaveBatchesRef = useRef<Set<string>>(new Set());
 
     // Click-outside to close term suggestion popover
     useEffect(() => {
@@ -1774,62 +1780,86 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
         saveCurrentStateToVfs(undefined, nextSuggestions, undefined, undefined, undefined);
     }
 
-    async function saveCandidatesForParagraph(idx: number, candidateIds?: string[]) {
-        const suggestion = termSuggestions[idx];
-        if (!suggestion) return;
+    async function saveCandidatesForParagraph(idx: number, candidateIds?: string[]): Promise<boolean> {
+        const suggestion = termSuggestionsRef.current[idx];
+        if (!suggestion) return true;
         const idSet = candidateIds ? new Set(candidateIds) : null;
         const candidates = suggestion.candidates.filter(candidate =>
             candidate.status === "suggested" &&
             (!idSet || idSet.has(candidate.id)) &&
+            !savingTermCandidateIdsRef.current.has(candidate.id) &&
             candidate.sourceTerm.trim() &&
             candidate.targetTerm.trim()
         );
-        if (candidates.length === 0) return;
+        if (candidates.length === 0) return true;
 
-        const res = await fetch("/api/v1/terminology/bulk", {
-            method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                terms: candidates.map(candidate => ({
-                    terms: termsForEntry(candidate),
-                    zh: termValue(candidate, "zh") || undefined,
-                    en: termValue(candidate, "en") || undefined,
-                    ja: termValue(candidate, "ja") || undefined,
-                    ko: termValue(candidate, "ko") || undefined,
-                    domain: candidate.domain?.trim() || "通用",
-                    source: "translation",
-                    sourceLanguage: candidate.sourceLanguage,
-                    targetLanguage: candidate.targetLanguage,
-                    confidence: candidate.confidence,
-                    confirmationLevel: "confirmed",
-                })),
-            }),
-        });
-        if (!res.ok) throw new Error("Failed to save terminology");
-        const data = await res.json();
-        updateTerminologyTerms(prev => mergeTerminologyTerms(prev as TermEntry[], data.terms ?? []));
+        const savingIds = new Set(savingTermCandidateIdsRef.current);
+        for (const candidate of candidates) savingIds.add(candidate.id);
+        savingTermCandidateIdsRef.current = savingIds;
+        setSavingTermCandidateIds(savingIds);
+        setTerminologySaveError(null);
 
-        const nextSavedIndices = new Set(savedTermParaIndices).add(idx);
-        setSavedTermParaIndices(nextSavedIndices);
-        setOpenSuggestionIndex(null);
+        try {
+            const res = await fetch("/api/v1/terminology/bulk", {
+                method: "POST",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    terms: candidates.map(candidate => ({
+                        terms: termsForEntry(candidate),
+                        zh: termValue(candidate, "zh") || undefined,
+                        en: termValue(candidate, "en") || undefined,
+                        ja: termValue(candidate, "ja") || undefined,
+                        ko: termValue(candidate, "ko") || undefined,
+                        domain: candidate.domain?.trim() || "通用",
+                        source: "translation",
+                        sourceLanguage: candidate.sourceLanguage,
+                        targetLanguage: candidate.targetLanguage,
+                        confidence: candidate.confidence,
+                        confirmationLevel: "confirmed",
+                    })),
+                }),
+            });
+            if (!res.ok) {
+                const message = await res.text().catch(() => "");
+                throw new Error(message || `术语库返回 ${res.status}`);
+            }
+            const data = await res.json();
+            updateTerminologyTerms(prev => mergeTerminologyTerms(prev as TermEntry[], data.terms ?? []));
 
-        const savedIds = new Set(candidates.map(candidate => candidate.id));
-        const nextSuggestion: ParagraphTermSuggestion = {
-            ...suggestion,
-            candidates: suggestion.candidates.map(candidate =>
-                savedIds.has(candidate.id)
-                    ? { ...candidate, status: "saved" as const }
-                    : candidate
-            ),
-        };
-        const nextSuggestions: Record<number, ParagraphTermSuggestion> = {
-            ...termSuggestions,
-            [idx]: nextSuggestion
-        };
-        setTermSuggestions(nextSuggestions);
+            const nextSavedIndices = new Set(savedTermParaIndicesRef.current).add(idx);
+            savedTermParaIndicesRef.current = nextSavedIndices;
+            setSavedTermParaIndices(nextSavedIndices);
+            setOpenSuggestionIndex(null);
 
-        saveCurrentStateToVfs(undefined, nextSuggestions, nextSavedIndices, undefined, undefined);
+            const latestSuggestion = termSuggestionsRef.current[idx] ?? suggestion;
+            const savedIds = new Set(candidates.map(candidate => candidate.id));
+            const nextSuggestion: ParagraphTermSuggestion = {
+                ...latestSuggestion,
+                candidates: latestSuggestion.candidates.map(candidate =>
+                    savedIds.has(candidate.id)
+                        ? { ...candidate, status: "saved" as const }
+                        : candidate
+                ),
+            };
+            const nextSuggestions: Record<number, ParagraphTermSuggestion> = {
+                ...termSuggestionsRef.current,
+                [idx]: nextSuggestion,
+            };
+            termSuggestionsRef.current = nextSuggestions;
+            setTermSuggestions(nextSuggestions);
+            saveCurrentStateToVfs(undefined, nextSuggestions, nextSavedIndices, undefined, undefined);
+            return true;
+        } catch (error) {
+            const message = error instanceof Error ? error.message : "术语保存失败";
+            setTerminologySaveError(`术语未保存：${message}`);
+            return false;
+        } finally {
+            const remainingIds = new Set(savingTermCandidateIdsRef.current);
+            for (const candidate of candidates) remainingIds.delete(candidate.id);
+            savingTermCandidateIdsRef.current = remainingIds;
+            setSavingTermCandidateIds(remainingIds);
+        }
     }
 
     async function saveAllSuggestedTerms() {
@@ -1868,7 +1898,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
             return (
                 <div className="term-applied-badge">
                     <Check size={12} />
-                    <span>{saved.length} 个词库词已自动应用</span>
+                    <span>{saved.length} 个术语已加入词库并应用</span>
                 </div>
             );
         }
@@ -1902,6 +1932,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                     <div className="term-suggestion-popover">
                         <div className="term-popover-header">术语对照</div>
                         {suggestion.error && <div className="term-suggestion-error">{suggestion.error}</div>}
+                        {terminologySaveError && <div className="term-suggestion-error">{terminologySaveError}</div>}
                         {suggestion.loading && <div className="term-suggestion-empty">正在从修改中提取可复用表达...</div>}
                         {!suggestion.loading && allCandidates.length === 0 && (
                             <div className="term-suggestion-empty">{suggestion.diffs && suggestion.diffs.length > 0 ? "检测到修改内容，但未能匹配到原文对应术语。" : "这次修改更像语气或格式调整，暂未生成词库项。"}</div>
@@ -1949,8 +1980,15 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                                         <span className="term-skipped-label">已跳过</span>
                                     ) : (
                                         <>
-                                            <button type="button" className="term-action-save" onClick={() => void saveCandidatesForParagraph(idx, [candidate.id])}>
-                                                <Check size={12} /> 保存到词库
+                                            <button
+                                                type="button"
+                                                className="term-action-save"
+                                                disabled={terminologyAutoSave || savingTermCandidateIds.has(candidate.id)}
+                                                onClick={() => void saveCandidatesForParagraph(idx, [candidate.id])}
+                                                title={terminologyAutoSave ? "术语自动保存已开启" : "保存到术语库"}
+                                            >
+                                                {savingTermCandidateIds.has(candidate.id) ? <Loader2 size={12} className="spin" /> : <Check size={12} />}
+                                                {terminologyAutoSave ? "自动模式" : savingTermCandidateIds.has(candidate.id) ? "保存中" : "保存到词库"}
                                             </button>
                                             <button type="button" className="term-action-skip" onClick={() => markCandidateSkipped(idx, candidate.id)}>
                                                 跳过
@@ -1961,8 +1999,13 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                             </div>
                         ))}
                         {pending.length > 1 && (
-                            <button className="term-save-all-popover" type="button" onClick={() => void saveCandidatesForParagraph(idx)}>
-                                全部保存到词库
+                            <button
+                                className="term-save-all-popover"
+                                type="button"
+                                disabled={terminologyAutoSave || bulkSavingTerms}
+                                onClick={() => void saveCandidatesForParagraph(idx)}
+                            >
+                                {terminologyAutoSave ? "已开启术语自动保存" : "全部保存到词库"}
                             </button>
                         )}
                     </div>
@@ -2984,6 +3027,29 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
         return renderParagraphWithDiffs(text, activeCandidates);
     }
 
+    useEffect(() => {
+        if (!terminologyAutoSave) return;
+        for (const [rawIndex, suggestion] of Object.entries(termSuggestions)) {
+            const idx = Number(rawIndex);
+            const candidates = suggestion.candidates.filter(candidate =>
+                candidate.status === "suggested"
+                && candidate.sourceTerm.trim()
+                && candidate.targetTerm.trim()
+            );
+            if (suggestion.loading || candidates.length === 0 || autoSavingTermParagraphsRef.current.has(idx)) {
+                continue;
+            }
+            const batchKey = `${idx}:${candidates.map(candidate => candidate.id).join("|")}`;
+            if (failedAutoSaveBatchesRef.current.has(batchKey)) continue;
+            autoSavingTermParagraphsRef.current.add(idx);
+            void saveCandidatesForParagraph(idx, candidates.map(candidate => candidate.id))
+                .then(saved => {
+                    if (!saved) failedAutoSaveBatchesRef.current.add(batchKey);
+                })
+                .finally(() => autoSavingTermParagraphsRef.current.delete(idx));
+        }
+    }, [terminologyAutoSave, termSuggestions]);
+
     function renderInteractiveTranslationParagraph(
         idx: number,
         para: string,
@@ -3445,7 +3511,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                 <span className={`art-indicator${isGenerating ? " live" : ""}`} title={isGenerating ? "Generating" : "Ready"} />
                 {!isGenerating && saveStatus !== "idle" && (
                     <span className={`canvas-save-indicator ${saveStatus}`}>
-                        {saveStatus === "saving" ? "正在保存" : saveStatus === "error" ? "保存失败" : "已保存"}
+                        {saveStatus === "saving" ? "草稿同步中" : saveStatus === "error" ? "草稿未同步" : "草稿已同步"}
                     </span>
                 )}
 
@@ -3501,8 +3567,31 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                 
                 <div style={{ flex: 1 }} />
 
+                {activeTab === "document" && isTranslation && (
+                    <button
+                        className={`art-header-command term-auto-save-toggle${terminologyAutoSave ? " active" : ""}`}
+                        type="button"
+                        aria-pressed={terminologyAutoSave}
+                        onClick={() => {
+                            failedAutoSaveBatchesRef.current.clear();
+                            setTerminologySaveError(null);
+                            setTerminologyAutoSave(value => !value);
+                        }}
+                        title={`术语自动保存：${terminologyAutoSave ? "已开启" : "已关闭"}`}
+                    >
+                        <Sparkles size={13} />
+                        <span>自动</span>
+                    </button>
+                )}
+
                 {activeTab === "document" && isTranslation && pendingSuggestionCount() > 0 && (
-                    <button className="art-header-command" type="button" disabled={bulkSavingTerms} onClick={() => void saveAllSuggestedTerms()} title="保存检测到的术语修改">
+                    <button
+                        className={`art-header-command term-manual-save${!terminologyAutoSave ? " active" : ""}`}
+                        type="button"
+                        disabled={terminologyAutoSave || bulkSavingTerms}
+                        onClick={() => void saveAllSuggestedTerms()}
+                        title={terminologyAutoSave ? "术语自动保存已开启" : "手动保存检测到的术语修改"}
+                    >
                         <BookOpen size={14} />
                         <span>{pendingSuggestionCount()}</span>
                     </button>
@@ -3548,7 +3637,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                         // aligned source-target comparison view.
                         if (isTranslation && !isExpanded) {
                             setActiveTab("document");
-                            setTranslationViewMode("compare");
+                            setTranslationViewMode(canRenderTranslationLayout ? "layout" : "compare");
                         }
                         setIsExpanded(v => !v);
                     }}

@@ -103,6 +103,42 @@ test("Segmented translation: segmentation and batching", async (t) => {
         assert.strictEqual(result.layoutDocument.pages[0]?.blocks[1]?.segmentId, "seg_0002");
     });
 
+    await t.test("repairs a two-column patent reading order before assigning segment ids", () => {
+        const result = buildSegmentsFromLayout({
+            version: 1,
+            docId: "doc-scrambled-columns",
+            source: "gemini_layout",
+            pages: [{
+                pageNumber: 15,
+                width: 1000,
+                height: 1000,
+                blocks: [
+                    { id: "right-1", kind: "paragraph", text: "[0010] Right one.", box2d: [80, 530, 150, 920], rotation: 0, readingOrder: 0, translate: true },
+                    { id: "right-2", kind: "paragraph", text: "[0011] Right two.", box2d: [180, 530, 250, 920], rotation: 0, readingOrder: 1, translate: true },
+                    { id: "right-3", kind: "paragraph", text: "[0012] Right three.", box2d: [280, 530, 350, 920], rotation: 0, readingOrder: 2, translate: true },
+                    { id: "left-1", kind: "paragraph", text: "[0001] Left one.", box2d: [250, 80, 320, 470], rotation: 0, readingOrder: 3, translate: true },
+                    { id: "left-2", kind: "paragraph", text: "[0002] Left two.", box2d: [350, 80, 420, 470], rotation: 0, readingOrder: 4, translate: true },
+                    { id: "summary", kind: "heading", text: "SUMMARY OF THE INVENTION", box2d: [480, 120, 535, 430], rotation: 0, readingOrder: 16, translate: true },
+                    { id: "title", kind: "title", text: "INFORMATION PROCESSING APPARATUS", box2d: [35, 95, 110, 455], rotation: 0, readingOrder: 17, translate: true },
+                    { id: "background", kind: "heading", text: "BACKGROUND OF THE INVENTION", box2d: [145, 125, 200, 425], rotation: 0, readingOrder: 18, translate: true },
+                ],
+            }],
+        });
+
+        assert.deepStrictEqual(result.segments.map(segment => segment.layoutBlockId), [
+            "title",
+            "background",
+            "left-1",
+            "left-2",
+            "summary",
+            "right-1",
+            "right-2",
+            "right-3",
+        ]);
+        assert.strictEqual(result.segments[0]?.headingLevel, 1);
+        assert.strictEqual(result.segments[1]?.headingLevel, 2);
+    });
+
     await t.test("coalesces patent OCR line boxes into one semantic paragraph block", () => {
         const result = buildSegmentsFromLayout({
             version: 1,

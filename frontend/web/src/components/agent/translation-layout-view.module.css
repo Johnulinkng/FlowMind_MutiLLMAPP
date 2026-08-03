@@ -120,6 +120,7 @@
     min-height: 100%;
     flex-direction: column;
     background: #fff;
+    container-type: inline-size;
 }
 
 .livePageBand {
@@ -210,6 +211,18 @@
     padding: 1.5% 0 4%;
 }
 
+.targetColumn {
+    min-width: 0;
+}
+
+.twoColumnFlow {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3.5%;
+    align-items: start;
+    padding: 1.5% 4% 4%;
+}
+
 .targetFlowBlock {
     position: relative;
     min-width: 12%;
@@ -224,6 +237,20 @@
     min-height: 36px;
     overflow: visible;
     background: #fff;
+}
+
+.targetFlowBlock[data-layout-kind="title"] :global(.translation-paragraph-block) {
+    font-size: clamp(14px, 1.45vw, 21px);
+    font-weight: 750;
+    line-height: 1.2;
+    text-align: center;
+}
+
+.targetFlowBlock[data-layout-kind="heading"] :global(.translation-paragraph-block) {
+    font-size: clamp(12px, 1.12vw, 17px);
+    font-weight: 700;
+    line-height: 1.25;
+    text-align: center;
 }
 
 .targetFlowBlock.activeTarget :global(.translation-paragraph-block) {
@@ -361,6 +388,14 @@
 
 .mediaInlineEditor :global(.term-suggestion-popover) {
     z-index: 12;
+}
+
+@container (max-width: 660px) {
+    .twoColumnFlow {
+        grid-template-columns: 1fr;
+        gap: 0;
+        padding-inline: 4%;
+    }
 }
 
 @media (max-width: 900px) {

@@ -81,6 +81,41 @@ test("interactive translation layout keeps stable segment mapping and page order
   );
 });
 
+test("two-column patent pages use geometry when OCR sends section titles after the last paragraph", () => {
+  const blocks: TranslationLayoutDocument["pages"][number]["blocks"] = [
+    { id: "right-1", kind: "paragraph", text: "[0010] Right one", box2d: [80, 530, 150, 920], rotation: 0, readingOrder: 0, translate: true, segmentId: "seg_right_1" },
+    { id: "right-2", kind: "paragraph", text: "[0011] Right two", box2d: [180, 530, 250, 920], rotation: 0, readingOrder: 1, translate: true, segmentId: "seg_right_2" },
+    { id: "right-3", kind: "paragraph", text: "[0012] Right three", box2d: [280, 530, 350, 920], rotation: 0, readingOrder: 2, translate: true, segmentId: "seg_right_3" },
+    { id: "left-1", kind: "paragraph", text: "[0001] Left one", box2d: [250, 80, 320, 470], rotation: 0, readingOrder: 3, translate: true, segmentId: "seg_left_1" },
+    { id: "left-2", kind: "paragraph", text: "[0002] Left two", box2d: [350, 80, 420, 470], rotation: 0, readingOrder: 4, translate: true, segmentId: "seg_left_2" },
+    { id: "summary", kind: "heading", text: "SUMMARY OF THE INVENTION", box2d: [480, 120, 535, 430], rotation: 0, readingOrder: 16, translate: true, segmentId: "seg_summary" },
+    { id: "document-title", kind: "title", text: "INFORMATION PROCESSING APPARATUS", box2d: [35, 95, 110, 455], rotation: 0, readingOrder: 17, translate: true, segmentId: "seg_title", style: { bold: true, fontScale: "xl", align: "center" } },
+    { id: "background", kind: "heading", text: "BACKGROUND OF THE INVENTION", box2d: [145, 125, 200, 425], rotation: 0, readingOrder: 18, translate: true, segmentId: "seg_background" },
+  ];
+  const twoColumnLayout: TranslationLayoutDocument = {
+    version: 1,
+    docId: "doc-two-column",
+    source: "gemini_layout",
+    pages: [{ pageNumber: 15, width: 1000, height: 1000, blocks }],
+  };
+  const segmentIndexById = Object.fromEntries(
+    blocks.map((block, index) => [block.segmentId!, index]),
+  );
+
+  const page = buildInteractiveTranslationLayout(twoColumnLayout, segmentIndexById)[0]!;
+
+  assert.equal(page.bodyColumnCount, 2);
+  assert.deepEqual(
+    page.targetColumns[0]?.map(item => item.block.id),
+    ["document-title", "background", "left-1", "left-2", "summary"],
+  );
+  assert.deepEqual(
+    page.targetColumns[1]?.map(item => item.block.id),
+    ["right-1", "right-2", "right-3"],
+  );
+  assert.equal(page.targetColumns[0]?.[0]?.widthPercent, 100);
+});
+
 test("media blocks remain in reading order and own their editable figure text", () => {
   const page = buildInteractiveTranslationLayout(layout, {
     seg_0001: 0,
@@ -96,7 +131,7 @@ test("media blocks remain in reading order and own their editable figure text", 
     media.relatedBlocks.map(({ block, segmentIndex }) => [block.id, segmentIndex]),
     [["figure-label", 1]],
   );
-  assert.deepEqual(media.cropBox2d, [156, 0, 444, 1000]);
+  assert.deepEqual(media.cropBox2d, [156, 0, 414, 1000]);
   assert.ok((media.relatedBlocks[0]?.topPercent || 0) > 0);
 });
 
@@ -112,7 +147,7 @@ test("interactive translation layout uses flowing widths and bounded gaps", () =
   assert.equal(first.leftPercent, 6);
   assert.equal(first.widthPercent, 88);
   assert.equal(first.gapPercent, 8);
-  assert.equal(later.gapPercent, 0);
+  assert.equal(later.gapPercent, 0.6);
   assert.equal("heightPercent" in first, false);
 });
 

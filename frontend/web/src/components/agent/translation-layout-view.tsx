@@ -406,55 +406,64 @@ export function TranslationLayoutView({
                                             bindTargetRef={bindTargetRef}
                                             renderTargetBlock={renderTargetBlock}
                                         />
-                                        <div className={styles.targetFlow}>
-                                            {page.targetItems.map(item => {
-                                                const itemStyle = {
-                                                    marginTop: `${item.gapPercent}%`,
-                                                    marginLeft: `${item.leftPercent}%`,
-                                                    width: `${item.widthPercent}%`,
-                                                };
-                                                if (item.type === "text") {
-                                                    return (
-                                                        <div
-                                                            key={item.block.id}
-                                                            ref={(node) => bindTargetRef(item.segmentIndex, node)}
-                                                            className={`${styles.targetFlowBlock}${activeTargetIndex === item.segmentIndex ? ` ${styles.activeTarget}` : ""}`}
-                                                            style={itemStyle}
-                                                            data-layout-block-id={item.block.id}
-                                                        >
-                                                            {renderTargetBlock(item.segmentIndex)}
-                                                        </div>
-                                                    );
-                                                }
-                                                if (item.type === "table") {
-                                                    return (
-                                                        <TranslationTable
-                                                            key={item.tableId}
-                                                            item={item}
-                                                            activeTargetIndex={activeTargetIndex}
-                                                            bindTargetRef={bindTargetRef}
-                                                            renderTargetBlock={renderTargetBlock}
-                                                            style={itemStyle}
-                                                        />
-                                                    );
-                                                }
+                                        <div className={`${styles.targetFlow}${page.bodyColumnCount === 2 ? ` ${styles.twoColumnFlow}` : ""}`}>
+                                            {page.targetColumns.map((columnItems, columnIndex) => (
+                                                <div
+                                                    key={`${page.pageNumber}-column-${columnIndex}`}
+                                                    className={styles.targetColumn}
+                                                    data-layout-column={columnIndex + 1}
+                                                >
+                                                    {columnItems.map(item => {
+                                                        const itemStyle = {
+                                                            marginTop: `${item.gapPercent}%`,
+                                                            marginLeft: `${item.leftPercent}%`,
+                                                            width: `${item.widthPercent}%`,
+                                                        };
+                                                        if (item.type === "text") {
+                                                            return (
+                                                                <div
+                                                                    key={item.block.id}
+                                                                    ref={(node) => bindTargetRef(item.segmentIndex, node)}
+                                                                    className={`${styles.targetFlowBlock}${activeTargetIndex === item.segmentIndex ? ` ${styles.activeTarget}` : ""}`}
+                                                                    style={itemStyle}
+                                                                    data-layout-block-id={item.block.id}
+                                                                    data-layout-kind={item.block.kind}
+                                                                >
+                                                                    {renderTargetBlock(item.segmentIndex)}
+                                                                </div>
+                                                            );
+                                                        }
+                                                        if (item.type === "table") {
+                                                            return (
+                                                                <TranslationTable
+                                                                    key={item.tableId}
+                                                                    item={item}
+                                                                    activeTargetIndex={activeTargetIndex}
+                                                                    bindTargetRef={bindTargetRef}
+                                                                    renderTargetBlock={renderTargetBlock}
+                                                                    style={itemStyle}
+                                                                />
+                                                            );
+                                                        }
 
-                                                return (
-                                                    <TranslatedMediaFigure
-                                                        key={item.block.id}
-                                                        docId={docId}
-                                                        pageNumber={page.pageNumber}
-                                                        pageImageUrl={pageImageUrl}
-                                                        item={item}
-                                                        targetTexts={targetTexts}
-                                                        activeTargetIndex={activeTargetIndex}
-                                                        onSelectSourceBlock={onSelectSourceBlock}
-                                                        bindTargetRef={bindTargetRef}
-                                                        renderTargetBlock={renderTargetBlock}
-                                                        style={itemStyle}
-                                                    />
-                                                );
-                                            })}
+                                                        return (
+                                                            <TranslatedMediaFigure
+                                                                key={item.block.id}
+                                                                docId={docId}
+                                                                pageNumber={page.pageNumber}
+                                                                pageImageUrl={pageImageUrl}
+                                                                item={item}
+                                                                targetTexts={targetTexts}
+                                                                activeTargetIndex={activeTargetIndex}
+                                                                onSelectSourceBlock={onSelectSourceBlock}
+                                                                bindTargetRef={bindTargetRef}
+                                                                renderTargetBlock={renderTargetBlock}
+                                                                style={itemStyle}
+                                                            />
+                                                        );
+                                                    })}
+                                                </div>
+                                            ))}
                                         </div>
                                         <TranslationPageBand
                                             docId={docId}

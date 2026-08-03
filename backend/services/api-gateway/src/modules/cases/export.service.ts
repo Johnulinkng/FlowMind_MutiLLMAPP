@@ -2,6 +2,7 @@ import { Injectable, InternalServerErrorException } from "@nestjs/common";
 import {
     AlignmentType,
     BorderStyle,
+    ColumnBreak,
     Document,
     Footer,
     Header,
@@ -25,6 +26,7 @@ import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import {
+    resolveTranslationLayoutColumnPlan,
     resolveTranslationLayoutPageBand,
     resolveTranslationLayoutPrimaryMediaBlocks,
     resolveTranslationLayoutVisualBox,
@@ -55,6 +57,9 @@ export type ExportBlock =
     | { type: "text"; lines: ExportLine[]; layoutBlock?: TranslationLayoutBlock }
     | { type: "table"; cells: ExportTableCell[]; rowCount: number; columnCount: number; columnWidths: number[] }
     | { type: "image"; buffer: Buffer; width: number; height: number }
+    | { type: "column_start" }
+    | { type: "column_break" }
+    | { type: "column_end" }
     | { type: "page_break" };
 
 type ExportBandItem =
@@ -66,6 +71,7 @@ type TranslationLayoutExportPage = {
     headerItems: ExportBandItem[];
     footerItems: ExportBandItem[];
     body: ExportBlock[];
+    bodyColumnCount: 1 | 2;
 };
 
 type SourcePageDensity = "standard" | "dense" | "very_dense";
@@ -281,6 +287,9 @@ export class ExportService {
                                 footer: 280,
                             },
                         },
+                        ...(page.bodyColumnCount === 2
+                            ? { column: { count: 2, space: 420, equalWidth: true } }
+                            : {}),
                     },
                     ...(page.headerItems.length > 0
                         ? { headers: { default: new Header({ children: this.buildDocxBandChildren(page.headerItems, "header") }) } }
@@ -366,6 +375,14 @@ export class ExportService {
             ? { heading: 50, body: 22 }
             : { heading: 70, body: 36 };
         for (const block of blocks) {
+            if (block.type === "column_start" || block.type === "column_end") continue;
+            if (block.type === "column_break") {
+                children.push(new Paragraph({
+                    children: [new ColumnBreak()],
+                    spacing: { after: 0, before: 0 },
+                }));
+                continue;
+            }
             if (block.type === "page_break") {
                 children.push(new Paragraph({
                     children: [],
@@ -777,13 +794,35 @@ export class ExportService {
                 doc.fontSize(12).text("无可导出的内容", { lineGap: 4 });
             }
 
+            let pdfColumnMode = false;
+            let pdfColumnTop = doc.y;
+            let pdfLeftColumnBottom = doc.y;
+            const pdfColumnGap = 18;
             for (const block of blocks) {
                 if (block.type === "page_break") {
                     doc.addPage();
+                    pdfColumnMode = false;
+                    pdfColumnTop = doc.y;
+                    pdfLeftColumnBottom = doc.y;
+                } else if (block.type === "column_start") {
+                    pdfColumnMode = true;
+                    pdfColumnTop = doc.y;
+                    pdfLeftColumnBottom = doc.y;
+                    doc.x = doc.page.margins.left;
+                } else if (block.type === "column_break") {
+                    pdfLeftColumnBottom = doc.y;
+                    const availableWidth = doc.page.width - doc.page.margins.left - doc.page.margins.right;
+                    doc.x = doc.page.margins.left + (availableWidth + pdfColumnGap) / 2;
+                    doc.y = pdfColumnTop;
+                } else if (block.type === "column_end") {
+                    doc.y = Math.max(pdfLeftColumnBottom, doc.y);
+                    doc.x = doc.page.margins.left;
+                    pdfColumnMode = false;
                 } else if (block.type === "image") {
                     try {
+                        const availableWidth = doc.page.width - doc.page.margins.left - doc.page.margins.right;
                         doc.image(block.buffer, {
-                            fit: [doc.page.width - doc.page.margins.left - doc.page.margins.right, 500],
+                            fit: [pdfColumnMode ? (availableWidth - pdfColumnGap) / 2 : availableWidth, 500],
                             align: 'center',
                             valign: 'center'
                         });
@@ -800,16 +839,21 @@ export class ExportService {
                             continue;
                         }
 
-                        const fontSize = line.level === 1 ? 18 : line.level === 2 ? 15 : line.level === 3 ? 13 : 11;
-                        const paragraphGap = line.level > 0 ? 8 : 5;
+                        const isLayoutText = Boolean(block.layoutBlock);
+                        const fontSize = isLayoutText
+                            ? line.level === 1 ? 11 : line.level === 2 ? 10 : line.level === 3 ? 9.5 : 8.5
+                            : line.level === 1 ? 18 : line.level === 2 ? 15 : line.level === 3 ? 13 : 11;
+                        const paragraphGap = isLayoutText ? (line.level > 0 ? 4 : 2.5) : line.level > 0 ? 8 : 5;
                         const text = line.bullet ? `• ${line.text}` : line.text;
+                        const availableWidth = doc.page.width - doc.page.margins.left - doc.page.margins.right;
 
                         doc
                             .fontSize(fontSize)
                             .text(text, {
-                                width: doc.page.width - doc.page.margins.left - doc.page.margins.right,
-                                lineGap: line.level > 0 ? 6 : 4,
+                                width: pdfColumnMode ? (availableWidth - pdfColumnGap) / 2 : availableWidth,
+                                lineGap: isLayoutText ? 2 : line.level > 0 ? 6 : 4,
                                 paragraphGap,
+                                align: block.layoutBlock?.style?.align,
                             });
                     }
                 }
@@ -989,7 +1033,9 @@ export class ExportService {
                     if (lines.length > 0) blocks.push({ type: "text", lines, layoutBlock: item.block });
                 }
             }
+            if (page.bodyColumnCount === 2) blocks.push({ type: "column_start" });
             blocks.push(...page.body);
+            if (page.bodyColumnCount === 2) blocks.push({ type: "column_end" });
             for (const item of page.footerItems) {
                 if (item.type === "image") {
                     blocks.push({ type: "image", buffer: item.buffer, width: item.width, height: item.height });
@@ -1038,7 +1084,9 @@ export class ExportService {
                     .map(block => [block.id, bandForBlock(block)] as const)
                     .filter((entry): entry is readonly [string, "header" | "footer"] => entry[1] !== null),
             );
-            const bodySourceBlocks = orderedBlocks.filter(block => !bandByBlockId.has(block.id));
+            const unorderedBodySourceBlocks = orderedBlocks.filter(block => !bandByBlockId.has(block.id));
+            const bodyColumnPlan = resolveTranslationLayoutColumnPlan(unorderedBodySourceBlocks);
+            const bodySourceBlocks = bodyColumnPlan.orderedBlocks;
             const translatedBlocks = bodySourceBlocks.filter(hasTargetForBlock);
             const primaryMediaIds = new Set(
                 resolveTranslationLayoutPrimaryMediaBlocks(page).map(block => block.id),
@@ -1097,7 +1145,16 @@ export class ExportService {
                 tableGroups.set(tableId, group);
             }
             const emittedTableIds = new Set<string>();
+            let emittedColumnBreak = false;
             for (const block of bodySourceBlocks) {
+                if (
+                    bodyColumnPlan.columnCount === 2
+                    && !emittedColumnBreak
+                    && bodyColumnPlan.columnIndexByBlockId[block.id] === 1
+                ) {
+                    body.push({ type: "column_break" });
+                    emittedColumnBreak = true;
+                }
                 if (block.kind === "table") {
                     const tableId = block.tableCell?.tableId || block.id;
                     if (emittedTableIds.has(tableId)) continue;
@@ -1128,7 +1185,7 @@ export class ExportService {
                 const target = targetForBlock(block);
                 const text = typeof target === "string" ? target : block.translate ? "" : block.text;
                 if (!text) continue;
-                const lines = this.toExportLines(text);
+                const lines = this.toExportLinesForLayoutBlock(text, block);
                 if (lines.length > 0) body.push({ type: "text", lines, layoutBlock: block });
             }
 
@@ -1137,6 +1194,7 @@ export class ExportService {
                 headerItems: await buildBandItems("header"),
                 footerItems: await buildBandItems("footer"),
                 body,
+                bodyColumnCount: bodyColumnPlan.columnCount,
             });
         }
 
@@ -1225,6 +1283,21 @@ export class ExportService {
             .split("\n")
             .map(raw => this.parseExportLine(raw, config))
             .filter(line => line.text.trim().length > 0);
+    }
+
+    private toExportLinesForLayoutBlock(
+        content: string,
+        block: TranslationLayoutBlock,
+    ): ExportLine[] {
+        const structuralLevel: 0 | 1 | 2 = block.kind === "title"
+            ? 1
+            : block.kind === "heading"
+            ? 2
+            : 0;
+        return this.toExportLines(content).map(line => ({
+            ...line,
+            level: line.level || structuralLevel,
+        }));
     }
 
     private parseExportLine(rawLine: string, config: PatentOfficeExportConfig | null = null): ExportLine {

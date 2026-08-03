@@ -279,6 +279,12 @@ export interface TranslationLayoutDocument {
   pages: TranslationLayoutPage[];
 }
 
+export interface TranslationLayoutColumnPlan {
+  columnCount: 1 | 2;
+  orderedBlocks: TranslationLayoutBlock[];
+  columnIndexByBlockId: Record<string, 0 | 1>;
+}
+
 export type TranslationLayoutPageBand = "header" | "footer";
 
 export interface TranslationLayoutMediaGroup {
@@ -402,6 +408,172 @@ export function resolveTranslationLayoutVisualBox(
     clampTranslationLayoutCoordinate(centerY + rawWidth / 2),
     clampTranslationLayoutCoordinate(centerX + rawHeight / 2),
   ];
+}
+
+const TRANSLATION_LAYOUT_COLUMN_FLOW_KINDS = new Set<TranslationLayoutBlockKind>([
+  "title",
+  "heading",
+  "paragraph",
+  "list",
+  "other",
+]);
+
+function medianTranslationLayoutValue(values: readonly number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((left, right) => left - right);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0
+    ? ((sorted[middle - 1] || 0) + (sorted[middle] || 0)) / 2
+    : sorted[middle] || 0;
+}
+
+function sortTranslationLayoutBlocksByGeometry(
+  blocks: readonly TranslationLayoutBlock[],
+): TranslationLayoutBlock[] {
+  return [...blocks].sort((left, right) => {
+    const leftBox = resolveTranslationLayoutVisualBox(left);
+    const rightBox = resolveTranslationLayoutVisualBox(right);
+    if (leftBox[0] !== rightBox[0]) return leftBox[0] - rightBox[0];
+    if (leftBox[1] !== rightBox[1]) return leftBox[1] - rightBox[1];
+    return left.readingOrder - right.readingOrder;
+  });
+}
+
+/**
+ * Resolves the reading flow of text-first pages from geometry when the OCR
+ * provider returns a row-major or otherwise scrambled readingOrder. Detection
+ * is deliberately conservative: tables, drawings, wide body runs, and weakly
+ * separated indents remain single-column so existing structured rendering is
+ * not reinterpreted as prose columns.
+ */
+export function resolveTranslationLayoutColumnPlan(
+  blocks: readonly TranslationLayoutBlock[],
+): TranslationLayoutColumnPlan {
+  const fallback = (): TranslationLayoutColumnPlan => ({
+    columnCount: 1,
+    orderedBlocks: [...blocks].sort((left, right) => {
+      if (left.readingOrder !== right.readingOrder) return left.readingOrder - right.readingOrder;
+      const leftBox = resolveTranslationLayoutVisualBox(left);
+      const rightBox = resolveTranslationLayoutVisualBox(right);
+      if (leftBox[0] !== rightBox[0]) return leftBox[0] - rightBox[0];
+      return leftBox[1] - rightBox[1];
+    }),
+    columnIndexByBlockId: Object.fromEntries(blocks.map(block => [block.id, 0])),
+  });
+
+  const bodyStructuredBlock = blocks.find(block => {
+    const box = resolveTranslationLayoutVisualBox(block);
+    const centerY = (box[0] + box[2]) / 2;
+    return centerY > 100
+      && centerY < 900
+      && (block.kind === "table"
+        || block.kind === "figure"
+        || block.kind === "figure_text"
+        || block.kind === "formula"
+        || block.kind === "barcode");
+  });
+  if (bodyStructuredBlock) return fallback();
+
+  const flowBlocks = blocks.filter(block =>
+    block.translate
+    && Boolean(block.text.trim())
+    && TRANSLATION_LAYOUT_COLUMN_FLOW_KINDS.has(block.kind)
+  );
+  if (flowBlocks.length < 6) return fallback();
+
+  const wideBodyBlock = flowBlocks.find(block => {
+    const box = resolveTranslationLayoutVisualBox(block);
+    const width = box[3] - box[1];
+    const centerY = (box[0] + box[2]) / 2;
+    return width >= 700 && centerY > 100 && centerY < 900;
+  });
+  if (wideBodyBlock) return fallback();
+
+  const candidates = flowBlocks
+    .map(block => ({ block, box: resolveTranslationLayoutVisualBox(block) }))
+    .filter(({ box }) => {
+      const width = box[3] - box[1];
+      return width >= 70 && width <= 540;
+    });
+  if (candidates.length < 6) return fallback();
+
+  let leftStart = Math.min(...candidates.map(({ box }) => box[1]));
+  let rightStart = Math.max(...candidates.map(({ box }) => box[1]));
+  if (rightStart - leftStart < 240) return fallback();
+
+  let leftCandidates = candidates;
+  let rightCandidates = candidates;
+  for (let iteration = 0; iteration < 8; iteration += 1) {
+    leftCandidates = [];
+    rightCandidates = [];
+    for (const candidate of candidates) {
+      if (Math.abs(candidate.box[1] - leftStart) <= Math.abs(candidate.box[1] - rightStart)) {
+        leftCandidates.push(candidate);
+      } else {
+        rightCandidates.push(candidate);
+      }
+    }
+    if (leftCandidates.length === 0 || rightCandidates.length === 0) return fallback();
+    leftStart = leftCandidates.reduce((sum, candidate) => sum + candidate.box[1], 0) / leftCandidates.length;
+    rightStart = rightCandidates.reduce((sum, candidate) => sum + candidate.box[1], 0) / rightCandidates.length;
+  }
+
+  if (leftStart > rightStart) {
+    [leftStart, rightStart] = [rightStart, leftStart];
+    [leftCandidates, rightCandidates] = [rightCandidates, leftCandidates];
+  }
+  if (leftCandidates.length < 2 || rightCandidates.length < 2 || rightStart - leftStart < 240) {
+    return fallback();
+  }
+
+  const leftMedianEnd = medianTranslationLayoutValue(leftCandidates.map(({ box }) => box[3]));
+  const rightMedianStart = medianTranslationLayoutValue(rightCandidates.map(({ box }) => box[1]));
+  if (rightMedianStart - leftMedianEnd < -60) return fallback();
+
+  const leftTop = Math.min(...leftCandidates.map(({ box }) => box[0]));
+  const leftBottom = Math.max(...leftCandidates.map(({ box }) => box[2]));
+  const rightTop = Math.min(...rightCandidates.map(({ box }) => box[0]));
+  const rightBottom = Math.max(...rightCandidates.map(({ box }) => box[2]));
+  if (Math.min(leftBottom, rightBottom) - Math.max(leftTop, rightTop) < 120) return fallback();
+
+  const splitX = (leftStart + rightStart) / 2;
+  const leading: TranslationLayoutBlock[] = [];
+  const left: TranslationLayoutBlock[] = [];
+  const right: TranslationLayoutBlock[] = [];
+  const trailing: TranslationLayoutBlock[] = [];
+  const columnIndexByBlockId: Record<string, 0 | 1> = {};
+  const bodyTop = Math.min(leftTop, rightTop);
+  const bodyBottom = Math.max(leftBottom, rightBottom);
+
+  for (const block of blocks) {
+    const box = resolveTranslationLayoutVisualBox(block);
+    const centerY = (box[0] + box[2]) / 2;
+    if (block.kind === "header" || centerY < Math.min(100, bodyTop)) {
+      leading.push(block);
+      columnIndexByBlockId[block.id] = 0;
+      continue;
+    }
+    if (block.kind === "footer" || centerY > Math.max(900, bodyBottom)) {
+      trailing.push(block);
+      columnIndexByBlockId[block.id] = 1;
+      continue;
+    }
+    const columnIndex: 0 | 1 = box[1] < splitX ? 0 : 1;
+    columnIndexByBlockId[block.id] = columnIndex;
+    (columnIndex === 0 ? left : right).push(block);
+  }
+
+  if (left.length < 2 || right.length < 2) return fallback();
+  return {
+    columnCount: 2,
+    orderedBlocks: [
+      ...sortTranslationLayoutBlocksByGeometry(leading),
+      ...sortTranslationLayoutBlocksByGeometry(left),
+      ...sortTranslationLayoutBlocksByGeometry(right),
+      ...sortTranslationLayoutBlocksByGeometry(trailing),
+    ],
+    columnIndexByBlockId,
+  };
 }
 
 /**
