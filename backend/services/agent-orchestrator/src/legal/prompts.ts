@@ -6,7 +6,7 @@ import type { TranslationSourceExtractionAudit } from "@flowmind/contracts";
  * All system prompts for the DeepAgent orchestration layer.
  * Adjust persona, formatting, or memory injection here.
  */
-export const LEGAL_PROMPT_VERSION = "legal-prompts-2026-07-31-canvas-routing-v1";
+export const LEGAL_PROMPT_VERSION = "legal-prompts-2026-08-04-local-canvas-revision-v2";
 
 // ---------------------------------------------------------------------------
 // 1. Memory / Context Injection Helpers
@@ -935,6 +935,7 @@ PATENT OA DRAFT — choose "patent_oa_draft" when the latest request asks to gen
 DOCUMENT DRAFTING — choose "document_drafting" only when the latest request explicitly asks to create, draft, regenerate, or materially rewrite a non-OA formal deliverable in Canvas, such as a contract, legal opinion, memo, report, or a whole revised document. Do not choose it for an acknowledgement, approval, status question, explanation, summary, or discussion of an already completed artifact. Translation and Patent OA retain their dedicated routes.
 
 CANVAS PARAGRAPH REVISION — choose "canvas_paragraph_revision" when the request includes a [Canvas paragraph revision context] and asks to revise, polish, translate, clarify, shorten, strengthen, or otherwise update that selected paragraph. This includes brief confirmations after discussion such as "按这个更新". It is a paragraph-only edit, not a request to regenerate the whole OA document.
+- In that context, mode="translation" identifies the selected paragraph as translated output. It does not ask for a new document translation. Editing one selected translated sentence or paragraph must remain canvas_paragraph_revision with isTranslation=false and sourceScope="none".
 
 NOT TRANSLATION — choose "other" for:
 - Legal research, discussion, summarizing, or drafting guidance that does not ask FlowMind to deliver a formal document
@@ -954,6 +955,7 @@ Return JSON only:
 Apply the same criteria as the primary classifier. Read Session Workflow State and Recent Conversation Context before judging an elliptical latest request. Inherit an active task only when the latest request naturally advances it; keep a new question or topic change as other.
 Treat status=complete translation artifacts as already delivered. A bare acknowledgement, approval, or post-completion question is other unless the latest request clearly asks for another translation action. Previously available documents alone are never evidence of a new translation command.
 Focus on whether the user issued a translation command, an OA strategy request, an OA formal-drafting request, an explicit non-OA document delivery request, or a selected canvas paragraph revision.
+When [Canvas paragraph revision context] is present and the latest request changes that selected text, keep canvas_paragraph_revision even if mode="translation", the selected text is a translation, or the instruction asks to retranslate only that paragraph. The structured mode describes the existing artifact; it is not a command to rerun the document translation pipeline.
 If the user is only asking the meaning of a word or term, keep it as "other".
 For translation, return zh, en, ja, or ko only when the user explicitly names the output language. Bilingual or side-by-side layout wording alone leaves targetLanguage null.
 

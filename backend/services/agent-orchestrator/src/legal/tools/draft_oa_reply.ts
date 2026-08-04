@@ -2061,9 +2061,13 @@ export const draft_oa_reply = {
                     artifacts,
                     { oa_opinion: "review_required", oa_claims: "review_required", strategy_memo: "review_required" },
                     {
-                        oa_opinion: "存在需律师核对的正文、形式或证据项，待律师复核。",
+                        oa_opinion: finalQualityReview.revisionReasons.length > 0
+                            ? "正文自动修订后仍有内容校验项，待律师复核。"
+                            : "正文已经生成；部分形式信息或原始证据待律师核对。",
                         oa_claims: "请律师核对修改范围、替换页与说明书依据。",
-                        strategy_memo: "存在未通过项，请按自查反馈复核。",
+                        strategy_memo: finalQualityReview.revisionReasons.length > 0
+                            ? "仍有正文内容校验项，请按自查反馈复核。"
+                            : "正文校验已结束；请复核尚未确认的形式信息或原始证据。",
                     },
                 );
             const mapped = writeOaCanvasArtifacts(finalArtifacts);
@@ -2074,6 +2078,8 @@ export const draft_oa_reply = {
             bus?.emit_task_outcome(taskOutcome, {
                 qualityAttempts: qualityRetry + 1,
                 qualityFeedback: finalQualityReview.reasons,
+                revisionReasons: finalQualityReview.revisionReasons,
+                reviewReasons: finalQualityReview.reviewReasons,
                 stage0Status: stage0.status,
                 ragStatus: stage0.ragStatus,
                 fileReadStatus,

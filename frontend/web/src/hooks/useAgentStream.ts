@@ -3,7 +3,7 @@
 import { useCallback, useRef, useState } from "react";
 import { OA_OPTIONS_BLOCK_REGEX, OA_OPTIONS_MARKER_REGEX, parseOaOptionsJson } from "@/lib/oa-options";
 import { withAppBasePath } from "@/lib/app-paths";
-import type { CanvasParagraphRevisionEvent } from "@/lib/canvas-revision";
+import { normalizeCanvasParagraphContext, type CanvasParagraphRevisionEvent } from "@/lib/canvas-revision";
 import { applyJsonPatch, type JsonPatchOperation } from "@flowmind/contracts";
 
 export interface TranslationSegmentMeta {
@@ -1030,11 +1030,13 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
         case "canvas_paragraph_revision": {
             const revisedText = typeof event.data?.revisedText === "string" ? event.data.revisedText.trim() : "";
             if (!revisedText) return prev;
+            const context = normalizeCanvasParagraphContext(event.data?.context);
             return {
                 ...prev,
                 canvasParagraphRevision: {
                     revisedText,
                     rationale: typeof event.data?.rationale === "string" ? event.data.rationale.trim() : "",
+                    ...(context ? { context } : {}),
                 },
             };
         }

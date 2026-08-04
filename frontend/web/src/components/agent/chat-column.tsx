@@ -10,6 +10,7 @@ import { preprocessMarkdownMath } from "@/lib/format";
 import { buildCanvasParagraphRevisionQuery, type CanvasParagraphContext } from "@/lib/canvas-revision";
 import { boundDocumentPreview, DOCUMENT_PREVIEW_CHAR_LIMIT } from "@/lib/document-preview";
 import { shouldShowDetailedTrace } from "@/lib/execution-trace";
+import { shouldAppendDraftReadyMessage } from "@/lib/canvas-presentation";
 import { resolveRequestAttachmentUris, resolveRequestWorkspaceCaseId, type ChatContextDocument } from "@/lib/chat-attachments";
 import type { ChatMsg } from "./chat-types";
 import { MarkdownCodeBlock } from "./markdown-code";
@@ -152,6 +153,8 @@ interface ChatColumnProps {
   /** True while a history session's messages are being fetched/hydrated */
   sessionLoading?: boolean;
   canvasParagraphContext?: CanvasParagraphContext | null;
+  /** True from submit until the paragraph diff is accepted or dismissed. */
+  paragraphRevisionRequestActive?: boolean;
   onClearCanvasParagraphContext?: () => void;
   terminologyPreflight?: { status: "success" | "degraded"; candidates: Array<Record<string, any>>; awaitingConfirmation: boolean; error?: { code?: string; message?: string } } | null;
   onConfirmTerminology?: (terms: Array<Record<string, unknown>>) => Promise<void>;
@@ -369,7 +372,7 @@ function findSelectedOaOptionIdInMessages(messages: ChatMsg[], question: string,
   return null;
 }
 
-export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, processingEvents = [], isStreaming, agentStatus, draft, directReply, visibleReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onDocumentsChanged, onAbort, activeConvId, activeCaseId, contextDocument, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, oaOptionsLoading, currentStage, sessionLoading, canvasParagraphContext, onClearCanvasParagraphContext, terminologyPreflight: persistedTerminologyPreflight, onConfirmTerminology, taskStatus, text }: ChatColumnProps) {
+export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, processingEvents = [], isStreaming, agentStatus, draft, directReply, visibleReply, error, suggestions, hasDraft, messages, setMessages, onSubmit, onDocumentsChanged, onAbort, activeConvId, activeCaseId, contextDocument, onToggleCanvas, onViewCanvas, canvasDismissed, oaOptions, oaOptionsLoading, currentStage, sessionLoading, canvasParagraphContext, paragraphRevisionRequestActive = false, onClearCanvasParagraphContext, terminologyPreflight: persistedTerminologyPreflight, onConfirmTerminology, taskStatus, text }: ChatColumnProps) {
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
@@ -635,7 +638,7 @@ export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, pr
 
 
   useEffect(() => {
-    if (agentStatus === "done" && !isStreaming && draft) {
+    if (agentStatus === "done" && !isStreaming && shouldAppendDraftReadyMessage(paragraphRevisionRequestActive, Boolean(draft))) {
       setMessages((prev) => {
         const draftId = currentReplyRef.current ? `${currentReplyRef.current}_draft` : `draft_${Date.now()}`;
         const already = prev.some((m) => m.id === draftId);
@@ -644,7 +647,7 @@ export function ChatColumn({ variant = "workbench", statusEvents, toolEvents, pr
         return [...prev, { id: draftId, role: "assistant", text: "__DRAFT_READY__" }];
       });
     }
-  }, [agentStatus, isStreaming, draft, setMessages]);
+  }, [agentStatus, isStreaming, draft, paragraphRevisionRequestActive, setMessages]);
 
 
   useEffect(() => {
@@ -1978,7 +1981,7 @@ function EmptyState({ variant, suggestions, onSuggest, text, onFileDrop, onTrans
               <div className={`task-outcome-banner ${taskStatus}`}>
                 <strong>{taskStatus === "review_required" ? "待律师复核" : "任务已生成，但存在降级项"}</strong>
                 <span>{taskStatus === "review_required"
-                  ? "自动质量返工已达到上限，当前草稿不会标记为完成。请按画布中的自查反馈逐项确认。"
+                  ? "草稿已经生成；当前仍有正文、形式或原始证据需要律师确认，因此暂不标记为最终完成。"
                   : "部分检索或附件读取未达到完整成功状态，请查看执行记录并核对引用依据。"}</span>
               </div>
             )}
@@ -2145,7 +2148,7 @@ function ExecutionTrace({ processingEvents, toolEvents, agentStatus, currentStag
   const activeStageName = activeStage ? (STAGE_LABELS_MAP[activeStage.stage] ?? "处理中") : null;
 
   const headerLabel = reviewRequired
-    ? "自动质检未通过，待律师复核"
+    ? "草稿已生成，存在待律师核对项"
     : degraded
       ? "任务已生成，但存在降级项"
       : retrying

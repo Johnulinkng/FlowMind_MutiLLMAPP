@@ -70,7 +70,11 @@ export class AgentBus extends EventEmitter {
         });
     }
 
-    emit_canvas_paragraph_revision(payload: { revisedText: string; rationale: string }) {
+    emit_canvas_paragraph_revision(payload: {
+        revisedText: string;
+        rationale: string;
+        context?: Record<string, unknown>;
+    }) {
         this.emit("event", {
             type: "canvas_paragraph_revision",
             data: { ...payload, ts: Date.now() },

@@ -12,7 +12,7 @@ import { cleanTranslationText, normalizeSpacing, normalizeTranslationSegmentText
 import { useStreamingLayout } from "@/lib/canvas-layout/useStreamingLayout";
 import { computePairedSegmentHeight } from "@/lib/canvas-layout/translation-alignment";
 import { derivePageBreaksFromSegments, parsePageBreakAnnotatedText, stripPageBreakMarkers, type ParsedPageBreak } from "@/lib/page-breaks";
-import type { CanvasParagraphContext, PendingCanvasParagraphRevision } from "@/lib/canvas-revision";
+import { isSameCanvasParagraph, type CanvasParagraphContext, type PendingCanvasParagraphRevision } from "@/lib/canvas-revision";
 import { BookOpen, Check, ChevronDown, ChevronUp, Download, EyeOff, FileText, Loader2, Pencil, Sparkles, Star, X } from "lucide-react";
 import { usePaneScrollSync } from "@/hooks/usePaneScrollSync";
 import { updateTerminologyTerms, useTerminologyStore } from "@/lib/terminology-store";
@@ -353,6 +353,8 @@ interface ArtifactsPanelProps {
     vfsFiles?: Record<string, string>;
     /** Selects a paragraph as context for the right-side AI composer. */
     onDiscuss?: (context: CanvasParagraphContext) => void;
+    /** Only this paragraph shows a busy state during an AI revision request. */
+    paragraphRevisionPending?: CanvasParagraphContext | null;
     paragraphRevision?: PendingCanvasParagraphRevision | null;
     onDismissParagraphRevision?: () => void;
     saveStatus?: "idle" | "saving" | "saved" | "error";
@@ -544,7 +546,7 @@ function VirtualizedTranslationCanvas({
     );
 }
 
-export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose, vfsFiles, onDiscuss, paragraphRevision, onDismissParagraphRevision, saveStatus = "idle", onCanvasDraftChange, onTranslationDraftChange, onSelectTranslationDoc }: ArtifactsPanelProps) {
+export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft, sources, sourceDocText, isGenerating, syncHeight, canvasIntent, segments, draftSegments, translationProgress, onClose, vfsFiles, onDiscuss, paragraphRevisionPending, paragraphRevision, onDismissParagraphRevision, saveStatus = "idle", onCanvasDraftChange, onTranslationDraftChange, onSelectTranslationDoc }: ArtifactsPanelProps) {
     const MAX_TRANSLATION_EDIT_HEIGHT = 320;
     const [activeTab, setActiveTab] = useState<"document" | "sources">("document");
     const [translationViewMode, setTranslationViewMode] = useState<"layout" | "compare" | "source" | "target">("compare");
@@ -3074,9 +3076,12 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
         const hasRevision = paragraphRevision?.context.mode === "translation"
             && paragraphRevision.context.documentId === paragraphContext.documentId
             && paragraphRevision.context.paragraphIndex === idx;
+        const isRevisionPending = isSameCanvasParagraph(paragraphRevisionPending, paragraphContext);
 
         const activate = () => {
-            if (isActiveTranslation && editingParagraph !== idx && !hasRevision) {
+            if (isRevisionPending) {
+                focusTranslationParagraph(idx);
+            } else if (isActiveTranslation && editingParagraph !== idx && !hasRevision) {
                 startParagraphEdit(idx, displayParagraphs[idx] ?? para);
             } else {
                 focusTranslationParagraph(idx);
@@ -3096,6 +3101,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                     hasSavedTerm ? "saved-term" : "",
                     isAutoFixed ? "auto-fixed" : "",
                     isRequiresReview ? "requires-review" : "",
+                    isRevisionPending ? "revision-pending" : "",
                     segment ? `segment-${segment.type}` : "",
                     segment?.headingLevel ? `heading-level-${segment.headingLevel}` : "",
                 ].filter(Boolean).join(" ")}
@@ -3119,6 +3125,12 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                 }}
             >
                 <div data-segment-measure>
+                    {isRevisionPending && (
+                        <div className="canvas-paragraph-revision-pending" role="status" aria-live="polite">
+                            <Loader2 size={14} className="spin" />
+                            <span>AI 正在修改这一段，其他段落仍可继续查看和编辑</span>
+                        </div>
+                    )}
                     {hasRevision ? renderCanvasParagraphRevision() : editingParagraph === idx ? (
                         <>
                             <TiptapEditor
@@ -3194,7 +3206,7 @@ export function ArtifactsPanel({ caseId, documentKey, requestedArtifactId, draft
                         </>
                     )}
                 </div>
-                {isActiveTranslation && editingParagraph !== idx && !hasRevision && (
+                {isActiveTranslation && editingParagraph !== idx && !hasRevision && !isRevisionPending && (
                     <div className="para-action-bar" onClick={(event) => event.stopPropagation()}>
                         <button className="para-action-btn" type="button" onClick={() => onDiscuss?.(paragraphContext)} title="在右侧输入要求后让 AI 调整这段译文">
                             <Sparkles size={13} /> 询问 AI

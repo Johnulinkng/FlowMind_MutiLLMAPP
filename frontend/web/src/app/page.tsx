@@ -3558,6 +3558,7 @@ export default function WorkbenchPage() {
     latestHistoryCanvasId: latestHistoryCanvasMessage?.id ?? null,
     hasStreamingCanvasSignal,
     hasDoneCanvasSignal,
+    isParagraphRevision: submittedCanvasParagraphContext !== null,
   });
   const shouldUseLiveCanvas = canvasPresentation.shouldUseLiveCanvas;
   const baseCanvasContent = activeCanvasContent ?? (shouldUseLiveCanvas ? liveCanvasContent : latestHistoryCanvasContent);
@@ -3571,6 +3572,9 @@ export default function WorkbenchPage() {
   const canvasOverride = canvasStorageKey ? canvasContentOverrides[canvasStorageKey] : null;
   const canvasPanelContent: CanvasContent = useMemo(() => {
     const base = canvasOverride ?? baseCanvasContent ?? liveCanvasContent;
+    // A selected-paragraph request has its own stream lifecycle. Never merge
+    // partial/replayed task VFS into the mounted translation artifact while it runs.
+    if (submittedCanvasParagraphContext) return base;
     if (!base || Object.keys(state.vfsFiles).length === 0) return base;
 
     // If the user has made local edits (canvasOverride), those files must take precedence
@@ -3583,7 +3587,7 @@ export default function WorkbenchPage() {
       ...base,
       vfsFiles: mergedVfs
     };
-  }, [canvasOverride, baseCanvasContent, liveCanvasContent, state.vfsFiles]);
+  }, [canvasOverride, baseCanvasContent, liveCanvasContent, state.vfsFiles, submittedCanvasParagraphContext]);
   // Lazy loading of source document texts for opened canvas artifacts
   const [fetchingLazyDocs, setFetchingLazyDocs] = useState<Set<string>>(new Set());
   useEffect(() => {
@@ -3856,7 +3860,7 @@ export default function WorkbenchPage() {
   */
   useEffect(() => {
     const fullDraft = selectCanvasDraftFromVfs(state.vfsFiles, normalizedStateIntent, state.draft);
-    if (state.agentStatus === "done" && !state.isStreaming && pendingDraftMarkerId && fullDraft) {
+    if (!submittedCanvasParagraphContext && state.agentStatus === "done" && !state.isStreaming && pendingDraftMarkerId && fullDraft) {
       const intent = normalizeCanvasIntent(state.canvasIntent ?? "");
       const srcDocText = state.vfsFiles["source.txt"] ?? "";
       const segments = hasSegments(state.segments)
@@ -3905,11 +3909,16 @@ export default function WorkbenchPage() {
       });
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.agentStatus, state.isStreaming, state.draft, state.canvasIntent, state.vfsFiles, state.segments, state.draftSegments, normalizedStateIntent, pendingDraftMarkerId]);
+  }, [state.agentStatus, state.isStreaming, state.draft, state.canvasIntent, state.vfsFiles, state.segments, state.draftSegments, normalizedStateIntent, pendingDraftMarkerId, submittedCanvasParagraphContext]);
 
   const activeCase = activeCaseDetail ?? cases.find((item) => item.id === activeCaseId) ?? null;
-  const activeCanvasParagraphRevision: PendingCanvasParagraphRevision | null = state.canvasParagraphRevision && submittedCanvasParagraphContext
-    ? { ...state.canvasParagraphRevision, context: submittedCanvasParagraphContext }
+  const resolvedCanvasParagraphRevisionContext = state.canvasParagraphRevision?.context ?? submittedCanvasParagraphContext;
+  const activeCanvasParagraphRevision: PendingCanvasParagraphRevision | null = state.canvasParagraphRevision && resolvedCanvasParagraphRevisionContext
+    ? {
+        revisedText: state.canvasParagraphRevision.revisedText,
+        rationale: state.canvasParagraphRevision.rationale,
+        context: resolvedCanvasParagraphRevisionContext,
+      }
     : null;
   const dismissCanvasParagraphRevision = useCallback(() => {
     clearCanvasParagraphRevision();
@@ -4107,6 +4116,7 @@ export default function WorkbenchPage() {
                     onClose={handleCloseCanvas}
                     vfsFiles={canvasPanelContent.vfsFiles ?? state.vfsFiles}
                     onDiscuss={handleCanvasDiscuss}
+                    paragraphRevisionPending={state.isStreaming ? submittedCanvasParagraphContext : null}
                     paragraphRevision={activeCanvasParagraphRevision}
                     onDismissParagraphRevision={dismissCanvasParagraphRevision}
                     saveStatus={canvasSaveStatus}
@@ -4170,6 +4180,7 @@ export default function WorkbenchPage() {
                 currentStage={state.currentStage}
                 sessionLoading={isSessionLoading}
                 canvasParagraphContext={canvasParagraphContext}
+                paragraphRevisionRequestActive={submittedCanvasParagraphContext !== null}
                 onClearCanvasParagraphContext={() => setCanvasParagraphContext(null)}
                 terminologyPreflight={state.terminologyPreflight}
                 onConfirmTerminology={confirmTerminology}

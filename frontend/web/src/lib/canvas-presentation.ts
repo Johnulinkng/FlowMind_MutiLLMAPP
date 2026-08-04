@@ -4,6 +4,8 @@ export interface CanvasPresentationSignals {
   latestHistoryCanvasId: string | null;
   hasStreamingCanvasSignal: boolean;
   hasDoneCanvasSignal: boolean;
+  /** A paragraph revision must never promote its request stream into a new canvas. */
+  isParagraphRevision?: boolean;
 }
 
 export interface CanvasPresentationDecision {
@@ -32,19 +34,30 @@ export function resolveCanvasPresentation({
   latestHistoryCanvasId,
   hasStreamingCanvasSignal,
   hasDoneCanvasSignal,
+  isParagraphRevision = false,
 }: CanvasPresentationSignals): CanvasPresentationDecision {
-  const hasLiveCanvasSignal = hasStreamingCanvasSignal || hasDoneCanvasSignal;
-  const shouldUseLiveCanvas = hasStreamingCanvasSignal
-    || pendingDraftMarkerId !== null
+  const effectiveStreamingSignal = hasStreamingCanvasSignal && !isParagraphRevision;
+  const effectiveDoneSignal = hasDoneCanvasSignal && !isParagraphRevision;
+  const effectivePendingDraftMarkerId = isParagraphRevision ? null : pendingDraftMarkerId;
+  const hasLiveCanvasSignal = effectiveStreamingSignal || effectiveDoneSignal;
+  const shouldUseLiveCanvas = effectiveStreamingSignal
+    || effectivePendingDraftMarkerId !== null
     || (!latestHistoryCanvasId && hasLiveCanvasSignal);
   const currentCanvasKey = activeCanvasId
-    ?? pendingDraftMarkerId
-    ?? (!hasStreamingCanvasSignal ? latestHistoryCanvasId : null)
+    ?? effectivePendingDraftMarkerId
+    ?? (!effectiveStreamingSignal ? latestHistoryCanvasId : null)
     ?? (hasLiveCanvasSignal ? "__live__" : null);
 
   return {
     shouldUseLiveCanvas,
     currentCanvasKey,
-    isCanvasGenerating: hasStreamingCanvasSignal,
+    isCanvasGenerating: effectiveStreamingSignal,
   };
+}
+
+export function shouldAppendDraftReadyMessage(
+  isParagraphRevision: boolean,
+  hasDraft: boolean,
+): boolean {
+  return hasDraft && !isParagraphRevision;
 }

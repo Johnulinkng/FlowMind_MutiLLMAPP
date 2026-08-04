@@ -3,6 +3,29 @@ import { test } from "node:test";
 
 import { applyEvent, INITIAL_STATE } from "./useAgentStream";
 
+test("paragraph revision event keeps its stable translation target without creating canvas state", () => {
+  const next = applyEvent(INITIAL_STATE, {
+    type: "canvas_paragraph_revision",
+    data: {
+      revisedText: "修改后的译文",
+      rationale: "表达更自然",
+      context: {
+        mode: "translation",
+        documentId: "translations/patent/draft.txt",
+        documentTitle: "专利译文",
+        paragraphIndex: 6,
+        paragraphText: "原译文",
+        sourceText: "source paragraph",
+      },
+    },
+  });
+
+  assert.equal(next.canvasParagraphRevision?.context?.documentId, "translations/patent/draft.txt");
+  assert.equal(next.canvasParagraphRevision?.context?.paragraphIndex, 6);
+  assert.equal(next.canvasIntent, null);
+  assert.deepEqual(next.vfsFiles, {});
+});
+
 test("RFC 6902 VFS deltas update large translation state only from the matching revision", () => {
   const parsed = applyEvent({
     ...INITIAL_STATE,

@@ -4258,6 +4258,26 @@ h1, h2, h3, h4 { line-height: 1.2; font-family: var(--font-display), sans-serif;
   border-color: rgba(33, 166, 122, 0.22);
 }
 
+.translation-paragraph-block.revision-pending {
+  border-color: rgba(240, 146, 45, 0.3);
+  border-left-color: var(--paper-accent);
+  background: linear-gradient(180deg, rgba(255, 247, 236, 0.9) 0%, rgba(255, 252, 247, 0.72) 100%);
+}
+
+.canvas-paragraph-revision-pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 8px;
+  padding: 5px 9px;
+  border: 1px solid rgba(240, 146, 45, 0.22);
+  border-radius: 999px;
+  background: rgba(255, 247, 236, 0.96);
+  color: #9a5c1f;
+  font-size: 0.72rem;
+  font-weight: 650;
+}
+
 .translation-paragraph-block .term-suggestion-wrap {
   margin-left: 0;
 }

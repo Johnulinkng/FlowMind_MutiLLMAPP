@@ -718,7 +718,7 @@ async function runOaDraftFastPath(threadId: string, userQuery: string, promptCon
     }
 
     if ((result as any)?.status === "review_required") {
-        bus?.emit_reply_chunk("OA 答复草稿已生成，但质量校验在自动返工后仍有未通过项，当前状态为“待律师复核”，不会标记为完成。请根据画布中的一致性与形式合规自查逐项确认。 ");
+        bus?.emit_reply_chunk("OA 答复草稿已生成，正文自动修订已经结束。当前仍有正文、形式或原始证据需要律师确认，因此暂不标记为最终完成；请根据画布中的自查反馈逐项核对。");
         bus?.emit_status("assistant", "done", "OA draft requires lawyer review");
         return;
     }
@@ -830,7 +830,11 @@ async function emitOaDraftSummary(
     }
 }
 
-async function runCanvasParagraphRevisionFastPath(threadId: string, userQuery: string): Promise<void> {
+async function runCanvasParagraphRevisionFastPath(
+    threadId: string,
+    userQuery: string,
+    promptContext?: PromptContext,
+): Promise<void> {
     const bus = getBus(threadId);
     if (!bus) return;
 
@@ -853,7 +857,13 @@ async function runCanvasParagraphRevisionFastPath(threadId: string, userQuery: s
 
         const rationale = cleanShortText(parsed?.rationale) || "已按您的要求生成段落级修改。";
         const assistantReply = cleanShortText(parsed?.assistantReply) || "修改建议已放到画布中，请对照确认后选择接受或保留原文。";
-        bus.emit_canvas_paragraph_revision({ revisedText, rationale });
+        bus.emit_canvas_paragraph_revision({
+            revisedText,
+            rationale,
+            ...(promptContext?.canvasParagraphContext
+                ? { context: promptContext.canvasParagraphContext }
+                : {}),
+        });
         bus.emit_reply_chunk(assistantReply);
         bus.emit_status("assistant", "done", "Paragraph revision ready");
     } catch (err: any) {
@@ -1127,7 +1137,7 @@ export async function runLegalStream(
             }
 
             if (promptContext?.classifiedIntent === "canvas_paragraph_revision") {
-                await runCanvasParagraphRevisionFastPath(threadId, userQuery);
+                await runCanvasParagraphRevisionFastPath(threadId, userQuery, promptContext);
                 return;
             }
 

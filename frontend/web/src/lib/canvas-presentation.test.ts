@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { activeCanvasAfterSubmission, resolveCanvasPresentation } from "./canvas-presentation";
+import { activeCanvasAfterSubmission, resolveCanvasPresentation, shouldAppendDraftReadyMessage } from "./canvas-presentation";
 
 test("paragraph revision submission retains the selected canvas", () => {
   assert.equal(activeCanvasAfterSubmission("canvas_selected", true), "canvas_selected");
@@ -75,4 +75,21 @@ test("done live state is used when no persisted canvas exists yet", () => {
     currentCanvasKey: "__live__",
     isCanvasGenerating: false,
   });
+});
+
+test("paragraph revision ignores accidental live canvas signals and keeps one persisted artifact", () => {
+  assert.deepEqual(resolveCanvasPresentation({
+    activeCanvasId: "translation_canvas",
+    pendingDraftMarkerId: "accidental_draft_marker",
+    latestHistoryCanvasId: "translation_canvas",
+    hasStreamingCanvasSignal: true,
+    hasDoneCanvasSignal: true,
+    isParagraphRevision: true,
+  }), {
+    shouldUseLiveCanvas: false,
+    currentCanvasKey: "translation_canvas",
+    isCanvasGenerating: false,
+  });
+  assert.equal(shouldAppendDraftReadyMessage(true, true), false);
+  assert.equal(shouldAppendDraftReadyMessage(false, true), true);
 });

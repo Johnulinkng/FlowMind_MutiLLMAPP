@@ -1366,11 +1366,20 @@ test("AgentBus: event emission", async (t) => {
             assert.strictEqual(evt.type, "canvas_paragraph_revision");
             assert.strictEqual(evt.data.revisedText, "修改后的段落");
             assert.strictEqual(evt.data.rationale, "表达更严谨。");
+            assert.strictEqual(evt.data.context.documentId, "translations/patent/draft.txt");
+            assert.strictEqual(evt.data.context.paragraphIndex, 4);
             (done as any)();
         });
         bus.emit_canvas_paragraph_revision({
             revisedText: "修改后的段落",
-            rationale: "表达更严谨。"
+            rationale: "表达更严谨。",
+            context: {
+                mode: "translation",
+                documentId: "translations/patent/draft.txt",
+                documentTitle: "专利译文",
+                paragraphIndex: 4,
+                paragraphText: "原译文",
+            },
         });
     });
 
@@ -1571,9 +1580,11 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         assert.ok(primary.includes("completed translation artifact is a delivered result"));
         assert.ok(primary.includes("Previously available documents are context only"));
         assert.ok(primary.includes("DOCUMENT DRAFTING"));
+        assert.ok(primary.includes('mode="translation" identifies the selected paragraph as translated output'));
         assert.ok(review.includes("status=complete translation artifacts"));
         assert.ok(review.includes("never evidence of a new translation command"));
         assert.ok(review.includes("explicit non-OA document delivery request"));
+        assert.ok(review.includes("it is not a command to rerun the document translation pipeline"));
     });
 
     await t.test("vision OCR prompt forbids transport wrappers and preserves logical list items", () => {
