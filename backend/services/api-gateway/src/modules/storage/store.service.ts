@@ -64,6 +64,9 @@ export interface StoredCase {
   titleSource?: "placeholder" | "generated" | "user";
   patentNo?: string;
   applicant?: string;
+  inventor?: string;
+  patentAgency?: string;
+  patentAgent?: string;
   filingDate?: string;
   oaIssueDate?: string;
   replyDeadline?: string;
@@ -356,7 +359,7 @@ export interface StoredDocumentExtractedMeta {
   summary: string;
   keyContent: string[];
   caseFields: Partial<Record<
-    "caseNumber" | "caseTitle" | "applicant" | "filingDate" | "oaIssueDate" | "replyDeadline" | "examiner" | "examinationRound",
+    "caseNumber" | "caseTitle" | "applicant" | "inventor" | "patentAgency" | "patentAgent" | "filingDate" | "oaIssueDate" | "replyDeadline" | "examiner" | "examinationRound",
     ExtractedCaseField
   >>;
   additionalFields: Array<{ label: string; value: string }>;

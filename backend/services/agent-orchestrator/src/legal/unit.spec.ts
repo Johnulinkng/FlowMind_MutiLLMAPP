@@ -1052,8 +1052,10 @@ test("draft_oa_reply: final opinion quality gate", async (t) => {
             buildClaimAmendmentFromText("1. amended claim text"),
             { applicationInfo: {}, formalValidation: {}, responseMatrix: [] },
         );
-        assert.equal(review.shouldExpand, true);
+        assert.equal(review.shouldExpand, false, "missing upstream evidence must not trigger an unrepairable whole-document rewrite");
+        assert.equal(review.revisionReasons.length, 0);
         assert.ok(review.reasons.includes("claim-rejection-evidence-response-amendment-basis matrix is missing"));
+        assert.ok(review.reviewReasons.includes("claim-rejection-evidence-response-amendment-basis matrix is missing"));
         assert.ok(review.reasons.includes("current claim version is not verified"));
         assert.ok(review.reasons.includes("no-new-matter check is not verified"));
     });
@@ -1079,7 +1081,9 @@ test("draft_oa_reply: final opinion quality gate", async (t) => {
                 },
             },
         );
+        assert.equal(review.shouldExpand, false);
         assert.ok(review.reasons.includes("reply deadline is not verified"));
+        assert.ok(review.reviewReasons.includes("reply deadline is not verified"));
     });
 
     await t.test("verifies structured evidence against the cited indexed page and rejects wrong-page quotes", () => {
@@ -1442,6 +1446,7 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         buildDocumentVisionOcrPrompt,
         buildDocumentOcrPrompt,
         buildDocumentLayoutOcrPrompt,
+        buildDocumentCatalogExtractionPrompt,
         buildLegalIntentClassifierPrompt,
         buildLegalIntentClassifierReviewPrompt,
         buildMissingTranslationSourceReplyPrompt,
@@ -1613,13 +1618,21 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         assert.ok(prompt.includes("4."));
     });
 
+    await t.test("catalog extraction includes complete patent identity fields", () => {
+        const prompt = buildDocumentCatalogExtractionPrompt();
+        assert.ok(prompt.includes('"inventor"'));
+        assert.ok(prompt.includes('"patentAgency"'));
+        assert.ok(prompt.includes('"patentAgent"'));
+        assert.ok(prompt.includes("包含年份的完整申请日"));
+    });
+
     await t.test("text-stage OA prompts treat Stage 0 as navigation and original evidence as source", () => {
         const opinionPrompt = buildOATextOpinionDraftPrompt();
         const amendmentPrompt = buildOATextClaimAmendmentPrompt();
         const prompts = [opinionPrompt, amendmentPrompt];
         assert.ok(prompts.every((prompt) => prompt.includes("originalEvidenceContext")));
         assert.ok(opinionPrompt.includes("Stage 0 是证据地图和推理导航"));
-        assert.ok(opinionPrompt.includes("后续不会再让模型整篇重写"));
+        assert.ok(opinionPrompt.includes("不会因为缺少案件元数据而反复整篇重写"));
         assert.ok(amendmentPrompt.includes("不要只根据摘要改写权利要求"));
     });
     await t.test("OA quality prompts keep drafting depth but treat 6000 characters as guidance", () => {

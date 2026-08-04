@@ -3382,6 +3382,9 @@ export class DocumentsService {
             "caseNumber",
             "caseTitle",
             "applicant",
+            "inventor",
+            "patentAgency",
+            "patentAgent",
             "filingDate",
             "oaIssueDate",
             "replyDeadline",
@@ -3571,6 +3574,9 @@ export class DocumentsService {
         const caseNumber = this.verifiedCaseValue(meta, "caseNumber");
         const caseTitle = this.verifiedCaseValue(meta, "caseTitle");
         const applicant = this.verifiedCaseValue(meta, "applicant");
+        const inventor = this.verifiedCaseValue(meta, "inventor");
+        const patentAgency = this.verifiedCaseValue(meta, "patentAgency");
+        const patentAgent = this.verifiedCaseValue(meta, "patentAgent");
         const filingDate = this.verifiedCaseValue(meta, "filingDate");
         const oaIssueDate = this.verifiedCaseValue(meta, "oaIssueDate");
         const replyDeadline = this.verifiedCaseValue(meta, "replyDeadline");
@@ -3582,6 +3588,9 @@ export class DocumentsService {
         if (caseNumber && (!current.patentNo || reviewed("caseNumber"))) update.patentNo = caseNumber;
         if (caseTitle && (placeholderTitles.has(current.title.trim()) || reviewed("caseTitle"))) update.title = caseTitle;
         if (applicant && (!current.applicant || reviewed("applicant"))) update.applicant = applicant;
+        if (inventor && (!current.inventor || reviewed("inventor"))) update.inventor = inventor;
+        if (patentAgency && (!current.patentAgency || reviewed("patentAgency"))) update.patentAgency = patentAgency;
+        if (patentAgent && (!current.patentAgent || reviewed("patentAgent"))) update.patentAgent = patentAgent;
         if (filingDate && (!current.filingDate || reviewed("filingDate"))) update.filingDate = filingDate;
         if (oaIssueDate && (!current.oaIssueDate || reviewed("oaIssueDate"))) update.oaIssueDate = oaIssueDate;
         if (replyDeadline && (!current.replyDeadline || reviewed("replyDeadline"))) {
@@ -4392,7 +4401,7 @@ export class DocumentsService {
             summary?: string;
             notes?: string;
             caseFields?: Partial<Record<
-                "caseNumber" | "caseTitle" | "applicant" | "filingDate" | "oaIssueDate" | "replyDeadline" | "examiner" | "examinationRound",
+                "caseNumber" | "caseTitle" | "applicant" | "inventor" | "patentAgency" | "patentAgent" | "filingDate" | "oaIssueDate" | "replyDeadline" | "examiner" | "examinationRound",
                 string
             >>;
             additionalFields?: Array<{ label?: string; value?: string }>;
@@ -4407,6 +4416,9 @@ export class DocumentsService {
             "caseNumber",
             "caseTitle",
             "applicant",
+            "inventor",
+            "patentAgency",
+            "patentAgent",
             "filingDate",
             "oaIssueDate",
             "replyDeadline",

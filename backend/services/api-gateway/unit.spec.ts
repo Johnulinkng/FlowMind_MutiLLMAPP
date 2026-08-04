@@ -2756,6 +2756,10 @@ test("DocumentsService persists flexible catalog metadata and only verified case
                 caseNumber: { value: "CN202610000001.2", evidence: "申请号 CN202610000001.2", verified: true },
                 caseTitle: { value: "一种案件结构化方法", evidence: "发明名称：一种案件结构化方法", verified: true },
                 applicant: { value: "不可靠申请人", evidence: "", verified: true },
+                inventor: { value: "张三、李四", evidence: "发明人：张三、李四", verified: true },
+                patentAgency: { value: "北京示例知识产权代理有限公司", evidence: "专利代理机构：北京示例知识产权代理有限公司", verified: true },
+                patentAgent: { value: "王代理、赵代理", evidence: "代理人：王代理、赵代理", verified: true },
+                filingDate: { value: "2026-06-18", evidence: "申请日：2026-06-18", verified: true },
                 oaIssueDate: { value: "2026-07-01", evidence: "发文日 2026-07-01", verified: true },
                 replyDeadline: { value: "2026-09-01", evidence: "答复截止日 2026-09-01", verified: true },
                 examiner: { value: "李审查员", evidence: "审查员 李某", verified: true },
@@ -2783,6 +2787,10 @@ test("DocumentsService persists flexible catalog metadata and only verified case
     assert.strictEqual(caseUpdates.length, 1);
     assert.strictEqual(caseUpdates[0].update.$set.title, "一种案件结构化方法");
     assert.strictEqual(caseUpdates[0].update.$set.applicant, undefined);
+    assert.strictEqual(caseUpdates[0].update.$set.inventor, "张三、李四");
+    assert.strictEqual(caseUpdates[0].update.$set.patentAgency, "北京示例知识产权代理有限公司");
+    assert.strictEqual(caseUpdates[0].update.$set.patentAgent, "王代理、赵代理");
+    assert.strictEqual(caseUpdates[0].update.$set.filingDate, "2026-06-18");
     assert.strictEqual(caseUpdates[0].update.$set.oaIssueDate, "2026-07-01");
     assert.strictEqual(caseUpdates[0].update.$set.status, "active");
     assert.strictEqual(caseUpdates[0].update.$set.deadlineAt, "2026-09-01T00:00:00.000Z");
@@ -2945,6 +2953,10 @@ test("DocumentsService.reviewDocumentCatalog persists human evidence and fills p
             caseNumber: "CN202610000001.2",
             caseTitle: "一种可靠的文件归档方法",
             applicant: "示例申请人",
+            inventor: "发明人甲、发明人乙",
+            patentAgency: "示例专利代理机构",
+            patentAgent: "代理人甲",
+            filingDate: "2026-06-18",
             replyDeadline: "2026-09-30",
         },
     });
@@ -2955,6 +2967,10 @@ test("DocumentsService.reviewDocumentCatalog persists human evidence and fills p
     assert.strictEqual(caseUpdates[0].$set.patentNo, "CN202610000001.2");
     assert.strictEqual(caseUpdates[0].$set.title, "一种可靠的文件归档方法");
     assert.strictEqual(caseUpdates[0].$set.applicant, "示例申请人");
+    assert.strictEqual(caseUpdates[0].$set.inventor, "发明人甲、发明人乙");
+    assert.strictEqual(caseUpdates[0].$set.patentAgency, "示例专利代理机构");
+    assert.strictEqual(caseUpdates[0].$set.patentAgent, "代理人甲");
+    assert.strictEqual(caseUpdates[0].$set.filingDate, "2026-06-18");
     assert.strictEqual(caseUpdates[0].$set.deadlineAt, "2026-09-30T00:00:00.000Z");
 });
 

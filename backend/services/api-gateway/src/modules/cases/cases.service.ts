@@ -37,7 +37,7 @@ export type CaseArtifactDescriptor = {
 export type CaseWorkbenchKind = "oa" | "translation";
 
 export function deriveCaseWorkbenchKinds(
-    item: Pick<StoredCase, "workflowStatus" | "patentNo" | "filingDate" | "oaIssueDate" | "examiner" | "examType" | "techField">,
+    item: Pick<StoredCase, "workflowStatus" | "patentNo" | "inventor" | "patentAgency" | "patentAgent" | "filingDate" | "oaIssueDate" | "examiner" | "examType" | "techField">,
     artifacts: Array<Pick<StoredCaseArtifact, "kind" | "canvasIntent">>,
 ): CaseWorkbenchKind[] {
     const kinds = new Set<CaseWorkbenchKind>();
@@ -47,7 +47,7 @@ export function deriveCaseWorkbenchKinds(
     if (item.workflowStatus === "translation_review") {
         kinds.add("translation");
     }
-    if (item.patentNo || item.filingDate || item.oaIssueDate || item.examiner || item.examType || item.techField) {
+    if (item.patentNo || item.inventor || item.patentAgency || item.patentAgent || item.filingDate || item.oaIssueDate || item.examiner || item.examType || item.techField) {
         kinds.add("oa");
     }
     for (const artifact of artifacts) {

@@ -101,6 +101,9 @@ interface Case {
   workbenchKinds?: Array<"oa" | "translation">;
   patentNo?: string;
   applicant?: string;
+  inventor?: string;
+  patentAgency?: string;
+  patentAgent?: string;
   filingDate?: string;
   oaIssueDate?: string;
   replyDeadline?: string;
@@ -140,7 +143,7 @@ const TIMELINE_SCHEMA: Record<string, Array<{ key: string; label: string }>> = {
 
 function inferCaseType(c?: Case | null) {
   if (!c) return "general";
-  if (c.patentNo || c.filingDate || c.oaIssueDate || c.examiner || c.examType || c.techField || c.workflowStatus === "oa_pending") {
+  if (c.patentNo || c.inventor || c.patentAgency || c.patentAgent || c.filingDate || c.oaIssueDate || c.examiner || c.examType || c.techField || c.workflowStatus === "oa_pending") {
     return "patent_oa";
   }
   return "general";
@@ -172,7 +175,7 @@ type CaseDocument = {
     summary?: string;
     keyContent?: string[];
     caseFields?: Partial<Record<
-      "caseNumber" | "caseTitle" | "applicant" | "filingDate" | "oaIssueDate" | "replyDeadline" | "examiner" | "examinationRound",
+      "caseNumber" | "caseTitle" | "applicant" | "inventor" | "patentAgency" | "patentAgent" | "filingDate" | "oaIssueDate" | "replyDeadline" | "examiner" | "examinationRound",
       { value: string; evidence: string; verified: boolean; reviewed?: boolean }
     >>;
     citedReferences?: Array<{ label: string; publicationNumber: string; relatedClaims: string[]; notes?: string }>;
@@ -589,7 +592,7 @@ function formatDate(value?: string | null): string {
   if (!value) return "未设置";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "未设置";
-  return date.toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit", timeZone: DISPLAY_TIME_ZONE });
+  return date.toLocaleDateString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: DISPLAY_TIME_ZONE });
 }
 
 function formatDateTime(value?: string | null): string {
@@ -1305,6 +1308,9 @@ function FileCenterSurface({
           {document.catalogStatus === "failed" && (
             <button disabled={busy} onClick={() => void runDocumentAction(document.id, () => onRetryCatalog(document.id), "目录重试失败，请稍后再试。")}>重试目录</button>
           )}
+          {document.catalogStatus === "completed" && (
+            <button disabled={busy} onClick={() => void runDocumentAction(document.id, () => onRetryCatalog(document.id), "信息重新提取失败，请稍后再试。")}>重新提取信息</button>
+          )}
           {needsReview && <button onClick={() => setReviewingDocument(document)}>核对信息</button>}
           {document.catalogStatus === "completed" && document.parseStatus !== "processing" && (document.parseStatus !== "completed" || document.ragStatus !== "indexed") && (
             <button disabled={busy} onClick={() => void runDocumentAction(document.id, () => onDeepParse(document.id), "深度解析未能启动，请稍后再试。")}>{document.parseStatus === "completed" && document.ragStatus === "not_indexed" ? "重试索引" : document.parseStatus === "failed" ? "重试全文" : "补充深度解析"}</button>
@@ -1505,6 +1511,9 @@ function DocumentCatalogReviewDialog({
   const [caseNumber, setCaseNumber] = useState(field("caseNumber"));
   const [caseTitle, setCaseTitle] = useState(field("caseTitle"));
   const [applicant, setApplicant] = useState(field("applicant"));
+  const [inventor, setInventor] = useState(field("inventor"));
+  const [patentAgency, setPatentAgency] = useState(field("patentAgency"));
+  const [patentAgent, setPatentAgent] = useState(field("patentAgent"));
   const [filingDate, setFilingDate] = useState(field("filingDate"));
   const [oaIssueDate, setOaIssueDate] = useState(field("oaIssueDate"));
   const [replyDeadline, setReplyDeadline] = useState(field("replyDeadline"));
@@ -1521,7 +1530,7 @@ function DocumentCatalogReviewDialog({
           category,
           summary,
           notes,
-          caseFields: { caseNumber, caseTitle, applicant, filingDate, oaIssueDate, replyDeadline, examiner, examinationRound },
+          caseFields: { caseNumber, caseTitle, applicant, inventor, patentAgency, patentAgent, filingDate, oaIssueDate, replyDeadline, examiner, examinationRound },
         }).then(ok => { if (!ok) setError("保存失败，请检查后重试。"); });
       }}>
         <header><div><strong>人工核对文件信息</strong><span>{document.filename}</span></div><button type="button" onClick={onClose} disabled={saving}><X size={16} /></button></header>
@@ -1532,6 +1541,9 @@ function DocumentCatalogReviewDialog({
           <label><span>案号</span><input value={caseNumber} onChange={event => setCaseNumber(event.target.value)} /></label>
           <label><span>案件标题</span><input value={caseTitle} onChange={event => setCaseTitle(event.target.value)} /></label>
           <label><span>申请人</span><input value={applicant} onChange={event => setApplicant(event.target.value)} /></label>
+          <label><span>发明人</span><input value={inventor} onChange={event => setInventor(event.target.value)} /></label>
+          <label><span>专利代理机构</span><input value={patentAgency} onChange={event => setPatentAgency(event.target.value)} /></label>
+          <label><span>专利代理人</span><input value={patentAgent} onChange={event => setPatentAgent(event.target.value)} /></label>
           <label><span>申请日</span><input type="date" value={filingDate} onChange={event => setFilingDate(event.target.value)} /></label>
           <label><span>OA 发文日</span><input type="date" value={oaIssueDate} onChange={event => setOaIssueDate(event.target.value)} /></label>
           <label><span>答复期限</span><input type="date" value={replyDeadline} onChange={event => setReplyDeadline(event.target.value)} /></label>
@@ -1843,6 +1855,9 @@ function CaseLeftPanel({
                 <div className={metadataStyles.sectionTitle}>专利案件字段</div>
                 <InfoRow label="案号" value={activeCase.patentNo || "待从专利文件确认"} mono />
                 <InfoRow label="申请人" value={activeCase.applicant || "待从专利文件确认"} />
+                <InfoRow label="发明人" value={activeCase.inventor || "待从专利文件确认"} />
+                <InfoRow label="专利代理机构" value={activeCase.patentAgency || "-"} />
+                <InfoRow label="专利代理人" value={activeCase.patentAgent || "-"} />
                 <InfoRow label="申请日" value={formatDate(activeCase.filingDate)} mono />
                 <InfoRow label="OA 发文日" value={formatDate(activeCase.oaIssueDate)} mono />
                 <InfoRow label="审查员" value={activeCase.examiner || "-"} />

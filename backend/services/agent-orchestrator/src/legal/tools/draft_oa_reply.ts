@@ -75,6 +75,8 @@ type Stage0Result = {
 type OaFinalOpinionQualityReview = {
     shouldExpand: boolean;
     reasons: string[];
+    revisionReasons: string[];
+    reviewReasons: string[];
     advisories: string[];
     metrics: {
         finalChars: number;
@@ -859,7 +861,8 @@ export function assessFinalOpinionQuality(
         hasAmendmentComparisonCheck: !enforceCaseChecks || hasVerifiedStatus(formalValidation.amendmentComparison, true),
         hasCitationAccuracyCheck: !enforceCaseChecks || hasVerifiedStatus(formalValidation.citationAccuracy),
     };
-    const reasons: string[] = [];
+    const revisionReasons: string[] = [];
+    const reviewReasons: string[] = [];
     const advisories: string[] = [];
 
     if (metrics.finalChars < MIN_FINAL_OPINION_CHARS) {
@@ -875,28 +878,31 @@ export function assessFinalOpinionQuality(
         advisories.push("final opinion lacks combination-motivation reasoning; confirm whether inventive step is at issue");
     }
     if (!metrics.hasClaimAmendmentBasis) {
-        reasons.push("final opinion lacks claim-amendment basis discussion");
+        revisionReasons.push("final opinion lacks claim-amendment basis discussion");
     }
     if (!metrics.hasConclusion) {
         advisories.push("final opinion lacks a clear conclusion/allowance request");
     }
     if (metrics.hasCodeFence) {
-        reasons.push("final opinion contains code fences");
+        revisionReasons.push("final opinion contains code fences");
     }
-    if (!metrics.hasResponseMatrix) reasons.push("claim-rejection-evidence-response-amendment-basis matrix is missing");
-    if (!metrics.hasCurrentClaimVersionCheck) reasons.push("current claim version is not verified");
-    if (!metrics.hasApplicationMetadataCheck) reasons.push("application number is not verified");
-    if (!metrics.hasDeadlineCheck) reasons.push("reply deadline is not verified");
-    if (!metrics.hasNoticeCheck) reasons.push("notice number or issue date is not verified");
-    if (!metrics.hasItemByItemCoverageCheck) reasons.push("item-by-item rejection coverage is not verified");
-    if (!metrics.hasNoNewMatterCheck) reasons.push("no-new-matter check is not verified");
-    if (!metrics.hasReplacementPageCheck) reasons.push("replacement-page requirement is not verified");
-    if (!metrics.hasAmendmentComparisonCheck) reasons.push("amendment comparison is not verified");
-    if (!metrics.hasCitationAccuracyCheck) reasons.push("evidence citations are not verified against indexed source pages/sections");
+    if (!metrics.hasResponseMatrix) reviewReasons.push("claim-rejection-evidence-response-amendment-basis matrix is missing");
+    if (!metrics.hasCurrentClaimVersionCheck) reviewReasons.push("current claim version is not verified");
+    if (!metrics.hasApplicationMetadataCheck) reviewReasons.push("application number is not verified");
+    if (!metrics.hasDeadlineCheck) reviewReasons.push("reply deadline is not verified");
+    if (!metrics.hasNoticeCheck) reviewReasons.push("notice number or issue date is not verified");
+    if (!metrics.hasItemByItemCoverageCheck) reviewReasons.push("item-by-item rejection coverage is not verified");
+    if (!metrics.hasNoNewMatterCheck) reviewReasons.push("no-new-matter check is not verified");
+    if (!metrics.hasReplacementPageCheck) reviewReasons.push("replacement-page requirement is not verified");
+    if (!metrics.hasAmendmentComparisonCheck) reviewReasons.push("amendment comparison is not verified");
+    if (!metrics.hasCitationAccuracyCheck) reviewReasons.push("evidence citations are not verified against indexed source pages/sections");
+    const reasons = [...revisionReasons, ...reviewReasons];
 
     return {
-        shouldExpand: reasons.length > 0,
+        shouldExpand: revisionReasons.length > 0,
         reasons,
+        revisionReasons,
+        reviewReasons,
         advisories,
         metrics,
     };
@@ -1943,34 +1949,37 @@ export const draft_oa_reply = {
             let finalOpinionText = argumentText;
             let finalArgumentDraft = argumentDraft;
             let finalQualityReview = assessFinalOpinionQuality(finalOpinionText, finalArgumentDraft, amendmentPlan, stage0.report);
-            const maxQualityRetries = Math.max(1, Number(process.env.OA_QUALITY_MAX_RETRIES || 2));
+            const configuredQualityRetries = Number(process.env.OA_QUALITY_MAX_RETRIES ?? 1);
+            const maxQualityRetries = Number.isFinite(configuredQualityRetries)
+                ? Math.max(0, Math.min(2, Math.floor(configuredQualityRetries)))
+                : 1;
             let qualityRetry = 0;
             bus?.emit_workflow_stage("oa_quality_review", "running", { attempt: 1, maxRetries: maxQualityRetries });
+            if (!finalQualityReview.shouldExpand && finalQualityReview.reviewReasons.length > 0) {
+                console.warn(
+                    `[draft_oa_reply] quality review-only; no regeneration reviewReasons=${finalQualityReview.reviewReasons.join("; ")}`
+                );
+                bus?.emit_status("drafter", "working", "正文已经生成；缺少原文佐证的形式信息会标记待复核，不再触发整篇重写。");
+            }
             while (finalQualityReview.shouldExpand && qualityRetry < maxQualityRetries) {
                 assertActive();
                 qualityRetry += 1;
                 console.warn(
-                    `[draft_oa_reply] quality retry=${qualityRetry}/${maxQualityRetries} reasons=${finalQualityReview.reasons.join("; ")} metrics=${JSON.stringify(finalQualityReview.metrics)}`
+                    `[draft_oa_reply] quality retry=${qualityRetry}/${maxQualityRetries} revisionReasons=${finalQualityReview.revisionReasons.join("; ")} reviewReasons=${finalQualityReview.reviewReasons.join("; ")} metrics=${JSON.stringify(finalQualityReview.metrics)}`
                 );
                 bus?.emit_workflow_stage("oa_quality_review", "degraded", {
                     attempt: qualityRetry,
                     maxRetries: maxQualityRetries,
-                    feedback: finalQualityReview.reasons,
+                    feedback: finalQualityReview.revisionReasons,
+                    reviewFeedback: finalQualityReview.reviewReasons,
                     advisories: finalQualityReview.advisories,
                     metrics: finalQualityReview.metrics,
                 });
-                bus?.emit_status("drafter", "working", `质量校验未通过，正在根据反馈进行第 ${qualityRetry} 次返工...`);
-                bus?.emit_draft_snapshot("");
-                bus?.emit_canvas_artifact_chunk({
-                    artifactId: "oa_opinion",
-                    title: "意见陈述书",
-                    kind: "oa_opinion",
-                    text: "",
-                    reset: true,
-                });
+                bus?.emit_status("drafter", "working", `质量校验发现正文缺陷，正在后台进行第 ${qualityRetry} 次修订；当前正文会保留到修订稿完成。`);
                 const qualityInput = {
                     revisionAttempt: qualityRetry,
-                    feedback: finalQualityReview.reasons,
+                    feedback: finalQualityReview.revisionReasons,
+                    reviewFeedback: finalQualityReview.reviewReasons,
                     advisories: finalQualityReview.advisories,
                     metricsBefore: finalQualityReview.metrics,
                     currentDraftHash: createContentHash(finalOpinionText),
@@ -1986,16 +1995,16 @@ export const draft_oa_reply = {
                     {
                         ...payloadBase,
                         currentDraft: finalOpinionText,
-                        qualityFeedback: finalQualityReview,
+                        qualityFeedback: {
+                            ...finalQualityReview,
+                            reasons: finalQualityReview.revisionReasons,
+                            reviewReasons: [],
+                        },
                         amendmentPlan,
                         originalEvidenceContext: downstreamOriginalEvidenceContext.final_opinion,
                         revisionAttempt: qualityRetry,
                     },
                     getTextStageMaxTokens("final_opinion"),
-                    (text: string) => {
-                        bus?.emit_chunk(text);
-                        bus?.emit_canvas_artifact_chunk({ artifactId: "oa_opinion", title: "意见陈述书", kind: "oa_opinion", text });
-                    },
                 );
                 assertActive();
                 if (revised.trim()) {
@@ -2007,14 +2016,15 @@ export const draft_oa_reply = {
                 globalVFS.write(`oa_quality_review_${qualityRetry}.json`, JSON.stringify({
                     before: qualityBefore,
                     after: finalQualityReview,
-                    feedbackPassedToRevision: qualityBefore.reasons,
+                    feedbackPassedToRevision: qualityBefore.revisionReasons,
+                    reviewFeedbackNotPassedToRevision: qualityBefore.reviewReasons,
                     draftChanged: qualityInput.currentDraftHash !== createContentHash(finalOpinionText),
                     draftHashBefore: qualityInput.currentDraftHash,
                     draftHashAfter: createContentHash(finalOpinionText),
                 }, null, 2));
             }
 
-            integrationComplete = !finalQualityReview.shouldExpand;
+            integrationComplete = finalQualityReview.reasons.length === 0;
             globalVFS.write("oa_final_opinion.md", finalOpinionText);
             globalVFS.write("oa_final_quality_review.json", JSON.stringify({
                 ...finalQualityReview,
@@ -2051,7 +2061,7 @@ export const draft_oa_reply = {
                     artifacts,
                     { oa_opinion: "review_required", oa_claims: "review_required", strategy_memo: "review_required" },
                     {
-                        oa_opinion: "质量校验达到自动返工上限，待律师复核。",
+                        oa_opinion: "存在需律师核对的正文、形式或证据项，待律师复核。",
                         oa_claims: "请律师核对修改范围、替换页与说明书依据。",
                         strategy_memo: "存在未通过项，请按自查反馈复核。",
                     },

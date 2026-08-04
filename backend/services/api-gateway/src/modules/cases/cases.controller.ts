@@ -579,7 +579,7 @@ export class CasesController {
             summary?: string;
             notes?: string;
             caseFields?: Partial<Record<
-                "caseNumber" | "caseTitle" | "applicant" | "filingDate" | "oaIssueDate" | "replyDeadline" | "examiner" | "examinationRound",
+                "caseNumber" | "caseTitle" | "applicant" | "inventor" | "patentAgency" | "patentAgent" | "filingDate" | "oaIssueDate" | "replyDeadline" | "examiner" | "examinationRound",
                 string
             >>;
             additionalFields?: Array<{ label?: string; value?: string }>;

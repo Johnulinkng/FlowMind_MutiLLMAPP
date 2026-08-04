@@ -458,6 +458,9 @@ export const buildPatentExtractionPrompt = () =>
      "name": "发明标题名称",
      "abstract": "核心技术方案摘要（≤200字）",
      "applicant": "申请人/权利人",
+     "inventor": "发明人（多人时完整列出）",
+     "patentAgency": "专利代理机构（如有）",
+     "patentAgent": "专利代理人（多人时完整列出，如有）",
      "filingDate": "申请日（如有）",
      "techField": "所属技术领域（如：通信/AI/机械/生物医药）",
      "examiner": "审查员姓名（如有）",
@@ -466,7 +469,7 @@ export const buildPatentExtractionPrompt = () =>
    如果某个字段没有找到，请使用空字符串。严禁输出 markdown 格式。`;
 
 export const buildDocumentCatalogExtractionPrompt = () =>
-   `你在帮用户整理文件柜。先判断文件本身是什么，再提取真正出现的信息；专利文件可识别案号、申请人等案件字段，审查意见通知书再补答复期限、审查轮次和引用文件，其他文件不要硬套专利 schema，而是自由记录类别、备注和关键内容。
+   `你在帮用户整理文件柜。先判断文件本身是什么，再提取真正出现的信息；专利文件要优先核对案号、申请人、发明人、专利代理机构、专利代理人和包含年份的完整申请日，审查意见通知书再补答复期限、审查轮次和引用文件，其他文件不要硬套专利 schema，而是自由记录类别、备注和关键内容。
 
    只返回纯 JSON：
    {
@@ -478,6 +481,9 @@ export const buildDocumentCatalogExtractionPrompt = () =>
        "caseNumber": {"value": "", "evidence": "原文依据", "verified": false},
        "caseTitle": {"value": "", "evidence": "原文依据", "verified": false},
        "applicant": {"value": "", "evidence": "原文依据", "verified": false},
+       "inventor": {"value": "", "evidence": "原文依据", "verified": false},
+       "patentAgency": {"value": "", "evidence": "原文依据", "verified": false},
+       "patentAgent": {"value": "", "evidence": "原文依据", "verified": false},
        "filingDate": {"value": "YYYY-MM-DD", "evidence": "原文依据", "verified": false},
        "oaIssueDate": {"value": "YYYY-MM-DD", "evidence": "原文依据", "verified": false},
        "replyDeadline": {"value": "YYYY-MM-DD", "evidence": "原文依据", "verified": false},
@@ -832,7 +838,7 @@ export const buildOAFinalPackagePrompt = () =>
 // ============================================================================
 
 export const buildOATextOpinionDraftPrompt = () =>
-   `你是资深专利代理师。请把用户选定的 OA 策略、Stage 0 法律推理报告、RAG 片段和 originalEvidenceContext 原文证据片段，一次写成完整、可直接审核的《意见陈述书》正文。这是正式文书生成，不是阶段性提纲，后续不会再让模型整篇重写。
+   `你是资深专利代理师。请把用户选定的 OA 策略、Stage 0 法律推理报告、RAG 片段和 originalEvidenceContext 原文证据片段，一次写成完整、可直接审核的《意见陈述书》正文。这是正式文书生成，不是阶段性提纲；后续质量校验只处理明确的正文缺陷，不会因为缺少案件元数据而反复整篇重写。
 
 ${OA_IMPLIED_DISCLOSURE_REDLINE}
 
