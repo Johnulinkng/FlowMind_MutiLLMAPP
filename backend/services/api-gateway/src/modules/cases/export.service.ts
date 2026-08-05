@@ -117,6 +117,7 @@ const LIBREOFFICE_BINARIES = ["libreoffice", "soffice"];
 const DOCX_TRANSLATION_FONT = "Times New Roman";
 const POINTS_TO_PIXELS = 96 / 72;
 const POINTS_TO_EMU = 12_700;
+const SOURCE_PAGE_RENDER_DPI = 144;
 const TRANSLATION_LAYOUT_MEDIA_KINDS = new Set<TranslationLayoutBlock["kind"]>(["figure", "formula", "barcode"]);
 
 type PatentOfficeExportConfig = {
@@ -497,19 +498,15 @@ export class ExportService {
     ): FixedPageGeometry {
         const sourceWidth = Math.max(1, backgroundImage.width);
         const sourceHeight = Math.max(1, backgroundImage.height);
-        const ratio = sourceHeight / sourceWidth;
-        const portrait = sourceHeight >= sourceWidth;
-        const widthTwips = portrait
-            ? A4_DOCX_SIZE.width
-            : Math.round(A4_DOCX_SIZE.width / ratio);
-        const heightTwips = portrait
-            ? Math.round(A4_DOCX_SIZE.width * ratio)
-            : A4_DOCX_SIZE.width;
+        const widthPoints = (sourceWidth / SOURCE_PAGE_RENDER_DPI) * 72;
+        const heightPoints = (sourceHeight / SOURCE_PAGE_RENDER_DPI) * 72;
+        const widthTwips = Math.round(widthPoints * 20);
+        const heightTwips = Math.round(heightPoints * 20);
         return {
             widthTwips,
             heightTwips,
-            widthPoints: widthTwips / 20,
-            heightPoints: heightTwips / 20,
+            widthPoints,
+            heightPoints,
         };
     }
 

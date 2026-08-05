@@ -333,6 +333,7 @@ test("layout-preserving DOCX export keeps one source page as one full-page trans
         assert.equal(metadata.width, 600);
         assert.equal(metadata.height, 848);
         assert.equal(documentXml.split("<w:sectPr").length - 1, 1);
+        assert.ok(documentXml.includes('<w:pgSz w:w="6000" w:h="8480"'));
         assert.ok(headerXml.includes("<w:drawing>"));
         assert.ok(headerXml.includes('behindDoc="1"'));
         assert.ok(!documentXml.includes("<w:tbl>"));
