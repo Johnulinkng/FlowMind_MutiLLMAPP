@@ -4,6 +4,7 @@ import os = require("node:os");
 import path = require("node:path");
 import test = require("node:test");
 import PizZip = require("pizzip");
+import sharp = require("sharp");
 import type { TranslationLayoutDocument } from "@flowmind/contracts";
 import { ExportService } from "./export.service";
 
@@ -262,4 +263,152 @@ test("DOCX export emits an enclosing diagram once when OCR also returns tiny fig
     } finally {
         await fs.promises.rm(tempDir, { recursive: true, force: true });
     }
+});
+
+test("layout-preserving DOCX export keeps one source page as one full-page translated image", async () => {
+    const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "flowmind-fixed-page-export-"));
+    const pageImagePath = path.join(tempDir, "page.png");
+    const sourceImage = await sharp({
+        create: { width: 600, height: 848, channels: 3, background: "#ffffff" },
+    }).composite([{
+        input: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="848"><text x="70" y="155" font-size="24">SOURCE TEXT</text><rect x="297" y="120" width="6" height="200" fill="#111"/><rect x="160" y="300" width="280" height="180" fill="none" stroke="#111" stroke-width="4"/></svg>'),
+    }]).png().toBuffer();
+    await fs.promises.writeFile(pageImagePath, sourceImage);
+    try {
+        const layout: TranslationLayoutDocument = {
+            version: 1,
+            docId: "doc-fixed-page",
+            source: "gemini_layout",
+            pages: [{
+                pageNumber: 1,
+                width: 1000,
+                height: 1000,
+                blocks: [
+                    {
+                        id: "translated-paragraph-1",
+                        kind: "paragraph",
+                        text: "SOURCE TEXT IN TWO PHYSICAL COLUMNS WITH ENOUGH CONTENT TO IDENTIFY THE MERGED COLUMN LANE",
+                        box2d: [150, 250, 210, 750],
+                        rotation: 0,
+                        readingOrder: 0,
+                        translate: true,
+                        segmentId: "seg_translated_1",
+                        style: { fontScale: "md" },
+                    },
+                    {
+                        id: "translated-paragraph-2",
+                        kind: "paragraph",
+                        text: "SECOND SOURCE PARAGRAPH IN THE SAME MERGED COLUMN LANE",
+                        box2d: [240, 250, 300, 750],
+                        rotation: 0,
+                        readingOrder: 1,
+                        translate: true,
+                        segmentId: "seg_translated_2",
+                        style: { fontScale: "md" },
+                    },
+                ],
+            }],
+        };
+        const documentsService = {
+            getDocumentTranslationLayout: async () => layout,
+            renderDocumentPageImage: async () => pageImagePath,
+        };
+        const service = new ExportService(documentsService as any);
+        const buffer = await service.exportDocx("case-fixed-page", "", {
+            translationLayoutDocId: layout.docId,
+            translationTargets: {
+                seg_translated_1: "第一页译文保持原位，并恢复左右两栏。",
+                seg_translated_2: "第二段译文也保持原页结构。",
+            },
+        });
+        const zip = new PizZip(buffer);
+        const documentXml = zip.file("word/document.xml")?.asText() || "";
+        const headerXml = zip.file("word/header1.xml")?.asText() || "";
+        const mediaName = Object.keys(zip.files).find(name => name.startsWith("word/media/") && name.endsWith(".png"));
+        assert.ok(mediaName);
+        const exportedPage = zip.file(mediaName!)?.asUint8Array();
+        assert.ok(exportedPage);
+        const metadata = await sharp(Buffer.from(exportedPage!)).metadata();
+
+        assert.equal(metadata.width, 600);
+        assert.equal(metadata.height, 848);
+        assert.equal(documentXml.split("<w:sectPr").length - 1, 1);
+        assert.ok(headerXml.includes("<w:drawing>"));
+        assert.ok(headerXml.includes('behindDoc="1"'));
+        assert.ok(!documentXml.includes("<w:tbl>"));
+        assert.notDeepEqual(Buffer.from(exportedPage!), sourceImage);
+        const sourceGap = await sharp(await sharp(sourceImage)
+            .extract({ left: 299, top: 220, width: 2, height: 2 })
+            .png()
+            .toBuffer()).stats();
+        const exportedGap = await sharp(await sharp(Buffer.from(exportedPage!))
+            .extract({ left: 299, top: 220, width: 2, height: 2 })
+            .png()
+            .toBuffer()).stats();
+        assert.ok(sourceGap.channels[0]!.mean < 40);
+        assert.ok(exportedGap.channels[0]!.mean > 240);
+    } finally {
+        await fs.promises.rm(tempDir, { recursive: true, force: true });
+    }
+});
+
+test("translated prose pages clear source text between adjacent OCR blocks", async () => {
+    const width = 600;
+    const height = 848;
+    const sourceImage = await sharp({
+        create: { width, height, channels: 3, background: "white" },
+    })
+        .composite([{
+            input: Buffer.from(`<svg width="${width}" height="${height}"><rect x="80" y="250" width="440" height="20" fill="black"/></svg>`),
+        }])
+        .png()
+        .toBuffer();
+    const layout: TranslationLayoutDocument = {
+        version: 1,
+        docId: "doc-prose-cover",
+        filename: "prose.pdf",
+        source: "gemini_layout",
+        pages: [{
+            pageNumber: 1,
+            width: 1000,
+            height: 1000,
+            blocks: [
+                {
+                    id: "paragraph-1",
+                    kind: "paragraph",
+                    text: "FIRST SOURCE PARAGRAPH",
+                    box2d: [120, 150, 200, 850],
+                    rotation: 0,
+                    readingOrder: 0,
+                    translate: true,
+                    segmentId: "segment-1",
+                },
+                {
+                    id: "paragraph-2",
+                    kind: "paragraph",
+                    text: "SECOND SOURCE PARAGRAPH",
+                    box2d: [400, 150, 480, 850],
+                    rotation: 0,
+                    readingOrder: 1,
+                    translate: true,
+                    segmentId: "segment-2",
+                },
+            ],
+        }],
+    };
+    const targets: Record<string, string> = {
+        "segment-1": "Translated first paragraph",
+        "segment-2": "Translated second paragraph",
+    };
+    const service = new ExportService({} as any);
+    const exportedPage = await (service as any).renderTranslatedLayoutExportPageImage(
+        { type: "image", buffer: sourceImage, width, height },
+        layout.pages[0],
+        (block: { segmentId?: string }) => block.segmentId ? targets[block.segmentId] : undefined,
+    );
+    const gapStats = await sharp(exportedPage.buffer)
+        .extract({ left: 250, top: 250, width: 100, height: 20 })
+        .stats();
+
+    assert.ok(gapStats.channels[0]!.mean > 240);
 });

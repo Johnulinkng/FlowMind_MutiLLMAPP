@@ -6,6 +6,7 @@ import {
     Document,
     Footer,
     Header,
+    HorizontalPositionRelativeFrom,
     ImageRun,
     Packer,
     Paragraph,
@@ -15,10 +16,13 @@ import {
     TableLayoutType,
     TableRow,
     TextRun,
+    TextWrappingType,
     VerticalAlign,
+    VerticalPositionRelativeFrom,
     WidthType,
 } from "docx";
 import PDFDocument = require("pdfkit");
+import sharp = require("sharp");
 import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -30,7 +34,9 @@ import {
     resolveTranslationLayoutPageBand,
     resolveTranslationLayoutPrimaryMediaBlocks,
     resolveTranslationLayoutVisualBox,
+    type TranslationLayoutBox,
     type TranslationLayoutBlock,
+    type TranslationLayoutPage,
 } from "@flowmind/contracts";
 import { globalSubprocessLimiter } from "../../common/subprocess-limiter";
 import { DocumentsService } from "./documents.service";
@@ -68,6 +74,7 @@ type ExportBandItem =
 
 type TranslationLayoutExportPage = {
     pageNumber: number;
+    translatedPageImage: Extract<ExportBlock, { type: "image" }> | null;
     headerItems: ExportBandItem[];
     footerItems: ExportBandItem[];
     body: ExportBlock[];
@@ -75,6 +82,13 @@ type TranslationLayoutExportPage = {
 };
 
 type SourcePageDensity = "standard" | "dense" | "very_dense";
+
+type FixedPageGeometry = {
+    widthTwips: number;
+    heightTwips: number;
+    widthPoints: number;
+    heightPoints: number;
+};
 
 export type PatentOfficeExportFormat = "USPTO" | "EPO" | "JPO" | "KIPO";
 
@@ -101,6 +115,9 @@ const PDFKIT_FONT_CANDIDATES = [
 ].filter(Boolean) as string[];
 const LIBREOFFICE_BINARIES = ["libreoffice", "soffice"];
 const DOCX_TRANSLATION_FONT = "Times New Roman";
+const POINTS_TO_PIXELS = 96 / 72;
+const POINTS_TO_EMU = 12_700;
+const TRANSLATION_LAYOUT_MEDIA_KINDS = new Set<TranslationLayoutBlock["kind"]>(["figure", "formula", "barcode"]);
 
 type PatentOfficeExportConfig = {
     label: string;
@@ -273,36 +290,64 @@ export class ExportService {
             const config = this.resolvePatentOfficeConfig(options.patentOffice);
             const translationPages = await this.buildTranslationLayoutExportPages(options);
             if (translationPages.length > 0) {
-                const sections = translationPages.map((page, index) => ({
-                    properties: {
-                        type: index === 0 ? undefined : SectionType.NEXT_PAGE,
-                        page: {
-                            size: A4_DOCX_SIZE,
-                            margin: {
-                                top: 900,
-                                right: 720,
-                                bottom: 900,
-                                left: 720,
-                                header: 280,
-                                footer: 280,
+                const canPreserveSourceGeometry = translationPages.every(page => page.translatedPageImage !== null);
+                const sections = canPreserveSourceGeometry
+                    ? translationPages.map((page, index) => {
+                        const geometry = this.resolveFixedPageGeometry(page.translatedPageImage!);
+                        return {
+                            properties: {
+                                type: index === 0 ? undefined : SectionType.NEXT_PAGE,
+                                page: {
+                                    size: { width: geometry.widthTwips, height: geometry.heightTwips },
+                                    margin: { top: 0, right: 0, bottom: 0, left: 0, header: 0, footer: 0 },
+                                },
                             },
+                            headers: {
+                                default: new Header({
+                                    children: [this.buildFixedDocxImage(
+                                        page.translatedPageImage!,
+                                        [0, 0, 1000, 1000],
+                                        geometry,
+                                        true,
+                                    )],
+                                }),
+                            },
+                            children: [new Paragraph({
+                                children: [],
+                                spacing: { before: 0, after: 0, line: 1 },
+                            })],
+                        };
+                    })
+                    : translationPages.map((page, index) => ({
+                        properties: {
+                            type: index === 0 ? undefined : SectionType.NEXT_PAGE,
+                            page: {
+                                size: A4_DOCX_SIZE,
+                                margin: {
+                                    top: 900,
+                                    right: 720,
+                                    bottom: 900,
+                                    left: 720,
+                                    header: 280,
+                                    footer: 280,
+                                },
+                            },
+                            ...(page.bodyColumnCount === 2
+                                ? { column: { count: 2, space: 420, equalWidth: true } }
+                                : {}),
                         },
-                        ...(page.bodyColumnCount === 2
-                            ? { column: { count: 2, space: 420, equalWidth: true } }
+                        ...(page.headerItems.length > 0
+                            ? { headers: { default: new Header({ children: this.buildDocxBandChildren(page.headerItems, "header") }) } }
                             : {}),
-                    },
-                    ...(page.headerItems.length > 0
-                        ? { headers: { default: new Header({ children: this.buildDocxBandChildren(page.headerItems, "header") }) } }
-                        : {}),
-                    ...(page.footerItems.length > 0
-                        ? { footers: { default: new Footer({ children: this.buildDocxBandChildren(page.footerItems, "footer") }) } }
-                        : {}),
-                    children: this.buildDocxChildren(
-                        page.body,
-                        null,
-                        this.resolveSourcePageDensity(page.body),
-                    ),
-                }));
+                        ...(page.footerItems.length > 0
+                            ? { footers: { default: new Footer({ children: this.buildDocxBandChildren(page.footerItems, "footer") }) } }
+                            : {}),
+                        children: this.buildDocxChildren(
+                            page.body,
+                            null,
+                            this.resolveSourcePageDensity(page.body),
+                        ),
+                    }));
                 const document = new Document({
                     sections,
                     features: { updateFields: true },
@@ -445,6 +490,83 @@ export class ExportService {
             }
         }
         return children;
+    }
+
+    private resolveFixedPageGeometry(
+        backgroundImage: Extract<ExportBlock, { type: "image" }>,
+    ): FixedPageGeometry {
+        const sourceWidth = Math.max(1, backgroundImage.width);
+        const sourceHeight = Math.max(1, backgroundImage.height);
+        const ratio = sourceHeight / sourceWidth;
+        const portrait = sourceHeight >= sourceWidth;
+        const widthTwips = portrait
+            ? A4_DOCX_SIZE.width
+            : Math.round(A4_DOCX_SIZE.width / ratio);
+        const heightTwips = portrait
+            ? Math.round(A4_DOCX_SIZE.width * ratio)
+            : A4_DOCX_SIZE.width;
+        return {
+            widthTwips,
+            heightTwips,
+            widthPoints: widthTwips / 20,
+            heightPoints: heightTwips / 20,
+        };
+    }
+
+    private buildFixedDocxImage(
+        image: Extract<ExportBlock, { type: "image" }>,
+        box: TranslationLayoutBox,
+        geometry: FixedPageGeometry,
+        behindDocument: boolean,
+    ): Paragraph {
+        const position = this.resolveFixedBoxGeometry(box, geometry);
+        return new Paragraph({
+            children: [new ImageRun({
+                data: image.buffer,
+                type: "png",
+                transformation: {
+                    width: Math.max(1, Math.round(position.widthPoints * POINTS_TO_PIXELS)),
+                    height: Math.max(1, Math.round(position.heightPoints * POINTS_TO_PIXELS)),
+                },
+                floating: {
+                    horizontalPosition: {
+                        relative: HorizontalPositionRelativeFrom.PAGE,
+                        offset: Math.round(position.leftPoints * POINTS_TO_EMU),
+                    },
+                    verticalPosition: {
+                        relative: VerticalPositionRelativeFrom.PAGE,
+                        offset: Math.round(position.topPoints * POINTS_TO_EMU),
+                    },
+                    wrap: { type: TextWrappingType.NONE },
+                    allowOverlap: true,
+                    lockAnchor: true,
+                    behindDocument,
+                    layoutInCell: false,
+                    zIndex: behindDocument ? 0 : 2,
+                    margins: { top: 0, right: 0, bottom: 0, left: 0 },
+                },
+            })],
+            spacing: { before: 0, after: 0, line: 1 },
+        });
+    }
+
+    private resolveFixedBoxGeometry(box: TranslationLayoutBox, geometry: FixedPageGeometry) {
+        const topTwips = Math.round((box[0] / 1000) * geometry.heightTwips);
+        const leftTwips = Math.round((box[1] / 1000) * geometry.widthTwips);
+        const bottomTwips = Math.round((box[2] / 1000) * geometry.heightTwips);
+        const rightTwips = Math.round((box[3] / 1000) * geometry.widthTwips);
+        const widthTwips = Math.max(1, rightTwips - leftTwips);
+        const heightTwips = Math.max(1, bottomTwips - topTwips);
+        return {
+            topTwips,
+            leftTwips,
+            widthTwips,
+            heightTwips,
+            topPoints: topTwips / 20,
+            leftPoints: leftTwips / 20,
+            widthPoints: widthTwips / 20,
+            heightPoints: heightTwips / 20,
+        };
     }
 
     private buildDocxTable(
@@ -758,6 +880,13 @@ export class ExportService {
 
     private async exportPdfWithPdfKit(caseId: string, draftContent: string, options: ExportOptions = {}): Promise<Buffer> {
         const config = this.resolvePatentOfficeConfig(options.patentOffice);
+        const translationPages = await this.buildTranslationLayoutExportPages(options);
+        if (
+            translationPages.length > 0
+            && translationPages.every(page => page.translatedPageImage !== null)
+        ) {
+            return this.exportFixedLayoutPdfWithPdfKit(caseId, translationPages);
+        }
         const blocks = await this.parseDraftContentToBlocks(draftContent, config, options);
 
         return await new Promise<Buffer>((resolve, reject) => {
@@ -860,6 +989,40 @@ export class ExportService {
             }
 
             doc.end();
+        });
+    }
+
+    private async exportFixedLayoutPdfWithPdfKit(
+        caseId: string,
+        pages: readonly TranslationLayoutExportPage[],
+    ): Promise<Buffer> {
+        return new Promise<Buffer>((resolve, reject) => {
+            const doc = new PDFDocument({
+                autoFirstPage: false,
+                margin: 0,
+                info: { Title: `FlowMind Export ${caseId}`, Producer: "FlowMind" },
+            });
+            const chunks: Buffer[] = [];
+            doc.on("data", chunk => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+            doc.on("error", reject);
+            doc.on("end", () => resolve(Buffer.concat(chunks)));
+            try {
+                for (const page of pages) {
+                    const image = page.translatedPageImage!;
+                    const geometry = this.resolveFixedPageGeometry(image);
+                    doc.addPage({
+                        size: [geometry.widthPoints, geometry.heightPoints],
+                        margin: 0,
+                    });
+                    doc.image(image.buffer, 0, 0, {
+                        width: geometry.widthPoints,
+                        height: geometry.heightPoints,
+                    });
+                }
+                doc.end();
+            } catch (error) {
+                reject(error);
+            }
         });
     }
 
@@ -1061,11 +1224,20 @@ export class ExportService {
             ?? blockTargets[block.id];
         const hasTargetForBlock = (block: TranslationLayoutBlock) =>
             typeof targetForBlock(block) === "string";
-        const mediaKinds = new Set<TranslationLayoutBlock["kind"]>(["figure", "formula", "barcode"]);
+        const mediaKinds = TRANSLATION_LAYOUT_MEDIA_KINDS;
         const pages: TranslationLayoutExportPage[] = [];
 
         const orderedPages = [...layout.pages].sort((left, right) => left.pageNumber - right.pageNumber);
         for (const page of orderedPages) {
+            const pageRenderer = (this.documentsService as DocumentsService & {
+                renderDocumentPageImage?: (documentId: string, pageNumber: number) => Promise<string>;
+            }).renderDocumentPageImage;
+            const backgroundImage = typeof pageRenderer === "function"
+                ? await this.readExportImage(
+                    () => pageRenderer.call(this.documentsService, docId, page.pageNumber),
+                    `source page ${page.pageNumber}`,
+                )
+                : null;
             const orderedBlocks = [...page.blocks].sort((left, right) => left.readingOrder - right.readingOrder);
             const headerBand = resolveTranslationLayoutPageBand(page, "header");
             const footerBand = resolveTranslationLayoutPageBand(page, "footer");
@@ -1159,7 +1331,8 @@ export class ExportService {
                     const tableId = block.tableCell?.tableId || block.id;
                     if (emittedTableIds.has(tableId)) continue;
                     emittedTableIds.add(tableId);
-                    const table = this.buildExportTable(tableGroups.get(tableId) || [block], targetForBlock);
+                    const tableBlocks = tableGroups.get(tableId) || [block];
+                    const table = this.buildExportTable(tableBlocks, targetForBlock);
                     if (table) body.push(table);
                     continue;
                 }
@@ -1189,8 +1362,22 @@ export class ExportService {
                 if (lines.length > 0) body.push({ type: "text", lines, layoutBlock: block });
             }
 
+            let translatedPageImage: Extract<ExportBlock, { type: "image" }> | null = null;
+            if (backgroundImage) {
+                try {
+                    translatedPageImage = await this.renderTranslatedLayoutExportPageImage(
+                        backgroundImage,
+                        page,
+                        targetForBlock,
+                    );
+                } catch (error) {
+                    console.warn(`[ExportService] Failed to compose translated page ${page.pageNumber}:`, error);
+                }
+            }
+
             pages.push({
                 pageNumber: page.pageNumber,
+                translatedPageImage,
                 headerItems: await buildBandItems("header"),
                 footerItems: await buildBandItems("footer"),
                 body,
@@ -1233,6 +1420,281 @@ export class ExportService {
         const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
         const columnWidths = weights.map(weight => Math.max(360, Math.round((weight / totalWeight) * 9000)));
         return { type: "table", cells, rowCount, columnCount, columnWidths };
+    }
+
+    private async renderTranslatedLayoutExportPageImage(
+        backgroundImage: Extract<ExportBlock, { type: "image" }>,
+        page: TranslationLayoutPage,
+        targetForBlock: (block: TranslationLayoutBlock) => string | undefined,
+    ): Promise<Extract<ExportBlock, { type: "image" }>> {
+        const translatedBlocks = page.blocks.flatMap(block => {
+            const target = targetForBlock(block);
+            return typeof target === "string" && target.trim() ? [{ block, target }] : [];
+        });
+        if (translatedBlocks.length === 0) return backgroundImage;
+
+        const proseBlocks = translatedBlocks.filter(({ block }) =>
+            block.kind === "paragraph" || block.kind === "list" || block.kind === "other"
+        );
+        const mergedColumnBlocks = proseBlocks.filter(({ block }) => {
+            const box = resolveTranslationLayoutVisualBox(block);
+            return box[1] >= 220 && box[1] <= 300 && box[3] >= 700 && box[3] <= 780;
+        });
+        const singleMergedColumn = proseBlocks.length === 1
+            && mergedColumnBlocks.length === 1
+            && proseBlocks[0]!.block.text.length >= 140
+            && resolveTranslationLayoutVisualBox(proseBlocks[0]!.block)[2]
+                - resolveTranslationLayoutVisualBox(proseBlocks[0]!.block)[0] >= 50;
+        const restoreMergedTwoColumns = (
+            (proseBlocks.length >= 2 && mergedColumnBlocks.length / proseBlocks.length >= 0.7)
+            || singleMergedColumn
+        ) && !page.blocks.some(block => block.kind === "table");
+        const mergedColumnIds = new Set(mergedColumnBlocks.map(({ block }) => block.id));
+        const firstMergedTop = mergedColumnBlocks.length > 0
+            ? Math.min(...mergedColumnBlocks.map(({ block }) => resolveTranslationLayoutVisualBox(block)[0]))
+            : 1000;
+        const mergedCoverBlocks = [
+            ...mergedColumnBlocks,
+            ...translatedBlocks.filter(({ block }) => {
+                if (block.kind !== "heading" && block.kind !== "title") return false;
+                const box = resolveTranslationLayoutVisualBox(block);
+                return box[2] <= firstMergedTop && firstMergedTop - box[2] <= 32;
+            }),
+        ];
+        const renderBlocks = translatedBlocks.flatMap(({ block, target }) => {
+            if (!restoreMergedTwoColumns || !mergedColumnIds.has(block.id)) return [{ block, target }];
+            const [leftTarget, rightTarget] = this.splitTranslatedExportText(target);
+            const visualBox = resolveTranslationLayoutVisualBox(block);
+            return [
+                {
+                    block: {
+                        ...block,
+                        id: `${block.id}-export-left-column`,
+                        text: leftTarget,
+                        box2d: [visualBox[0], 48, visualBox[2], 485] as TranslationLayoutBox,
+                        rotation: 0 as const,
+                    },
+                    target: leftTarget,
+                },
+                {
+                    block: {
+                        ...block,
+                        id: `${block.id}-export-right-column`,
+                        text: rightTarget,
+                        box2d: [visualBox[0], 515, visualBox[2], 952] as TranslationLayoutBox,
+                        rotation: 0 as const,
+                    },
+                    target: rightTarget,
+                },
+            ];
+        });
+
+        const overlays = renderBlocks.map(({ block, target }, index) => {
+            const box = resolveTranslationLayoutVisualBox(block);
+            const left = (box[1] / 1000) * backgroundImage.width;
+            const rawTop = (box[0] / 1000) * backgroundImage.height;
+            const rawBottom = (box[2] / 1000) * backgroundImage.height;
+            const width = Math.max(2, ((box[3] - box[1]) / 1000) * backgroundImage.width);
+            const rawHeight = Math.max(2, rawBottom - rawTop);
+            const explicitLineCount = Math.max(
+                block.text.split("\n").length,
+                target.split("\n").length,
+            );
+            const minimumHeight = explicitLineCount * this.preferredTranslatedExportFontSize(block) * 1.08;
+            const top = Math.max(0, rawTop - Math.max(0, minimumHeight - rawHeight));
+            const height = Math.max(rawHeight, rawBottom - top);
+            const rotated = block.rotation === 90 || block.rotation === 270;
+            const drawWidth = rotated ? height : width;
+            const drawHeight = rotated ? width : height;
+            const fitted = this.fitTranslatedExportText(target, block, drawWidth, drawHeight);
+            const paddingX = block.kind === "table" ? 1 : Math.max(4, Math.min(12, height * 0.25));
+            const paddingTop = 1;
+            const paddingBottom = box[0] >= 170 ? Math.max(2, Math.min(8, height * 0.2)) : 1;
+            const coverLeft = Math.max(0, left - paddingX);
+            const coverTop = Math.max(0, top - paddingTop);
+            const coverWidth = Math.min(backgroundImage.width - coverLeft, width + paddingX * 2);
+            const coverHeight = Math.min(
+                backgroundImage.height - coverTop,
+                height + paddingTop + paddingBottom,
+            );
+            const centerX = left + width / 2;
+            const centerY = top + height / 2;
+            const align = block.style?.align || "left";
+            const textX = align === "center"
+                ? centerX
+                : align === "right"
+                ? left + width - 1
+                : left + 1;
+            const textAnchor = align === "center" ? "middle" : align === "right" ? "end" : "start";
+            const totalTextHeight = fitted.lines.length * fitted.lineHeight;
+            const textTop = block.kind === "title" || block.kind === "heading" || block.kind === "header" || block.kind === "footer"
+                ? top + Math.max(0, (height - totalTextHeight) / 2)
+                : top;
+            const rotation = block.rotation
+                ? ` transform="rotate(${block.rotation} ${centerX.toFixed(2)} ${centerY.toFixed(2)})"`
+                : "";
+            const clipId = `translation-block-${page.pageNumber}-${index}`;
+            const tspans = fitted.lines.map((line, lineIndex) =>
+                `<tspan x="${textX.toFixed(2)}" y="${(textTop + lineIndex * fitted.lineHeight).toFixed(2)}">${this.escapeSvgText(line)}</tspan>`
+            ).join("");
+            const weight = block.style?.bold || block.kind === "title" ? 700 : 400;
+            const italic = block.style?.italic ? " font-style=\"italic\"" : "";
+            return {
+                definition: `<clipPath id="${clipId}"><rect x="${left.toFixed(2)}" y="${top.toFixed(2)}" width="${width.toFixed(2)}" height="${height.toFixed(2)}"/></clipPath>`,
+                cover: `<rect x="${coverLeft.toFixed(2)}" y="${coverTop.toFixed(2)}" width="${coverWidth.toFixed(2)}" height="${coverHeight.toFixed(2)}" fill="#ffffff"/>`,
+                text: `<text${rotation} clip-path="url(#${clipId})" fill="#111111" `
+                    + `font-family="Noto Serif CJK SC, Noto Sans CJK SC, Microsoft YaHei, serif" `
+                    + `font-size="${fitted.fontSize.toFixed(2)}" font-weight="${weight}"${italic} `
+                    + `text-anchor="${textAnchor}" dominant-baseline="hanging">${tspans}</text>`,
+            };
+        });
+        const mergedColumnCover = restoreMergedTwoColumns
+            ? (() => {
+                const boxes = mergedCoverBlocks.map(({ block }) => resolveTranslationLayoutVisualBox(block));
+                const top = Math.max(0, ((Math.min(...boxes.map(box => box[0])) - 8) / 1000) * backgroundImage.height);
+                const bottom = Math.min(backgroundImage.height, ((Math.max(...boxes.map(box => box[2])) + 8) / 1000) * backgroundImage.height);
+                const left = 0.035 * backgroundImage.width;
+                const width = 0.93 * backgroundImage.width;
+                return `<rect x="${left.toFixed(2)}" y="${top.toFixed(2)}" width="${width.toFixed(2)}" height="${Math.max(1, bottom - top).toFixed(2)}" fill="#ffffff"/>`;
+            })()
+            : "";
+        const fullWidthProseCover = (
+            proseBlocks.length >= 2
+            && !page.blocks.some(block => block.kind === "table" || TRANSLATION_LAYOUT_MEDIA_KINDS.has(block.kind))
+            && proseBlocks.every(({ block }) => {
+                const box = resolveTranslationLayoutVisualBox(block);
+                return box[3] - box[1] >= 600;
+            })
+        )
+            ? (() => {
+                const boxes = proseBlocks.map(({ block }) => resolveTranslationLayoutVisualBox(block));
+                const top = Math.max(0, ((Math.min(...boxes.map(box => box[0])) - 8) / 1000) * backgroundImage.height);
+                const bottom = Math.min(backgroundImage.height, ((Math.max(...boxes.map(box => box[2])) + 20) / 1000) * backgroundImage.height);
+                const left = Math.max(0, ((Math.min(...boxes.map(box => box[1])) - 8) / 1000) * backgroundImage.width);
+                const right = Math.min(backgroundImage.width, ((Math.max(...boxes.map(box => box[3])) + 8) / 1000) * backgroundImage.width);
+                return `<rect x="${left.toFixed(2)}" y="${top.toFixed(2)}" width="${Math.max(1, right - left).toFixed(2)}" height="${Math.max(1, bottom - top).toFixed(2)}" fill="#ffffff"/>`;
+            })()
+            : "";
+        const overlaySvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${backgroundImage.width}" height="${backgroundImage.height}" viewBox="0 0 ${backgroundImage.width} ${backgroundImage.height}">`
+            + `<defs>${overlays.map(overlay => overlay.definition).join("")}</defs>`
+            + mergedColumnCover
+            + fullWidthProseCover
+            + overlays.map(overlay => overlay.cover).join("")
+            + overlays.map(overlay => overlay.text).join("")
+            + `</svg>`;
+        const buffer = await sharp(backgroundImage.buffer)
+            .composite([{ input: Buffer.from(overlaySvg), left: 0, top: 0 }])
+            .png()
+            .toBuffer();
+        return {
+            type: "image",
+            buffer,
+            width: backgroundImage.width,
+            height: backgroundImage.height,
+        };
+    }
+
+    private splitTranslatedExportText(text: string): [string, string] {
+        const flattened = text.split("\n").join(" ").trim();
+        const characters = Array.from(flattened);
+        const totalWeight = characters.reduce(
+            (sum, character) => sum + this.translatedExportCharacterWeight(character),
+            0,
+        );
+        const targetWeight = totalWeight / 2;
+        let weight = 0;
+        let splitIndex = Math.max(1, Math.floor(characters.length / 2));
+        for (let index = 0; index < characters.length; index += 1) {
+            weight += this.translatedExportCharacterWeight(characters[index]!);
+            if (weight >= targetWeight) {
+                splitIndex = Math.max(1, index + 1);
+                break;
+            }
+        }
+        return [
+            characters.slice(0, splitIndex).join("").trim(),
+            characters.slice(splitIndex).join("").trim(),
+        ];
+    }
+
+    private fitTranslatedExportText(
+        text: string,
+        block: TranslationLayoutBlock,
+        width: number,
+        height: number,
+    ): { lines: string[]; fontSize: number; lineHeight: number } {
+        const preferred = this.preferredTranslatedExportFontSize(block);
+        const maximum = Math.max(7, Math.min(preferred, height * 0.84));
+        let fallbackLines = [text];
+        for (let fontSize = maximum; fontSize >= 7; fontSize -= 0.5) {
+            const lines = text
+                .split("\n")
+                .flatMap(part => this.wrapTranslatedExportLine(part, Math.max(1, width / fontSize)));
+            fallbackLines = lines;
+            const lineHeight = fontSize * 1.08;
+            if (lines.length * lineHeight <= height + 0.5) {
+                return { lines, fontSize, lineHeight };
+            }
+        }
+        return { lines: fallbackLines, fontSize: 7, lineHeight: 7.56 };
+    }
+
+    private preferredTranslatedExportFontSize(block: TranslationLayoutBlock): number {
+        const scale = block.style?.fontScale;
+        return scale === "xs"
+            ? 15
+            : scale === "sm"
+            ? 17
+            : scale === "md"
+            ? 19
+            : scale === "lg"
+            ? 22
+            : scale === "xl"
+            ? 26
+            : block.kind === "title"
+            ? 24
+            : block.kind === "heading"
+            ? 18
+            : block.kind === "footer" || block.kind === "header"
+            ? 14
+            : 16;
+    }
+
+    private wrapTranslatedExportLine(text: string, capacity: number): string[] {
+        const characters = Array.from(text || " ");
+        const lines: string[] = [];
+        let current = "";
+        let weight = 0;
+        for (const character of characters) {
+            const characterWeight = this.translatedExportCharacterWeight(character);
+            if (current && weight + characterWeight > capacity) {
+                lines.push(current.trimEnd());
+                current = character.trim().length ? character : "";
+                weight = current ? characterWeight : 0;
+                continue;
+            }
+            current += character;
+            weight += characterWeight;
+        }
+        if (current || lines.length === 0) lines.push(current.trimEnd());
+        return lines;
+    }
+
+    private translatedExportCharacterWeight(character: string): number {
+        if (!character.trim()) return 0.3;
+        const codePoint = character.codePointAt(0) || 0;
+        if (codePoint > 0x2ff) return 1;
+        if (character === character.toUpperCase() && character !== character.toLowerCase()) return 0.65;
+        return 0.55;
+    }
+
+    private escapeSvgText(value: string): string {
+        return value
+            .replaceAll("&", "&amp;")
+            .replaceAll("<", "&lt;")
+            .replaceAll(">", "&gt;")
+            .replaceAll('"', "&quot;")
+            .replaceAll("'", "&apos;");
     }
 
     private async readExportImage(
