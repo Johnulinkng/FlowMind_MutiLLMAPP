@@ -30,6 +30,22 @@ export interface SessionWorkflowState {
     artifactTitles?: string[];
 }
 
+export type LegalStreamIntent = "translation" | "patent_oa_strategy" | "patent_oa_draft" | "document_drafting" | "canvas_paragraph_revision" | "other";
+
+export function normalizeLegalStreamIntent(value: unknown): LegalStreamIntent {
+    const normalized = String(value || "").trim();
+    if (
+        normalized === "translation" ||
+        normalized === "patent_oa_strategy" ||
+        normalized === "patent_oa_draft" ||
+        normalized === "document_drafting" ||
+        normalized === "canvas_paragraph_revision"
+    ) {
+        return normalized;
+    }
+    return "other";
+}
+
 function clipContextText(value: string, maxChars: number): string {
     const text = value.trim();
     if (text.length <= maxChars) return text;
@@ -154,7 +170,13 @@ export function buildIntentClassifierQuery(input: {
     workspace?: CanvasWorkspaceSummary | null;
     documents?: IntentDocumentRef[];
 }): string {
-    const sections: string[] = [];
+    const sections: string[] = ["[Latest User Request]", input.latestRequest.trim()];
+
+    const current = (input.documents ?? []).filter((document) => document.scope === "current");
+    const previous = (input.documents ?? []).filter((document) => document.scope === "previous");
+    if (current.length > 0) {
+        sections.push("[Current Attached Documents]", current.map((document) => `- ${document.filename} (${document.docId})`).join("\n"));
+    }
     if (input.workflow || input.workspace?.artifacts.length) {
         sections.push("[Session Workflow State]", JSON.stringify({
             activeIntent: input.workflow?.activeIntent || null,
@@ -165,13 +187,6 @@ export function buildIntentClassifierQuery(input: {
     }
     if (input.recentConversation?.trim()) {
         sections.push("[Recent Conversation Context]", input.recentConversation.trim());
-    }
-    sections.push("[Latest User Request]", input.latestRequest.trim());
-
-    const current = (input.documents ?? []).filter((document) => document.scope === "current");
-    const previous = (input.documents ?? []).filter((document) => document.scope === "previous");
-    if (current.length > 0) {
-        sections.push("[Current Attached Documents]", current.map((document) => `- ${document.filename} (${document.docId})`).join("\n"));
     }
     if (previous.length > 0) {
         sections.push("[Previously Available Documents]", previous.map((document) => `- ${document.filename} (${document.docId})`).join("\n"));

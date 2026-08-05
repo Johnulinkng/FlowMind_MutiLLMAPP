@@ -38,8 +38,10 @@ import {
     buildRecentIntentContext,
     cleanIntentHistoryContent,
     limitDocumentContextBlocks,
+    normalizeLegalStreamIntent,
     summarizeCanvasWorkspace,
     type IntentDocumentRef,
+    type LegalStreamIntent,
     type SessionWorkflowState,
 } from "./intent-context";
 import { buildOaEvidenceIndex, type OaDocumentReadFailure, type OaIndexedSource } from "./oa-document-index";
@@ -55,14 +57,6 @@ const PARSE_MODE_STRATEGY_VERSION = "translation-exact-others-fast-v3";
 let didLogParseModeStrategy = false;
 
 type GeminiFileRef = { uri: string; name: string; mimeType: string; displayName: string };
-type LegalStreamIntent = "translation" | "patent_oa_strategy" | "patent_oa_draft" | "document_drafting" | "canvas_paragraph_revision" | "other";
-
-function normalizeLegalStreamIntent(value: unknown, isTranslation: boolean): LegalStreamIntent {
-    if (isTranslation) return "translation";
-    const normalized = String(value || "").trim();
-    if (normalized === "patent_oa_strategy" || normalized === "patent_oa_draft" || normalized === "document_drafting" || normalized === "canvas_paragraph_revision") return normalized;
-    return "other";
-}
 
 function shouldInlineExtractedDocument(isTranslationIntent: boolean, text: string): boolean {
     return !isTranslationIntent && text.trim().length > 0;
@@ -1450,8 +1444,8 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 });
 
                 const intent = await this.agentClientService.classifyLegalIntent(classifierQuery);
-                isTranslationIntent = Boolean(intent?.isTranslation || intent?.intent === "translation");
-                classifiedIntent = normalizeLegalStreamIntent(intent?.intent, isTranslationIntent);
+                classifiedIntent = normalizeLegalStreamIntent(intent?.intent);
+                isTranslationIntent = classifiedIntent === "translation";
                 isOaWorkflow = classifiedIntent === "patent_oa_strategy" || classifiedIntent === "patent_oa_draft";
                 console.log(
                     `[LegalStream] intent decision=${classifiedIntent} active=${sessionWorkflow?.activeIntent || "none"} `

@@ -1457,7 +1457,6 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         buildDocumentLayoutOcrPrompt,
         buildDocumentCatalogExtractionPrompt,
         buildLegalIntentClassifierPrompt,
-        buildLegalIntentClassifierReviewPrompt,
         buildMissingTranslationSourceReplyPrompt,
         buildTranslationCompletionReplyPrompt,
         buildTranslationSystemPrompt,
@@ -1574,17 +1573,13 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         assert.ok(prompt.includes("never the translation target language"));
     });
 
-    await t.test("intent prompts keep completed translation acknowledgements in ordinary chat", () => {
+    await t.test("intent prompt makes one latest-request-first decision", () => {
         const primary = buildLegalIntentClassifierPrompt();
-        const review = buildLegalIntentClassifierReviewPrompt();
-        assert.ok(primary.includes("completed translation artifact is a delivered result"));
-        assert.ok(primary.includes("Previously available documents are context only"));
-        assert.ok(primary.includes("DOCUMENT DRAFTING"));
-        assert.ok(primary.includes('mode="translation" identifies the selected paragraph as translated output'));
-        assert.ok(review.includes("status=complete translation artifacts"));
-        assert.ok(review.includes("never evidence of a new translation command"));
-        assert.ok(review.includes("explicit non-OA document delivery request"));
-        assert.ok(review.includes("it is not a command to rerun the document translation pipeline"));
+        assert.ok(primary.includes("Make one decision from [Latest User Request]"));
+        assert.ok(primary.includes("never to override a clear new request"));
+        assert.ok(primary.includes("an explicit patent OA analysis or drafting request remains an OA route"));
+        assert.ok(primary.includes("Inherit an older route only when the latest request is elliptical"));
+        assert.equal(primary.includes("isTranslation"), false);
     });
 
     await t.test("vision OCR prompt forbids transport wrappers and preserves logical list items", () => {
@@ -1700,7 +1695,6 @@ test("Intent classifier: model success + fail-closed unavailable path", async ()
 
         const result = await classifyLegalIntent("请把附件翻译成英文");
         assert.strictEqual(result.intent, "translation");
-        assert.strictEqual(result.isTranslation, true);
         assert.ok(result.confidence >= 0.5);
         assert.strictEqual(result.sourceScope, "attached_files");
         assert.strictEqual(result.targetLanguage, "en");
@@ -1711,7 +1705,6 @@ test("Intent classifier: model success + fail-closed unavailable path", async ()
 
         const fallbackResult = await classifyLegalIntent("请翻译附件");
         assert.strictEqual(fallbackResult.intent, "other");
-        assert.strictEqual(fallbackResult.isTranslation, false);
         assert.strictEqual(fallbackResult.confidence, 0.5);
         assert.strictEqual(fallbackResult.sourceScope, "none");
     } finally {
@@ -1721,7 +1714,7 @@ test("Intent classifier: model success + fail-closed unavailable path", async ()
     }
 });
 
-test("Intent classifier: review pass can rescue pasted-text translation", async () => {
+test("Intent classifier: one pass classifies pasted-text translation", async () => {
     const originalFetch = globalThis.fetch;
     const originalLitellm = process.env.LITELLM_PROXY_BASE_URL;
     const originalKey = process.env.LITELLM_MASTER_KEY;
@@ -1741,9 +1734,7 @@ test("Intent classifier: review pass can rescue pasted-text translation", async 
                         {
                             message: {
                                 role: "assistant",
-                                content: callCount === 1
-                                    ? '{"intent":"other","isTranslation":false,"confidence":0.81,"targetLanguage":null,"sourceScope":"none"}'
-                                    : '{"intent":"translation","isTranslation":true,"confidence":0.9,"targetLanguage":"Chinese","sourceScope":"inline_text"}'
+                                content: '{"intent":"translation","confidence":0.9,"targetLanguage":"Chinese","sourceScope":"inline_text"}'
                             },
                             finish_reason: "stop"
                         }
@@ -1757,9 +1748,8 @@ test("Intent classifier: review pass can rescue pasted-text translation", async 
             "Please translate the following paragraph into Chinese: This Agreement is governed by Singapore law."
         );
 
-        assert.strictEqual(callCount, 2);
+        assert.strictEqual(callCount, 1);
         assert.strictEqual(result.intent, "translation");
-        assert.strictEqual(result.isTranslation, true);
         assert.strictEqual(result.sourceScope, "inline_text");
     } finally {
         globalThis.fetch = originalFetch;
@@ -1768,7 +1758,7 @@ test("Intent classifier: review pass can rescue pasted-text translation", async 
     }
 });
 
-test("Intent classifier: stateful review rescues a high-confidence other follow-up", async () => {
+test("Intent classifier: one pass resolves a stateful OA follow-up", async () => {
     const originalFetch = globalThis.fetch;
     const originalLitellm = process.env.LITELLM_PROXY_BASE_URL;
     const originalKey = process.env.LITELLM_MASTER_KEY;
@@ -1781,9 +1771,7 @@ test("Intent classifier: stateful review rescues a high-confidence other follow-
         let callCount = 0;
         globalThis.fetch = (async () => {
             callCount += 1;
-            const content = callCount === 1
-                ? '{"intent":"other","isTranslation":false,"confidence":0.97,"targetLanguage":null,"sourceScope":"none"}'
-                : '{"intent":"patent_oa_draft","isTranslation":false,"confidence":0.94,"targetLanguage":null,"sourceScope":"none"}';
+            const content = '{"intent":"patent_oa_draft","confidence":0.94,"targetLanguage":null,"sourceScope":"none"}';
             return new Response(JSON.stringify({
                 id: `resp_stateful_${callCount}`,
                 choices: [{ message: { role: "assistant", content }, finish_reason: "stop" }],
@@ -1799,8 +1787,63 @@ test("Intent classifier: stateful review rescues a high-confidence other follow-
             "就按这个继续",
         ].join("\n"));
 
-        assert.strictEqual(callCount, 2);
+        assert.strictEqual(callCount, 1);
         assert.strictEqual(result.intent, "patent_oa_draft");
+    } finally {
+        globalThis.fetch = originalFetch;
+        process.env.LITELLM_PROXY_BASE_URL = originalLitellm;
+        process.env.LITELLM_MASTER_KEY = originalKey;
+    }
+});
+
+test("Intent classifier: explicit OA request cannot be overridden by stale translation state", async () => {
+    const originalFetch = globalThis.fetch;
+    const originalLitellm = process.env.LITELLM_PROXY_BASE_URL;
+    const originalKey = process.env.LITELLM_MASTER_KEY;
+
+    process.env.LITELLM_PROXY_BASE_URL = "https://litellm.test";
+    process.env.LITELLM_MASTER_KEY = "test_key";
+    const { classifyLegalIntent } = await import("./planning/intent-classifier");
+
+    try {
+        let callCount = 0;
+        globalThis.fetch = (async (_url: any, init?: RequestInit) => {
+            callCount += 1;
+            const body = JSON.parse(String(init?.body || "{}"));
+            assert.strictEqual(body.messages.length, 2);
+            assert.ok(body.messages[0]?.content.includes("Make one decision from [Latest User Request]"));
+            assert.ok(body.messages[1]?.content.includes("请分析附件的审查意见通知书"));
+            assert.strictEqual(
+                body.response_format?.json_schema?.schema?.properties?.isTranslation,
+                undefined,
+            );
+            return new Response(JSON.stringify({
+                id: "resp_explicit_oa_after_translation",
+                choices: [{
+                    message: {
+                        role: "assistant",
+                        content: '{"intent":"patent_oa_strategy","isTranslation":true,"confidence":0.99,"targetLanguage":null,"sourceScope":"none"}',
+                    },
+                    finish_reason: "stop",
+                }],
+            }), { status: 200 });
+        }) as any;
+
+        const result = await classifyLegalIntent([
+            "[Latest User Request]",
+            "请分析附件的审查意见通知书，提取核心驳回意见，并起草答复策略。",
+            "[Current Attached Documents]",
+            "- 审查意见通知书.pdf (doc_oa)",
+            "[Session Workflow State]",
+            '{"activeIntent":"translation","lastIntent":"translation","canvasIntent":"translation"}',
+            "[Recent Conversation Context]",
+            "Assistant: 译文已经生成。",
+        ].join("\n"));
+
+        assert.strictEqual(callCount, 1);
+        assert.strictEqual(result.intent, "patent_oa_strategy");
+        assert.strictEqual("isTranslation" in result, false);
+        assert.strictEqual(result.sourceScope, "none");
     } finally {
         globalThis.fetch = originalFetch;
         process.env.LITELLM_PROXY_BASE_URL = originalLitellm;
@@ -1841,7 +1884,6 @@ test("Intent classifier: word meaning question with prior attachment stays non-t
         );
 
         assert.strictEqual(result.intent, "other");
-        assert.strictEqual(result.isTranslation, false);
         assert.strictEqual(result.sourceScope, "none");
     } finally {
         globalThis.fetch = originalFetch;
@@ -1890,28 +1932,24 @@ test("Intent classifier: Patent OA, document drafting, and canvas paragraph inte
             "Latest user request:\n请分析这份专利 OA 审查意见通知书，先给我可选的答复策略卡片，不要直接生成正式答复文件。\n\nCurrent attached documents (1):\n1. 审查意见通知书.pdf"
         );
         assert.strictEqual(strategy.intent, "patent_oa_strategy");
-        assert.strictEqual(strategy.isTranslation, false);
         assert.strictEqual(strategy.sourceScope, "none");
 
         const draft = await classifyLegalIntent(
             "Latest user request:\n给我生成答复文件\n\nPreviously available documents (1):\n1. 审查意见通知书.pdf"
         );
         assert.strictEqual(draft.intent, "patent_oa_draft");
-        assert.strictEqual(draft.isTranslation, false);
         assert.strictEqual(draft.sourceScope, "none");
 
         const documentDraft = await classifyLegalIntent(
             "Latest user request:\n请根据现有材料起草一份风险评估法律意见书，并放到画布里。"
         );
         assert.strictEqual(documentDraft.intent, "document_drafting");
-        assert.strictEqual(documentDraft.isTranslation, false);
         assert.strictEqual(documentDraft.sourceScope, "none");
 
         const paragraphRevision = await classifyLegalIntent(
             "Latest user request:\n是的，按这个更新。\n\n[Canvas paragraph revision context]\n{\"mode\":\"oa\",\"paragraphText\":\"本申请具备创造性。\"}"
         );
         assert.strictEqual(paragraphRevision.intent, "canvas_paragraph_revision");
-        assert.strictEqual(paragraphRevision.isTranslation, false);
         assert.strictEqual(paragraphRevision.sourceScope, "none");
     } finally {
         globalThis.fetch = originalFetch;
@@ -2031,7 +2069,7 @@ test("LLM client preserves provider token usage and response cost metadata", asy
     }
 });
 
-test("Intent classifier: stateful review rejects a completed-translation acknowledgement", async () => {
+test("Intent classifier: one pass rejects a completed-translation acknowledgement", async () => {
     const originalFetch = globalThis.fetch;
     const originalLitellm = process.env.LITELLM_PROXY_BASE_URL;
     const originalKey = process.env.LITELLM_MASTER_KEY;
@@ -2044,9 +2082,7 @@ test("Intent classifier: stateful review rejects a completed-translation acknowl
         let callCount = 0;
         globalThis.fetch = (async () => {
             callCount += 1;
-            const content = callCount === 1
-                ? '{"intent":"translation","isTranslation":true,"confidence":0.9,"targetLanguage":null,"sourceScope":"attached_files"}'
-                : '{"intent":"other","isTranslation":false,"confidence":0.98,"targetLanguage":null,"sourceScope":"none"}';
+            const content = '{"intent":"other","confidence":0.98,"targetLanguage":null,"sourceScope":"none"}';
             return new Response(JSON.stringify({
                 id: `resp_completed_translation_${callCount}`,
                 choices: [{ message: { role: "assistant", content }, finish_reason: "stop" }],
@@ -2064,9 +2100,8 @@ test("Intent classifier: stateful review rejects a completed-translation acknowl
             "- 电池专利.pdf (doc_patent)",
         ].join("\n"));
 
-        assert.strictEqual(callCount, 2);
+        assert.strictEqual(callCount, 1);
         assert.strictEqual(result.intent, "other");
-        assert.strictEqual(result.isTranslation, false);
         assert.strictEqual(result.sourceScope, "none");
     } finally {
         globalThis.fetch = originalFetch;

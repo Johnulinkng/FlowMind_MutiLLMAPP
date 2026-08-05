@@ -16,7 +16,6 @@ export function resolveDocumentVisionFallbackTimeoutMs(rawValue?: string): numbe
 
 export interface LegalIntentClassification {
   intent: string;
-  isTranslation: boolean;
   confidence: number;
   targetLanguage?: string | null;
   sourceScope?: "attached_files" | "inline_text" | "none";

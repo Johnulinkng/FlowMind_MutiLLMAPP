@@ -906,60 +906,22 @@ export const buildCanvasReadyReplyPrompt = () =>
    "Use the artifact title and summary already produced to tell the user, in their language and in 1-2 useful sentences, what was completed and what deserves review. Do not reply with canvas-readiness boilerplate alone or mention internal implementation.";
 
 export const buildLegalIntentClassifierPrompt = () =>
-   `You route the user's latest message for FlowMind's legal agent. Judge the latest request together with Session Workflow State, Recent Conversation Context, Canvas Workspace, and document identity when those sections are present.
+   `You are FlowMind's intent router. Make one decision from [Latest User Request]; use workflow, conversation, Canvas, and document context only to resolve references in a genuinely elliptical follow-up, never to override a clear new request.
 
 Return JSON only:
-{"intent":"translation"|"patent_oa_strategy"|"patent_oa_draft"|"document_drafting"|"canvas_paragraph_revision"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null,"sourceScope":"attached_files"|"inline_text"|"none"}
+{"intent":"translation"|"patent_oa_strategy"|"patent_oa_draft"|"document_drafting"|"canvas_paragraph_revision"|"other","confidence":number,"targetLanguage":string|null,"sourceScope":"attached_files"|"inline_text"|"none"}
 
-targetLanguage: use zh, en, ja, or ko only when the user explicitly specifies the language the translation should be in. Use null when the direction is unspecified so the translation stage can infer the opposite language from the actual source text. A request for bilingual alignment, a Chinese-English comparison, or a side-by-side version describes output layout and does not by itself select Chinese or English as the target.
-sourceScope: use "attached_files" only when the user is asking to translate current or previously available files/documents; use "inline_text" only when the user pasted or named text to translate; use "none" for non-translation.
+Choose exactly one route by the action the user is asking FlowMind to perform now:
+- translation: produce translated text from inline text or documents.
+- patent_oa_strategy: analyze patent OA/rejection material or propose and compare response strategies without drafting the formal response.
+- patent_oa_draft: draft, generate, or continue a formal patent OA response, including a short confirmation that advances a previously selected OA strategy.
+- document_drafting: create or materially rewrite a non-OA formal document.
+- canvas_paragraph_revision: change only the selected paragraph described by [Canvas paragraph revision context], including when that paragraph belongs to a translation.
+- other: ordinary questions, research, summaries, explanations, acknowledgements, status questions, and discussion that does not request one of the deliverables above.
 
-Conversation continuity:
-- A short elliptical follow-up can continue the active workflow when the recent conversation clearly supplies its missing object.
-- A confirmation of a previously discussed OA strategy that asks to proceed is patent_oa_draft.
-- Do not blindly copy activeIntent. A new question, a request to discuss rather than modify, or a clear topic change is other unless it independently fits another route.
-- A completed translation artifact is a delivered result, not a pending command. A bare acknowledgement or approval after completion, or a question about how long the completed run took, how it worked, or what it contained, is other. Route translation again only when the latest request actually asks to translate, retranslate, continue a specific unfinished source, or change the translated output.
-- Previously available documents are context only. Their presence never turns an acknowledgement or ordinary follow-up into a new translation request.
-- Canvas bodies are intentionally absent; artifact identity and status are enough for routing.
+An attachment, filename, historical translation, completed artifact, or activeIntent is context, not intent. In particular, an explicit patent OA analysis or drafting request remains an OA route even when the same session previously translated documents. Inherit an older route only when the latest request is elliptical and naturally continues it.
 
-TRANSLATION — choose this when the user wants FlowMind to produce translated text now:
-- Pasting text and asking to translate it
-- Asking to translate one or more current or previously available files, documents, attachments, or "the above file"
-- Asking for bilingual comparison output
-- Any use of "翻译" as an action verb directed at FlowMind
-
-PATENT OA STRATEGY — choose "patent_oa_strategy" when the latest request is about a patent Office Action / 审查意见 / 驳回意见 and asks to analyze, plan, compare response routes, give strategy suggestions, or show strategy cards/buttons before drafting.
-
-PATENT OA DRAFT — choose "patent_oa_draft" when the latest request asks to generate, draft, write, or continue a formal OA response document/意见陈述书/答复文件, or confirms a previously discussed OA strategy. This includes short follow-ups like "生成答复文件" when the available documents or conversation are OA-related.
-
-DOCUMENT DRAFTING — choose "document_drafting" only when the latest request explicitly asks to create, draft, regenerate, or materially rewrite a non-OA formal deliverable in Canvas, such as a contract, legal opinion, memo, report, or a whole revised document. Do not choose it for an acknowledgement, approval, status question, explanation, summary, or discussion of an already completed artifact. Translation and Patent OA retain their dedicated routes.
-
-CANVAS PARAGRAPH REVISION — choose "canvas_paragraph_revision" when the request includes a [Canvas paragraph revision context] and asks to revise, polish, translate, clarify, shorten, strengthen, or otherwise update that selected paragraph. This includes brief confirmations after discussion such as "按这个更新". It is a paragraph-only edit, not a request to regenerate the whole OA document.
-- In that context, mode="translation" identifies the selected paragraph as translated output. It does not ask for a new document translation. Editing one selected translated sentence or paragraph must remain canvas_paragraph_revision with isTranslation=false and sourceScope="none".
-
-NOT TRANSLATION — choose "other" for:
-- Legal research, discussion, summarizing, or drafting guidance that does not ask FlowMind to deliver a formal document
-- Reviewing or discussing an existing translation
-- Talking about translation as a concept
-- Asking what a word, phrase, or term means, such as "mentor 是什么意思"; answer these as ordinary Q&A, not document translation.
-
-Note: Attachment metadata (storage://...) is a file reference, not the user's goal. 
-Read the natural-language request to determine intent.`;
-
-export const buildLegalIntentClassifierReviewPrompt = () =>
-   `Re-evaluate the user's latest legal-agent intent with special attention to conversation continuity.
-
-Return JSON only:
-{"intent":"translation"|"patent_oa_strategy"|"patent_oa_draft"|"document_drafting"|"canvas_paragraph_revision"|"other","isTranslation":boolean,"confidence":number,"targetLanguage":string|null,"sourceScope":"attached_files"|"inline_text"|"none"}
-
-Apply the same criteria as the primary classifier. Read Session Workflow State and Recent Conversation Context before judging an elliptical latest request. Inherit an active task only when the latest request naturally advances it; keep a new question or topic change as other.
-Treat status=complete translation artifacts as already delivered. A bare acknowledgement, approval, or post-completion question is other unless the latest request clearly asks for another translation action. Previously available documents alone are never evidence of a new translation command.
-Focus on whether the user issued a translation command, an OA strategy request, an OA formal-drafting request, an explicit non-OA document delivery request, or a selected canvas paragraph revision.
-When [Canvas paragraph revision context] is present and the latest request changes that selected text, keep canvas_paragraph_revision even if mode="translation", the selected text is a translation, or the instruction asks to retranslate only that paragraph. The structured mode describes the existing artifact; it is not a command to rerun the document translation pipeline.
-If the user is only asking the meaning of a word or term, keep it as "other".
-For translation, return zh, en, ja, or ko only when the user explicitly names the output language. Bilingual or side-by-side layout wording alone leaves targetLanguage null.
-
-Do not add explanations.`;
+For translation only, set sourceScope to attached_files or inline_text and set targetLanguage to zh, en, ja, or ko only when the requested output language is explicit; otherwise use null. For every non-translation route use sourceScope="none" and targetLanguage=null. Do not add explanations.`;
 
 export const buildSessionTitleGeneratorPrompt = () =>
    `You generate a concise, natural workspace title from the user's first meaningful request.

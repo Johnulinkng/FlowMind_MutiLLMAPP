@@ -5,6 +5,7 @@ import {
     buildRecentIntentContext,
     cleanIntentHistoryContent,
     limitDocumentContextBlocks,
+    normalizeLegalStreamIntent,
     summarizeCanvasWorkspace,
 } from "./intent-context";
 
@@ -51,6 +52,14 @@ test("classifier query combines workflow, recent turns, and document names", () 
     assert.ok(query.includes("patent_oa_strategy"));
     assert.ok(query.includes("按前面的方案继续"));
     assert.ok(query.includes("审查意见通知书.pdf"));
+    assert.ok(query.indexOf("[Latest User Request]") < query.indexOf("[Session Workflow State]"));
+});
+
+test("the model intent is the only routing decision", () => {
+    assert.equal(normalizeLegalStreamIntent("translation"), "translation");
+    assert.equal(normalizeLegalStreamIntent("patent_oa_strategy"), "patent_oa_strategy");
+    assert.equal(normalizeLegalStreamIntent("patent_oa_draft"), "patent_oa_draft");
+    assert.equal(normalizeLegalStreamIntent("unknown"), "other");
 });
 
 test("document context budget caps the combined payload", () => {
