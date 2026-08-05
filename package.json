@@ -14,7 +14,7 @@
     "dev:web": "npm run dev --workspace @flowmind/web",
     "dev:api": "npm run dev --workspace @flowmind/api-gateway",
     "dev:agent": "npm run dev --workspace @flowmind/agent-orchestrator",
-    "build": "npm run build --workspace @flowmind/contracts && npm run build --workspace @flowmind/agent-orchestrator && npm run build --workspace @flowmind/api-gateway && npm run build --workspace @flowmind/web",
+    "build": "npm run build:package --prefix frontend/pretext && npm run build --workspace @flowmind/contracts && npm run build --workspace @flowmind/agent-orchestrator && npm run build --workspace @flowmind/api-gateway && npm run build --workspace @flowmind/web",
     "start:web": "npm run start --workspace @flowmind/web",
     "start:api": "npm run start --workspace @flowmind/api-gateway",
     "start:agent": "npm run start --workspace @flowmind/agent-orchestrator",
