@@ -1,80 +1,81 @@
 name: Deploy to Alibaba Cloud
 
 on:
-  push:
-    branches:
-      - main
+  workflow_run:
+    workflows: ["Publish Containers"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      deploy_sha:
+        description: Full main commit SHA whose images should be deployed
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: flowmind-production-deploy
+  cancel-in-progress: false
 
 jobs:
   deploy:
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main') ||
+      github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      FLOWMIND_DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || inputs.deploy_sha }}
+      FLOWMIND_GHCR_USER: ${{ github.repository_owner }}
+      FLOWMIND_GHCR_TOKEN: ${{ github.token }}
+      FLOWMIND_IMAGE_PREFIX: ghcr.io/johnulinkng/flowmind
 
     steps:
-      - name: Trigger Remote Pull & Restart
+      - name: Deploy immutable images to production
         uses: appleboy/ssh-action@master
         with:
           host: ${{ secrets.ALIYUN_HOST }}
           username: ${{ secrets.ALIYUN_USER }}
           key: ${{ secrets.ALIYUN_SSH_KEY }}
+          envs: FLOWMIND_DEPLOY_SHA,FLOWMIND_GHCR_USER,FLOWMIND_GHCR_TOKEN,FLOWMIND_IMAGE_PREFIX
+          command_timeout: 40m
           script: |
-            # 1. Initialize directory if missing
-            mkdir -p /root/FlowMind
-
-            # 2. Setup SSH known_hosts to prevent interactive prompts
-            mkdir -p /root/.ssh
+            set -eu
+            mkdir -p /root/FlowMind /root/.ssh
             chmod 700 /root/.ssh
             ssh-keyscan github.com >> /root/.ssh/known_hosts 2>/dev/null
 
-            # 3. Pull latest code while preserving the server-owned deploy/.env
             cd /root/FlowMind
-            if [ -d ".git" ]; then
-              echo "Pulling latest changes..."
-              git pull --ff-only origin main
-            else
-              echo "Initializing Git Repository..."
+            if [ ! -d .git ]; then
               git clone git@github.com:Johnulinkng/FlowMind_MutiLLMAPP.git .
             fi
-
-            # 4. Production secrets and environment policy are server-owned.
-            #    Never recreate this file from a partial CI secret set.
+            git fetch origin main
+            git checkout main
+            git pull --ff-only origin main
+            test "$(git rev-parse HEAD)" = "$FLOWMIND_DEPLOY_SHA" || {
+              echo "Production checkout does not match the published image revision"
+              exit 1
+            }
             test -s deploy/.env || { echo "deploy/.env is missing or empty"; exit 1; }
 
-            # 5. Stop memory-heavy stateless services, then build serially.
-            #    A failed build restores the previous images and containers.
-            cd deploy
-            export FLOWMIND_COMMIT_SHA="$(git -C .. rev-parse --short HEAD)"
-            export FLOWMIND_BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            restore_previous_release() {
-              status=$?
-              if [ "$status" -ne 0 ]; then
-                echo ">>> BUILD FAILED - restoring previous containers <<<"
-                docker compose up -d --remove-orphans || true
-              fi
-              exit "$status"
-            }
-            trap restore_previous_release EXIT
+            export FLOWMIND_DEPLOY_BRANCH=main
+            export FLOWMIND_DEPLOY_IMAGE_TAG="sha-${FLOWMIND_DEPLOY_SHA}"
+            export FLOWMIND_RUNTIME_TUNING_MODE=production
+            bash deploy/deploy-prebuilt-test.sh
 
-            docker system prune -f
-            docker compose stop caddy flowmind-landing web api-gateway agent-orchestrator litellm 2>/dev/null || true
-            docker compose build web
-            docker compose build flowmind-landing
-            docker compose build agent-orchestrator
-            docker compose build api-gateway
-            docker compose up -d mongodb redis qdrant litellm
-            docker compose up -d agent-orchestrator
-            docker compose up -d api-gateway
-            docker compose up -d web
-            docker compose up -d flowmind-landing
-            docker compose up -d caddy
-            trap - EXIT
-            docker image prune -f
-
-            # 6. Quick health check
-            sleep 30
-            if curl -sf --max-time 15 http://localhost:4300/api/health | grep -q '"ok":true'; then
-              echo ">>> DEPLOYMENT COMPLETE — health OK <<<"
-            else
-              echo ">>> DEPLOYMENT FAILED - health check did not pass <<<"
-              docker compose ps
-              exit 1
+      - name: Verify public production health
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent --show-error --max-time 25 https://www.flowmind.love/api/health > health.json; then
+              node -e 'const h=require("./health.json"); if(!h.ok) process.exit(1); console.log(JSON.stringify(h,null,2))'
+              exit 0
             fi
+            sleep 5
+          done
+          exit 1

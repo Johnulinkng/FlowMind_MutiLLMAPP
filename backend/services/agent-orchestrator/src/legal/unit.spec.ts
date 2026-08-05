@@ -2113,6 +2113,8 @@ test("Intent classifier: one pass rejects a completed-translation acknowledgemen
 test("LLM client keeps DeepSeek JSON mode and can disable thinking for deterministic translation", async () => {
     const { chatCompletion } = await import("./llm/client");
     const originalFetch = globalThis.fetch;
+    const originalDeepseekKey = process.env.DEEPSEEK_API_KEY;
+    process.env.DEEPSEEK_API_KEY = "test-deepseek-key";
     let requestBody: any;
     globalThis.fetch = (async (_url: string, init?: RequestInit) => {
         requestBody = JSON.parse(String(init?.body || "{}"));
@@ -2143,12 +2145,16 @@ test("LLM client keeps DeepSeek JSON mode and can disable thinking for determini
         assert.equal(requestBody.model, "deepseek-v4-flash");
     } finally {
         globalThis.fetch = originalFetch;
+        if (originalDeepseekKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+        else process.env.DEEPSEEK_API_KEY = originalDeepseekKey;
     }
 });
 
 test("LLM client adapts JSON schema calls for DeepSeek V4 structured classifiers", async () => {
     const { chatCompletion } = await import("./llm/client");
     const originalFetch = globalThis.fetch;
+    const originalDeepseekKey = process.env.DEEPSEEK_API_KEY;
+    process.env.DEEPSEEK_API_KEY = "test-deepseek-key";
     let requestBody: any;
     globalThis.fetch = (async (_url: string, init?: RequestInit) => {
         requestBody = JSON.parse(String(init?.body || "{}"));
@@ -2187,6 +2193,23 @@ test("LLM client adapts JSON schema calls for DeepSeek V4 structured classifiers
         assert.equal(requestBody.model, "deepseek-v4-flash");
     } finally {
         globalThis.fetch = originalFetch;
+        if (originalDeepseekKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+        else process.env.DEEPSEEK_API_KEY = originalDeepseekKey;
+    }
+});
+
+test("LLM client rejects direct DeepSeek calls when the API key is missing", async () => {
+    const { chatCompletion } = await import("./llm/client");
+    const originalDeepseekKey = process.env.DEEPSEEK_API_KEY;
+    delete process.env.DEEPSEEK_API_KEY;
+    try {
+        await assert.rejects(
+            chatCompletion("ds-v4-flash", [{ role: "user", content: "classify" }]),
+            /DEEPSEEK_API_KEY is required for direct DeepSeek model ds-v4-flash/,
+        );
+    } finally {
+        if (originalDeepseekKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+        else process.env.DEEPSEEK_API_KEY = originalDeepseekKey;
     }
 });
 

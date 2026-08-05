@@ -20,6 +20,8 @@ set_value EXACT_LAYOUT_OCR_CONCURRENCY 3
 set_value EXACT_LAYOUT_OCR_RETRIES 2
 set_value EXACT_LAYOUT_OCR_RECOVERY_RETRIES 2
 set_value EXACT_PAGED_OCR_CONCURRENCY 3
+set_value GEMINI_FILE_TRANSPORT inline
+set_value GEMINI_INLINE_PDF_DPI 72
 set_value GEMINI_INLINE_TIMEOUT_MS 45000
 # The 26-page scanned-patent acceptance observed three otherwise successful
 # single-page layout responses crossing 60s; 90s avoids wasteful duplicate calls.
@@ -27,4 +29,4 @@ set_value GEMINI_LAYOUT_TIMEOUT_MS 90000
 set_value GEMINI_OCR_THINKING_BUDGET 0
 set_value TRANSLATION_BATCH_CONCURRENCY 3
 
-printf 'Aligned test OCR and translation runtime tuning in %s\n' "$env_file"
+printf 'Aligned OCR and translation runtime tuning in %s\n' "$env_file"

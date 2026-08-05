@@ -9,7 +9,10 @@ const FIXTURE_PATH = path.join(ROOT_DIR, "benchmarks", "fixtures", "translation-
 const REPORT_OUTPUT_PATH = path.join(ROOT_DIR, "artifacts", "model_survey_report.md");
 const TEMPLATE_PATH = path.join(ROOT_DIR, "benchmarks", "fixtures", "report-template.md");
 
-const API_KEY = "sk-tdUVynWYokB9cupA1OcZ9KDarWVmqGLW418eJUeHqq9r3oWv";
+const API_KEY = process.env.NOVAI_API_KEY?.trim();
+if (!API_KEY) {
+  throw new Error("NOVAI_API_KEY is required to run the model evaluation script.");
+}
 const API_BASE = "https://us.novaiapi.com/v1";
 
 const MODELS = [

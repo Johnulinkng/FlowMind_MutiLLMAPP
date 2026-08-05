@@ -44,6 +44,9 @@ jobs:
           tags: |
             ghcr.io/${{ steps.vars.outputs.owner }}/flowmind-api:latest
             ghcr.io/${{ steps.vars.outputs.owner }}/flowmind-api:sha-${{ github.sha }}
+          build-args: |
+            VCS_REF=${{ github.sha }}
+            BUILD_DATE=${{ github.event.repository.updated_at }}
 
       - name: Build and push agent orchestrator
         uses: docker/build-push-action@v6
@@ -54,6 +57,9 @@ jobs:
           tags: |
             ghcr.io/${{ steps.vars.outputs.owner }}/flowmind-agent:latest
             ghcr.io/${{ steps.vars.outputs.owner }}/flowmind-agent:sha-${{ github.sha }}
+          build-args: |
+            VCS_REF=${{ github.sha }}
+            BUILD_DATE=${{ github.event.repository.updated_at }}
 
       - name: Build and push web frontend
         uses: docker/build-push-action@v6
@@ -64,3 +70,6 @@ jobs:
           tags: |
             ghcr.io/${{ steps.vars.outputs.owner }}/flowmind-web:latest
             ghcr.io/${{ steps.vars.outputs.owner }}/flowmind-web:sha-${{ github.sha }}
+          build-args: |
+            VCS_REF=${{ github.sha }}
+            BUILD_DATE=${{ github.event.repository.updated_at }}

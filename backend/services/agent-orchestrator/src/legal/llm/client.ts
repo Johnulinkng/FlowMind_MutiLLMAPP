@@ -263,8 +263,12 @@ function buildRequestParams(
     };
 
     if (isDeepSeekModel) {
+        const deepseekApiKey = process.env.DEEPSEEK_API_KEY?.trim();
+        if (!deepseekApiKey) {
+            throw new Error(`DEEPSEEK_API_KEY is required for direct DeepSeek model ${model}`);
+        }
         url = `https://api.deepseek.com/chat/completions`;
-        headers["Authorization"] = `Bearer ${process.env.DEEPSEEK_API_KEY || "sk-b2ac79df8e874cf083f2da831946ecef"}`;
+        headers["Authorization"] = `Bearer ${deepseekApiKey}`;
         if (options?.thinking) {
             body.thinking = { type: options.thinking };
         } else if (options?.responseFormat) {

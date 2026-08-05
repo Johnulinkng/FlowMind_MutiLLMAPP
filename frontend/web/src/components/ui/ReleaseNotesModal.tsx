@@ -3,33 +3,33 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, Sparkles, Wrench, X } from "lucide-react";
 
-export const CURRENT_VERSION = "v2.0.2";
+export const CURRENT_VERSION = "v2.1.0";
 
 export const RELEASE_NOTES = [
     {
         type: "feature",
-        title: "全新智能工作台",
-        description: "重新设计案件、文件、任务与成果的协作方式。对话可以自然进入工作台，处理中的内容、进度和历史成果都能在同一处继续查看。"
+        title: "版式还原模式",
+        description: "翻译后可按原文件的页面布局查看内容，标题、段落、表格和附图位置更加直观，方便一边对照原文，一边针对性修改。"
     },
     {
         type: "feature",
-        title: "翻译阅读与编辑体验重构",
-        description: "原文与译文按结构对齐展示，支持逐段定位、直接编辑和连续核对；标题、表格、附图与长文档结构呈现更加清晰。"
+        title: "附图文字也能翻译",
+        description: "翻译文档时可同步识别并翻译图片、示意图和附图中的文字，尽量保留原有位置与阅读顺序，导出后的内容更完整。"
+    },
+    {
+        type: "feature",
+        title: "用自然语言精准修改",
+        description: "直接告诉 AI 想改哪一段、怎么改，即可在对应位置继续调整；普通问答不会误改文稿，修改后仍保持原有段落和版式。"
     },
     {
         type: "enhance",
-        title: "长文档任务更稳定",
-        description: "翻译、解析和文稿生成支持持续保存进度。页面切换或任务耗时较长时，可重新回到原任务继续查看，减少重复处理。"
+        title: "长文档处理更加稳定",
+        description: "加强了扫描件、复杂分页和大文件的翻译与导出稳定性，任务进度和版式结果会持续保存，返回任务后可继续查看和修改。"
     },
     {
         type: "enhance",
-        title: "专业翻译质量增强",
-        description: "个人术语库会自动参与翻译，并加强了长文档完整性、专业术语一致性以及译文结构的检查与恢复能力。"
-    },
-    {
-        type: "fix",
-        title: "长文档与登录体验修复",
-        description: "优化长文档翻译的加载与恢复流程，并修复刷新后登录状态异常的问题。"
+        title: "专利业务理解更准确",
+        description: "优化了审查意见答复与专利文档信息识别，减少不必要的整篇重写，并补充更完整的专利字段，处理结果更贴合当前任务。"
     }
 ] as const;
 
@@ -100,9 +100,9 @@ export function ReleaseNotesModal({ isOpen, onClose, currentVersion, notes }: Re
                     <button className="release-notes-close" onClick={handleConfirm} title="关闭" aria-label="关闭">
                         <X size={16} />
                     </button>
-                    <h2 id="release-notes-title">全新企业级官网与体验优化</h2>
+                    <h2 id="release-notes-title">版式翻译与精准修改全面升级</h2>
                     <p>
-                        当前版本 <span>{currentVersion}</span>，本次更新带来了全新设计的企业级官网落地页，以及底层交互体验的修复升级。
+                        当前版本 <span>{currentVersion}</span>，本次更新带来了版式还原、附图文字翻译和自然语言精准修改等全新能力。
                     </p>
                 </header>
 
