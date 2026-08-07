@@ -67,6 +67,7 @@ test("Segmented translation: segmentation and batching", async (t) => {
         reconcileTranslationSegments,
         shouldDeferUnchangedTranslation,
         scopeSelectionPayload,
+        stableJsonParse,
         translationProgressPercent,
     } = await import("./tasks/segmented-translation");
 
@@ -325,6 +326,18 @@ test("Segmented translation: segmentation and batching", async (t) => {
         assert.strictEqual(payload.segments[0]?.source, "Compact heading");
         assert.strictEqual(payload.segments[0]?.headingLevel, 3);
         assert.ok(built.systemPrompt.includes("never prepend # markers"));
+    });
+
+    await t.test("accepts one complete translation object when the provider appends an extra closing brace", () => {
+        const parsed = stableJsonParse(
+            '{"translations":{"seg_0001":"Value with a } symbol","seg_0002":"Second value"}}}',
+        );
+        assert.deepEqual(parsed, {
+            translations: {
+                seg_0001: "Value with a } symbol",
+                seg_0002: "Second value",
+            },
+        });
     });
 
     await t.test("recognizes compact Chinese and Roman outline headings without promoting body list sentences", () => {
