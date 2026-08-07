@@ -465,7 +465,7 @@ test("translated figure residual repair ignores target text already present at t
         0,
     );
 
-    assert.deepEqual(corrections, { blocks: [], targets: {}, eraseBoxes: [] });
+    assert.deepEqual(corrections, { blocks: [], targets: {}, eraseBoxes: [], sourceBoxes: [] });
 });
 
 test("translated figure source audit relocates known text and erases an unvalidated duplicate", () => {

@@ -60,7 +60,7 @@ type ExportTableCell = {
 export type ExportBlock = 
     | { type: "text"; lines: ExportLine[]; layoutBlock?: TranslationLayoutBlock }
     | { type: "table"; cells: ExportTableCell[]; rowCount: number; columnCount: number; columnWidths: number[] }
-    | { type: "image"; buffer: Buffer; width: number; height: number; sourceBox?: TranslationLayoutBox }
+    | { type: "image"; buffer: Buffer; width: number; height: number; sourceBox?: TranslationLayoutBox; docxScale?: number }
     | { type: "paired_columns"; left: ExportBlock[]; right: ExportBlock[] }
     | { type: "column_start" }
     | { type: "column_break" }
@@ -432,6 +432,7 @@ export class ExportService {
                 continue;
             }
             if (block.type === "image") {
+                const docxScale = block.docxScale ?? 1;
                 const sourceWidthRatio = block.sourceBox
                     ? Math.max(0.05, (block.sourceBox[3] - block.sourceBox[1]) / 1000)
                     : 1;
@@ -440,8 +441,8 @@ export class ExportService {
                     : 1;
                 const scale = Math.min(
                     1,
-                    (imageBounds.maxImageWidth * sourceWidthRatio) / Math.max(1, block.width),
-                    (imageBounds.maxImageHeight * sourceHeightRatio) / Math.max(1, block.height),
+                    (imageBounds.maxImageWidth * sourceWidthRatio * docxScale) / Math.max(1, block.width),
+                    (imageBounds.maxImageHeight * sourceHeightRatio * docxScale) / Math.max(1, block.height),
                 );
                 children.push(new Paragraph({
                     children: [new ImageRun({
@@ -1390,6 +1391,7 @@ export class ExportService {
                     if (image) body.push({
                         ...image,
                         ...(mediaGroup ? { sourceBox: mediaGroup.cropBox2d } : {}),
+                        ...(useEditableUpperColumns ? { docxScale: 0.72 } : {}),
                     });
                     continue;
                 }

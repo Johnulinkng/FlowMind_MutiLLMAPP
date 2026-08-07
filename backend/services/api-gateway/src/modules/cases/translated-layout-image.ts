@@ -85,6 +85,7 @@ export interface TranslatedFigureResidualCorrections {
     blocks: TranslationLayoutBlock[];
     targets: Record<string, string>;
     eraseBoxes: TranslationLayoutBox[];
+    sourceBoxes: TranslationLayoutBox[];
 }
 
 export function resolveTranslatedFigureResidualCorrections(
@@ -125,7 +126,7 @@ export function resolveTranslatedFigureResidualCorrections(
             .filter(block => !currentIds.has(block.id))
             .flatMap(block => buildSourceCandidate(block, false)),
     ];
-    if (sourceCandidates.length === 0) return { blocks: [], targets: {}, eraseBoxes: [] };
+    if (sourceCandidates.length === 0) return { blocks: [], targets: {}, eraseBoxes: [], sourceBoxes: [] };
     const sourceIdentityCounts = new Map<string, number>();
     for (const candidate of sourceCandidates) {
         const identity = compactFigureLabel(candidate.block.text);
@@ -140,6 +141,7 @@ export function resolveTranslatedFigureResidualCorrections(
     }>();
     const validatedCurrentIds = new Set<string>();
     const relocatedCurrentIds = new Set<string>();
+    const sourceBoxes: TranslationLayoutBox[] = [];
     for (const residual of residualPages.flatMap(page => page.blocks)) {
         if (residual.kind !== "figure_text" || !residual.text.trim()) continue;
         const residualIdentity = compactFigureLabel(residual.text);
@@ -183,6 +185,13 @@ export function resolveTranslatedFigureResidualCorrections(
                 || left.distance - right.distance
             )[0];
         if (!matched) continue;
+        if (!sourceBoxes.some(box => figureLabelsShareLocation(
+            box,
+            residual.box2d,
+            figureLabelCenterDistance(box, residual.box2d),
+        ))) {
+            sourceBoxes.push(residual.box2d);
+        }
         if (matched.sharesLocation && matched.source.normalizedBox) {
             validatedCurrentIds.add(matched.source.block.id);
         } else if (matched.source.normalizedBox) {
@@ -245,7 +254,7 @@ export function resolveTranslatedFigureResidualCorrections(
         }
         return [candidate.normalizedBox];
     });
-    return { blocks, targets, eraseBoxes };
+    return { blocks, targets, eraseBoxes, sourceBoxes };
 }
 
 export function dedupeTranslatedFigureBlocks(
@@ -333,8 +342,8 @@ export function buildTranslatedFigureCoverOverlaySvg(
         const top = (box[0] / 1000) * imageHeight;
         const width = Math.max(8, ((box[3] - box[1]) / 1000) * imageWidth);
         const height = Math.max(8, ((box[2] - box[0]) / 1000) * imageHeight);
-        const paddingX = Math.max(14, Math.min(36, width * 0.8));
-        const paddingY = Math.max(8, Math.min(24, height * 0.8));
+        const paddingX = Math.max(2, Math.min(8, width * 0.12));
+        const paddingY = Math.max(1.5, Math.min(5, height * 0.14));
         const coverLeft = Math.max(0, left - paddingX);
         const coverTop = Math.max(0, top - paddingY);
         const coverWidth = Math.min(imageWidth - coverLeft, width + paddingX * 2);
@@ -650,7 +659,7 @@ export function buildTranslatedFigureOverlaySvg(
 ): string | null {
     const cropHeight = Math.max(1, cropBox2d[2] - cropBox2d[0]);
     const cropWidth = Math.max(1, cropBox2d[3] - cropBox2d[1]);
-    const overlays = blocks.flatMap(block => {
+    const overlays = blocks.flatMap((block, blockIndex) => {
         const segmentId = block.segmentId;
         const translated = String(
             (segmentId ? translationTargets[segmentId] : undefined)
@@ -727,19 +736,23 @@ export function buildTranslatedFigureOverlaySvg(
             width + paddingBeforeX + paddingAfterX,
         ));
         const coverHeight = Math.max(1, Math.min(imageHeight - coverTop, height + paddingY * 2));
+        const clipId = `translated-figure-label-${blockIndex}`;
 
         return [{
+            clip: `<clipPath id="${clipId}"><rect x="${coverLeft.toFixed(2)}" y="${coverTop.toFixed(2)}" `
+                + `width="${coverWidth.toFixed(2)}" height="${coverHeight.toFixed(2)}"/></clipPath>`,
             cover: `<rect x="${coverLeft.toFixed(2)}" y="${coverTop.toFixed(2)}" `
                 + `width="${coverWidth.toFixed(2)}" `
                 + `height="${coverHeight.toFixed(2)}" `
                 + `rx="1.5" fill="#ffffff"/>`,
-            text: `<text${rotation} x="${centerX.toFixed(2)}" y="${centerY.toFixed(2)}" `
+            text: `<text${rotation} clip-path="url(#${clipId})" x="${centerX.toFixed(2)}" y="${centerY.toFixed(2)}" `
                 + `fill="#111111" font-family="Noto Sans CJK SC, WenQuanYi Zen Hei, Droid Sans Fallback, sans-serif" `
                 + `font-size="${fontSize.toFixed(2)}" font-weight="500" text-anchor="middle" dominant-baseline="middle">${tspans}</text>`,
         }];
     });
     if (overlays.length === 0) return null;
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${imageWidth}" height="${imageHeight}" viewBox="0 0 ${imageWidth} ${imageHeight}">`
+        + `<defs>${overlays.map(overlay => overlay.clip).join("")}</defs>`
         + overlays.map(overlay => overlay.cover).join("")
         + overlays.map(overlay => overlay.text).join("")
         + `</svg>`;
@@ -757,8 +770,8 @@ function fitTranslatedFigureText(
         : wrapByCharacter
             ? Array.from(text)
             : [text];
-    const maxLines = Math.max(1, Math.min(4, Math.floor(height / 8)));
-    let best = { lines: [text], fontSize: 5, lineHeight: 6 };
+    const maxLines = Math.max(1, Math.min(6, Math.floor(height / 7)));
+    let best = { lines: [text], fontSize: 3.5, lineHeight: 4 };
 
     for (let lineCount = 1; lineCount <= maxLines; lineCount += 1) {
         const totalWeight = units.reduce((sum, unit) => sum + figureTextWeight(unit), 0)
@@ -781,16 +794,16 @@ function fitTranslatedFigureText(
         }
         if (current) lines.push(current);
         const maxWeight = Math.max(...lines.map(line => figureTextWeight(line)), 1);
-        const fontSize = Math.max(5, Math.min(
+        const fontSize = Math.max(3.5, Math.min(
             height / Math.max(1.25, lines.length * 1.2),
             width / (maxWeight * 0.72),
-            24,
+            20,
         ));
         if (fontSize > best.fontSize) {
             best = {
                 lines,
                 fontSize,
-                lineHeight: fontSize * 1.12,
+                lineHeight: fontSize * 1.06,
             };
         }
     }

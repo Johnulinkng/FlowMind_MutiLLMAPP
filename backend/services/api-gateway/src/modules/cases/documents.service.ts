@@ -4007,7 +4007,7 @@ export class DocumentsService {
         const cropSignature = crypto
             .createHash("sha256")
             .update(JSON.stringify({
-                rendererVersion: "translated-layout-v21",
+                rendererVersion: "translated-layout-v22",
                 page: page.pageNumber,
                 regionKey,
                 cropBox2d,
@@ -4180,73 +4180,30 @@ export class DocumentsService {
                 fallbackTranslatedBlocks,
                 true,
             );
-            const correctionBlocks: TranslationLayoutBlock[] = [];
-            const correctionTargets: Record<string, string> = {};
-            for (const block of sourceCorrections.blocks) {
-                const target = sourceCorrections.targets[block.id];
-                if (!target) continue;
-                const existingIndex = correctionBlocks.findIndex(existing => {
-                    if (correctionTargets[existing.id] !== target) return false;
-                    const overlapWidth = Math.max(
-                        0,
-                        Math.min(existing.box2d[3], block.box2d[3]) - Math.max(existing.box2d[1], block.box2d[1]),
-                    );
-                    const overlapHeight = Math.max(
-                        0,
-                        Math.min(existing.box2d[2], block.box2d[2]) - Math.max(existing.box2d[0], block.box2d[0]),
-                    );
-                    if (overlapWidth > 0 && overlapHeight > 0) return true;
-                    const distance = Math.hypot(
-                        (existing.box2d[0] + existing.box2d[2] - block.box2d[0] - block.box2d[2]) / 2,
-                        (existing.box2d[1] + existing.box2d[3] - block.box2d[1] - block.box2d[3]) / 2,
-                    );
-                    return distance <= 40;
-                });
-                if (existingIndex < 0) {
-                    const uniqueId = correctionTargets[block.id]
-                        ? `${block.id}-${correctionBlocks.length + 1}`
-                        : block.id;
-                    correctionBlocks.push({ ...block, id: uniqueId, segmentId: uniqueId });
-                    correctionTargets[uniqueId] = target;
-                    continue;
-                }
-                const existing = correctionBlocks[existingIndex]!;
-                correctionBlocks[existingIndex] = {
-                    ...existing,
-                    box2d: [
-                        Math.min(existing.box2d[0], block.box2d[0]),
-                        Math.min(existing.box2d[1], block.box2d[1]),
-                        Math.max(existing.box2d[2], block.box2d[2]),
-                        Math.max(existing.box2d[3], block.box2d[3]),
-                    ],
-                };
-            }
-            const corrections = {
-                blocks: correctionBlocks,
-                targets: correctionTargets,
-                eraseBoxes: sourceCorrections.eraseBoxes,
-            };
             const coverOverlay = buildTranslatedFigureCoverOverlaySvg(
-                corrections.eraseBoxes,
+                sourceCorrections.sourceBoxes,
                 metadata.width,
                 metadata.height,
             );
-            if (coverOverlay) {
-                renderedRegion = await compositeTranslatedFigureOverlay(renderedRegion, coverOverlay);
+            if (!coverOverlay) return renderedRegion;
+            let repairedRegion = await compositeTranslatedFigureOverlay(sourceRegion, coverOverlay);
+            const translatedOverlay = buildTranslatedFigureOverlaySvg(
+                translatedBlocks,
+                translationTargets,
+                cropBox2d,
+                metadata.width,
+                metadata.height,
+                translationBlockTargets,
+                normalizationRotation,
+            );
+            if (translatedOverlay) {
+                repairedRegion = await compositeTranslatedFigureOverlay(repairedRegion, translatedOverlay);
             }
-            const correctionOverlay = buildTranslatedFigureOverlaySvg(
-                corrections.blocks,
-                corrections.targets,
-                [0, 0, 1000, 1000],
-                metadata.width,
-                metadata.height,
-            );
-            if (!correctionOverlay) return renderedRegion;
             console.log(
                 `[DocumentLayout] translated_figure_residuals_repaired `
-                + `signature=${cropSignature} corrections=${corrections.blocks.length}`,
+                + `signature=${cropSignature} sourceCovers=${sourceCorrections.sourceBoxes.length}`,
             );
-            return compositeTranslatedFigureOverlay(renderedRegion, correctionOverlay);
+            return repairedRegion;
         } catch (error: any) {
             console.warn(
                 `[DocumentLayout] translated_figure_residual_audit_failed signature=${cropSignature} `
