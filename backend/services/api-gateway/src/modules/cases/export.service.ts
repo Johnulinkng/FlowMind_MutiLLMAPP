@@ -6,7 +6,6 @@ import {
     Document,
     Footer,
     Header,
-    HorizontalPositionRelativeFrom,
     ImageRun,
     Packer,
     Paragraph,
@@ -16,9 +15,7 @@ import {
     TableLayoutType,
     TableRow,
     TextRun,
-    TextWrappingType,
     VerticalAlign,
-    VerticalPositionRelativeFrom,
     WidthType,
 } from "docx";
 import PDFDocument = require("pdfkit");
@@ -74,6 +71,7 @@ type ExportBandItem =
 
 type TranslationLayoutExportPage = {
     pageNumber: number;
+    sourcePageGeometry: FixedPageGeometry | null;
     translatedPageImage: Extract<ExportBlock, { type: "image" }> | null;
     headerItems: ExportBandItem[];
     footerItems: ExportBandItem[];
@@ -115,8 +113,6 @@ const PDFKIT_FONT_CANDIDATES = [
 ].filter(Boolean) as string[];
 const LIBREOFFICE_BINARIES = ["libreoffice", "soffice"];
 const DOCX_TRANSLATION_FONT = "Times New Roman";
-const POINTS_TO_PIXELS = 96 / 72;
-const POINTS_TO_EMU = 12_700;
 const SOURCE_PAGE_RENDER_DPI = 144;
 const TRANSLATION_LAYOUT_MEDIA_KINDS = new Set<TranslationLayoutBlock["kind"]>(["figure", "formula", "barcode"]);
 
@@ -289,48 +285,33 @@ export class ExportService {
     async exportDocx(caseId: string, draftContent: string, options: ExportOptions = {}): Promise<Buffer> {
         try {
             const config = this.resolvePatentOfficeConfig(options.patentOffice);
-            const translationPages = await this.buildTranslationLayoutExportPages(options);
+            const translationPages = await this.buildTranslationLayoutExportPages(options, false);
             if (translationPages.length > 0) {
-                const canPreserveSourceGeometry = translationPages.every(page => page.translatedPageImage !== null);
-                const sections = canPreserveSourceGeometry
-                    ? translationPages.map((page, index) => {
-                        const geometry = this.resolveFixedPageGeometry(page.translatedPageImage!);
-                        return {
-                            properties: {
-                                type: index === 0 ? undefined : SectionType.NEXT_PAGE,
-                                page: {
-                                    size: { width: geometry.widthTwips, height: geometry.heightTwips },
-                                    margin: { top: 0, right: 0, bottom: 0, left: 0, header: 0, footer: 0 },
-                                },
-                            },
-                            headers: {
-                                default: new Header({
-                                    children: [this.buildFixedDocxImage(
-                                        page.translatedPageImage!,
-                                        [0, 0, 1000, 1000],
-                                        geometry,
-                                        true,
-                                    )],
-                                }),
-                            },
-                            children: [new Paragraph({
-                                children: [],
-                                spacing: { before: 0, after: 0, line: 1 },
-                            })],
-                        };
-                    })
-                    : translationPages.map((page, index) => ({
+                const sections = translationPages.map((page, index) => {
+                    const geometry = page.sourcePageGeometry;
+                    const pageWidth = geometry?.widthTwips ?? A4_DOCX_SIZE.width;
+                    const pageHeight = geometry?.heightTwips ?? A4_DOCX_SIZE.height;
+                    const horizontalMargin = geometry
+                        ? Math.max(480, Math.round(pageWidth * 0.055))
+                        : 720;
+                    const verticalMargin = geometry
+                        ? Math.max(640, Math.round(pageHeight * 0.055))
+                        : 900;
+                    const availableWidthPoints = (pageWidth - horizontalMargin * 2) / 20;
+                    const availableHeightPoints = (pageHeight - verticalMargin * 2) / 20;
+                    const columnDivisor = page.bodyColumnCount === 2 ? 2.08 : 1;
+                    return {
                         properties: {
                             type: index === 0 ? undefined : SectionType.NEXT_PAGE,
                             page: {
-                                size: A4_DOCX_SIZE,
+                                size: { width: pageWidth, height: pageHeight },
                                 margin: {
-                                    top: 900,
-                                    right: 720,
-                                    bottom: 900,
-                                    left: 720,
-                                    header: 280,
-                                    footer: 280,
+                                    top: verticalMargin,
+                                    right: horizontalMargin,
+                                    bottom: verticalMargin,
+                                    left: horizontalMargin,
+                                    header: 240,
+                                    footer: 240,
                                 },
                             },
                             ...(page.bodyColumnCount === 2
@@ -347,8 +328,15 @@ export class ExportService {
                             page.body,
                             null,
                             this.resolveSourcePageDensity(page.body),
+                            {
+                                maxImageWidth: Math.max(1, Math.floor(
+                                    (availableWidthPoints * (96 / 72)) / columnDivisor,
+                                )),
+                                maxImageHeight: Math.max(1, Math.floor(availableHeightPoints * (96 / 72))),
+                            },
                         ),
-                    }));
+                    };
+                });
                 const document = new Document({
                     sections,
                     features: { updateFields: true },
@@ -397,6 +385,10 @@ export class ExportService {
         blocks: readonly ExportBlock[],
         config: PatentOfficeExportConfig | null = null,
         sourcePageDensity: SourcePageDensity | null = null,
+        imageBounds: { maxImageWidth: number; maxImageHeight: number } = {
+            maxImageWidth: 550,
+            maxImageHeight: 720,
+        },
     ): Array<Paragraph | Table> {
         const children: Array<Paragraph | Table> = [];
         const compactSourcePage = sourcePageDensity !== null;
@@ -438,8 +430,11 @@ export class ExportService {
                 continue;
             }
             if (block.type === "image") {
-                const maxWidth = 550;
-                const scale = block.width > maxWidth ? maxWidth / block.width : 1;
+                const scale = Math.min(
+                    1,
+                    imageBounds.maxImageWidth / Math.max(1, block.width),
+                    imageBounds.maxImageHeight / Math.max(1, block.height),
+                );
                 children.push(new Paragraph({
                     children: [new ImageRun({
                         data: block.buffer,
@@ -507,62 +502,6 @@ export class ExportService {
             heightTwips,
             widthPoints,
             heightPoints,
-        };
-    }
-
-    private buildFixedDocxImage(
-        image: Extract<ExportBlock, { type: "image" }>,
-        box: TranslationLayoutBox,
-        geometry: FixedPageGeometry,
-        behindDocument: boolean,
-    ): Paragraph {
-        const position = this.resolveFixedBoxGeometry(box, geometry);
-        return new Paragraph({
-            children: [new ImageRun({
-                data: image.buffer,
-                type: "png",
-                transformation: {
-                    width: Math.max(1, Math.round(position.widthPoints * POINTS_TO_PIXELS)),
-                    height: Math.max(1, Math.round(position.heightPoints * POINTS_TO_PIXELS)),
-                },
-                floating: {
-                    horizontalPosition: {
-                        relative: HorizontalPositionRelativeFrom.PAGE,
-                        offset: Math.round(position.leftPoints * POINTS_TO_EMU),
-                    },
-                    verticalPosition: {
-                        relative: VerticalPositionRelativeFrom.PAGE,
-                        offset: Math.round(position.topPoints * POINTS_TO_EMU),
-                    },
-                    wrap: { type: TextWrappingType.NONE },
-                    allowOverlap: true,
-                    lockAnchor: true,
-                    behindDocument,
-                    layoutInCell: false,
-                    zIndex: behindDocument ? 0 : 2,
-                    margins: { top: 0, right: 0, bottom: 0, left: 0 },
-                },
-            })],
-            spacing: { before: 0, after: 0, line: 1 },
-        });
-    }
-
-    private resolveFixedBoxGeometry(box: TranslationLayoutBox, geometry: FixedPageGeometry) {
-        const topTwips = Math.round((box[0] / 1000) * geometry.heightTwips);
-        const leftTwips = Math.round((box[1] / 1000) * geometry.widthTwips);
-        const bottomTwips = Math.round((box[2] / 1000) * geometry.heightTwips);
-        const rightTwips = Math.round((box[3] / 1000) * geometry.widthTwips);
-        const widthTwips = Math.max(1, rightTwips - leftTwips);
-        const heightTwips = Math.max(1, bottomTwips - topTwips);
-        return {
-            topTwips,
-            leftTwips,
-            widthTwips,
-            heightTwips,
-            topPoints: topTwips / 20,
-            leftPoints: leftTwips / 20,
-            widthPoints: widthTwips / 20,
-            heightPoints: heightTwips / 20,
         };
     }
 
@@ -816,6 +755,13 @@ export class ExportService {
 
     async exportPdf(caseId: string, draftContent: string, options: ExportOptions = {}): Promise<Buffer> {
         try {
+            const translationPages = await this.buildTranslationLayoutExportPages(options, true);
+            if (
+                translationPages.length > 0
+                && translationPages.every(page => page.translatedPageImage !== null)
+            ) {
+                return this.exportFixedLayoutPdfWithPdfKit(caseId, translationPages);
+            }
             const officePdf = await this.tryExportPdfViaLibreOffice(caseId, draftContent, options);
             if (officePdf) return officePdf;
 
@@ -1182,7 +1128,7 @@ export class ExportService {
     }
 
     private async buildTranslationLayoutExportBlocks(options: ExportOptions): Promise<ExportBlock[]> {
-        const pages = await this.buildTranslationLayoutExportPages(options);
+        const pages = await this.buildTranslationLayoutExportPages(options, false);
         const blocks: ExportBlock[] = [];
         for (const [pageIndex, page] of pages.entries()) {
             for (const item of page.headerItems) {
@@ -1209,7 +1155,10 @@ export class ExportService {
         return blocks;
     }
 
-    private async buildTranslationLayoutExportPages(options: ExportOptions): Promise<TranslationLayoutExportPage[]> {
+    private async buildTranslationLayoutExportPages(
+        options: ExportOptions,
+        composeTranslatedPageImages = true,
+    ): Promise<TranslationLayoutExportPage[]> {
         const docId = options.translationLayoutDocId;
         if (!docId) return [];
         const layout = await this.documentsService.getDocumentTranslationLayout(docId);
@@ -1360,7 +1309,7 @@ export class ExportService {
             }
 
             let translatedPageImage: Extract<ExportBlock, { type: "image" }> | null = null;
-            if (backgroundImage) {
+            if (backgroundImage && composeTranslatedPageImages) {
                 try {
                     translatedPageImage = await this.renderTranslatedLayoutExportPageImage(
                         backgroundImage,
@@ -1374,6 +1323,9 @@ export class ExportService {
 
             pages.push({
                 pageNumber: page.pageNumber,
+                sourcePageGeometry: backgroundImage
+                    ? this.resolveFixedPageGeometry(backgroundImage)
+                    : null,
                 translatedPageImage,
                 headerItems: await buildBandItems("header"),
                 footerItems: await buildBandItems("footer"),

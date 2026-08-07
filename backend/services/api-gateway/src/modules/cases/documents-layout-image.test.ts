@@ -271,8 +271,44 @@ test("translated figure renderer infers a sideways drawing from physical glyph b
         {},
         normalizationRotation,
     )!;
-    assert.match(overlay, /rotate\(270 /);
+    assert.doesNotMatch(overlay, /rotate\(/);
     assert.match(overlay, /Transmission 1 port/);
+});
+
+test("normalized figure overlays keep opposite OCR rotations uniformly upright", () => {
+    const blocks: TranslationLayoutBlock[] = [
+        { id: "dominant-a", segmentId: "a", kind: "figure_text", text: "FRAME META", box2d: [200, 200, 240, 340], rotation: 270, readingOrder: 0, translate: true },
+        { id: "dominant-b", segmentId: "b", kind: "figure_text", text: "AUDIO DATA", box2d: [300, 200, 340, 340], rotation: 270, readingOrder: 1, translate: true },
+        { id: "dominant-c", segmentId: "c", kind: "figure_text", text: "IMAGE DATA", box2d: [400, 200, 440, 340], rotation: 270, readingOrder: 2, translate: true },
+        { id: "minority", segmentId: "d", kind: "figure_text", text: "CLIP DATA", box2d: [500, 200, 540, 340], rotation: 90, readingOrder: 3, translate: true },
+    ];
+    const rotation = resolveTranslatedFigureNormalizationRotation(blocks);
+    assert.equal(rotation, 90);
+    const overlay = buildTranslatedFigureOverlaySvg(
+        blocks,
+        { a: "Frame metadata", b: "Audio data", c: "Image data", d: "Clip data" },
+        [100, 0, 900, 1000],
+        800,
+        1000,
+        {},
+        rotation,
+    )!;
+    assert.doesNotMatch(overlay, /rotate\(/);
+    assert.match(overlay, />Clip<\/tspan>/);
+    assert.match(overlay, />data<\/tspan>/);
+});
+
+test("continuous CJK figure labels wrap inside narrow normalized boxes", () => {
+    const overlay = buildTranslatedFigureOverlaySvg(
+        [{ id: "clip", segmentId: "clip", kind: "figure_text", text: "CLIP METADATA CONVERSION TABLE", box2d: [200, 200, 240, 360], rotation: 270, readingOrder: 0, translate: true }],
+        { clip: "剪辑元数据转换表" },
+        [100, 0, 900, 1000],
+        800,
+        1000,
+        {},
+        90,
+    )!;
+    assert.ok((overlay.match(/<tspan /g) || []).length > 1);
 });
 
 test("upright figure refinement maps physical label boxes back to the source page", () => {
@@ -358,6 +394,43 @@ test("translated figure residual repair reuses only spatially matched source tra
     assert.ok(corrections.blocks.every(block => block.id !== "residual-repair-unrelated"));
     assert.equal(containsCjkText("Application port 2"), false);
     assert.equal(containsCjkText("应用程序端口2"), true);
+});
+
+test("translated figure residual repair also replaces Latin source labels", () => {
+    const sourceBlocks: TranslationLayoutBlock[] = [{
+        id: "clip-source",
+        segmentId: "clip-segment",
+        kind: "figure_text",
+        text: "CLIP METADATA",
+        box2d: [200, 300, 240, 480],
+        rotation: 270,
+        readingOrder: 0,
+        translate: true,
+    }];
+    const residualPage: TranslationLayoutPage = {
+        pageNumber: 1,
+        width: 1000,
+        height: 1000,
+        blocks: [{
+            id: "clip-residual",
+            kind: "figure_text",
+            text: "CLIP METADATA",
+            box2d: [300, 400, 360, 620],
+            rotation: 0,
+            readingOrder: 0,
+            translate: true,
+        }],
+    };
+    const corrections = resolveTranslatedFigureResidualCorrections(
+        [residualPage],
+        sourceBlocks,
+        { "clip-segment": "剪辑元数据" },
+        {},
+        [0, 0, 1000, 1000],
+        90,
+    );
+    assert.equal(corrections.blocks.length, 1);
+    assert.equal(Object.values(corrections.targets)[0], "剪辑元数据");
 });
 
 test("translated figure source audit relocates known text and erases an unvalidated duplicate", () => {

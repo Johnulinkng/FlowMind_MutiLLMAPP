@@ -98,7 +98,7 @@ export function resolveTranslatedFigureResidualCorrections(
     includeSpatialCorrections = true,
 ): TranslatedFigureResidualCorrections {
     const buildSourceCandidate = (block: TranslationLayoutBlock, currentCrop: boolean) => {
-        if (block.kind !== "figure_text" || !block.translate || !containsCjkText(block.text)) return [];
+        if (block.kind !== "figure_text" || !block.translate || !block.text.trim()) return [];
         const target = String(
             (block.segmentId ? translationTargets[block.segmentId] : undefined)
             ?? translationBlockTargets[block.id]
@@ -137,7 +137,7 @@ export function resolveTranslatedFigureResidualCorrections(
     const relocatedCurrentIds = new Set<string>();
     let relocatedIndex = 0;
     for (const residual of residualPages.flatMap(page => page.blocks)) {
-        if (residual.kind !== "figure_text" || !containsCjkText(residual.text)) continue;
+        if (residual.kind !== "figure_text" || !residual.text.trim()) continue;
         const residualIdentity = compactFigureLabel(residual.text);
         const matched = sourceCandidates
             .map(source => {
@@ -650,18 +650,25 @@ export function buildTranslatedFigureOverlaySvg(
         ).trim();
         if (!translated) return [];
 
-        const visualBox = resolveTranslationLayoutVisualBox(block);
-        const left = ((visualBox[1] - cropBox2d[1]) / cropWidth) * imageWidth;
-        const top = ((visualBox[0] - cropBox2d[0]) / cropHeight) * imageHeight;
-        const width = Math.max(8, ((visualBox[3] - visualBox[1]) / cropWidth) * imageWidth);
-        const height = Math.max(8, ((visualBox[2] - visualBox[0]) / cropHeight) * imageHeight);
-        const effectiveRotation = block.rotation || (
-            normalizationRotation === 90
-                ? 270
-                : normalizationRotation === 270
-                    ? 90
-                    : normalizationRotation
-        );
+        const visualBox = normalizationRotation
+            ? mapSourceFigureBoxToNormalizedCrop(block.box2d, cropBox2d, normalizationRotation)
+            : resolveTranslationLayoutVisualBox(block);
+        const left = normalizationRotation
+            ? (visualBox[1] / 1000) * imageWidth
+            : ((visualBox[1] - cropBox2d[1]) / cropWidth) * imageWidth;
+        const top = normalizationRotation
+            ? (visualBox[0] / 1000) * imageHeight
+            : ((visualBox[0] - cropBox2d[0]) / cropHeight) * imageHeight;
+        const width = Math.max(8, normalizationRotation
+            ? ((visualBox[3] - visualBox[1]) / 1000) * imageWidth
+            : ((visualBox[3] - visualBox[1]) / cropWidth) * imageWidth);
+        const height = Math.max(8, normalizationRotation
+            ? ((visualBox[2] - visualBox[0]) / 1000) * imageHeight
+            : ((visualBox[2] - visualBox[0]) / cropHeight) * imageHeight);
+        // A normalized crop is already upright when this SVG is composited,
+        // so translated text must be upright as well. This also prevents a
+        // minority, opposite OCR rotation from adding an accidental half turn.
+        const effectiveRotation = normalizationRotation ? 0 : block.rotation;
         const rotated = effectiveRotation === 90 || effectiveRotation === 270;
         const drawWidth = rotated ? height : width;
         const drawHeight = rotated ? width : height;
@@ -684,16 +691,24 @@ export function buildTranslatedFigureOverlaySvg(
         // with the source glyphs, so keep ordinary covers tight to the OCR
         // glyph box. Quarter-turned patent labels retain their asymmetric
         // tolerance because those providers report a shifted pre-rotation box.
-        const paddingX = rotated
+        const paddingX = normalizationRotation
+            ? Math.max(4, Math.min(14, Math.max(width * 0.12, height * 0.06)))
+            : rotated
             ? Math.max(10, Math.min(32, Math.max(width * 0.16, height * 1.1)))
             : Math.max(2, Math.min(6, Math.max(width * 0.035, height * 0.2)));
-        const paddingBeforeX = rotated
+        const paddingBeforeX = normalizationRotation
+            ? paddingX
+            : rotated
             ? Math.max(16, Math.min(22, Math.max(width * 0.4, height * 0.14)))
             : paddingX;
-        const paddingAfterX = rotated
+        const paddingAfterX = normalizationRotation
+            ? paddingX
+            : rotated
             ? Math.max(18, Math.min(32, Math.max(width * 0.55, height * 0.26)))
             : paddingX;
-        const paddingY = rotated
+        const paddingY = normalizationRotation
+            ? Math.max(3, Math.min(10, height * 0.12))
+            : rotated
             ? Math.max(4, Math.min(14, height * 0.12))
             : Math.max(1.5, Math.min(4, height * 0.18));
         const coverLeft = Math.max(0, left - paddingBeforeX);
@@ -727,7 +742,12 @@ function fitTranslatedFigureText(
     height: number,
 ): { lines: string[]; fontSize: number; lineHeight: number } {
     const words = text.split(/\s+/).filter(Boolean);
-    const units = words.length > 1 ? words : [text];
+    const wrapByCharacter = words.length <= 1 && containsCjkText(text);
+    const units = words.length > 1
+        ? words
+        : wrapByCharacter
+            ? Array.from(text)
+            : [text];
     const maxLines = Math.max(1, Math.min(4, Math.floor(height / 8)));
     let best = { lines: [text], fontSize: 5, lineHeight: 6 };
 

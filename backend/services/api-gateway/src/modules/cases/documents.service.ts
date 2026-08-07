@@ -3996,7 +3996,7 @@ export class DocumentsService {
             if (target.trim()) translatedPayload[block.id] = target;
         }
         const fallbackTranslationDictionary = fallbackTranslatedBlocks.flatMap(block => {
-            if (block.kind !== "figure_text" || !block.translate || !containsCjkText(block.text)) return [];
+            if (block.kind !== "figure_text" || !block.translate || !block.text.trim()) return [];
             const target = String(
                 (block.segmentId ? translationTargets[block.segmentId] : undefined)
                 ?? translationBlockTargets[block.id]
@@ -4007,7 +4007,7 @@ export class DocumentsService {
         const cropSignature = crypto
             .createHash("sha256")
             .update(JSON.stringify({
-                rendererVersion: "translated-layout-v18",
+                rendererVersion: "translated-layout-v20",
                 page: page.pageNumber,
                 regionKey,
                 cropBox2d,
@@ -4072,30 +4072,36 @@ export class DocumentsService {
                     );
                 }
                 const normalizedSourceRegion = await normalizedSourcePipeline.png().toBuffer();
-                let renderedRegion = sourceRegion;
+                let renderedRegion = normalizationRotation
+                    ? normalizedSourceRegion
+                    : sourceRegion;
+                const overlayWidth = normalizationRotation === 90 || normalizationRotation === 270
+                    ? bottom - top
+                    : right - left;
+                const overlayHeight = normalizationRotation === 90 || normalizationRotation === 270
+                    ? right - left
+                    : bottom - top;
                 const overlay = buildTranslatedFigureOverlaySvg(
                     effectiveTranslatedBlocks,
                     translationTargets,
                     cropBox2d,
-                    right - left,
-                    bottom - top,
+                    overlayWidth,
+                    overlayHeight,
                     translationBlockTargets,
                     normalizationRotation,
                 );
                 if (overlay) {
                     renderedRegion = await compositeTranslatedFigureOverlay(renderedRegion, overlay);
                 }
-                let pipeline = sharp(renderedRegion);
-                if (normalizationRotation) {
-                    pipeline = pipeline.rotate(normalizationRotation, { background: "#ffffff" });
-                }
-                renderedRegion = await pipeline.png().toBuffer();
-                if (overlay && effectiveTranslatedBlocks.some(block =>
-                    block.kind === "figure_text"
-                    && block.translate
-                    && containsCjkText(block.text)
-                    && Boolean(translatedPayload[block.id])
-                )) {
+                if (
+                    overlay
+                    && normalizationRotation
+                    && effectiveTranslatedBlocks.some(block =>
+                        block.kind === "figure_text"
+                        && block.translate
+                        && Boolean(translatedPayload[block.id])
+                    )
+                ) {
                     renderedRegion = await this.repairTranslatedFigureResiduals(
                         renderedRegion,
                         normalizedSourceRegion,

@@ -265,7 +265,7 @@ test("DOCX export emits an enclosing diagram once when OCR also returns tiny fig
     }
 });
 
-test("layout-preserving DOCX export keeps one source page as one full-page translated image", async () => {
+test("layout-preserving DOCX export keeps source page geometry with editable Word text", async () => {
     const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "flowmind-fixed-page-export-"));
     const pageImagePath = path.join(tempDir, "page.png");
     const sourceImage = await sharp({
@@ -324,30 +324,29 @@ test("layout-preserving DOCX export keeps one source page as one full-page trans
         const zip = new PizZip(buffer);
         const documentXml = zip.file("word/document.xml")?.asText() || "";
         const headerXml = zip.file("word/header1.xml")?.asText() || "";
-        const mediaName = Object.keys(zip.files).find(name => name.startsWith("word/media/") && name.endsWith(".png"));
-        assert.ok(mediaName);
-        const exportedPage = zip.file(mediaName!)?.asUint8Array();
-        assert.ok(exportedPage);
-        const metadata = await sharp(Buffer.from(exportedPage!)).metadata();
-
-        assert.equal(metadata.width, 600);
-        assert.equal(metadata.height, 848);
         assert.equal(documentXml.split("<w:sectPr").length - 1, 1);
         assert.ok(documentXml.includes('<w:pgSz w:w="6000" w:h="8480"'));
-        assert.ok(headerXml.includes("<w:drawing>"));
-        assert.ok(headerXml.includes('behindDoc="1"'));
+        assert.ok(documentXml.includes("<w:t"));
+        assert.ok(!documentXml.includes("SOURCE TEXT IN TWO PHYSICAL COLUMNS"));
+        assert.equal(Object.keys(zip.files).filter(name => name.startsWith("word/media/")).length, 0);
+        assert.doesNotMatch(headerXml, /<w:drawing>/);
         assert.ok(!documentXml.includes("<w:tbl>"));
-        assert.notDeepEqual(Buffer.from(exportedPage!), sourceImage);
-        const sourceGap = await sharp(await sharp(sourceImage)
-            .extract({ left: 299, top: 220, width: 2, height: 2 })
-            .png()
-            .toBuffer()).stats();
-        const exportedGap = await sharp(await sharp(Buffer.from(exportedPage!))
-            .extract({ left: 299, top: 220, width: 2, height: 2 })
-            .png()
-            .toBuffer()).stats();
-        assert.ok(sourceGap.channels[0]!.mean < 40);
-        assert.ok(exportedGap.channels[0]!.mean > 240);
+
+        let libreOfficeCalled = false;
+        (service as any).tryExportPdfViaLibreOffice = async () => {
+            libreOfficeCalled = true;
+            return null;
+        };
+        const pdf = await service.exportPdf("case-fixed-page", "", {
+            translationLayoutDocId: layout.docId,
+            translationTargets: {
+                seg_translated_1: "Editable translated first paragraph",
+                seg_translated_2: "Editable translated second paragraph",
+            },
+        });
+        assert.equal(libreOfficeCalled, false);
+        assert.equal(pdf.subarray(0, 4).toString("ascii"), "%PDF");
+        assert.ok(pdf.toString("latin1").includes("/Subtype /Image"));
     } finally {
         await fs.promises.rm(tempDir, { recursive: true, force: true });
     }
