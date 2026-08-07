@@ -28,6 +28,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import {
     resolveTranslationLayoutColumnPlan,
+    resolveTranslationLayoutMediaGroup,
     resolveTranslationLayoutPageBand,
     resolveTranslationLayoutPrimaryMediaBlocks,
     resolveTranslationLayoutVisualBox,
@@ -59,7 +60,8 @@ type ExportTableCell = {
 export type ExportBlock = 
     | { type: "text"; lines: ExportLine[]; layoutBlock?: TranslationLayoutBlock }
     | { type: "table"; cells: ExportTableCell[]; rowCount: number; columnCount: number; columnWidths: number[] }
-    | { type: "image"; buffer: Buffer; width: number; height: number }
+    | { type: "image"; buffer: Buffer; width: number; height: number; sourceBox?: TranslationLayoutBox }
+    | { type: "paired_columns"; left: ExportBlock[]; right: ExportBlock[] }
     | { type: "column_start" }
     | { type: "column_break" }
     | { type: "column_end" }
@@ -430,10 +432,16 @@ export class ExportService {
                 continue;
             }
             if (block.type === "image") {
+                const sourceWidthRatio = block.sourceBox
+                    ? Math.max(0.05, (block.sourceBox[3] - block.sourceBox[1]) / 1000)
+                    : 1;
+                const sourceHeightRatio = block.sourceBox
+                    ? Math.max(0.05, (block.sourceBox[2] - block.sourceBox[0]) / 1000)
+                    : 1;
                 const scale = Math.min(
                     1,
-                    imageBounds.maxImageWidth / Math.max(1, block.width),
-                    imageBounds.maxImageHeight / Math.max(1, block.height),
+                    (imageBounds.maxImageWidth * sourceWidthRatio) / Math.max(1, block.width),
+                    (imageBounds.maxImageHeight * sourceHeightRatio) / Math.max(1, block.height),
                 );
                 children.push(new Paragraph({
                     children: [new ImageRun({
@@ -445,6 +453,40 @@ export class ExportService {
                         },
                     })],
                     spacing: { after: compactSourcePage ? 60 : 180 },
+                }));
+                continue;
+            }
+            if (block.type === "paired_columns") {
+                const none = { style: BorderStyle.NONE, size: 0, color: "FFFFFF" };
+                const borders = { top: none, bottom: none, left: none, right: none, insideHorizontal: none, insideVertical: none };
+                const cellChildren = (column: readonly ExportBlock[]) => {
+                    const built = this.buildDocxChildren(column, config, sourcePageDensity, {
+                        maxImageWidth: Math.max(1, Math.floor(imageBounds.maxImageWidth / 2)),
+                        maxImageHeight: imageBounds.maxImageHeight,
+                    });
+                    return built.length > 0 ? built : [new Paragraph({ children: [] })];
+                };
+                children.push(new Table({
+                    width: { size: 100, type: WidthType.PERCENTAGE },
+                    layout: TableLayoutType.FIXED,
+                    borders,
+                    rows: [new TableRow({
+                        cantSplit: true,
+                        children: [
+                            new TableCell({
+                                width: { size: 50, type: WidthType.PERCENTAGE },
+                                borders,
+                                margins: { top: 0, bottom: 0, left: 0, right: 100 },
+                                children: cellChildren(block.left),
+                            }),
+                            new TableCell({
+                                width: { size: 50, type: WidthType.PERCENTAGE },
+                                borders,
+                                margins: { top: 0, bottom: 0, left: 100, right: 0 },
+                                children: cellChildren(block.right),
+                            }),
+                        ],
+                    })],
                 }));
                 continue;
             }
@@ -904,7 +946,21 @@ export class ExportService {
                     }
                 } else if (block.type === "table") {
                     this.writePdfTable(doc, block);
-                } else {
+                } else if (block.type === "paired_columns") {
+                    for (const column of [block.left, block.right]) {
+                        for (const child of column) {
+                            if (child.type !== "text") continue;
+                            for (const line of child.lines) {
+                                if (!line.text.trim()) continue;
+                                doc.fontSize(8.5).text(line.text, {
+                                    lineGap: 2,
+                                    paragraphGap: 2.5,
+                                    align: child.layoutBlock?.style?.align,
+                                });
+                            }
+                        }
+                    }
+                } else if (block.type === "text") {
                     for (const line of block.lines) {
                         if (!line.text.trim()) {
                             doc.moveDown(0.45);
@@ -1242,6 +1298,41 @@ export class ExportService {
             };
             const body: ExportBlock[] = [];
 
+            const singleMediaGroup = mediaBlocks.length === 1
+                ? resolveTranslationLayoutMediaGroup(page, mediaBlocks[0]!.id)
+                : null;
+            const upperSplitBlocks = singleMediaGroup && singleMediaGroup.cropBox2d[0] >= 320
+                ? bodySourceBlocks.filter(block => {
+                    if (mediaKinds.has(block.kind) || block.kind === "figure_text" || block.kind === "table") return false;
+                    const box = resolveTranslationLayoutVisualBox(block);
+                    return box[2] <= singleMediaGroup.cropBox2d[0] + 8;
+                })
+                : [];
+            const upperLeftBlocks = upperSplitBlocks.filter(block => {
+                const box = resolveTranslationLayoutVisualBox(block);
+                return (box[1] + box[3]) / 2 < 500;
+            });
+            const upperRightBlocks = upperSplitBlocks.filter(block => !upperLeftBlocks.includes(block));
+            const useEditableUpperColumns = upperSplitBlocks.length >= 8
+                && upperLeftBlocks.length >= 2
+                && upperRightBlocks.length >= 2;
+            const upperSplitIds = new Set(useEditableUpperColumns ? upperSplitBlocks.map(block => block.id) : []);
+            const buildTextBlock = (block: TranslationLayoutBlock): ExportBlock | null => {
+                const target = targetForBlock(block);
+                const text = typeof target === "string" ? target : block.translate ? "" : block.text;
+                if (!text) return null;
+                const lines = this.toExportLinesForLayoutBlock(text, block);
+                return lines.length > 0 ? { type: "text", lines, layoutBlock: block } : null;
+            };
+
+            if (useEditableUpperColumns) {
+                body.push({
+                    type: "paired_columns",
+                    left: upperLeftBlocks.map(buildTextBlock).filter((block): block is ExportBlock => block !== null),
+                    right: upperRightBlocks.map(buildTextBlock).filter((block): block is ExportBlock => block !== null),
+                });
+            }
+
             if (useFullPageFigureFallback) {
                 const pageImage = await this.readExportImage(
                     () => this.documentsService.renderTranslatedDocumentLayoutPageImage(
@@ -1252,7 +1343,7 @@ export class ExportService {
                     ),
                     `page ${page.pageNumber}`,
                 );
-                if (pageImage) body.push(pageImage);
+                if (pageImage) body.push({ ...pageImage, sourceBox: [0, 0, 1000, 1000] });
             }
 
             const tableGroups = new Map<string, TranslationLayoutBlock[]>();
@@ -1265,6 +1356,7 @@ export class ExportService {
             const emittedTableIds = new Set<string>();
             let emittedColumnBreak = false;
             for (const block of bodySourceBlocks) {
+                if (upperSplitIds.has(block.id)) continue;
                 if (
                     bodyColumnPlan.columnCount === 2
                     && !emittedColumnBreak
@@ -1294,7 +1386,11 @@ export class ExportService {
                         ),
                         `page ${page.pageNumber} block ${block.id}`,
                     );
-                    if (image) body.push(image);
+                    const mediaGroup = resolveTranslationLayoutMediaGroup(page, block.id);
+                    if (image) body.push({
+                        ...image,
+                        ...(mediaGroup ? { sourceBox: mediaGroup.cropBox2d } : {}),
+                    });
                     continue;
                 }
                 if (block.kind === "figure_text" && (mediaBlocks.length > 0 || useFullPageFigureFallback)) {

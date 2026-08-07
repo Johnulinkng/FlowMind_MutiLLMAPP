@@ -126,6 +126,11 @@ export function resolveTranslatedFigureResidualCorrections(
             .flatMap(block => buildSourceCandidate(block, false)),
     ];
     if (sourceCandidates.length === 0) return { blocks: [], targets: {}, eraseBoxes: [] };
+    const sourceIdentityCounts = new Map<string, number>();
+    for (const candidate of sourceCandidates) {
+        const identity = compactFigureLabel(candidate.block.text);
+        sourceIdentityCounts.set(identity, (sourceIdentityCounts.get(identity) || 0) + 1);
+    }
 
     const grouped = new Map<string, {
         source: (typeof sourceCandidates)[number];
@@ -135,7 +140,6 @@ export function resolveTranslatedFigureResidualCorrections(
     }>();
     const validatedCurrentIds = new Set<string>();
     const relocatedCurrentIds = new Set<string>();
-    let relocatedIndex = 0;
     for (const residual of residualPages.flatMap(page => page.blocks)) {
         if (residual.kind !== "figure_text" || !residual.text.trim()) continue;
         const residualIdentity = compactFigureLabel(residual.text);
@@ -156,7 +160,20 @@ export function resolveTranslatedFigureResidualCorrections(
                         || (sharesLocation && figureLabelEditDistance(residualIdentity, sourceIdentity) <= 2)
                         ? 1
                         : 2;
-                if (!sharesLocation && textRank > 1) return undefined;
+                // The provisional image can contain already-translated target
+                // text at the expected location. Spatial proximity alone must
+                // never turn that target back into another repair label.
+                if (textRank > 1) return undefined;
+                // Repeated patent labels such as DATA or RING occur throughout
+                // one drawing. Exact wording alone cannot relocate one of them;
+                // require its audited glyph box to agree with the stored box.
+                if (
+                    source.normalizedBox
+                    && !sharesLocation
+                    && (sourceIdentityCounts.get(sourceIdentity) || 0) > 1
+                ) {
+                    return undefined;
+                }
                 return { source, distance, textRank, sharesLocation };
             })
             .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry))
@@ -178,15 +195,7 @@ export function resolveTranslatedFigureResidualCorrections(
             matched.source.block.text,
             matched.source.target,
         );
-        const spatialKey = matched.sharesLocation ? matched.source.block.id : undefined;
-        const relocatedKey = spatialKey ?? Array.from(grouped.entries()).find(([, existing]) =>
-            existing.target === replacement
-            && figureLabelsShareLocation(
-                existing.box2d,
-                residual.box2d,
-                figureLabelCenterDistance(existing.box2d, residual.box2d),
-            )
-        )?.[0] ?? `${matched.source.block.id}-relocated-${relocatedIndex += 1}`;
+        const relocatedKey = matched.source.block.id;
         const existing = grouped.get(relocatedKey);
         if (existing) {
             existing.box2d = unionFigureBoxes(existing.box2d, residual.box2d);

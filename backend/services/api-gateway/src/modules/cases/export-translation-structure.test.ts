@@ -265,6 +265,72 @@ test("DOCX export emits an enclosing diagram once when OCR also returns tiny fig
     }
 });
 
+test("DOCX export compacts a split-layout cover above its source-sized editable figure", async () => {
+    const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "flowmind-cover-export-"));
+    const pageImagePath = path.join(tempDir, "page.png");
+    const figureImagePath = path.join(tempDir, "figure.png");
+    await fs.promises.writeFile(pageImagePath, await sharp({
+        create: { width: 600, height: 848, channels: 3, background: "white" },
+    }).png().toBuffer());
+    await fs.promises.writeFile(figureImagePath, await sharp({
+        create: { width: 600, height: 420, channels: 3, background: "white" },
+    }).png().toBuffer());
+    try {
+        const textBlocks = Array.from({ length: 8 }, (_, index) => ({
+            id: `cover-text-${index}`,
+            kind: "paragraph" as const,
+            text: `Source cover text ${index}`,
+            box2d: [70 + index * 35, index % 2 === 0 ? 100 : 560, 95 + index * 35, index % 2 === 0 ? 440 : 900] as [number, number, number, number],
+            rotation: 0 as const,
+            readingOrder: index,
+            translate: true,
+            segmentId: `cover-segment-${index}`,
+        }));
+        const layout: TranslationLayoutDocument = {
+            version: 1,
+            docId: "doc-editable-cover",
+            source: "gemini_layout",
+            pages: [{
+                pageNumber: 1,
+                width: 1000,
+                height: 1000,
+                blocks: [
+                    ...textBlocks,
+                    {
+                        id: "cover-figure",
+                        kind: "figure",
+                        text: "",
+                        box2d: [500, 160, 900, 840],
+                        rotation: 0,
+                        readingOrder: 20,
+                        translate: false,
+                    },
+                ],
+            }],
+        };
+        const documentsService = {
+            getDocumentTranslationLayout: async () => layout,
+            renderDocumentPageImage: async () => pageImagePath,
+            renderTranslatedDocumentLayoutBlockImage: async () => figureImagePath,
+        };
+        const service = new ExportService(documentsService as any);
+        const buffer = await service.exportDocx("case-cover", "", {
+            translationLayoutDocId: layout.docId,
+            translationTargets: Object.fromEntries(textBlocks.map((block, index) => [block.segmentId, `Editable target ${index}`])),
+        });
+        const documentXml = new PizZip(buffer).file("word/document.xml")?.asText() || "";
+
+        assert.match(documentXml, /<w:tbl>/);
+        assert.equal((documentXml.match(/<w:tc>/g) || []).length, 2);
+        assert.equal((documentXml.match(/<w:drawing>/g) || []).length, 1);
+        assert.match(documentXml, /Editable target 0/);
+        assert.match(documentXml, /Editable target 7/);
+        assert.doesNotMatch(documentXml, /Source cover text/);
+    } finally {
+        await fs.promises.rm(tempDir, { recursive: true, force: true });
+    }
+});
+
 test("layout-preserving DOCX export keeps source page geometry with editable Word text", async () => {
     const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "flowmind-fixed-page-export-"));
     const pageImagePath = path.join(tempDir, "page.png");

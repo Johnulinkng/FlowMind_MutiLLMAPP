@@ -433,6 +433,41 @@ test("translated figure residual repair also replaces Latin source labels", () =
     assert.equal(Object.values(corrections.targets)[0], "剪辑元数据");
 });
 
+test("translated figure residual repair ignores target text already present at the source location", () => {
+    const corrections = resolveTranslatedFigureResidualCorrections(
+        [{
+            pageNumber: 1,
+            width: 1000,
+            height: 1000,
+            blocks: [{
+                id: "already-translated",
+                kind: "figure_text",
+                text: "translated target",
+                box2d: [200, 300, 240, 480],
+                rotation: 0,
+                readingOrder: 0,
+                translate: true,
+            }],
+        }],
+        [{
+            id: "clip-source",
+            segmentId: "clip-segment",
+            kind: "figure_text",
+            text: "CLIP METADATA",
+            box2d: [200, 300, 240, 480],
+            rotation: 0,
+            readingOrder: 0,
+            translate: true,
+        }],
+        { "clip-segment": "translated target" },
+        {},
+        [0, 0, 1000, 1000],
+        0,
+    );
+
+    assert.deepEqual(corrections, { blocks: [], targets: {}, eraseBoxes: [] });
+});
+
 test("translated figure source audit relocates known text and erases an unvalidated duplicate", () => {
     const currentBlocks: TranslationLayoutBlock[] = [
         { id: "wrong-caption", segmentId: "wrong", kind: "figure_text", text: "图", box2d: [200, 300, 230, 350], rotation: 0, readingOrder: 0, translate: true },
