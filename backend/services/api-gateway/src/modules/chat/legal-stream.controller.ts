@@ -54,9 +54,33 @@ const MAX_TOTAL_DOCUMENT_CHARS = 120_000;
 const MAX_SESSION_TITLE_CHARS = 60;
 const TERMINOLOGY_PREFLIGHT_MAX_SOURCE_CHARS = 48_000;
 const PARSE_MODE_STRATEGY_VERSION = "translation-exact-others-fast-v3";
+export const TRANSLATION_FRESH_SOURCE_MARKER_PATH = ".runtime/translation-fresh-source-v1.json";
 let didLogParseModeStrategy = false;
 
 type GeminiFileRef = { uri: string; name: string; mimeType: string; displayName: string };
+
+const REUSABLE_TRANSLATION_ARTIFACT_PATHS = new Set([
+    "source.txt",
+    "draft.txt",
+    "segments.json",
+    "draft_segments.json",
+    "translation_manifest.json",
+    "translation_report.json",
+    "translation_reconciliation.json",
+    "translation_layout.json",
+    "translation_edits.json",
+    "translation_qa_versions.json",
+    "translation_review_items.json",
+]);
+
+export function discardReusableTranslationArtifacts(
+    files: Record<string, string>,
+): Record<string, string> {
+    return Object.fromEntries(Object.entries(files).filter(([filePath]) => (
+        !REUSABLE_TRANSLATION_ARTIFACT_PATHS.has(filePath)
+        && !filePath.startsWith("translations/")
+    )));
+}
 
 function shouldInlineExtractedDocument(isTranslationIntent: boolean, text: string): boolean {
     return !isTranslationIntent && text.trim().length > 0;
@@ -1360,6 +1384,8 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
 
             // Extract previousVfsFiles early to determine current document states
             let previousVfsFiles: Record<string, string> = {};
+            const workflowCheckpointPaths = new Set<string>();
+            let translationFreshMarkerAttempt: number | undefined;
             for (let i = rawMsgs.length - 1; i >= 0; i--) {
                 const msg = rawMsgs[i];
                 if (msg.role === "assistant" && msg.content && msg.content.includes("__DRAFT_READY__")) {
@@ -1377,6 +1403,10 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
             if (workflowTask) {
                 const checkpoints = await this.workflowTaskService.listCheckpoints(workflowTask.id);
                 for (const checkpoint of checkpoints) {
+                    workflowCheckpointPaths.add(checkpoint.path);
+                    if (checkpoint.path === TRANSLATION_FRESH_SOURCE_MARKER_PATH) {
+                        translationFreshMarkerAttempt = Number(checkpoint.executionAttempt);
+                    }
                     if (isCanvasPersistedVfsPath(checkpoint.path)) {
                         previousVfsFiles[checkpoint.path] = checkpoint.content;
                     }
@@ -1594,6 +1624,49 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                 });
                 write({ type: "done", data: { taskStatus: "failed", code: taskExecutionError.code } });
                 return;
+            }
+
+            const hasResumableTranslationCheckpoint = [...workflowCheckpointPaths].some(filePath => (
+                filePath === "draft_segments.json"
+                || (filePath.startsWith("translations/") && filePath.endsWith("/draft_segments.json"))
+            ));
+            const markerCoversCurrentAttempt = Boolean(
+                workflowTask
+                && Number.isFinite(translationFreshMarkerAttempt)
+                && translationFreshMarkerAttempt === workflowTask.attempt
+            );
+            if (
+                isTranslationIntent
+                && !markerCoversCurrentAttempt
+                && !hasResumableTranslationCheckpoint
+            ) {
+                previousVfsFiles = discardReusableTranslationArtifacts(previousVfsFiles);
+                const refreshStartedAt = Date.now();
+                for (const docId of attachmentDocIds) {
+                    await this.documentsService.rebuildExactDocumentText(docId);
+                }
+                if (workflowTask?.executionId) {
+                    const markerContent = JSON.stringify({
+                        version: 1,
+                        attachmentDocIds,
+                        refreshedAt: new Date().toISOString(),
+                    });
+                    const saved = await this.workflowTaskService.saveCheckpoint(
+                        workflowTask.id,
+                        workflowTask.executionId,
+                        workflowTask.attempt,
+                        TRANSLATION_FRESH_SOURCE_MARKER_PATH,
+                        markerContent,
+                    );
+                    if (saved) {
+                        workflowCheckpointPaths.add(TRANSLATION_FRESH_SOURCE_MARKER_PATH);
+                        translationFreshMarkerAttempt = workflowTask.attempt;
+                    }
+                }
+                console.log(
+                    `[LegalStream] Fresh translation source prepared taskId=${workflowTask?.id || "ephemeral"} `
+                    + `documents=${attachmentDocIds.length} elapsedMs=${Date.now() - refreshStartedAt}`,
+                );
             }
 
             if (attachmentDocIds.length > 0) {

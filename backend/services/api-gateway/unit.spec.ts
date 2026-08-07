@@ -12,6 +12,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import sharp = require("sharp");
 
 test("document deletion accepts only the signed-in user's unfiled collection", async () => {
     const { isUserOwnedUnfiledCollection } = await import("./src/modules/cases/document-case-scope");
@@ -602,7 +603,7 @@ test("DocumentsService.uploadDocumentBase64 inherits the shared exact cache vers
         filename: "canonical.docx",
         storagePath,
         contentHash,
-        parseVersionByMode: { exact: "office-native-body-v9" },
+        parseVersionByMode: { exact: "pdf-layout-blocks-v26" },
         extractionAuditByMode: {
             exact: {
                 version: 1,
@@ -660,7 +661,7 @@ test("DocumentsService.uploadDocumentBase64 inherits the shared exact cache vers
     assert.equal(result.deduplicated, true);
     assert.equal(result.storagePath, storagePath);
     assert.equal(result.parseStatusByMode?.exact, "completed");
-    assert.equal(result.parseVersionByMode?.exact, "office-native-body-v9");
+    assert.equal(result.parseVersionByMode?.exact, "pdf-layout-blocks-v26");
     assert.equal(result.extractionAuditByMode?.exact?.status, "passed");
     assert.equal(result.extractionAuditByMode?.exact?.docId, result.id);
 });
@@ -1488,6 +1489,93 @@ test("GeminiFile: layout OCR preserves coordinates, style, rotation, and non-tra
     }
 });
 
+test("GeminiFile: layout MAX_TOKENS recovers the page in whitespace-aligned bands", async (t) => {
+    const geminiModule = await import("./src/modules/cases/gemini-file");
+    const originalEnv = {
+        GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+        GEMINI_BASE_URL: process.env.GEMINI_BASE_URL,
+        GEMINI_FILE_MODEL: process.env.GEMINI_FILE_MODEL,
+        GEMINI_LAYOUT_MAX_OUTPUT_TOKENS: process.env.GEMINI_LAYOUT_MAX_OUTPUT_TOKENS,
+    };
+    const originalFetch = globalThis.fetch;
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "gemini-layout-overflow-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+    const restoreEnv = (key: string, value: string | undefined) => {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+    };
+
+    try {
+        process.env.GEMINI_API_KEY = "nova_test_key";
+        process.env.GEMINI_BASE_URL = "https://us.novaiapi.com";
+        process.env.GEMINI_FILE_MODEL = "gemini-test-model";
+        delete process.env.GEMINI_LAYOUT_MAX_OUTPUT_TOKENS;
+        const imagePath = path.join(tmpDir, "page-14.png");
+        await sharp({
+            create: {
+                width: 400,
+                height: 800,
+                channels: 3,
+                background: { r: 255, g: 255, b: 255 },
+            },
+        }).png().toFile(imagePath);
+
+        let requestCount = 0;
+        let firstRequestMaxOutputTokens = 0;
+        globalThis.fetch = (async (_url: any, init?: any) => {
+            requestCount += 1;
+            const body = JSON.parse(String(init?.body || "{}"));
+            if (requestCount === 1) {
+                firstRequestMaxOutputTokens = Number(body?.generationConfig?.maxOutputTokens || 0);
+                return new Response(JSON.stringify({
+                    candidates: [{ finishReason: "MAX_TOKENS", content: { parts: [{ text: "" }] } }],
+                }), { status: 200 });
+            }
+            const objectLabel = body?.contents?.[0]?.parts
+                ?.map((part: any) => part?.text)
+                .find((text: unknown) => typeof text === "string" && text.startsWith("[OBJECT "));
+            const id = String(objectLabel || "[OBJECT unknown]").slice(8, -1);
+            const bandNumber = Number(id.slice(id.lastIndexOf("-") + 1)) || 1;
+            return new Response(JSON.stringify({
+                candidates: [{
+                    finishReason: "STOP",
+                    content: { parts: [{ text: JSON.stringify({
+                        pages: [{
+                            id,
+                            blocks: [{
+                                kind: "paragraph",
+                                text: `band ${bandNumber}`,
+                                box2d: [100, 50, 900, 950],
+                                rotation: 0,
+                                readingOrder: 0,
+                                translate: true,
+                            }],
+                        }],
+                    }) }] },
+                }],
+                usageMetadata: { promptTokenCount: 50, candidatesTokenCount: 30, totalTokenCount: 80 },
+            }), { status: 200 });
+        }) as any;
+
+        const result = await geminiModule.extractLayoutWithGeminiBatch(
+            [{ id: "page-14", localPath: imagePath, filename: "page-14.png" }],
+            "Return visual layout JSON",
+        );
+        const page = result["page-14"]!;
+        assert.strictEqual(requestCount, 5);
+        assert.strictEqual(firstRequestMaxOutputTokens, 8192);
+        assert.strictEqual(page.pageNumber, 14);
+        assert.deepStrictEqual(page.blocks.map(block => block.text), ["band 1", "band 2", "band 3", "band 4"]);
+        assert.ok(page.blocks.every((block, index, blocks) => index === 0 || block.box2d[0] >= blocks[index - 1]!.box2d[0]));
+    } finally {
+        globalThis.fetch = originalFetch;
+        restoreEnv("GEMINI_API_KEY", originalEnv.GEMINI_API_KEY);
+        restoreEnv("GEMINI_BASE_URL", originalEnv.GEMINI_BASE_URL);
+        restoreEnv("GEMINI_FILE_MODEL", originalEnv.GEMINI_FILE_MODEL);
+        restoreEnv("GEMINI_LAYOUT_MAX_OUTPUT_TOKENS", originalEnv.GEMINI_LAYOUT_MAX_OUTPUT_TOKENS);
+    }
+});
+
 test("scan-heavy PDF reuses structured layout without opening plain OCR recovery", async (t) => {
     const { DocumentsService } = await import("./src/modules/cases/documents.service");
     const originalFetch = globalThis.fetch;
@@ -1621,7 +1709,7 @@ test("Gemini OCR disables expensive thinking by default and keeps an explicit au
         process.env.GEMINI_INLINE_TIMEOUT_MS = "30000";
         assert.strictEqual(getGeminiInlineTimeoutMs(), 30_000);
         delete process.env.GEMINI_LAYOUT_TIMEOUT_MS;
-        assert.strictEqual(getGeminiLayoutTimeoutMs(), 60_000);
+        assert.strictEqual(getGeminiLayoutTimeoutMs(), 90_000);
         process.env.GEMINI_LAYOUT_TIMEOUT_MS = "75000";
         assert.strictEqual(getGeminiLayoutTimeoutMs(), 75_000);
     } finally {
@@ -3237,6 +3325,9 @@ test("CasesService stores Canvas VFS outside the message and lazy-loads it by re
     const history = await service.getMessages(session.id);
     assert.ok(!history[0].content.includes(encoded));
     const payload = await service.getCanvasPayload(session.id, saved.id);
-    assert.deepStrictEqual(payload.files, files);
+    assert.deepStrictEqual(payload.files, {
+        "segments.json": files["segments.json"],
+        "draft_segments.json": files["draft_segments.json"],
+    });
 });
 

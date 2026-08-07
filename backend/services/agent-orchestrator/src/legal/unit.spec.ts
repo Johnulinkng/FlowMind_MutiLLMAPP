@@ -1612,6 +1612,8 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         assert.ok(prompt.includes("renderer can normalize the complete drawing"));
         assert.ok(prompt.includes("not one block per printed line"));
         assert.ok(prompt.includes("until the next paragraph marker"));
+        assert.ok(prompt.includes("one compact kind=formula block"));
+        assert.ok(prompt.includes("never emit one block per matrix cell"));
         assert.equal(prompt.includes("Use translate=false for figures, barcodes, formulas, running headers/footers"), false);
     });
 

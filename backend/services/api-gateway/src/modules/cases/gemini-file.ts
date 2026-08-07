@@ -5,6 +5,7 @@ import { execFile } from "node:child_process";
 import * as os from "node:os";
 import * as path from "path";
 import { promisify } from "node:util";
+import sharp = require("sharp");
 import type {
     TranslationLayoutBlock,
     TranslationLayoutBlockKind,
@@ -70,6 +71,11 @@ export function getGeminiLayoutTimeoutMs(): number {
 function getInlineMaxOutputTokens(): number {
     const parsed = Number(process.env.GEMINI_INLINE_MAX_OUTPUT_TOKENS || 16384);
     return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 16384;
+}
+
+function getLayoutMaxOutputTokens(): number {
+    const parsed = Number(process.env.GEMINI_LAYOUT_MAX_OUTPUT_TOKENS || 8192);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 8192;
 }
 
 function getGeminiFileModel(): string {
@@ -340,6 +346,7 @@ async function runGeminiInlineBatch(
         cancellationCheck?: GeminiCancellationCheck;
         responseSchema?: Record<string, unknown>;
         timeoutMs?: number;
+        maxOutputTokens?: number;
     },
 ): Promise<GeminiInlineBatchResponse> {
     const totalStartMs = Date.now();
@@ -375,6 +382,9 @@ async function runGeminiInlineBatch(
                     contents: [{ role: "user", parts }],
                     generationConfig: {
                         ...buildGeminiOcrGenerationConfig(),
+                        ...(options?.maxOutputTokens
+                            ? { maxOutputTokens: options.maxOutputTokens }
+                            : {}),
                         responseMimeType: "application/json",
                         ...(options?.responseSchema ? { responseSchema: options.responseSchema } : {}),
                     },
@@ -399,7 +409,10 @@ async function runGeminiInlineBatch(
             const error = new Error(
                 `[GeminiFile] Batch inline generation ended with finishReason=${finishReason}`,
             );
-            Object.assign(error, { finishReason });
+            Object.assign(error, {
+                finishReason,
+                ...(finishReason === "MAX_TOKENS" ? { retryable: false } : {}),
+            });
             throw error;
         }
         return {
@@ -687,12 +700,15 @@ function parseLayoutBatchOcrResponse(rawText: string, expectedIds: string[]): Re
     }));
 }
 
-export async function extractLayoutWithGeminiBatch(
+function isLayoutOutputOverflow(error: any): boolean {
+    return String(error?.finishReason || "") === "MAX_TOKENS";
+}
+
+async function requestLayoutBatch(
     inputs: GeminiBatchOcrInput[],
     prompt: string,
     options?: { cancellationCheck?: GeminiCancellationCheck },
 ): Promise<Record<string, TranslationLayoutPage>> {
-    if (inputs.length === 0) return {};
     const response = await runGeminiInlineBatch(inputs, [
         prompt,
         `You are receiving ${inputs.length} independent scanned pages with ids: ${inputs.map(input => input.id).join(", ")}.`,
@@ -701,6 +717,7 @@ export async function extractLayoutWithGeminiBatch(
         ...options,
         responseSchema: buildLayoutResponseSchema(inputs.length),
         timeoutMs: getGeminiLayoutTimeoutMs(),
+        maxOutputTokens: getLayoutMaxOutputTokens(),
     });
     const result = parseLayoutBatchOcrResponse(response.rawText, inputs.map(input => input.id));
     console.log(
@@ -711,6 +728,188 @@ export async function extractLayoutWithGeminiBatch(
         + `totalMs=${response.elapsedMs}`
     );
     return result;
+}
+
+export function chooseLayoutRecoveryBandCuts(rowInkCounts: number[], bandCount = 4): number[] {
+    const height = rowInkCounts.length;
+    const boundedBandCount = Math.max(2, Math.min(bandCount, Math.floor(height / 16)));
+    if (height < 32 || boundedBandCount < 2) return [];
+
+    const cuts: number[] = [];
+    const searchRadius = Math.max(4, Math.round(height * 0.06));
+    const minimumBandHeight = Math.max(8, Math.floor(height / (boundedBandCount * 3)));
+    let previousCut = 0;
+
+    for (let bandIndex = 1; bandIndex < boundedBandCount; bandIndex += 1) {
+        const target = Math.round((height * bandIndex) / boundedBandCount);
+        const remainingBands = boundedBandCount - bandIndex;
+        const start = Math.max(previousCut + minimumBandHeight, target - searchRadius);
+        const end = Math.min(height - remainingBands * minimumBandHeight, target + searchRadius);
+        let bestCut = Math.max(start, Math.min(end, target));
+        let bestScore = Number.POSITIVE_INFINITY;
+
+        for (let row = start; row <= end; row += 1) {
+            let score = 0;
+            for (let offset = -2; offset <= 2; offset += 1) {
+                score += rowInkCounts[Math.max(0, Math.min(height - 1, row + offset))] || 0;
+            }
+            const isBetter = score < bestScore
+                || (score === bestScore && Math.abs(row - target) < Math.abs(bestCut - target));
+            if (isBetter) {
+                bestScore = score;
+                bestCut = row;
+            }
+        }
+        cuts.push(bestCut);
+        previousCut = bestCut;
+    }
+    return cuts;
+}
+
+type LayoutRecoveryBand = {
+    id: string;
+    localPath: string;
+    filename: string;
+    top: number;
+    height: number;
+    fullHeight: number;
+};
+
+async function createLayoutRecoveryBands(
+    input: GeminiBatchOcrInput,
+    tempDir: string,
+): Promise<LayoutRecoveryBand[]> {
+    const extension = path.extname(input.filename).toLowerCase();
+    let rasterPath = input.localPath;
+    if (extension === ".pdf") {
+        const outputPrefix = path.join(tempDir, "page");
+        await globalSubprocessLimiter.run("pdftoppm", () => execFileAsync(
+            "pdftoppm",
+            ["-png", "-r", "144", "-singlefile", input.localPath, outputPrefix],
+            { windowsHide: true, maxBuffer: 10 * 1024 * 1024 },
+        ));
+        rasterPath = `${outputPrefix}.png`;
+    }
+
+    const { data, info } = await sharp(rasterPath)
+        .greyscale()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+    const rowInkCounts: number[] = new Array(info.height).fill(0);
+    for (let y = 0; y < info.height; y += 1) {
+        const rowOffset = y * info.width * info.channels;
+        let ink = 0;
+        for (let x = 0; x < info.width; x += 2) {
+            if (data[rowOffset + x * info.channels]! < 242) ink += 1;
+        }
+        rowInkCounts[y] = ink;
+    }
+
+    const cuts = chooseLayoutRecoveryBandCuts(rowInkCounts, 4);
+    const boundaries = [0, ...cuts, info.height];
+    const bands: LayoutRecoveryBand[] = [];
+    for (let index = 0; index < boundaries.length - 1; index += 1) {
+        const top = boundaries[index]!;
+        const bottom = boundaries[index + 1]!;
+        const height = Math.max(1, bottom - top);
+        const bandPath = path.join(tempDir, `band-${index + 1}.png`);
+        await sharp(rasterPath)
+            .extract({ left: 0, top, width: info.width, height })
+            .png()
+            .toFile(bandPath);
+        bands.push({
+            id: `${input.id}-band-${index + 1}`,
+            localPath: bandPath,
+            filename: path.basename(bandPath),
+            top,
+            height,
+            fullHeight: info.height,
+        });
+    }
+    return bands;
+}
+
+function remapLayoutBandBlock(
+    block: TranslationLayoutBlock,
+    band: LayoutRecoveryBand,
+): TranslationLayoutBlock {
+    const mapY = (coordinate: number) => Math.max(
+        0,
+        Math.min(1000, Math.round(((band.top + coordinate * band.height / 1000) / band.fullHeight) * 1000)),
+    );
+    return {
+        ...block,
+        box2d: [mapY(block.box2d[0]), block.box2d[1], mapY(block.box2d[2]), block.box2d[3]],
+    };
+}
+
+async function recoverLayoutInputFromBands(
+    input: GeminiBatchOcrInput,
+    prompt: string,
+    options?: { cancellationCheck?: GeminiCancellationCheck },
+): Promise<TranslationLayoutPage> {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "flowmind-layout-overflow-"));
+    try {
+        const bands = await createLayoutRecoveryBands(input, tempDir);
+        const pagesByBand: Array<TranslationLayoutPage | undefined> = new Array(bands.length);
+        let nextBandIndex = 0;
+        const workers = Array.from({ length: Math.min(2, bands.length) }, async () => {
+            while (true) {
+                const bandIndex = nextBandIndex;
+                nextBandIndex += 1;
+                if (bandIndex >= bands.length) return;
+                await throwIfCancelled(options?.cancellationCheck);
+                const band = bands[bandIndex]!;
+                const result = await requestLayoutBatch([band], prompt, options);
+                pagesByBand[bandIndex] = result[band.id];
+            }
+        });
+        await Promise.all(workers);
+
+        const remappedBlocks = pagesByBand.flatMap((page, index) => {
+            if (!page) return [];
+            const band = bands[index]!;
+            return page.blocks.map(block => remapLayoutBandBlock(block, band));
+        }).sort((left, right) => left.box2d[0] - right.box2d[0] || left.box2d[1] - right.box2d[1]);
+        const blocks = mergeLogicalLayoutTextBlocks(remappedBlocks).map((block, index) => ({
+            ...block,
+            id: `${input.id}-block-${String(index + 1).padStart(3, "0")}`,
+            readingOrder: index,
+        }));
+        if (blocks.length === 0) {
+            throw new Error(`[GeminiFile] Layout overflow recovery returned no blocks for ${input.id}`);
+        }
+        const pageNumberMatch = input.id.match(/(\d+)$/);
+        const pageNumber = pageNumberMatch ? Number(pageNumberMatch[1]) : 1;
+        console.log(
+            `[GeminiFile] Layout overflow recovered id=${input.id} bands=${bands.length} blocks=${blocks.length}`,
+        );
+        return { pageNumber, width: 1000, height: 1000, blocks };
+    } finally {
+        await fs.rm(tempDir, { recursive: true, force: true });
+    }
+}
+
+export async function extractLayoutWithGeminiBatch(
+    inputs: GeminiBatchOcrInput[],
+    prompt: string,
+    options?: { cancellationCheck?: GeminiCancellationCheck },
+): Promise<Record<string, TranslationLayoutPage>> {
+    if (inputs.length === 0) return {};
+    try {
+        return await requestLayoutBatch(inputs, prompt, options);
+    } catch (error: any) {
+        if (!isLayoutOutputOverflow(error)) throw error;
+        console.warn(
+            `[GeminiFile] Layout output overflow for ids=${inputs.map(input => input.id).join(",")}; `
+            + "recovering each page in horizontal bands",
+        );
+        const recoveredEntries: Array<[string, TranslationLayoutPage]> = [];
+        for (const input of inputs) {
+            recoveredEntries.push([input.id, await recoverLayoutInputFromBands(input, prompt, options)]);
+        }
+        return Object.fromEntries(recoveredEntries);
+    }
 }
 
 export function buildGeminiOcrGenerationConfig() {

@@ -9,8 +9,10 @@ import type {
 import {
   buildFinalTaskLifecycleEvents,
   buildTerminalTaskReplayEvents,
+  discardReusableTranslationArtifacts,
   shouldPublishWorkflowCompletion,
   shouldRunTerminologyPreflight,
+  TRANSLATION_FRESH_SOURCE_MARKER_PATH,
 } from "./legal-stream.controller";
 
 test("terminal task replay restores reply, trace snapshot, and canvas checkpoints", () => {
@@ -48,6 +50,23 @@ test("large or multi-document translations do not block on terminology preflight
   assert.equal(shouldRunTerminologyPreflight(1, 24_000), true);
   assert.equal(shouldRunTerminologyPreflight(1, 130_000), false);
   assert.equal(shouldRunTerminologyPreflight(2, 8_000), false);
+});
+
+test("a new translation task drops prior translation output but keeps unrelated canvas state", () => {
+  const files = discardReusableTranslationArtifacts({
+    "source.txt": "old source",
+    "draft.txt": "old draft",
+    "draft_segments.json": "{}",
+    "translations/doc_1/segments.json": "[]",
+    "canvas_artifacts.json": "{\"artifacts\":[]}",
+    "oa_response_matrix.json": "{}",
+  });
+
+  assert.deepEqual(files, {
+    "canvas_artifacts.json": "{\"artifacts\":[]}",
+    "oa_response_matrix.json": "{}",
+  });
+  assert.equal(TRANSLATION_FRESH_SOURCE_MARKER_PATH.startsWith(".runtime/"), true);
 });
 
 test("structured terminal translation replay omits duplicate flat source and draft files", () => {
