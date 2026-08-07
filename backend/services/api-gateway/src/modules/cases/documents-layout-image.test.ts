@@ -483,6 +483,39 @@ test("translated figure residual repair ignores target text already present at t
     assert.deepEqual(corrections, { blocks: [], targets: {}, eraseBoxes: [], sourceBoxes: [] });
 });
 
+test("translated figure source masks keep adjacent Tesseract lines in one label", () => {
+    const corrections = resolveTranslatedFigureResidualCorrections(
+        [{
+            pageNumber: 1,
+            width: 1000,
+            height: 1000,
+            blocks: [
+                { id: "line-image", kind: "figure_text", text: "IMAGE", box2d: [110, 110, 140, 250], rotation: 0, readingOrder: 0, translate: true },
+                { id: "line-annual", kind: "figure_text", text: "ANNUAL", box2d: [145, 110, 175, 250], rotation: 0, readingOrder: 1, translate: true },
+            ],
+        }],
+        [{
+            id: "image-ring-data",
+            segmentId: "image-ring-data-segment",
+            kind: "figure_text",
+            text: "IMAGE ANNUAL RING DATA",
+            box2d: [100, 100, 300, 300],
+            rotation: 0,
+            readingOrder: 0,
+            translate: true,
+        }],
+        { "image-ring-data-segment": "image ring target" },
+        {},
+        [0, 0, 1000, 1000],
+        0,
+    );
+
+    assert.deepEqual(corrections.sourceBoxes, [
+        [110, 110, 140, 250],
+        [145, 110, 175, 250],
+    ]);
+});
+
 test("translated figure source audit relocates known text and erases an unvalidated duplicate", () => {
     const currentBlocks: TranslationLayoutBlock[] = [
         { id: "wrong-caption", segmentId: "wrong", kind: "figure_text", text: "图", box2d: [200, 300, 230, 350], rotation: 0, readingOrder: 0, translate: true },

@@ -260,13 +260,10 @@ export function resolveTranslatedFigureResidualCorrections(
                 || left.distance - right.distance
             )[0];
         if (!matched) continue;
-        if (!sourceBoxes.some(box => figureLabelsShareLocation(
-            box,
-            residual.box2d,
-            figureLabelCenterDistance(box, residual.box2d),
-        ))) {
-            sourceBoxes.push(residual.box2d);
-        }
+        // Tesseract reports each physical text line separately. Adjacent lines
+        // in one diagram cell (IMAGE / ANNUAL / RING / DATA) are all real
+        // source glyph rows and must each receive their own tight mask.
+        sourceBoxes.push(residual.box2d);
         if (matched.sharesLocation && matched.source.normalizedBox) {
             validatedCurrentIds.add(matched.source.block.id);
         } else if (matched.source.normalizedBox) {

@@ -4008,7 +4008,7 @@ export class DocumentsService {
         const cropSignature = crypto
             .createHash("sha256")
             .update(JSON.stringify({
-                rendererVersion: "translated-layout-v23",
+                rendererVersion: "translated-layout-v24",
                 page: page.pageNumber,
                 regionKey,
                 cropBox2d,
