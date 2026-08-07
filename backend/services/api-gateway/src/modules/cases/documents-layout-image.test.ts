@@ -21,9 +21,10 @@ import {
     parseTesseractFigureTextLayout,
     resolveTranslatedFigureResidualCorrections,
     resolveTranslatedFigureNormalizationRotation,
+    restoreTranslatedFigureLineArt,
 } from "./translated-layout-image";
 
-test("Tesseract figure TSV keeps tight word-line boxes in normalized coordinates", () => {
+test("Tesseract figure TSV keeps each physical word in a tight normalized box", () => {
     const tsv = [
         "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",
         "5\t1\t1\t1\t1\t1\t100\t100\t100\t50\t96\tFRAME",
@@ -32,9 +33,69 @@ test("Tesseract figure TSV keeps tight word-line boxes in normalized coordinates
     ].join("\n");
     const page = parseTesseractFigureTextLayout(tsv, 1000, 500);
 
-    assert.equal(page.blocks.length, 1);
-    assert.equal(page.blocks[0]?.text, "FRAME META");
-    assert.deepEqual(page.blocks[0]?.box2d, [200, 100, 300, 300]);
+    assert.equal(page.blocks.length, 2);
+    assert.deepEqual(page.blocks.map(block => block.text), ["FRAME", "META"]);
+    assert.deepEqual(page.blocks.map(block => block.box2d), [
+        [200, 100, 300, 200],
+        [200, 220, 300, 300],
+    ]);
+});
+
+test("rotated figure OCR rebuilds one translated label per physical diagram cell", () => {
+    const tsvRows = [
+        [100, 100, "AUDIO"], [100, 130, "ANNUAL"], [100, 160, "RING"], [100, 190, "DATA"],
+        [300, 100, "IMAGE"], [300, 130, "ANNUAL"], [300, 160, "RING"], [300, 190, "DATA"],
+        [500, 100, "CLIP"], [500, 130, "METADATA"], [500, 160, "CONVERSION"], [500, 190, "TABLE"],
+    ];
+    const tsv = [
+        "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",
+        ...tsvRows.map(([left, top, text], index) =>
+            `5\t1\t${index + 1}\t1\t1\t1\t${left}\t${top}\t100\t20\t96\t${text}`
+        ),
+    ].join("\n");
+    const auditPage = parseTesseractFigureTextLayout(tsv, 1000, 1000);
+    const sourceBlocks: TranslationLayoutBlock[] = [
+        { id: "audio-source", segmentId: "audio-segment", kind: "figure_text", text: "AUDIO ANNUAL RING DATA", box2d: [700, 100, 800, 200], rotation: 270, readingOrder: 0, translate: true },
+        { id: "image-source", segmentId: "image-segment", kind: "figure_text", text: "IMAGE ANNUAL RING DATA", box2d: [700, 300, 800, 400], rotation: 270, readingOrder: 1, translate: true },
+        { id: "clip-source", segmentId: "clip-segment", kind: "figure_text", text: "CLIP METADATA CONVERSION TABLE", box2d: [700, 500, 800, 600], rotation: 270, readingOrder: 2, translate: true },
+    ];
+    const corrections = resolveTranslatedFigureResidualCorrections(
+        [auditPage],
+        sourceBlocks,
+        {
+            "audio-segment": "音频年轮数据",
+            "image-segment": "图像年轮数据",
+            "clip-segment": "剪辑元数据转换表",
+        },
+        {},
+        [0, 0, 1000, 1000],
+        90,
+    );
+
+    assert.equal(corrections.blocks.length, 3);
+    assert.equal(corrections.sourceBoxes.length, 3);
+    assert.deepEqual(new Set(Object.values(corrections.targets)), new Set([
+        "音频年轮数据",
+        "图像年轮数据",
+        "剪辑元数据转换表",
+    ]));
+    assert.ok(corrections.blocks.every(block => block.rotation === 0));
+});
+
+test("translated figure masking restores long source frame lines without restoring the background", async () => {
+    const source = await sharp(Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">`
+        + `<rect width="200" height="100" fill="white"/>`
+        + `<path d="M10 20 H190 M10 80 H190 M20 10 V90 M180 10 V90" stroke="black" stroke-width="2"/>`
+        + `</svg>`,
+    )).png().toBuffer();
+    const blank = await sharp({
+        create: { width: 200, height: 100, channels: 3, background: "white" },
+    }).png().toBuffer();
+    const restored = await restoreTranslatedFigureLineArt(blank, source);
+    const { data, info } = await sharp(restored).grayscale().raw().toBuffer({ resolveWithObject: true });
+    assert.ok((data[20 * info.width + 100] ?? 255) < 80);
+    assert.ok((data[50 * info.width + 100] ?? 0) > 240);
 });
 
 test("a prose-page figure crop does not absorb adjacent translated text", () => {

@@ -52,6 +52,7 @@ import {
     parseTesseractFigureTextLayout,
     resolveTranslatedFigureResidualCorrections,
     resolveTranslatedFigureNormalizationRotation,
+    restoreTranslatedFigureLineArt,
 } from "./translated-layout-image";
 const DOCUMENT_READY_TIMEOUT_MS = 1_800_000;
 const DOCUMENT_READY_POLL_MS = 1_000;
@@ -4008,7 +4009,7 @@ export class DocumentsService {
         const cropSignature = crypto
             .createHash("sha256")
             .update(JSON.stringify({
-                rendererVersion: "translated-layout-v24",
+                rendererVersion: "translated-layout-v25",
                 page: page.pageNumber,
                 regionKey,
                 cropBox2d,
@@ -4173,14 +4174,16 @@ export class DocumentsService {
             );
             if (!coverOverlay) return renderedRegion;
             let repairedRegion = await compositeTranslatedFigureOverlay(sourceRegion, coverOverlay);
+            repairedRegion = await restoreTranslatedFigureLineArt(repairedRegion, sourceRegion);
             const translatedOverlay = buildTranslatedFigureOverlaySvg(
-                translatedBlocks,
-                translationTargets,
-                cropBox2d,
+                sourceCorrections.blocks,
+                sourceCorrections.targets,
+                [0, 0, 1000, 1000],
                 metadata.width,
                 metadata.height,
-                translationBlockTargets,
-                normalizationRotation,
+                {},
+                0,
+                false,
             );
             if (translatedOverlay) {
                 repairedRegion = await compositeTranslatedFigureOverlay(repairedRegion, translatedOverlay);
