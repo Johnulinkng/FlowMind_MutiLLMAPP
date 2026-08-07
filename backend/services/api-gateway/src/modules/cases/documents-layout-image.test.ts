@@ -46,6 +46,7 @@ test("rotated figure OCR rebuilds one translated label per physical diagram cell
         [100, 100, "AUDIO"], [100, 130, "ANNUAL"], [100, 160, "RING"], [100, 190, "DATA"],
         [300, 100, "IMAGE"], [300, 130, "ANNUAL"], [300, 160, "RING"], [300, 190, "DATA"],
         [500, 100, "CLIP"], [500, 130, "METADATA"], [500, 160, "CONVERSION"], [500, 190, "TABLE"],
+        [700, 100, "FRAME"], [700, 130, "META"], [700, 160, "DATA"],
     ];
     const tsv = [
         "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",
@@ -58,6 +59,7 @@ test("rotated figure OCR rebuilds one translated label per physical diagram cell
         { id: "audio-source", segmentId: "audio-segment", kind: "figure_text", text: "AUDIO ANNUAL RING DATA", box2d: [700, 100, 800, 200], rotation: 270, readingOrder: 0, translate: true },
         { id: "image-source", segmentId: "image-segment", kind: "figure_text", text: "IMAGE ANNUAL RING DATA", box2d: [700, 300, 800, 400], rotation: 270, readingOrder: 1, translate: true },
         { id: "clip-source", segmentId: "clip-segment", kind: "figure_text", text: "CLIP METADATA CONVERSION TABLE", box2d: [700, 500, 800, 600], rotation: 270, readingOrder: 2, translate: true },
+        { id: "frame-source", segmentId: "frame-segment", kind: "figure_text", text: "FRAME META DATA", box2d: [700, 700, 800, 800], rotation: 270, readingOrder: 3, translate: true },
     ];
     const corrections = resolveTranslatedFigureResidualCorrections(
         [auditPage],
@@ -66,18 +68,22 @@ test("rotated figure OCR rebuilds one translated label per physical diagram cell
             "audio-segment": "音频年轮数据",
             "image-segment": "图像年轮数据",
             "clip-segment": "剪辑元数据转换表",
+            "frame-segment": "帧元数据",
+            "archive-segment": "归档帧",
         },
         {},
         [0, 0, 1000, 1000],
         90,
+        [{ id: "archive-frame", segmentId: "archive-segment", kind: "figure_text", text: "ARCHIVE FRAME", box2d: [0, 0, 10, 10], rotation: 0, readingOrder: 0, translate: true }],
     );
 
-    assert.equal(corrections.blocks.length, 3);
-    assert.equal(corrections.sourceBoxes.length, 3);
+    assert.equal(corrections.blocks.length, 4);
+    assert.equal(corrections.sourceBoxes.length, 4);
     assert.deepEqual(new Set(Object.values(corrections.targets)), new Set([
         "音频年轮数据",
         "图像年轮数据",
         "剪辑元数据转换表",
+        "帧元数据",
     ]));
     assert.ok(corrections.blocks.every(block => block.rotation === 0));
 });

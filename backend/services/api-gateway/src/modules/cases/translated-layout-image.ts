@@ -199,7 +199,7 @@ function resolvePhysicalFigureLabelStacks(
     sourceCandidates: FigureSourceCandidate[],
 ): TranslatedFigureResidualCorrections | undefined {
     const templateByFirstToken = new Map<string, FigureSourceCandidate>();
-    const internalTokens = new Set(sourceCandidates.flatMap(candidate =>
+    const internalTokens = new Set(sourceCandidates.filter(candidate => candidate.normalizedBox).flatMap(candidate =>
         candidate.tokenIdentities.length > 1 ? candidate.tokenIdentities.slice(1) : []
     ));
     for (const candidate of sourceCandidates) {
