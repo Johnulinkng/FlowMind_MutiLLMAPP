@@ -49,6 +49,7 @@ import {
     containsCjkText,
     dedupeTranslatedFigureBlocks,
     mergeCroppedFigureLayoutAudits,
+    parseTesseractFigureTextLayout,
     resolveTranslatedFigureResidualCorrections,
     resolveTranslatedFigureNormalizationRotation,
 } from "./translated-layout-image";
@@ -4007,7 +4008,7 @@ export class DocumentsService {
         const cropSignature = crypto
             .createHash("sha256")
             .update(JSON.stringify({
-                rendererVersion: "translated-layout-v22",
+                rendererVersion: "translated-layout-v23",
                 page: page.pageNumber,
                 regionKey,
                 cropBox2d,
@@ -4140,38 +4141,23 @@ export class DocumentsService {
         normalizationRotation: 0 | 90 | 180 | 270,
         fallbackTranslatedBlocks: TranslationLayoutBlock[],
     ): Promise<Buffer> {
-        const layoutPrompt = await this.getDocumentLayoutOcrPrompt();
-        if (!layoutPrompt || getDocumentOcrProvider() !== "gemini") return renderedRegion;
-
-        const nativePath = path.join(blockDir, `residual-native-${cropSignature}.png`);
-        const enhancedPath = path.join(blockDir, `residual-enhanced-${cropSignature}.png`);
+        const tesseractPath = path.join(blockDir, `tesseract-source-${cropSignature}.png`);
         try {
-            await fs.writeFile(nativePath, sourceRegion);
+            await fs.writeFile(tesseractPath, sourceRegion);
             const metadata = await sharp(sourceRegion).metadata();
             if (!metadata.width || !metadata.height) return renderedRegion;
-            await sharp(sourceRegion)
-                .resize({
-                    width: Math.max(1, Math.round(metadata.width * 1.6)),
-                    height: Math.max(1, Math.round(metadata.height * 1.6)),
-                    fit: "fill",
-                    kernel: sharp.kernel.lanczos3,
-                })
-                .grayscale()
-                .normalize()
-                .sharpen()
-                .png()
-                .toFile(enhancedPath);
-
-            const nativeId = `residual-native-${cropSignature}`;
-            const enhancedId = `residual-enhanced-${cropSignature}`;
-            const extracted = await extractLayoutWithDocumentOcrBatch([
-                { id: nativeId, localPath: nativePath, filename: path.basename(nativePath) },
-                { id: enhancedId, localPath: enhancedPath, filename: path.basename(enhancedPath) },
-            ], layoutPrompt);
-            const sourceAuditPages = [extracted?.[nativeId], extracted?.[enhancedId]]
-                .filter((page): page is TranslationLayoutPage => Boolean(page));
+            const tsv = await this.runCommandOutput(
+                "tesseract",
+                [tesseractPath, "stdout", "--psm", "11", "tsv"],
+                "Translated figure word-box OCR",
+            );
+            const sourceAuditPage = parseTesseractFigureTextLayout(
+                tsv,
+                metadata.width,
+                metadata.height,
+            );
             const sourceCorrections = resolveTranslatedFigureResidualCorrections(
-                sourceAuditPages,
+                [sourceAuditPage],
                 translatedBlocks,
                 translationTargets,
                 translationBlockTargets,
@@ -4201,7 +4187,8 @@ export class DocumentsService {
             }
             console.log(
                 `[DocumentLayout] translated_figure_residuals_repaired `
-                + `signature=${cropSignature} sourceCovers=${sourceCorrections.sourceBoxes.length}`,
+                + `signature=${cropSignature} tesseractLines=${sourceAuditPage.blocks.length} `
+                + `sourceCovers=${sourceCorrections.sourceBoxes.length}`,
             );
             return repairedRegion;
         } catch (error: any) {
@@ -4212,8 +4199,7 @@ export class DocumentsService {
             return renderedRegion;
         } finally {
             await Promise.all([
-                fs.rm(nativePath, { force: true }),
-                fs.rm(enhancedPath, { force: true }),
+                fs.rm(tesseractPath, { force: true }),
             ]).catch(() => undefined);
         }
     }

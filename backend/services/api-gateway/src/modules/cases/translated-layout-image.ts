@@ -88,6 +88,81 @@ export interface TranslatedFigureResidualCorrections {
     sourceBoxes: TranslationLayoutBox[];
 }
 
+export function parseTesseractFigureTextLayout(
+    tsv: string,
+    imageWidth: number,
+    imageHeight: number,
+): TranslationLayoutPage {
+    const groups = new Map<string, {
+        text: string[];
+        left: number;
+        top: number;
+        right: number;
+        bottom: number;
+    }>();
+    for (const rawLine of tsv.split("\n").slice(1)) {
+        const columns = rawLine.replace("\r", "").split("\t");
+        if (columns.length < 12 || Number(columns[0]) !== 5) continue;
+        const confidence = Number(columns[10]);
+        const text = columns.slice(11).join("\t").trim();
+        const left = Number(columns[6]);
+        const top = Number(columns[7]);
+        const width = Number(columns[8]);
+        const height = Number(columns[9]);
+        if (
+            !text
+            || !Number.isFinite(confidence)
+            || confidence < 20
+            || !Number.isFinite(left)
+            || !Number.isFinite(top)
+            || !Number.isFinite(width)
+            || !Number.isFinite(height)
+            || width <= 0
+            || height <= 0
+        ) {
+            continue;
+        }
+        const key = columns.slice(1, 5).join(":");
+        const existing = groups.get(key);
+        if (existing) {
+            existing.text.push(text);
+            existing.left = Math.min(existing.left, left);
+            existing.top = Math.min(existing.top, top);
+            existing.right = Math.max(existing.right, left + width);
+            existing.bottom = Math.max(existing.bottom, top + height);
+        } else {
+            groups.set(key, {
+                text: [text],
+                left,
+                top,
+                right: left + width,
+                bottom: top + height,
+            });
+        }
+    }
+    const safeWidth = Math.max(1, imageWidth);
+    const safeHeight = Math.max(1, imageHeight);
+    const coordinate = (value: number, size: number) => Math.max(
+        0,
+        Math.min(1000, Math.round((value / size) * 1000)),
+    );
+    const blocks = Array.from(groups.values()).map((group, index): TranslationLayoutBlock => ({
+        id: `tesseract-line-${String(index + 1).padStart(3, "0")}`,
+        kind: "figure_text",
+        text: group.text.join(" "),
+        box2d: [
+            coordinate(group.top, safeHeight),
+            coordinate(group.left, safeWidth),
+            coordinate(group.bottom, safeHeight),
+            coordinate(group.right, safeWidth),
+        ],
+        rotation: 0,
+        readingOrder: index,
+        translate: true,
+    }));
+    return { pageNumber: 1, width: 1000, height: 1000, blocks };
+}
+
 export function resolveTranslatedFigureResidualCorrections(
     residualPages: TranslationLayoutPage[],
     sourceBlocks: TranslationLayoutBlock[],

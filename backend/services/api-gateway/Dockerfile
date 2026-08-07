@@ -33,6 +33,7 @@ RUN apt-get update \
         fonts-droid-fallback \
         libreoffice \
         poppler-utils \
+        tesseract-ocr \
         fontconfig \
         fonts-noto-cjk \
         fonts-wqy-zenhei \

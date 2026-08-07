@@ -18,9 +18,24 @@ import {
     mergeCroppedFigureLayout,
     mergeCroppedFigureLayoutAudits,
     mergeNormalizedFigureLayout,
+    parseTesseractFigureTextLayout,
     resolveTranslatedFigureResidualCorrections,
     resolveTranslatedFigureNormalizationRotation,
 } from "./translated-layout-image";
+
+test("Tesseract figure TSV keeps tight word-line boxes in normalized coordinates", () => {
+    const tsv = [
+        "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",
+        "5\t1\t1\t1\t1\t1\t100\t100\t100\t50\t96\tFRAME",
+        "5\t1\t1\t1\t1\t2\t220\t100\t80\t50\t91\tMETA",
+        "5\t1\t2\t1\t1\t1\t400\t200\t50\t30\t5\tnoise",
+    ].join("\n");
+    const page = parseTesseractFigureTextLayout(tsv, 1000, 500);
+
+    assert.equal(page.blocks.length, 1);
+    assert.equal(page.blocks[0]?.text, "FRAME META");
+    assert.deepEqual(page.blocks[0]?.box2d, [200, 100, 300, 300]);
+});
 
 test("a prose-page figure crop does not absorb adjacent translated text", () => {
     const page: TranslationLayoutPage = {
