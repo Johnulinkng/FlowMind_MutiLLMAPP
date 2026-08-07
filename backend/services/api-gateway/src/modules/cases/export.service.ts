@@ -798,6 +798,9 @@ export class ExportService {
 
     async exportPdf(caseId: string, draftContent: string, options: ExportOptions = {}): Promise<Buffer> {
         try {
+            const officePdf = await this.tryExportPdfViaLibreOffice(caseId, draftContent, options);
+            if (officePdf) return officePdf;
+
             const translationPages = await this.buildTranslationLayoutExportPages(options, true);
             if (
                 translationPages.length > 0
@@ -805,8 +808,6 @@ export class ExportService {
             ) {
                 return this.exportFixedLayoutPdfWithPdfKit(caseId, translationPages);
             }
-            const officePdf = await this.tryExportPdfViaLibreOffice(caseId, draftContent, options);
-            if (officePdf) return officePdf;
 
             console.warn("[ExportService] LibreOffice PDF conversion unavailable; falling back to pdfkit.");
             return await this.exportPdfWithPdfKit(caseId, draftContent, options);

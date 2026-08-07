@@ -399,9 +399,10 @@ test("layout-preserving DOCX export keeps source page geometry with editable Wor
         assert.ok(!documentXml.includes("<w:tbl>"));
 
         let libreOfficeCalled = false;
+        const officePdf = Buffer.from("%PDF-office-export");
         (service as any).tryExportPdfViaLibreOffice = async () => {
             libreOfficeCalled = true;
-            return null;
+            return officePdf;
         };
         const pdf = await service.exportPdf("case-fixed-page", "", {
             translationLayoutDocId: layout.docId,
@@ -410,9 +411,19 @@ test("layout-preserving DOCX export keeps source page geometry with editable Wor
                 seg_translated_2: "Editable translated second paragraph",
             },
         });
-        assert.equal(libreOfficeCalled, false);
-        assert.equal(pdf.subarray(0, 4).toString("ascii"), "%PDF");
-        assert.ok(pdf.toString("latin1").includes("/Subtype /Image"));
+        assert.equal(libreOfficeCalled, true);
+        assert.deepEqual(pdf, officePdf);
+
+        (service as any).tryExportPdfViaLibreOffice = async () => null;
+        const fallbackPdf = await service.exportPdf("case-fixed-page", "", {
+            translationLayoutDocId: layout.docId,
+            translationTargets: {
+                seg_translated_1: "Editable translated first paragraph",
+                seg_translated_2: "Editable translated second paragraph",
+            },
+        });
+        assert.equal(fallbackPdf.subarray(0, 4).toString("ascii"), "%PDF");
+        assert.ok(fallbackPdf.toString("latin1").includes("/Subtype /Image"));
     } finally {
         await fs.promises.rm(tempDir, { recursive: true, force: true });
     }
