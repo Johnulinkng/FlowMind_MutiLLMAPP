@@ -3,33 +3,28 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, Sparkles, Wrench, X } from "lucide-react";
 
-export const CURRENT_VERSION = "v2.1.0";
+export const CURRENT_VERSION = "v2.2.0";
 
 export const RELEASE_NOTES = [
     {
         type: "feature",
-        title: "版式还原模式",
-        description: "翻译后可按原文件的页面布局查看内容，标题、段落、表格和附图位置更加直观，方便一边对照原文，一边针对性修改。"
+        title: "图表文字翻译排版升级",
+        description: "导出的附图中，翻译后的文字会自动适配原有图表的框线大小，不会再发生文字溢出或遮挡的情况，看图更直观轻松啦！"
     },
     {
         type: "feature",
-        title: "附图文字也能翻译",
-        description: "翻译文档时可同步识别并翻译图片、示意图和附图中的文字，尽量保留原有位置与阅读顺序，导出后的内容更完整。"
-    },
-    {
-        type: "feature",
-        title: "用自然语言精准修改",
-        description: "直接告诉 AI 想改哪一段、怎么改，即可在对应位置继续调整；普通问答不会误改文稿，修改后仍保持原有段落和版式。"
+        title: "支持带旋转角度的图片文字",
+        description: "现在系统可以精准识别并翻译带有旋转角度的图片文字了，不仅翻译准确，而且导出后还能按原样为你旋转回去，保持原汁原味。"
     },
     {
         type: "enhance",
-        title: "长文档处理更加稳定",
-        description: "加强了扫描件、复杂分页和大文件的翻译与导出稳定性，任务进度和版式结果会持续保存，返回任务后可继续查看和修改。"
+        title: "PDF与Word导出双重对齐",
+        description: "大幅提升了导出文档时的格式兼容性，现在导出的PDF格式排版会跟可编辑的Word文档高度一致，让你无论打印还是二次编辑都没烦恼。"
     },
     {
-        type: "enhance",
-        title: "专利业务理解更准确",
-        description: "优化了审查意见答复与专利文档信息识别，减少不必要的整篇重写，并补充更完整的专利字段，处理结果更贴合当前任务。"
+        type: "fix",
+        title: "翻译附图缓存刷新",
+        description: "修复了有时候重新修改附图翻译，图片结果却没有及时刷新的小问题，现在只要修改就能立刻在界面上看到最新的图表啦！"
     }
 ] as const;
 
@@ -100,9 +95,9 @@ export function ReleaseNotesModal({ isOpen, onClose, currentVersion, notes }: Re
                     <button className="release-notes-close" onClick={handleConfirm} title="关闭" aria-label="关闭">
                         <X size={16} />
                     </button>
-                    <h2 id="release-notes-title">版式翻译与精准修改全面升级</h2>
+                    <h2 id="release-notes-title">文档格式与附图导出体验全新升级</h2>
                     <p>
-                        当前版本 <span>{currentVersion}</span>，本次更新带来了版式还原、附图文字翻译和自然语言精准修改等全新能力。
+                        当前版本 <span>{currentVersion}</span>，本次更新带来了图表文字精准排版、图片文字旋转还原及更稳定的PDF/Word双重导出兼容。
                     </p>
                 </header>
 
