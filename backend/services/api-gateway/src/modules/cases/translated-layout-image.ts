@@ -698,6 +698,136 @@ export function buildTranslatedFigureCoverOverlaySvg(
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${imageWidth}" height="${imageHeight}" viewBox="0 0 ${imageWidth} ${imageHeight}">${rectangles.join("")}</svg>`;
 }
 
+/**
+ * Give translated labels the usable area of the diagram cell that contains
+ * their audited glyphs. OCR word boxes are intentionally tight; using them as
+ * text-layout boxes makes longer translations collide even when the source
+ * drawing provides a much larger cell. A block is expanded only when the
+ * source raster contains a complete nearby rectangle, so free-form diagrams
+ * retain their original OCR geometry.
+ */
+export async function expandTranslatedFigureBlocksToDetectedCells(
+    blocks: TranslationLayoutBlock[],
+    sourceImage: Buffer,
+): Promise<TranslationLayoutBlock[]> {
+    if (blocks.length === 0) return blocks;
+    const { data, info } = await sharp(sourceImage)
+        .flatten({ background: "#ffffff" })
+        .grayscale()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+    if (!info.width || !info.height) return blocks;
+
+    const dark = (x: number, y: number) => (
+        x >= 0
+        && y >= 0
+        && x < info.width
+        && y < info.height
+        && (data[y * info.width + x] ?? 255) < 170
+    );
+    const longestDarkRun = (
+        start: number,
+        end: number,
+        sample: (position: number) => boolean,
+    ): number => {
+        let longest = 0;
+        let current = 0;
+        let gap = 0;
+        for (let position = start; position <= end; position += 1) {
+            if (sample(position)) {
+                current += 1;
+                gap = 0;
+            } else if (current > 0 && gap < 1) {
+                current += 1;
+                gap += 1;
+            } else {
+                longest = Math.max(longest, current - gap);
+                current = 0;
+                gap = 0;
+            }
+        }
+        return Math.max(longest, current - gap);
+    };
+    const toPixelX = (value: number) => Math.round((value / 1000) * info.width);
+    const toPixelY = (value: number) => Math.round((value / 1000) * info.height);
+    const toLayoutX = (value: number) => Math.max(0, Math.min(1000, Math.round((value / info.width) * 1000)));
+    const toLayoutY = (value: number) => Math.max(0, Math.min(1000, Math.round((value / info.height) * 1000)));
+
+    return blocks.map(block => {
+        const [yMin, xMin, yMax, xMax] = resolveTranslationLayoutVisualBox(block);
+        const left = toPixelX(xMin);
+        const right = toPixelX(xMax);
+        const top = toPixelY(yMin);
+        const bottom = toPixelY(yMax);
+        const glyphWidth = Math.max(1, right - left);
+        const glyphHeight = Math.max(1, bottom - top);
+        const horizontalSearch = Math.min(180, Math.max(36, Math.round(glyphWidth * 1.35)));
+        const verticalSearch = Math.min(130, Math.max(32, Math.round(glyphHeight * 1.2)));
+        const verticalSampleTop = Math.max(0, top - verticalSearch);
+        const verticalSampleBottom = Math.min(info.height - 1, bottom + verticalSearch);
+        const horizontalSampleLeft = Math.max(0, left - horizontalSearch);
+        const horizontalSampleRight = Math.min(info.width - 1, right + horizontalSearch);
+        const minimumVerticalRun = Math.max(28, Math.round(glyphHeight * 0.82));
+        const minimumHorizontalRun = Math.max(34, Math.round(glyphWidth * 0.55));
+
+        const findVerticalBorder = (start: number, stop: number, step: -1 | 1): number | undefined => {
+            for (let x = start; step < 0 ? x >= stop : x <= stop; x += step) {
+                const run = longestDarkRun(
+                    verticalSampleTop,
+                    verticalSampleBottom,
+                    y => dark(x, y),
+                );
+                if (run >= minimumVerticalRun) return x;
+            }
+            return undefined;
+        };
+        const findHorizontalBorder = (start: number, stop: number, step: -1 | 1): number | undefined => {
+            for (let y = start; step < 0 ? y >= stop : y <= stop; y += step) {
+                const run = longestDarkRun(
+                    horizontalSampleLeft,
+                    horizontalSampleRight,
+                    x => dark(x, y),
+                );
+                if (run >= minimumHorizontalRun) return y;
+            }
+            return undefined;
+        };
+
+        const cellLeft = findVerticalBorder(left - 2, Math.max(0, left - horizontalSearch), -1);
+        const cellRight = findVerticalBorder(right + 2, Math.min(info.width - 1, right + horizontalSearch), 1);
+        const cellTop = findHorizontalBorder(top - 2, Math.max(0, top - verticalSearch), -1);
+        const cellBottom = findHorizontalBorder(bottom + 2, Math.min(info.height - 1, bottom + verticalSearch), 1);
+        if (
+            cellLeft === undefined
+            || cellRight === undefined
+            || cellTop === undefined
+            || cellBottom === undefined
+        ) {
+            return block;
+        }
+        const cellWidth = cellRight - cellLeft;
+        const cellHeight = cellBottom - cellTop;
+        if (
+            cellWidth < glyphWidth
+            || cellHeight < glyphHeight
+            || cellWidth > Math.max(260, glyphWidth * 3.2)
+            || cellHeight > Math.max(190, glyphHeight * 3.2)
+        ) {
+            return block;
+        }
+        return {
+            ...block,
+            box2d: [
+                toLayoutY(cellTop + 3),
+                toLayoutX(cellLeft + 3),
+                toLayoutY(cellBottom - 3),
+                toLayoutX(cellRight - 3),
+            ],
+            rotation: 0,
+        };
+    });
+}
+
 function replaceSourceTextWithTarget(residual: string, source: string, target: string): string {
     const sourceOffset = residual.indexOf(source);
     if (sourceOffset < 0) return target;

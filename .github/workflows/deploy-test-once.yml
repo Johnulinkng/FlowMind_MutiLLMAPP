@@ -7,6 +7,7 @@ on:
       - .github/workflows/deploy-test-once.yml
       - backend/services/agent-orchestrator/**
       - backend/services/api-gateway/**
+      - benchmarks/golden/**
       - data/translation-standards/**
       - deploy/deploy-prebuilt-test.sh
       - deploy/docker-compose.yml
@@ -30,7 +31,29 @@ env:
   IMAGE_PREFIX: ghcr.io/johnulinkng/flowmind
 
 jobs:
+  verify-rendering:
+    name: verify-real-document-rendering
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run editable-export and pixel-golden regressions
+        run: >-
+          ./node_modules/.bin/tsx --test
+          backend/services/api-gateway/src/modules/cases/documents-layout-image.test.ts
+          backend/services/api-gateway/src/modules/cases/export-translation-structure.test.ts
+
   build-images:
+    needs: verify-rendering
     name: build-${{ matrix.service }}
     runs-on: ubuntu-latest
     timeout-minutes: 45

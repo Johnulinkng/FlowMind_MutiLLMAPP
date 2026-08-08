@@ -46,6 +46,7 @@ import {
     buildTranslatedFigureOverlaySvg,
     buildTranslatedFigureCoverOverlaySvg,
     compositeTranslatedFigureOverlay,
+    expandTranslatedFigureBlocksToDetectedCells,
     containsCjkText,
     dedupeTranslatedFigureBlocks,
     mergeCroppedFigureLayoutAudits,
@@ -4009,7 +4010,7 @@ export class DocumentsService {
         const cropSignature = crypto
             .createHash("sha256")
             .update(JSON.stringify({
-                rendererVersion: "translated-layout-v26",
+                rendererVersion: "translated-layout-v27",
                 page: page.pageNumber,
                 regionKey,
                 cropBox2d,
@@ -4167,6 +4168,10 @@ export class DocumentsService {
                 fallbackTranslatedBlocks,
                 true,
             );
+            const fittedBlocks = await expandTranslatedFigureBlocksToDetectedCells(
+                sourceCorrections.blocks,
+                sourceRegion,
+            );
             const coverOverlay = buildTranslatedFigureCoverOverlaySvg(
                 sourceCorrections.sourceBoxes,
                 metadata.width,
@@ -4176,7 +4181,7 @@ export class DocumentsService {
             let repairedRegion = await compositeTranslatedFigureOverlay(sourceRegion, coverOverlay);
             repairedRegion = await restoreTranslatedFigureLineArt(repairedRegion, sourceRegion);
             const translatedOverlay = buildTranslatedFigureOverlaySvg(
-                sourceCorrections.blocks,
+                fittedBlocks,
                 sourceCorrections.targets,
                 [0, 0, 1000, 1000],
                 metadata.width,

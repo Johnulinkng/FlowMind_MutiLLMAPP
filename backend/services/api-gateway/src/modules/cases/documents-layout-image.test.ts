@@ -1,4 +1,6 @@
 import assert = require("node:assert/strict");
+import fs = require("node:fs");
+import path = require("node:path");
 import test = require("node:test");
 import sharp = require("sharp");
 import {
@@ -9,9 +11,11 @@ import {
 } from "@flowmind/contracts";
 import {
     buildTranslatedFigureOverlaySvg,
+    buildTranslatedFigureCoverOverlaySvg,
     compositeTranslatedFigureOverlay,
     containsCjkText,
     dedupeTranslatedFigureBlocks,
+    expandTranslatedFigureBlocksToDetectedCells,
     mapCroppedFigureBoxToSourcePage,
     mapNormalizedFigureBoxToSource,
     mapSourceFigureBoxToNormalizedCrop,
@@ -23,6 +27,178 @@ import {
     resolveTranslatedFigureNormalizationRotation,
     restoreTranslatedFigureLineArt,
 } from "./translated-layout-image";
+
+test("real S003 page 4 translated figure stays within the approved pixel golden", async () => {
+    const fixtureDir = path.resolve(__dirname, "../../../../../..", "benchmarks/golden/scanned-patent");
+    const source = await fs.promises.readFile(path.join(
+        fixtureDir,
+        "S003_US20040267698A1-page4-source-region.png",
+    ));
+    const golden = await fs.promises.readFile(path.join(
+        fixtureDir,
+        "S003_US20040267698A1-page4-translated-golden.png",
+    ));
+    const metadata = await sharp(source).metadata();
+    assert.equal(metadata.width, 1271);
+    assert.equal(metadata.height, 1229);
+
+    const labels = [
+        { id: "audio-a", pixels: [90, 337, 183, 428], target: "音频年轮数据" },
+        { id: "image-a", pixels: [191, 337, 284, 428], target: "图像年轮数据" },
+        { id: "low-a", pixels: [292, 337, 432, 428], target: "低分辨率年轮数据" },
+        { id: "frame-a", pixels: [450, 328, 621, 432], target: "帧元数据年轮数据 LTC" },
+        { id: "clip-a", pixels: [751, 330, 929, 428], target: "剪辑元数据转换表" },
+        { id: "audio-side", pixels: [948, 334, 1041, 425], target: "音频年轮数据" },
+        { id: "audio-b1", pixels: [92, 682, 184, 784], target: "音频年轮数据" },
+        { id: "image-b1", pixels: [193, 682, 285, 784], target: "图像年轮数据" },
+        { id: "low-b1", pixels: [294, 682, 435, 784], target: "低分辨率年轮数据" },
+        { id: "frame-b1", pixels: [443, 682, 594, 790], target: "帧元数据年轮数据 LTC" },
+        { id: "audio-b2", pixels: [606, 680, 696, 782], target: "音频年轮数据" },
+        { id: "image-b2", pixels: [706, 680, 798, 782], target: "图像年轮数据" },
+        { id: "low-b2", pixels: [808, 680, 948, 781], target: "低分辨率年轮数据" },
+        { id: "frame-b2", pixels: [961, 681, 1132, 790], target: "帧元数据年轮数据 LTC" },
+        { id: "clip-b1", pixels: [96, 853, 277, 950], target: "剪辑元数据转换表" },
+        { id: "clip-b2", pixels: [299, 852, 479, 950], target: "剪辑元数据转换表" },
+        { id: "clip-b3", pixels: [502, 851, 681, 950], target: "剪辑元数据转换表" },
+    ] as const;
+    const width = metadata.width!;
+    const height = metadata.height!;
+    const normalizedBox = (pixels: readonly [number, number, number, number]): [number, number, number, number] => [
+        Math.round((pixels[1] / height) * 1000),
+        Math.round((pixels[0] / width) * 1000),
+        Math.round((pixels[3] / height) * 1000),
+        Math.round((pixels[2] / width) * 1000),
+    ];
+    const blocks: TranslationLayoutBlock[] = labels.map((label, index) => {
+        const [left, top, right, bottom] = label.pixels;
+        return {
+            id: label.id,
+            segmentId: label.id,
+            kind: "figure_text",
+            text: label.id,
+            box2d: normalizedBox([
+                left + Math.min(12, Math.floor((right - left) * 0.12)),
+                top + Math.min(18, Math.floor((bottom - top) * 0.18)),
+                right - Math.min(12, Math.floor((right - left) * 0.12)),
+                bottom - Math.min(14, Math.floor((bottom - top) * 0.15)),
+            ]),
+            rotation: 0,
+            readingOrder: index,
+            translate: true,
+        };
+    });
+    const targets = Object.fromEntries(labels.map(label => [label.id, label.target]));
+    const sourceBoxes = labels.map(label => normalizedBox(label.pixels));
+    const coverSvg = buildTranslatedFigureCoverOverlaySvg(sourceBoxes, width, height)!;
+    let actual = await compositeTranslatedFigureOverlay(source, coverSvg);
+    actual = await restoreTranslatedFigureLineArt(actual, source);
+    const fittedBlocks = await expandTranslatedFigureBlocksToDetectedCells(blocks, source);
+    assert.equal(
+        fittedBlocks.filter((block, index) => block.box2d.join(",") !== blocks[index]?.box2d.join(",")).length,
+        labels.length,
+    );
+    for (const [index, fittedBlock] of fittedBlocks.entries()) {
+        const [expectedLeft, expectedTop, expectedRight, expectedBottom] = labels[index]!.pixels;
+        const [fittedTop, fittedLeft, fittedBottom, fittedRight] = fittedBlock.box2d;
+        const fittedPixels = [
+            Math.round((fittedLeft / 1000) * width),
+            Math.round((fittedTop / 1000) * height),
+            Math.round((fittedRight / 1000) * width),
+            Math.round((fittedBottom / 1000) * height),
+        ];
+        const expectedPixels = [expectedLeft, expectedTop, expectedRight, expectedBottom];
+        assert.ok(
+            fittedPixels.every((value, coordinate) => Math.abs(value - expectedPixels[coordinate]!) <= 18),
+            `${labels[index]!.id} detected cell ${fittedPixels.join(",")} missed expected ${expectedPixels.join(",")}`,
+        );
+    }
+    const translatedSvg = buildTranslatedFigureOverlaySvg(
+        fittedBlocks,
+        targets,
+        [0, 0, 1000, 1000],
+        width,
+        height,
+        {},
+        0,
+        false,
+    )!;
+    actual = await compositeTranslatedFigureOverlay(actual, translatedSvg);
+
+    const actualPixels = await sharp(actual).removeAlpha().raw().toBuffer();
+    const goldenPixels = await sharp(golden).removeAlpha().raw().toBuffer();
+    const sourcePixels = await sharp(source).removeAlpha().raw().toBuffer();
+    assert.equal(actualPixels.length, goldenPixels.length);
+    assert.equal(actualPixels.length, sourcePixels.length);
+    const maximumPixelDifference = (left: Buffer, right: Buffer, pixel: number): number => {
+        let maximum = 0;
+        for (let channel = 0; channel < 3; channel += 1) {
+            maximum = Math.max(
+                maximum,
+                Math.abs((left[pixel * 3 + channel] ?? 0) - (right[pixel * 3 + channel] ?? 0)),
+            );
+        }
+        return maximum;
+    };
+    let absoluteDifference = 0;
+    let changedPixels = 0;
+    for (let pixel = 0; pixel < actualPixels.length / 3; pixel += 1) {
+        for (let channel = 0; channel < 3; channel += 1) {
+            const difference = Math.abs(
+                (actualPixels[pixel * 3 + channel] ?? 0)
+                - (goldenPixels[pixel * 3 + channel] ?? 0),
+            );
+            absoluteDifference += difference;
+        }
+        if (maximumPixelDifference(actualPixels, goldenPixels, pixel) > 24) changedPixels += 1;
+    }
+    const pixelCount = actualPixels.length / 3;
+    const meanAbsoluteDifference = absoluteDifference / actualPixels.length;
+    const changedPixelRatio = changedPixels / pixelCount;
+    assert.ok(
+        meanAbsoluteDifference <= 6,
+        `golden mean absolute pixel difference ${meanAbsoluteDifference.toFixed(4)} exceeded 6`,
+    );
+    assert.ok(
+        changedPixelRatio <= 0.04,
+        `golden changed-pixel ratio ${changedPixelRatio.toFixed(4)} exceeded 0.04`,
+    );
+
+    for (const label of labels) {
+        const [left, top, right, bottom] = label.pixels;
+        let regionChanged = 0;
+        const regionPixels = (right - left) * (bottom - top);
+        for (let y = top; y < bottom; y += 1) {
+            for (let x = left; x < right; x += 1) {
+                const pixel = y * width + x;
+                if (maximumPixelDifference(actualPixels, sourcePixels, pixel) > 24) regionChanged += 1;
+            }
+        }
+        const regionChangedRatio = regionChanged / regionPixels;
+        assert.ok(
+            regionChangedRatio >= 0.2,
+            `${label.id} changed only ${(regionChangedRatio * 100).toFixed(2)}% of its source label cell`,
+        );
+    }
+
+    let changedOutsideLabels = 0;
+    let outsideLabelPixels = 0;
+    for (let y = 0; y < height; y += 1) {
+        for (let x = 0; x < width; x += 1) {
+            if (labels.some(label => {
+                const [left, top, right, bottom] = label.pixels;
+                return x >= left && x < right && y >= top && y < bottom;
+            })) continue;
+            outsideLabelPixels += 1;
+            const pixel = y * width + x;
+            if (maximumPixelDifference(actualPixels, sourcePixels, pixel) > 24) changedOutsideLabels += 1;
+        }
+    }
+    const outsideChangedRatio = changedOutsideLabels / outsideLabelPixels;
+    assert.ok(
+        outsideChangedRatio <= 0.0015,
+        `renderer changed ${(outsideChangedRatio * 100).toFixed(3)}% of pixels outside translated cells`,
+    );
+});
 
 test("Tesseract figure TSV keeps each physical word in a tight normalized box", () => {
     const tsv = [
@@ -102,6 +278,24 @@ test("translated figure masking restores long source frame lines without restori
     const { data, info } = await sharp(restored).grayscale().raw().toBuffer({ resolveWithObject: true });
     assert.ok((data[20 * info.width + 100] ?? 255) < 80);
     assert.ok((data[50 * info.width + 100] ?? 0) > 240);
+});
+
+test("cell fitting leaves free-form figure labels at their audited coordinates", async () => {
+    const source = await sharp({
+        create: { width: 320, height: 180, channels: 3, background: "white" },
+    }).png().toBuffer();
+    const block: TranslationLayoutBlock = {
+        id: "free-form-label",
+        kind: "figure_text",
+        text: "Controller",
+        box2d: [320, 280, 460, 560],
+        rotation: 0,
+        readingOrder: 0,
+        translate: true,
+    };
+
+    const fitted = await expandTranslatedFigureBlocksToDetectedCells([block], source);
+    assert.deepEqual(fitted, [block]);
 });
 
 test("a prose-page figure crop does not absorb adjacent translated text", () => {
