@@ -3,28 +3,18 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, Sparkles, Wrench, X } from "lucide-react";
 
-export const CURRENT_VERSION = "v2.2.0";
+export const CURRENT_VERSION = "v2.2.1";
 
 export const RELEASE_NOTES = [
     {
-        type: "feature",
-        title: "图表文字翻译排版升级",
-        description: "导出的附图中，翻译后的文字会自动适配原有图表的框线大小，不会再发生文字溢出或遮挡的情况，看图更直观轻松啦！"
-    },
-    {
-        type: "feature",
-        title: "支持带旋转角度的图片文字",
-        description: "现在系统可以精准识别并翻译带有旋转角度的图片文字了，不仅翻译准确，而且导出后还能按原样为你旋转回去，保持原汁原味。"
+        type: "enhance",
+        title: "翻译入口表达更清楚",
+        description: "点击“翻译专利文档”后，会自动填入更自然、更明确的翻译请求，减少中英文对照表述对翻译方向造成的干扰。"
     },
     {
         type: "enhance",
-        title: "PDF与Word导出双重对齐",
-        description: "大幅提升了导出文档时的格式兼容性，现在导出的PDF格式排版会跟可编辑的Word文档高度一致，让你无论打印还是二次编辑都没烦恼。"
-    },
-    {
-        type: "fix",
-        title: "翻译附图缓存刷新",
-        description: "修复了有时候重新修改附图翻译，图片结果却没有及时刷新的小问题，现在只要修改就能立刻在界面上看到最新的图表啦！"
+        title: "工作台快捷入口更精简",
+        description: "移除了“新建 / 继续案件”快捷按钮，让首页更聚焦于审查意见处理和专利翻译两个常用入口。"
     }
 ] as const;
 
@@ -95,9 +85,9 @@ export function ReleaseNotesModal({ isOpen, onClose, currentVersion, notes }: Re
                     <button className="release-notes-close" onClick={handleConfirm} title="关闭" aria-label="关闭">
                         <X size={16} />
                     </button>
-                    <h2 id="release-notes-title">文档格式与附图导出体验全新升级</h2>
+                    <h2 id="release-notes-title">翻译入口与工作台体验优化</h2>
                     <p>
-                        当前版本 <span>{currentVersion}</span>，本次更新带来了图表文字精准排版、图片文字旋转还原及更稳定的PDF/Word双重导出兼容。
+                        当前版本 <span>{currentVersion}</span>，本次更新让翻译请求更清楚，并精简了工作台快捷入口。
                     </p>
                 </header>
 

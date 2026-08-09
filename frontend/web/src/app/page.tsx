@@ -2484,7 +2484,6 @@ export default function WorkbenchPage() {
   const intentCards = [
     { label: text.intent1Label, body: text.intent1Body },
     { label: text.intent2Label, body: text.intent2Body },
-    { label: text.intent3Label, body: text.intent3Body },
   ];
 
   const collapseCanvas = useCallback(() => {

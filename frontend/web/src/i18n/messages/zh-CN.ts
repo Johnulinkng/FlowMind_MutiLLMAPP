@@ -98,9 +98,7 @@ const zhCN = {
     intent1Label: "上传 OA - 起草答复",
     intent1Body: "请分析附件的审查意见通知书，提取核心驳回意见，并起草答复策略。",
     intent2Label: "翻译专利文档",
-    intent2Body: "请翻译附件的专利文档，并生成中英对齐版本。",
-    intent3Label: "新建 / 继续案件",
-    intent3Body: "我想新建一个专利案件或继续处理现有案件。",
+    intent2Body: "请你帮我翻译一下这个文件",
   },
   chatColumn: {
     stepSupervisor: "意图分析",

@@ -98,9 +98,7 @@ const en = {
     intent1Label: "Upload OA - Draft Reply",
     intent1Body: "Please analyze the attached Office Action, extract the core rejections, and draft a response strategy.",
     intent2Label: "Translate Patent Document",
-    intent2Body: "Please translate the attached patent document and produce a bilingual aligned version.",
-    intent3Label: "New / Continue Case",
-    intent3Body: "I would like to start a new patent case or continue working on an existing one.",
+    intent2Body: "Please help me translate this file.",
   },
   chatColumn: {
     stepSupervisor: "Analyzing intent",
