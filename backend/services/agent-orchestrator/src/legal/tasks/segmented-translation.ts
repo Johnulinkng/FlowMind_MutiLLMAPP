@@ -1539,6 +1539,7 @@ async function translateBatchOnce(
     );
     getBus(threadId || "")?.emit_translation_prompt_audit({
         batchId: batch.batchId,
+        targetLanguage,
         model: resolveModelByRole("translation"),
         promptVersion: "segmented-translation-v2",
         systemPromptHash: crypto.createHash("sha256").update(systemPrompt).digest("hex"),

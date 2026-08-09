@@ -30,26 +30,36 @@ const translationScenario = {
     if (!Array.isArray(attachmentFiles) || attachmentFiles.length === 0) {
       throw new Error('Scenario "translation" requires explicit attachments via --attachments.');
     }
-    const targetLanguage = translationTargetLanguage || "中文";
+    const prompt = translationTargetLanguage
+      ? `请将附件完整翻译成${translationTargetLanguage}，保持术语一致、表格、页眉页脚与页面结构。`
+      : "请你帮我翻译一下这个文件。";
     return runDocumentScenario({
       client,
       scenarioId: "translation",
       scenarioName: "Document Translation",
       rootDir,
-      prompt: `请将附件完整翻译成${targetLanguage}，保持术语一致、表格、页眉页脚与页面结构。`,
+      prompt,
       relativeFiles: attachmentFiles,
       timeoutMs: streamTimeoutMs,
       forceExactExtraction: freshExtraction,
       artifactOutputDir,
       onCompleted(payload, events) {
+        const resolvedTargetLanguages = [...new Set(
+          (events || [])
+            .filter(event => event?.type === "translation_prompt_audit" && event?.data?.targetLanguage)
+            .map(event => String(event.data.targetLanguage)),
+        )];
         return {
           ...payload,
+          requestedTargetLanguage: translationTargetLanguage || null,
+          resolvedTargetLanguages,
           providerUsage: summarizeProviderUsage(events),
           checks: {
             hasAssistantReply: payload.messages.assistantContent.trim().length > 0,
             hasDraftEvent: (payload.stream.eventTypeCount.draft_snapshot || 0) > 0
               || (payload.stream.eventTypeCount.content_chunk || 0) > 0
               || (payload.stream.eventTypeCount.vfs_patch || 0) > 0,
+            hasResolvedTargetLanguage: resolvedTargetLanguages.length === 1,
             segmentReconciliationPassed: payload.canvasAudit?.reconciliation?.status === "passed",
             segmentSetsMatch: Boolean(payload.canvasAudit)
               && payload.canvasAudit.missingOutputSegmentIds.length === 0
