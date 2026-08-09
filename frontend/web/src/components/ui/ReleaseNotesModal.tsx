@@ -3,18 +3,28 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, Sparkles, Wrench, X } from "lucide-react";
 
-export const CURRENT_VERSION = "v2.2.1";
+export const CURRENT_VERSION = "v2.2.2";
 
 export const RELEASE_NOTES = [
     {
-        type: "enhance",
-        title: "翻译入口表达更清楚",
-        description: "点击“翻译专利文档”后，会自动填入更自然、更明确的翻译请求，减少中英文对照表述对翻译方向造成的干扰。"
+        type: "feature",
+        title: "翻译方向自动判断",
+        description: "没有指定目标语言时，中文文件会自动翻译成英文，英文文件会自动翻译成中文，不再需要手动补充语言要求。"
     },
     {
-        type: "enhance",
-        title: "工作台快捷入口更精简",
-        description: "移除了“新建 / 继续案件”快捷按钮，让首页更聚焦于审查意见处理和专利翻译两个常用入口。"
+        type: "fix",
+        title: "翻译请求不再误入 OA",
+        description: "即使案件之前处理过审查意见，新的翻译请求也会进入翻译流程，不再错误打开 OA 答复画布。"
+    },
+    {
+        type: "fix",
+        title: "多个案件产物显示准确",
+        description: "案件中存在多个翻译产物时，会打开你实际点击的那一个，最新产物不再错误显示“尚未生成译文”。"
+    },
+    {
+        type: "fix",
+        title: "失败状态及时结束",
+        description: "任务失败或取消后，文件读取和业务处理状态会同步结束，不再长时间显示仍在处理中。"
     }
 ] as const;
 
