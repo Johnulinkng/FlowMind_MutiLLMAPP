@@ -1,6 +1,5 @@
 import fsp from "node:fs/promises";
 import path from "node:path";
-import PizZip from "pizzip";
 
 export function buildAttachmentQuery(prompt, caseId, uploadedDocuments) {
   const storageUris = uploadedDocuments.map((doc) => `storage://${caseId}/${doc.id}`);
@@ -119,6 +118,7 @@ async function verifyTranslationStructuredExports(
   files,
   artifactOutputDir = "",
 ) {
+  const { default: PizZip } = await import("pizzip");
   const parseJson = (name, fallback) => {
     try {
       return JSON.parse(files?.[name] || JSON.stringify(fallback));
@@ -455,7 +455,7 @@ export async function runDocumentScenario({
   if (assistant?.id && assistant?.content?.includes("__DRAFT_READY__")) {
     const canvasPayload = await client.fetchCanvasPayload(streamResult.sessionId, assistant.id);
     canvasAudit = buildCanvasAudit(canvasPayload?.files || {});
-    if (scenarioId === "translation" && canvasAudit?.layout?.present) {
+    if (scenarioId === "translation" && canvasAudit?.layout?.present && artifactOutputDir) {
       canvasAudit.structuredExports = await verifyTranslationStructuredExports(
         client,
         caseId,
