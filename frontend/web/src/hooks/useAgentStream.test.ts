@@ -136,6 +136,31 @@ test("done never closes the UI while the durable task is retryable", () => {
   assert.equal(next.taskStatus, "retryable");
 });
 
+test("failed terminal tasks close every still-running processing stage", () => {
+  const previous = {
+    ...INITIAL_STATE,
+    taskId: "task_failed",
+    taskStatus: "running" as const,
+    isStreaming: true,
+    agentStatus: "supervisor" as const,
+    processingEvents: [
+      { stage: "file_parsing" as const, status: "running" as const, ts: 1 },
+      { stage: "business_processing" as const, status: "running" as const, ts: 2 },
+    ],
+    currentStage: { stage: "business_processing" as const, status: "running" as const, ts: 2 },
+  };
+
+  const next = applyEvent(previous, {
+    type: "done",
+    data: { taskId: "task_failed", taskStatus: "failed" },
+  });
+
+  assert.equal(next.isStreaming, false);
+  assert.equal(next.agentStatus, "error");
+  assert.deepEqual(next.processingEvents.map((stage) => stage.status), ["error", "error"]);
+  assert.equal(next.currentStage?.status, "error");
+});
+
 test("ordinary chat waits for the persisted success snapshot after model-level done", () => {
   const running = {
     ...INITIAL_STATE,

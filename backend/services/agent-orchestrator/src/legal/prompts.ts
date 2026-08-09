@@ -225,6 +225,7 @@ export function buildInlineTranslationSourceExtractionPrompt(): string {
       "Return the exact source text that should be translated, without the surrounding request wording.",
       "If there is no pasted source text in the message, return an empty sourceText.",
       "If the user clearly asks for Chinese, English, Japanese, or Korean output, set targetLanguage to zh, en, ja, or ko; otherwise use null.",
+      "Never guess targetLanguage from the language of the request, the source text, a filename, the UI language, or prior conversation. Requests such as 请你帮我翻译一下这个文件, 请翻译, and Please translate this file do not name an output language, so targetLanguage must be null.",
       "A request for bilingual alignment or a Chinese-English side-by-side version describes the layout, not the translation direction. Keep targetLanguage null unless the user explicitly says which language the translation should be in.",
       "Return JSON only: {\"sourceText\":\"...\",\"targetLanguage\":\"zh\"|\"en\"|\"ja\"|\"ko\"|null}.",
    ].join("\n");
@@ -920,9 +921,9 @@ Choose exactly one route by the action the user is asking FlowMind to perform no
 - canvas_paragraph_revision: change only the selected paragraph described by [Canvas paragraph revision context], including when that paragraph belongs to a translation.
 - other: ordinary questions, research, summaries, explanations, acknowledgements, status questions, and discussion that does not request one of the deliverables above.
 
-An attachment, filename, historical translation, completed artifact, or activeIntent is context, not intent. In particular, an explicit patent OA analysis or drafting request remains an OA route even when the same session previously translated documents. Inherit an older route only when the latest request is elliptical and naturally continues it.
+An attachment, filename, historical translation, completed artifact, or activeIntent is context, not intent. In particular, an explicit patent OA analysis or drafting request remains an OA route even when the same session previously translated documents. A direct request to translate, including short requests such as 请翻译 or translate this file, is also clear rather than elliptical and must remain translation even when stale OA state exists. Inherit an older route only when the latest request is elliptical and naturally continues it.
 
-For translation only, set sourceScope to attached_files or inline_text and set targetLanguage to zh, en, ja, or ko only when the requested output language is explicit; otherwise use null. For every non-translation route use sourceScope="none" and targetLanguage=null. Do not add explanations.`;
+For translation only, set sourceScope to attached_files or inline_text and set targetLanguage to zh, en, ja, or ko only when the latest request explicitly names the desired output language; otherwise use null. Never infer targetLanguage from the request language, source language, filename, attachment type, UI locale, historical translation, or bilingual-alignment wording. For example, 请你帮我翻译一下这个文件, 请翻译, and Please translate this file all require intent="translation" with targetLanguage=null; 请翻译成英文 requires targetLanguage="en". The downstream translation workflow resolves an omitted direction from the actual extracted source. For every non-translation route use sourceScope="none" and targetLanguage=null. Do not add explanations.`;
 
 export const buildSessionTitleGeneratorPrompt = () =>
    `You generate a concise, natural workspace title from the user's first meaningful request.

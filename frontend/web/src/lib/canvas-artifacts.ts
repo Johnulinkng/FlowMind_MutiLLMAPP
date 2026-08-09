@@ -36,6 +36,15 @@ export interface TranslationArtifactMetadata {
   summary?: string;
 }
 
+export function preferredTranslationCanvasIndex(
+  canvases: Array<{ translationDocId?: string }>,
+  requestedArtifactId?: string | null,
+): number {
+  if (!requestedArtifactId) return 0;
+  const index = canvases.findIndex((canvas) => canvas.translationDocId === requestedArtifactId);
+  return index >= 0 ? index : 0;
+}
+
 export function parseTranslationManifest(raw: string | null | undefined): TranslationManifestPayload | null {
   if (!raw) return null;
   try {

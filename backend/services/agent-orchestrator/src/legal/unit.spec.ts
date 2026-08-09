@@ -1470,6 +1470,7 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         buildDocumentLayoutOcrPrompt,
         buildDocumentCatalogExtractionPrompt,
         buildLegalIntentClassifierPrompt,
+        buildInlineTranslationSourceExtractionPrompt,
         buildMissingTranslationSourceReplyPrompt,
         buildTranslationCompletionReplyPrompt,
         buildTranslationSystemPrompt,
@@ -1591,8 +1592,20 @@ test("prompts.ts: buildUnifiedAgentPrompt", async (t) => {
         assert.ok(primary.includes("Make one decision from [Latest User Request]"));
         assert.ok(primary.includes("never to override a clear new request"));
         assert.ok(primary.includes("an explicit patent OA analysis or drafting request remains an OA route"));
+        assert.ok(primary.includes("A direct request to translate"));
+        assert.ok(primary.includes("stale OA state"));
         assert.ok(primary.includes("Inherit an older route only when the latest request is elliptical"));
+        assert.ok(primary.includes("请你帮我翻译一下这个文件"));
+        assert.ok(primary.includes("targetLanguage=null"));
+        assert.ok(primary.includes("actual extracted source"));
         assert.equal(primary.includes("isTranslation"), false);
+    });
+
+    await t.test("translation source prompt never guesses an omitted target language", () => {
+        const prompt = buildInlineTranslationSourceExtractionPrompt();
+        assert.ok(prompt.includes("Never guess targetLanguage"));
+        assert.ok(prompt.includes("请你帮我翻译一下这个文件"));
+        assert.ok(prompt.includes("targetLanguage must be null"));
     });
 
     await t.test("vision OCR prompt forbids transport wrappers and preserves logical list items", () => {

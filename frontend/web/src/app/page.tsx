@@ -13,6 +13,7 @@ import {
   getVisibleCanvasArtifacts,
   parseCanvasArtifacts,
   parseTranslationManifest,
+  preferredTranslationCanvasIndex,
   selectCanvasDraftFromVfs,
 } from "@/lib/canvas-artifacts";
 import { stripPageBreakMarkers } from "@/lib/page-breaks";
@@ -3574,7 +3575,10 @@ export default function WorkbenchPage() {
     // A selected-paragraph request has its own stream lifecycle. Never merge
     // partial/replayed task VFS into the mounted translation artifact while it runs.
     if (submittedCanvasParagraphContext) return base;
-    if (!base || Object.keys(state.vfsFiles).length === 0) return base;
+    // A persisted artifact owns its own VFS snapshot. Merging the latest task's
+    // VFS into it can replace a completed product with another task's empty or
+    // partial translation checkpoint.
+    if (!base || !shouldUseLiveCanvas || Object.keys(state.vfsFiles).length === 0) return base;
 
     // If the user has made local edits (canvasOverride), those files must take precedence
     // over the agent's live state to prevent edits (e.g. translation_edits.json) from being clobbered.
@@ -3586,7 +3590,7 @@ export default function WorkbenchPage() {
       ...base,
       vfsFiles: mergedVfs
     };
-  }, [canvasOverride, baseCanvasContent, liveCanvasContent, state.vfsFiles, submittedCanvasParagraphContext]);
+  }, [canvasOverride, baseCanvasContent, liveCanvasContent, shouldUseLiveCanvas, state.vfsFiles, submittedCanvasParagraphContext]);
   // Lazy loading of source document texts for opened canvas artifacts
   const [fetchingLazyDocs, setFetchingLazyDocs] = useState<Set<string>>(new Set());
   useEffect(() => {
@@ -3763,7 +3767,7 @@ export default function WorkbenchPage() {
 
   const handleCloseCanvas = collapseCanvas;
 
-  const handleViewCanvas = useCallback(async (msgId: string) => {
+  const handleViewCanvas = useCallback(async (msgId: string, preferredArtifactId?: string | null) => {
     setShellView("case");
     setCanvasSaveStatus("idle");
     setActiveSourceDocument(null);
@@ -3790,9 +3794,10 @@ export default function WorkbenchPage() {
     } else {
       hydratedCanvases = hydrateLazyCanvasContents(target.canvasContent);
     }
-    const firstCanvas = hydratedCanvases[0] ?? target.canvasContent;
+    const preferredCanvasIndex = preferredTranslationCanvasIndex(hydratedCanvases, preferredArtifactId);
+    const firstCanvas = hydratedCanvases[preferredCanvasIndex] ?? hydratedCanvases[0] ?? target.canvasContent;
     const nextActiveId = hydratedCanvases.length > 1
-      ? `${msgId}_${firstCanvas.translationDocId ?? 0}`
+      ? `${msgId}_${firstCanvas.translationDocId ?? preferredCanvasIndex}`
       : msgId;
 
     setChatMessages(prev => prev.flatMap((message) => {
@@ -3819,7 +3824,7 @@ export default function WorkbenchPage() {
         const localMsg = chatMessages.find(m => m.persistedMessageId === document.persistedMessageId);
         if (localMsg) {
           setRequestedArtifactId(document.artifactId ?? null);
-          handleViewCanvas(localMsg.id);
+          handleViewCanvas(localMsg.id, document.artifactId);
           return;
         }
       }

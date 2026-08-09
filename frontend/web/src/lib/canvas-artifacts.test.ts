@@ -9,6 +9,7 @@ import {
   mapOaArtifactsToDualDocs,
   parseCanvasArtifacts,
   parseTranslationManifest,
+  preferredTranslationCanvasIndex,
   resolveOaDualDocsFromVfs,
   selectCanvasDraftFromVfs,
   summarizeOaComplianceArtifact,
@@ -52,6 +53,15 @@ test("parseTranslationManifest maps named translation documents", () => {
   assert.equal(vfs["source.txt"], "source");
   assert.equal(vfs["draft.txt"], "draft");
   assert.equal(vfs["translation_active_doc.json"]?.includes("alpha.pdf"), true);
+});
+
+test("preferredTranslationCanvasIndex opens the requested product instead of the first product", () => {
+  const canvases = [
+    { translationDocId: "older_translation" },
+    { translationDocId: "latest_translation" },
+  ];
+  assert.equal(preferredTranslationCanvasIndex(canvases, "latest_translation"), 1);
+  assert.equal(preferredTranslationCanvasIndex(canvases, "missing_translation"), 0);
 });
 
 test("translation artifact metadata uses the OCR-grounded display title", () => {

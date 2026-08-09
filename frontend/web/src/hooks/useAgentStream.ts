@@ -1070,15 +1070,26 @@ export function applyEvent(prev: AgentStreamState, event: { type: string; data: 
                     } : {}),
                 };
             }
+            const terminalFailed = ["failed", "cancelled"].includes(String(terminalTaskStatus || ""));
             const canMarkStagesDone = !["awaiting_input", "failed", "review_required", "cancelled"].includes(String(terminalTaskStatus || ""));
             const finalProcessingEvents = prev.processingEvents.map(e =>
-                canMarkStagesDone && e.status === "running" ? { ...e, status: "done" as const } : e
+                e.status !== "running"
+                    ? e
+                    : terminalFailed
+                        ? { ...e, status: "error" as const }
+                        : canMarkStagesDone
+                            ? { ...e, status: "done" as const }
+                            : e
             );
-            const finalCurrentStage = canMarkStagesDone && prev.currentStage?.status === "running"
-                ? { ...prev.currentStage, status: "done" as const, ts: Date.now() }
+            const finalCurrentStage = prev.currentStage?.status === "running"
+                ? terminalFailed
+                    ? { ...prev.currentStage, status: "error" as const, ts: Date.now() }
+                    : canMarkStagesDone
+                        ? { ...prev.currentStage, status: "done" as const, ts: Date.now() }
+                        : prev.currentStage
                 : prev.currentStage;
             const terminalSucceeded = ["success", "degraded", "review_required"].includes(String(terminalTaskStatus || ""));
-            const failed = ["failed", "cancelled"].includes(String(terminalTaskStatus || ""))
+            const failed = terminalFailed
                 || (!terminalTaskStatus && prev.agentStatus === "error");
             return {
                 ...prev,
