@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
@@ -22,9 +23,9 @@ import {
   Sparkle,
   Translate,
   UsersThree,
+  WechatLogo,
   X,
 } from "@phosphor-icons/react";
-import { AnimatedBeam } from "@/components/ui/animated-beam";
 import { BorderBeam } from "@/components/ui/border-beam";
 import { AnimatedGridPattern } from "@/components/ui/animated-grid-pattern";
 import { cn } from "@/lib/utils";
@@ -33,6 +34,7 @@ const appLoginUrl = "/workbench/login?next=/workbench";
 
 const NAV_LINKS = [
   { href: "#about", label: "理念" },
+  { href: "#workspace", label: "工作台" },
   { href: "#method", label: "架构" },
   { href: "#demo", label: "实践" },
   { href: "#trust", label: "合规" },
@@ -68,22 +70,22 @@ const METHOD_STEPS = [
 const DEMO_CASES = [
   {
     icon: <Translate size={20} weight="duotone" />,
-    title: "大规模专利翻译",
+    title: "版式还原翻译",
     badge: "实机演示",
-    tagline: "术语全程一致，长文档不再前后打架",
+    tagline: "版式还原、原译对照与逐段复核，在同一工作区完成",
     before: "人工拆分长文档、分批提问、逐段校对术语，周期长且一致性难以保证。",
-    after: "整卷提交，术语库贯穿全程，多模型并行处理并交叉校验，交付周期大幅缩短。",
+    after: "整卷提交后按段落对齐生成，术语库贯穿全程；译者可在版式还原、原译对照、原文和译文视图间切换，逐段复核并继续编辑。",
     video: "/translation.mp4",
-    posterLabel: "专利翻译工作流",
-    posterSub: "多模型并行 · 术语一致性保障",
+    posterLabel: "版式还原翻译工作流",
+    posterSub: "布局还原 · 原译对照 · 逐段编辑",
   },
   {
     icon: <ClipboardText size={20} weight="duotone" />,
     title: "OA 答复批量生成",
     badge: "实机演示",
-    tagline: "多角色起草与审查，非单一模型一次生成",
+    tagline: "多角色起草与审查，成果持续留在案件工作区",
     before: "逐条复制审查意见，针对每一项逐一拟稿，律师精力消耗在重复性结构上。",
-    after: "意见导入后自动拆解，各模型分工起草（策略/论证/权利要求修改/整合），律师仅需审核最终文本。",
+    after: "意见导入后自动拆解，各模型分工完成策略、论证、权利要求修改与整合；进度、文件和答复产物统一保存在案件工作区。",
     video: "/oa-reply.mp4",
     posterLabel: "OA 答复工作流",
     posterSub: "多角色分工 · 专利答复协作",
@@ -98,6 +100,24 @@ const DEMO_CASES = [
     video: null,
     posterLabel: "偏好持久化",
     posterSub: "设置一次，全流程自动应用",
+  },
+];
+
+const WORKSPACE_FEATURES = [
+  {
+    icon: <FlowArrow size={22} weight="duotone" />,
+    title: "仪表盘先看全局",
+    body: "近期案件、进行中任务与待复核成果集中呈现。先判断优先级，再进入需要处理的案件。",
+  },
+  {
+    icon: <FileText size={22} weight="duotone" />,
+    title: "案件工作区承接执行",
+    body: "文件、会话、时间线、任务状态与最终产物围绕同一案件持续积累，离开页面后仍可返回继续处理。",
+  },
+  {
+    icon: <Translate size={22} weight="duotone" />,
+    title: "版式还原完成翻译复核",
+    body: "版式还原、原译对照、原文和译文共享同一段落模型。定位、编辑、AI 修订与术语沉淀都在原位完成。",
   },
 ];
 
@@ -140,33 +160,8 @@ const AFTER_ITEMS = [
 
 /* ─── Nav ─────────────────────────────────────────────────────────────────── */
 function Nav() {
-  const [active, setActive] = useState("about");
-  const [scrolled, setScrolled] = useState(false);
-
-  useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 60);
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
-
-  useEffect(() => {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) setActive(entry.target.id);
-        }
-      },
-      { rootMargin: "-38% 0px -54% 0px", threshold: 0.01 }
-    );
-    NAV_LINKS.forEach(({ href }) => {
-      const el = document.querySelector(href);
-      if (el) observer.observe(el);
-    });
-    return () => observer.disconnect();
-  }, []);
-
   return (
-    <header className={`site-nav ${scrolled ? "is-scrolled" : ""}`} aria-label="FlowMind 导航">
+    <header className="site-nav" aria-label="FlowMind 导航">
       <div className="nav-shell">
         <a href={appLoginUrl} className="brand-link">
           <span className="brand-mark">FM</span>
@@ -178,14 +173,14 @@ function Nav() {
 
         <nav className="nav-links" aria-label="主导航">
           {NAV_LINKS.map(({ href, label }) => (
-            <a key={href} href={href} className={active === href.slice(1) ? "is-active" : ""}>
+            <a key={href} href={href}>
               {label}
             </a>
           ))}
         </nav>
 
         <a href={appLoginUrl} className="login-pill">
-          <span>进入平台</span>
+          <span>进入工作台</span>
           <SignIn size={15} weight="bold" />
         </a>
       </div>
@@ -226,102 +221,6 @@ function Reveal({ children, delay = 0, className = "" }: {
   );
 }
 
-/* ─── Animated Pipeline (AnimatedBeam-powered) ───────────────────────────── */
-function AnimatedPipeline() {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLDivElement>(null);
-  const stage1Ref = useRef<HTMLDivElement>(null);
-  const stage2Ref = useRef<HTMLDivElement>(null);
-  const stage3Ref = useRef<HTMLDivElement>(null);
-  const stage4Ref = useRef<HTMLDivElement>(null);
-  const outputRef = useRef<HTMLDivElement>(null);
-
-  const stages = [
-    { ref: inputRef, label: "文档输入", num: "01" },
-    { ref: stage1Ref, label: "任务拆解", num: "02" },
-    { ref: stage2Ref, label: "多模型协同", num: "03" },
-    { ref: stage3Ref, label: "交叉验证", num: "04" },
-    { ref: stage4Ref, label: "成果交付", num: "05" },
-  ];
-
-  return (
-    <div
-      ref={containerRef as React.RefObject<HTMLDivElement>}
-      className="workflow-pipeline"
-      aria-label="工作流预览"
-      style={{ position: "relative", minHeight: 100 }}
-    >
-      {/* Beam connections */}
-      <AnimatedBeam
-        containerRef={containerRef as React.RefObject<HTMLElement>}
-        fromRef={inputRef as React.RefObject<HTMLElement>}
-        toRef={stage1Ref as React.RefObject<HTMLElement>}
-        gradientStartColor="#e8a857"
-        gradientStopColor="#f5c87a"
-        pathColor="rgba(232,168,87,0.15)"
-        duration={4}
-        delay={0}
-        pathWidth={1.5}
-      />
-      <AnimatedBeam
-        containerRef={containerRef as React.RefObject<HTMLElement>}
-        fromRef={stage1Ref as React.RefObject<HTMLElement>}
-        toRef={stage2Ref as React.RefObject<HTMLElement>}
-        gradientStartColor="#e8a857"
-        gradientStopColor="#52a088"
-        pathColor="rgba(232,168,87,0.15)"
-        duration={4}
-        delay={0.8}
-        pathWidth={1.5}
-      />
-      <AnimatedBeam
-        containerRef={containerRef as React.RefObject<HTMLElement>}
-        fromRef={stage2Ref as React.RefObject<HTMLElement>}
-        toRef={stage3Ref as React.RefObject<HTMLElement>}
-        gradientStartColor="#52a088"
-        gradientStopColor="#8b7cf6"
-        pathColor="rgba(232,168,87,0.15)"
-        duration={4}
-        delay={1.6}
-        pathWidth={1.5}
-      />
-      <AnimatedBeam
-        containerRef={containerRef as React.RefObject<HTMLElement>}
-        fromRef={stage3Ref as React.RefObject<HTMLElement>}
-        toRef={stage4Ref as React.RefObject<HTMLElement>}
-        gradientStartColor="#8b7cf6"
-        gradientStopColor="#e8a857"
-        pathColor="rgba(232,168,87,0.15)"
-        duration={4}
-        delay={2.4}
-        pathWidth={1.5}
-      />
-      <AnimatedBeam
-        containerRef={containerRef as React.RefObject<HTMLElement>}
-        fromRef={stage4Ref as React.RefObject<HTMLElement>}
-        toRef={outputRef as React.RefObject<HTMLElement>}
-        gradientStartColor="#e8a857"
-        gradientStopColor="#f5c87a"
-        pathColor="rgba(232,168,87,0.15)"
-        duration={4}
-        delay={3.2}
-        pathWidth={1.5}
-      />
-
-      <div className="pipeline-stages">
-        {stages.map(({ ref, label, num }) => (
-          <div className="pipeline-node" key={label} ref={ref}>
-            <div className="node-number">{num}</div>
-            <strong>{label}</strong>
-          </div>
-        ))}
-        {/* Hidden output node for final beam target */}
-        <div ref={outputRef} style={{ position: "absolute", right: 0, top: "50%", width: 1, height: 1 }} />
-      </div>
-    </div>
-  );
-}
-
 /* ─── Hero ────────────────────────────────────────────────────────────────── */
 function Hero() {
   return (
@@ -337,90 +236,54 @@ function Hero() {
       />
       <div className="hero-scrim" />
 
-      {/* Ambient orbs */}
       <div className="hero-orb hero-orb-1" />
       <div className="hero-orb hero-orb-2" />
-      <div className="hero-orb hero-orb-3" />
 
       <div className="container hero-grid">
         <div className="hero-copy">
           <div className="hero-category">
-            <span className="hero-badge-dot" />
-            <span className="hero-category-tag">企业级 AI 工作流平台</span>
+            <span className="hero-category-tag">案件、文档与 AI 交付工作台</span>
           </div>
           <h1>
-            超越问答，<br />
-            <em>构建可信的</em><br />
-            AI 协作体系
+            专业文档，<br />
+            <em>交付有流程</em>
           </h1>
           <p>
-            FlowMind 以多模型编排为核心，将文档密集型企业工作流转化为
-            可拆解、可审查、可追溯的交付系统。专业知识保留在您的团队，
-            AI 承担结构性协作。
+            FlowMind 统一管理案件、文件与 AI 任务，让翻译、OA 答复、复核和交付全程可追溯。
           </p>
           <div className="hero-actions">
             <a href={appLoginUrl} className="button-primary">
-              <span>进入平台</span>
+              <span>进入工作台</span>
               <span className="button-icon">
                 <ArrowRight size={16} weight="bold" />
               </span>
             </a>
-            <a href="#demo" className="button-ghost-hero">
-              <Play size={14} weight="fill" />
-              查看实机演示
+            <a href="#workspace" className="button-ghost-hero">
+              查看新版界面
+              <ArrowRight size={14} weight="bold" />
             </a>
-          </div>
-
-          <div className="hero-social-proof">
-            <div className="hero-sp-item">
-              <strong>法律 IP</strong>
-              <span>首个落地行业</span>
-            </div>
-            <div className="hero-sp-divider" />
-            <div className="hero-sp-item">
-              <strong>多模型</strong>
-              <span>角色分工协作</span>
-            </div>
-            <div className="hero-sp-divider" />
-            <div className="hero-sp-item">
-              <strong>全链路</strong>
-              <span>审计留痕</span>
-            </div>
           </div>
         </div>
 
         <div className="hero-visual">
-          <div className="hero-panel">
-            <div className="panel-header">
-              <div className="panel-header-left">
-                <div className="panel-dots">
-                  <span /><span /><span />
-                </div>
-                <span className="panel-title">flowmind.run / workflow</span>
-              </div>
-              <div className="panel-badge">
-                <div className="badge-dot" />
-                <span>执行中</span>
-              </div>
+          <div className="hero-product-window">
+            <div className="hero-product-head">
+              <strong>FlowMind 工作区</strong>
+              <span>仪表盘 → 案件 → 交付</span>
             </div>
-            <AnimatedPipeline />
-            <div className="hero-stats">
-              <div className="hero-stat">
-                <strong>多模型分工</strong>
-                <span>调查、生成、审查各自最优</span>
-              </div>
-              <div className="hero-stat">
-                <strong>全程可留痕</strong>
-                <span>节点记录支持合规复核</span>
-              </div>
+            <div className="hero-product-image-wrap">
+              <Image
+                src="/workspace-dashboard.png"
+                alt="FlowMind 案件工作区，左侧管理案件信息与文件，中间展示任务进度和交付文档，右侧保留 AI 会话"
+                width={2048}
+                height={920}
+                priority
+                sizes="(max-width: 1100px) 92vw, 54vw"
+                className="hero-product-image"
+              />
             </div>
+            <p className="hero-product-caption">案件状态、文件、产物与 AI 会话在同一工作区持续协作</p>
           </div>
-        </div>
-      </div>
-
-      <div className="hero-scroll-hint">
-        <div className="scroll-mouse">
-          <div className="scroll-wheel" />
         </div>
       </div>
     </section>
@@ -435,10 +298,6 @@ function About() {
         <div className="about-layout">
           <Reveal>
             <div className="about-left">
-              <div className="section-label">
-                <div className="section-label-line" />
-                我们的判断
-              </div>
               <h2>AI 的真正价值，<br />在于能否<em>替代流程</em>，<br />而非辅助搜索。</h2>
             </div>
           </Reveal>
@@ -446,12 +305,12 @@ function About() {
           <div className="about-right">
             <Reveal delay={80}>
               <p>
-                大多数企业对 AI 的使用，仍停留在<strong>对话式问答</strong>——打开窗口、粘贴内容、等待回答、复制结果，再由人工修补质量差距。工具快了，流程没有变。
+                大多数企业对 AI 的使用，仍停留在<strong>对话式问答</strong>。打开窗口、粘贴内容、等待回答、复制结果，再由人工修补质量差距。工具快了，流程没有变。
               </p>
             </Reveal>
             <Reveal delay={160}>
               <p>
-                FlowMind 的核心判断是：<strong>AI 应当作为工作系统的一部分运行</strong>，而非外挂的助手。这意味着任务拆解、角色分工、质量校验与成果归档，都应在系统内部完成——而不是依赖人工反复介入。
+                FlowMind 的核心判断是：<strong>AI 应当作为工作系统的一部分运行</strong>，而非外挂的助手。这意味着任务拆解、角色分工、质量校验与成果归档，都应在系统内部完成，不再依赖人工反复介入。
               </p>
             </Reveal>
             <Reveal delay={240}>
@@ -510,6 +369,60 @@ function About() {
   );
 }
 
+/* ─── Workspace ───────────────────────────────────────────────────────────── */
+function Workspace() {
+  return (
+    <section id="workspace" className="section workspace-section" data-theme="gray">
+      <div className="container">
+        <Reveal>
+          <div className="workspace-heading">
+            <h2>从仪表盘看全局，<br />在一个案件里完成交付。</h2>
+            <p className="section-sub">
+              新版 FlowMind 不再从空白对话开始。每一项专业工作都有入口、状态、上下文和可继续编辑的成果。
+            </p>
+          </div>
+        </Reveal>
+
+        <div className="workspace-layout">
+          <div className="workspace-feature-list">
+            {WORKSPACE_FEATURES.map((feature, index) => (
+              <Reveal key={feature.title} delay={index * 70}>
+                <article className="workspace-feature">
+                  <div className="workspace-feature-icon">{feature.icon}</div>
+                  <div>
+                    <h3>{feature.title}</h3>
+                    <p>{feature.body}</p>
+                  </div>
+                </article>
+              </Reveal>
+            ))}
+          </div>
+
+          <Reveal delay={120} className="workspace-translation-col">
+            <aside className="workspace-translation-panel">
+              <Translate size={30} weight="duotone" />
+              <h3>翻译结果不再是一整块文本</h3>
+              <p>
+                同一份译文可以在四种视图间切换。源文热点与译文段落同步定位，点击目标段落即可继续编辑或调用 AI 修订。
+              </p>
+              <div className="workspace-view-list" aria-label="翻译复核视图">
+                <span>版式还原</span>
+                <span>原译对照</span>
+                <span>原文</span>
+                <span>译文</span>
+              </div>
+              <a href="#demo" className="workspace-demo-link">
+                查看完整流程
+                <ArrowRight size={14} weight="bold" />
+              </a>
+            </aside>
+          </Reveal>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 /* ─── Method ──────────────────────────────────────────────────────────────── */
 function Method() {
   const [active, setActive] = useState(0);
@@ -529,10 +442,6 @@ function Method() {
       />
       <div className="container" style={{ position: "relative", zIndex: 1 }}>
         <Reveal>
-          <div className="section-label">
-            <div className="section-label-line" />
-            系统架构
-          </div>
           <h2 style={{ marginBottom: "16px" }}>四个节点，<br />构成完整的交付闭环。</h2>
           <p className="section-sub" style={{ marginBottom: "48px" }}>
             每个节点职责独立、记录可查。领域知识可以替换，底层编排的逻辑保持稳定。<br />
@@ -552,7 +461,6 @@ function Method() {
                 role="tab"
                 aria-selected={active === i}
               >
-                <span className="step-ordinal">0{i + 1}</span>
                 <div className="step-content">
                   <strong>{s.title}</strong>
                   <small>{s.sub}</small>
@@ -638,7 +546,7 @@ function ScenePlayer({
           <strong>{posterLabel}</strong>
           <p>{posterSub}</p>
           <a href={appLoginUrl} className="demo-placeholder-cta">
-            进入平台体验
+            进入工作台
             <ArrowRight size={14} weight="bold" />
           </a>
         </div>
@@ -651,7 +559,7 @@ function ScenePlayer({
       <video
         ref={videoRef}
         src={loaded ? src : undefined}
-        preload="none"
+        preload="metadata"
         playsInline
         onClick={toggle}
         onPlay={() => setPlaying(true)}
@@ -700,7 +608,7 @@ function ScenePlayer({
         size={200}
         duration={8}
         colorFrom="#e8a857"
-        colorTo="#52a088"
+        colorTo="#f5c87a"
         borderWidth={1.5}
       />
     </div>
@@ -722,7 +630,7 @@ function Demo() {
           </div>
           <h2 style={{ marginBottom: "16px" }}>法律 IP 是第一站，<br />验证的是底座的能力。</h2>
           <p className="section-sub" style={{ marginBottom: "12px" }}>
-            长文档、专业术语、强合规要求——这是要求最严苛的专业场景。在此运行稳定的架构，适用于一切文档密集型工作。
+            长文档、专业术语与强合规要求，使法律 IP 成为要求最严苛的专业场景。在此运行稳定的架构，适用于一切文档密集型工作。
           </p>
           <p className="section-sub-note">
             这是我们把编排底座装进的第一个行业场景，而非公司业务的全部。
@@ -777,7 +685,7 @@ function Demo() {
 
               <div className="demo-scenario-footer">
                 <a href={appLoginUrl} className="demo-scenario-cta">
-                  体验此功能
+                  进入工作台
                   <ArrowRight size={13} weight="bold" />
                 </a>
               </div>
@@ -809,10 +717,6 @@ function Trust() {
     <section id="trust" className="section trust-section" data-theme="light">
       <div className="container">
         <Reveal>
-          <div className="section-label">
-            <div className="section-label-line" />
-            合规与安全
-          </div>
           <h2 style={{ marginBottom: "16px" }}>采购层面的信任，<br />需要被清晰描述。</h2>
           <p className="section-sub" style={{ marginBottom: "52px" }}>
             安全与合规不是附加条款，而是系统设计的基础约束。以下是 FlowMind 在企业部署中的核心承诺。
@@ -868,9 +772,7 @@ function WeChatModal({ onClose }: { onClose: () => void }) {
 
         <div className="wechat-modal-header">
           <div className="wechat-modal-icon">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
-              <path d="M8.691 2.188C3.891 2.188 0 5.476 0 9.53c0 2.212 1.17 4.203 3.002 5.55a.59.59 0 0 1 .213.665l-.39 1.48c-.019.07-.048.141-.048.213 0 .163.13.295.29.295a.326.326 0 0 0 .167-.054l1.903-1.114a.864.864 0 0 1 .717-.098 10.16 10.16 0 0 0 2.837.403c.276 0 .543-.027.811-.05-.857-2.578.157-4.972 1.932-6.446 1.703-1.415 3.882-1.98 5.853-1.838-.576-3.583-4.196-6.348-8.596-6.348zM5.785 5.991c.642 0 1.162.529 1.162 1.18a1.17 1.17 0 0 1-1.162 1.178A1.17 1.17 0 0 1 4.623 7.17c0-.651.52-1.18 1.162-1.18zm5.813 0c.642 0 1.162.529 1.162 1.18a1.17 1.17 0 0 1-1.162 1.178 1.17 1.17 0 0 1-1.162-1.178c0-.651.52-1.18 1.162-1.18zm5.34 2.867c-1.797-.052-3.746.512-5.28 1.786-1.72 1.428-2.687 3.72-1.78 6.22.942 2.453 3.666 4.229 6.884 4.229.826 0 1.622-.12 2.361-.336a.722.722 0 0 1 .598.082l1.584.926a.272.272 0 0 0 .14.045.245.245 0 0 0 .243-.247c0-.06-.024-.12-.04-.177l-.325-1.233a.492.492 0 0 1-.019-.145.49.49 0 0 1 .177-.554A5.65 5.65 0 0 0 24 15.506c0-3.232-2.922-5.752-7.062-5.648zm-3.318 2.981a.979.979 0 0 1 .968.978.979.979 0 0 1-.968.979.979.979 0 0 1-.969-.979.979.979 0 0 1 .969-.978zm6.596 0a.979.979 0 0 1 .969.978.979.979 0 0 1-.969.979.979.979 0 0 1-.969-.979.979.979 0 0 1 .969-.978z"/>
-            </svg>
+            <WechatLogo size={22} weight="fill" />
           </div>
           <div>
             <strong className="wechat-modal-title">扫码添加微信</strong>
@@ -910,11 +812,11 @@ function Contact() {
                 </div>
                 <h2>你的行业里，那些只能靠人工把内容粘贴进 AI 的流程，<em>我们来重构。</em></h2>
                 <p>
-                  已有账号可直接进入平台。希望探讨特定行业场景或私有化部署方案，欢迎联系我们的团队。
+                  已有账号可直接进入工作台。希望探讨特定行业场景或私有化部署方案，欢迎联系我们的团队。
                 </p>
                 <div className="contact-actions">
                   <a href={appLoginUrl} className="button-primary on-dark">
-                    <span>进入平台</span>
+                    <span>进入工作台</span>
                     <span className="button-icon">
                       <SignIn size={16} weight="bold" />
                     </span>
@@ -945,9 +847,7 @@ function Contact() {
                   onClick={() => setShowQR(true)}
                 >
                   <span className="wechat-trigger-icon">
-                    <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-                      <path d="M8.691 2.188C3.891 2.188 0 5.476 0 9.53c0 2.212 1.17 4.203 3.002 5.55a.59.59 0 0 1 .213.665l-.39 1.48c-.019.07-.048.141-.048.213 0 .163.13.295.29.295a.326.326 0 0 0 .167-.054l1.903-1.114a.864.864 0 0 1 .717-.098 10.16 10.16 0 0 0 2.837.403c.276 0 .543-.027.811-.05-.857-2.578.157-4.972 1.932-6.446 1.703-1.415 3.882-1.98 5.853-1.838-.576-3.583-4.196-6.348-8.596-6.348zM5.785 5.991c.642 0 1.162.529 1.162 1.18a1.17 1.17 0 0 1-1.162 1.178A1.17 1.17 0 0 1 4.623 7.17c0-.651.52-1.18 1.162-1.18zm5.813 0c.642 0 1.162.529 1.162 1.18a1.17 1.17 0 0 1-1.162 1.178 1.17 1.17 0 0 1-1.162-1.178c0-.651.52-1.18 1.162-1.18zm5.34 2.867c-1.797-.052-3.746.512-5.28 1.786-1.72 1.428-2.687 3.72-1.78 6.22.942 2.453 3.666 4.229 6.884 4.229.826 0 1.622-.12 2.361-.336a.722.722 0 0 1 .598.082l1.584.926a.272.272 0 0 0 .14.045.245.245 0 0 0 .243-.247c0-.06-.024-.12-.04-.177l-.325-1.233a.492.492 0 0 1-.019-.145.49.49 0 0 1 .177-.554A5.65 5.65 0 0 0 24 15.506c0-3.232-2.922-5.752-7.062-5.648zm-3.318 2.981a.979.979 0 0 1 .968.978.979.979 0 0 1-.968.979.979.979 0 0 1-.969-.979.979.979 0 0 1 .969-.978zm6.596 0a.979.979 0 0 1 .969.978.979.979 0 0 1-.969.979.979.979 0 0 1-.969-.979.979.979 0 0 1 .969-.978z"/>
-                    </svg>
+                    <WechatLogo size={18} weight="fill" />
                   </span>
                   <span className="wechat-trigger-text">
                     <strong>扫码添加微信</strong>
@@ -995,14 +895,14 @@ function Footer() {
             <strong>联系</strong>
             <nav aria-label="联系导航">
               <a href="mailto:liusi2025flowmind@gmail.com">邮件联系</a>
-              <a href={appLoginUrl}>进入平台</a>
+              <a href={appLoginUrl}>进入工作台</a>
             </nav>
           </div>
         </div>
       </div>
       <div className="footer-bar">
         <div className="container">
-          <span>© 2025 FlowMind. All rights reserved.</span>
+          <span>© 2026 FlowMind. All rights reserved.</span>
           <span>同样的底座，正在进入财税等更多领域。</span>
         </div>
       </div>
@@ -1031,6 +931,7 @@ export default function LandingPage() {
       <main>
         <Hero />
         <About />
+        <Workspace />
         <Method />
         <Demo />
         <Trust />

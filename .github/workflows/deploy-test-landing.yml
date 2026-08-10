@@ -1,0 +1,160 @@
+name: Deploy landing page to test
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - ".github/workflows/deploy-test-landing.yml"
+      - "deploy/docker-compose.yml"
+      - "landing-page/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: flowmind-test-landing-deploy
+  cancel-in-progress: false
+
+env:
+  IMAGE_NAME: ghcr.io/johnulinkng/flowmind-landing
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push landing image
+        uses: docker/build-push-action@v6
+        with:
+          context: landing-page
+          file: landing-page/Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE_NAME }}:${{ github.sha }}
+            ${{ env.IMAGE_NAME }}:dev
+          build-args: |
+            VCS_REF=${{ github.sha }}
+            BUILD_DATE=${{ github.event.repository.updated_at }}
+          cache-from: type=gha,scope=test-landing
+          cache-to: type=gha,mode=max,scope=test-landing
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate Compose configuration
+        shell: bash
+        run: docker compose --env-file deploy/.env.example -f deploy/docker-compose.yml config --quiet
+
+      - name: Replace only the landing container
+        shell: bash
+        env:
+          SSH_KEY: ${{ secrets.ALIYUN_SSH_KEY }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/flowmind-test
+          chmod 600 ~/.ssh/flowmind-test
+
+          ssh -T \
+            -i ~/.ssh/flowmind-test \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=accept-new \
+            -o ConnectTimeout=20 \
+            -o ServerAliveInterval=10 \
+            -o ServerAliveCountMax=3 \
+            root@47.237.195.61 \
+            "FLOWMIND_DEPLOY_SHA='${GITHUB_SHA}' FLOWMIND_GHCR_TOKEN='${GHCR_TOKEN}' FLOWMIND_GHCR_USER='${GITHUB_ACTOR}' FLOWMIND_LANDING_IMAGE='${IMAGE_NAME}:${GITHUB_SHA}' bash -s" <<'REMOTE'
+          set -euo pipefail
+
+          protected_containers=(
+            flowmind-web
+            flowmind-api-gateway
+            flowmind-agent-orchestrator
+            flowmind-caddy
+            flowmind-litellm
+            flowmind-redis
+            flowmind-mongodb
+            flowmind-qdrant
+          )
+
+          cd /root/FlowMind
+          git fetch origin dev
+          git checkout dev
+          git pull --ff-only origin dev
+          test "$(git rev-parse HEAD)" = "$FLOWMIND_DEPLOY_SHA"
+          cd deploy
+
+          before_snapshot="$(mktemp)"
+          after_snapshot="$(mktemp)"
+          for container in "${protected_containers[@]}"; do
+            docker inspect --format '{{.Name}} {{.Id}} {{.RestartCount}}' "$container"
+          done | sort > "$before_snapshot"
+
+          previous_image="$(docker inspect --format '{{.Config.Image}}' flowmind-landing)"
+          rollback() {
+            status=$?
+            if [ "$status" -ne 0 ]; then
+              echo "Landing deployment failed; restoring the previous landing image."
+              export FLOWMIND_LANDING_IMAGE="$previous_image"
+              docker compose up -d --no-deps --no-build flowmind-landing || true
+            fi
+            rm -f "$before_snapshot" "$after_snapshot"
+            exit "$status"
+          }
+          trap rollback EXIT
+
+          printf '%s' "$FLOWMIND_GHCR_TOKEN" | docker login ghcr.io -u "$FLOWMIND_GHCR_USER" --password-stdin >/dev/null
+          export FLOWMIND_LANDING_IMAGE
+          docker compose pull flowmind-landing
+          docker compose up -d --no-deps --no-build flowmind-landing
+
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --show-error --max-time 10 http://127.0.0.1:3001/ > /tmp/flowmind-landing.html; then
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then
+              docker logs --tail 160 flowmind-landing || true
+              exit 1
+            fi
+            sleep 2
+          done
+
+          grep -q '从仪表盘看全局' /tmp/flowmind-landing.html
+          test "$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' flowmind-landing)" = "$FLOWMIND_DEPLOY_SHA"
+
+          for container in "${protected_containers[@]}"; do
+            docker inspect --format '{{.Name}} {{.Id}} {{.RestartCount}}' "$container"
+          done | sort > "$after_snapshot"
+          diff -u "$before_snapshot" "$after_snapshot"
+
+          docker compose ps flowmind-landing
+          trap - EXIT
+          rm -f "$before_snapshot" "$after_snapshot"
+          REMOTE
+
+      - name: Verify the public test landing page
+        shell: bash
+        run: |
+          set -euo pipefail
+          page="$(curl --fail --silent --show-error --max-time 30 https://test.flowmind.love/)"
+          grep -q '从仪表盘看全局' <<< "$page"
+          curl --fail --silent --show-error --head --max-time 30 https://test.flowmind.love/workspace-dashboard.png
+          curl --fail --silent --show-error --head --max-time 30 https://test.flowmind.love/translation.mp4
+          curl --fail --silent --show-error --head --max-time 30 https://test.flowmind.love/oa-reply.mp4

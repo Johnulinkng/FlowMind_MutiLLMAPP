@@ -211,7 +211,7 @@ services:
     build:
       context: ../landing-page
       dockerfile: Dockerfile
-    image: flowmind-landing:local
+    image: ${FLOWMIND_LANDING_IMAGE:-flowmind-landing:local}
     container_name: flowmind-landing
     restart: unless-stopped
     deploy:
