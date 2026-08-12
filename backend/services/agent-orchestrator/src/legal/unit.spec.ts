@@ -18,6 +18,19 @@ process.env.LEGAL_MODEL_INTENT ||= "test-intent-flash-model";
 process.env.LEGAL_MODEL_DRAFTING ||= "test-drafting-model";
 process.env.LEGAL_MODEL_UNIFIED ||= "test-unified-flash-model";
 
+test("OA coverage status blocks empty evidence and preserves degraded review state", async () => {
+    const { resolveOaCoverageStatus } = await import("./stream/legal-stream");
+    assert.strictEqual(resolveOaCoverageStatus({
+        oaCoverageManifest: { status: "failed", readableDocumentCount: 0 },
+    } as any), "failed");
+    assert.strictEqual(resolveOaCoverageStatus({
+        oaCoverageManifest: { status: "degraded", readableDocumentCount: 2 },
+    } as any), "degraded");
+    assert.strictEqual(resolveOaCoverageStatus({
+        oaCoverageManifest: { status: "success", readableDocumentCount: 3 },
+    } as any), "success");
+});
+
 // ─── 1. VirtualFileSystem ────────────────────────────────────────────────────
 test("VirtualFileSystem: read/write/list", async (t) => {
     const { FilesystemMiddleware, VirtualFileSystem } = await import("./middleware/filesystem");

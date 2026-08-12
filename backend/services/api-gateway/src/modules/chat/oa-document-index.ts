@@ -38,6 +38,13 @@ export type OaCoverageManifest = {
     failures: OaDocumentReadFailure[];
 };
 
+export function shouldBlockOaGeneration(coverage: OaCoverageManifest | null | undefined): boolean {
+    return Boolean(
+        coverage
+        && (coverage.status === "failed" || coverage.readableDocumentCount === 0),
+    );
+}
+
 const PAGE_MARKER = /<§§FM_PAGE:(\d+)§§>/g;
 const HEADING_LINE = /^(?:#{1,6}\s+|第[一二三四五六七八九十百千0-9]+[章节部分项]|[一二三四五六七八九十]+[、.．]|\d+(?:\.\d+){0,4}[、.．\s])[\s\S]{1,160}$/;
 

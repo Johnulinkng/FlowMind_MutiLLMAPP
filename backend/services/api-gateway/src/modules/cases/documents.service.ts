@@ -69,6 +69,14 @@ const EXACT_LAYOUT_OCR_RECOVERY_RETRIES = Math.min(
 );
 const EXACT_SCAN_BATCH_THRESHOLD = Math.min(1, Math.max(0.5, Number(process.env.EXACT_SCAN_BATCH_THRESHOLD || 0.8)));
 const EXACT_PAGE_FAILED_PLACEHOLDER = "[PAGE_OCR_FAILED]";
+const DOCUMENT_VISION_FALLBACK_CONCURRENCY = Math.min(
+    3,
+    Math.max(1, Number(process.env.DOCUMENT_VISION_FALLBACK_CONCURRENCY || 2)),
+);
+const DOCUMENT_VISION_FALLBACK_ATTEMPTS = Math.min(
+    3,
+    Math.max(1, Number(process.env.DOCUMENT_VISION_FALLBACK_ATTEMPTS || 2)),
+);
 const WORKSPACE_DOCUMENT_LIST_LIMIT = 500;
 const CATALOG_HEAD_CHARS = 30_000;
 const CATALOG_TAIL_CHARS = 12_000;
@@ -1586,8 +1594,9 @@ export class DocumentsService {
             if (images.length === 0) throw new Error("Vision OCR page rendering produced no images");
 
             const pageTexts: string[] = new Array(images.length);
+            const failedPages: Array<{ pageNumber: number; reason: string }> = [];
             let nextIndex = 0;
-            const workerCount = Math.min(3, images.length);
+            const workerCount = Math.min(DOCUMENT_VISION_FALLBACK_CONCURRENCY, images.length);
             await Promise.all(Array.from({ length: workerCount }, async () => {
                 while (true) {
                     const index = nextIndex;
@@ -1597,23 +1606,53 @@ export class DocumentsService {
                         throw new DocumentProcessingCancelledError("Document processing cancelled");
                     }
                     const image = images[index]!;
-                    const response = await this.agentClientService.extractDocumentVisionText({
-                        filename: `${path.parse(filename).name}-page-${index + 1}${path.extname(image.filePath)}`,
-                        mimeType: image.mimeType,
-                        imageBase64: (await fs.readFile(image.filePath)).toString("base64"),
-                        pageNumber: index + 1,
-                        totalPages: images.length,
-                    });
-                    if (!hasMeaningfulExtractedText(response?.text || "")) {
-                        throw new Error(`Vision OCR returned empty text for page ${index + 1}`);
-                    }
                     const pageMarker = options?.includePageMarkers === false
                         ? ""
                         : `${PAGE_SEPARATOR_PREFIX}:${index + 1}§§>\n`;
-                    pageTexts[index] = `${pageMarker}${response.text.trim()}`;
+                    try {
+                        const response = await retryWithBackoff(async () => {
+                            const result = await this.agentClientService.extractDocumentVisionText({
+                                filename: `${path.parse(filename).name}-page-${index + 1}${path.extname(image.filePath)}`,
+                                mimeType: image.mimeType,
+                                imageBase64: (await fs.readFile(image.filePath)).toString("base64"),
+                                pageNumber: index + 1,
+                                totalPages: images.length,
+                            });
+                            if (!hasMeaningfulExtractedText(result?.text || "")) {
+                                throw new Error(`Vision OCR returned empty text for page ${index + 1}`);
+                            }
+                            return result;
+                        }, DOCUMENT_VISION_FALLBACK_ATTEMPTS, 500);
+                        pageTexts[index] = `${pageMarker}${response.text.trim()}`;
+                    } catch (error: any) {
+                        if (error instanceof DocumentProcessingCancelledError || error?.message?.includes("cancelled")) {
+                            throw error;
+                        }
+                        failedPages.push({
+                            pageNumber: index + 1,
+                            reason: String(error?.message || error).slice(0, 1_000),
+                        });
+                        pageTexts[index] = `${pageMarker}${EXACT_PAGE_FAILED_PLACEHOLDER}`;
+                        console.warn(
+                            `[DocumentOCR] legal_vision_page_failed file=${filename} page=${index + 1}/${images.length} `
+                            + `attempts=${DOCUMENT_VISION_FALLBACK_ATTEMPTS} error=${error?.message || error}`,
+                        );
+                    }
                 }
             }));
-            return pageTexts.join("\n\n");
+            const joinedText = pageTexts.join("\n\n");
+            if (!hasMeaningfulExtractedText(joinedText)) {
+                throw new Error(
+                    `Vision OCR fallback produced no readable pages; failedPages=${failedPages.map(page => page.pageNumber).join(",") || "all"}`,
+                );
+            }
+            if (failedPages.length > 0) {
+                console.warn(
+                    `[DocumentOCR] legal_vision_partial_success file=${filename} readablePages=${images.length - failedPages.length} `
+                    + `failedPages=${failedPages.map(page => page.pageNumber).join(",")}`,
+                );
+            }
+            return joinedText;
         } finally {
             if (tempDir) await fs.rm(tempDir, { recursive: true, force: true });
         }

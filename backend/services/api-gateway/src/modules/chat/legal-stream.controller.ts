@@ -44,7 +44,12 @@ import {
     type LegalStreamIntent,
     type SessionWorkflowState,
 } from "./intent-context";
-import { buildOaEvidenceIndex, type OaDocumentReadFailure, type OaIndexedSource } from "./oa-document-index";
+import {
+    buildOaEvidenceIndex,
+    shouldBlockOaGeneration,
+    type OaDocumentReadFailure,
+    type OaIndexedSource,
+} from "./oa-document-index";
 import { buildTranslationSourceExtractionFailureReport } from "./translation-preflight-reconciliation";
 import { estimateVisibleAgentUsage } from "./legal-stream-usage";
 import { resolveBusinessParseMode } from "./parse-mode-routing";
@@ -1720,7 +1725,9 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                             console.warn(
                                 `[LegalStream] Non-translation Word attachment text extraction failed for ${docRecord.filename}; continuing with other attachments: ${err?.message || err}`
                             );
-                            textDocBlocks.push(`[附件文档: ${filename}]\n(该附件文本解析失败，已继续基于其它可解析附件处理：${err?.message || err})`);
+                            if (!isOaWorkflow) {
+                                textDocBlocks.push(`[附件文档: ${filename}]\n(该附件文本解析失败，已继续基于其它可解析附件处理：${err?.message || err})`);
+                            }
                             if (isOaWorkflow) {
                                 oaReadFailures.push({
                                     docId,
@@ -1805,7 +1812,9 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                                 console.warn(
                                     `[LegalStream] Non-translation attachment text extraction failed for ${docRecord.filename}; continuing with other attachments: ${err?.message || err}`
                                 );
-                                textDocBlocks.push(`[附件文档: ${filename}]\n(该附件文本解析失败，已继续基于其它可解析附件处理：${err?.message || err})`);
+                                if (!isOaWorkflow) {
+                                    textDocBlocks.push(`[附件文档: ${filename}]\n(该附件文本解析失败，已继续基于其它可解析附件处理：${err?.message || err})`);
+                                }
                                 if (isOaWorkflow) {
                                     oaReadFailures.push({
                                         docId,
@@ -2132,6 +2141,43 @@ export class LegalStreamController implements OnApplicationBootstrap, OnModuleDe
                         : undefined,
                     workflowTask.executionId,
                 );
+            }
+            if (oaEvidence && shouldBlockOaGeneration(oaEvidence.coverage)) {
+                taskExecutionError = {
+                    code: "OA_FILE_COVERAGE_FAILED",
+                    message: "No OA attachment produced readable text.",
+                };
+                taskExecutionRetryable = true;
+                write({
+                    type: "workflow_stage",
+                    data: {
+                        stage: "oa_file_read",
+                        status: "failed",
+                        detail: {
+                            code: taskExecutionError.code,
+                            message: taskExecutionError.message,
+                            coverage: oaEvidence.coverage,
+                        },
+                    },
+                });
+                write({
+                    type: "reply_chunk",
+                    data: {
+                        text: "这次上传的 OA 附件均未能提取出可读正文，系统已停止生成答复策略，避免在缺少原文依据时给出不可靠结论。请稍后重试解析，或重新上传清晰、可读取的文件。",
+                    },
+                });
+                write({
+                    type: "agent_status",
+                    data: {
+                        agent: "system",
+                        status: "error",
+                        code: taskExecutionError.code,
+                        message: taskExecutionError.message,
+                        retryable: true,
+                    },
+                });
+                write({ type: "done", data: { taskStatus: "failed", code: taskExecutionError.code } });
+                return;
             }
             const caseCatalogRecords = workspaceCaseId
                 ? await this.documentsService.listDocumentCatalog(workspaceCaseId, user.id)

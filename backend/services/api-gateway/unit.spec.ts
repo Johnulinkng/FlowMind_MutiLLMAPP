@@ -1144,6 +1144,59 @@ test("DocumentsService OCR preserves terminal primary status for circuit breakin
     }
 });
 
+test("DocumentsService legal-vision fallback retries a failed page and preserves other readable pages", async (t) => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-vision-partial-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+    const pdfPath = path.join(tmpDir, "multi-page.pdf");
+    await fs.writeFile(pdfPath, Buffer.from("pdf"));
+
+    const pageAttempts = new Map<number, number>();
+    const service = new DocumentsService(
+        {} as any,
+        {
+            extractDocumentVisionText: async (payload: any) => {
+                const attempts = (pageAttempts.get(payload.pageNumber) || 0) + 1;
+                pageAttempts.set(payload.pageNumber, attempts);
+                if (payload.pageNumber === 2) throw new Error("forced timeout");
+                return { text: `Readable page ${payload.pageNumber}` };
+            },
+        } as any,
+        {} as any,
+    );
+    (service as any).runCommand = async (_command: string, args: string[]) => {
+        const outputPrefix = args[args.length - 1]!;
+        await Promise.all([1, 2, 3].map(page => fs.writeFile(`${outputPrefix}-${page}.jpg`, Buffer.from(`page-${page}`))));
+    };
+
+    const text = await (service as any).extractTextWithAgentVisionFallback(pdfPath, "multi-page.pdf");
+    assert.match(text, /Readable page 1/);
+    assert.match(text, /Readable page 3/);
+    assert.match(text, /PAGE_OCR_FAILED/);
+    assert.strictEqual(pageAttempts.get(2), 2);
+});
+
+test("DocumentsService legal-vision fallback fails when every page is unreadable", async (t) => {
+    const { DocumentsService } = await import("./src/modules/cases/documents.service");
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-vision-empty-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+    const pdfPath = path.join(tmpDir, "unreadable.pdf");
+    await fs.writeFile(pdfPath, Buffer.from("pdf"));
+    const service = new DocumentsService(
+        {} as any,
+        { extractDocumentVisionText: async () => { throw new Error("forced timeout"); } } as any,
+        {} as any,
+    );
+    (service as any).runCommand = async (_command: string, args: string[]) => {
+        const outputPrefix = args[args.length - 1]!;
+        await fs.writeFile(`${outputPrefix}-1.jpg`, Buffer.from("page-1"));
+    };
+    await assert.rejects(
+        () => (service as any).extractTextWithAgentVisionFallback(pdfPath, "unreadable.pdf"),
+        /produced no readable pages/,
+    );
+});
+
 test("DocumentsService.processDocumentInternal routes PDF/image/doc-fallback OCR to Ark", async (t) => {
     const { DocumentsService } = await import("./src/modules/cases/documents.service");
 

@@ -46,6 +46,17 @@ type TranslationSource = {
     layout?: TranslationLayoutDocument;
 };
 
+export function resolveOaCoverageStatus(promptContext?: PromptContext): "success" | "degraded" | "failed" | undefined {
+    const coverage = promptContext?.oaCoverageManifest;
+    if (!coverage || typeof coverage !== "object") return undefined;
+    const status = String((coverage as Record<string, unknown>).status || "");
+    const readableDocumentCount = Number((coverage as Record<string, unknown>).readableDocumentCount);
+    if (status === "failed" || readableDocumentCount === 0) return "failed";
+    if (status === "degraded") return "degraded";
+    if (status === "success") return "success";
+    return undefined;
+}
+
 import { parseJsonObject } from "../utils/json";
 
 export function normalizeTargetLanguage(value: unknown): TranslationTargetLanguage | undefined {
@@ -577,6 +588,19 @@ async function generateOaStrategyFallbackText(userQuery: string, documentContext
 
 async function runOaStrategyFastPath(threadId: string, userQuery: string, promptContext?: PromptContext): Promise<void> {
     const bus = getBus(threadId);
+    const coverageStatus = resolveOaCoverageStatus(promptContext);
+    if (coverageStatus === "failed") {
+        bus?.emit_workflow_stage("oa_file_read", "failed", {
+            code: "OA_FILE_COVERAGE_FAILED",
+            message: "No OA attachment produced readable text.",
+        });
+        bus?.emit_reply_chunk("这次上传的 OA 附件均未能提取出可读正文，系统已停止生成答复策略，避免在缺少原文依据时给出不可靠结论。请稍后重试解析，或重新上传清晰、可读取的文件。");
+        bus?.emit_status("assistant", "error", "No OA attachment produced readable text.", {
+            code: "OA_FILE_COVERAGE_FAILED",
+            retryable: true,
+        });
+        return;
+    }
     bus?.emit_status("assistant", "working", "正在整理 OA 答复策略...");
 
     console.log(
@@ -604,10 +628,13 @@ async function runOaStrategyFastPath(threadId: string, userQuery: string, prompt
     }
 
     const resolvedTitles = context.titles.slice(0, 5).join("、");
+    const coverageNotice = coverageStatus === "degraded"
+        ? "部分附件或页面未能成功解析；以下策略仅基于已读取内容，正式答复前必须复核缺失页面。\n\n"
+        : "";
     const contextNotice = context.sourceCount > 0
         ? `我已读取 ${context.sourceCount} 个附件${resolvedTitles ? `（${resolvedTitles}${context.titles.length > 5 ? "等" : ""}）` : ""}，下面按这些材料合并给出策略。\n\n`
         : "";
-    const visibleIntro = `${contextNotice}${payload.intro || payload.question}`;
+    const visibleIntro = `${coverageNotice}${contextNotice}${payload.intro || payload.question}`;
     if (visibleIntro) {
         bus?.emit_reply_chunk(`${visibleIntro.trim()}\n\n`);
     }
@@ -628,8 +655,15 @@ async function runOaStrategyFastPath(threadId: string, userQuery: string, prompt
     }
 
     bus?.emit_tool("propose_oa_strategies", "success", String(payload.options.length), Date.now() - startedAt);
-    bus?.emit_workflow_stage("oa_strategy", "success", { optionCount: payload.options.length });
-    bus?.emit_task_outcome("success", { optionCount: payload.options.length });
+    bus?.emit_workflow_stage(
+        "oa_strategy",
+        coverageStatus === "degraded" ? "review_required" : "success",
+        { optionCount: payload.options.length, coverageStatus: coverageStatus || "unknown" },
+    );
+    bus?.emit_task_outcome(
+        coverageStatus === "degraded" ? "review_required" : "success",
+        { optionCount: payload.options.length, coverageStatus: coverageStatus || "unknown" },
+    );
     bus?.emit_status("assistant", "done", "OA strategy cards ready");
 }
 
@@ -690,6 +724,18 @@ async function generateOaDraftInstruction(userQuery: string, structuredHistory?:
 async function runOaDraftFastPath(threadId: string, userQuery: string, promptContext?: PromptContext): Promise<void> {
     const bus = getBus(threadId);
     throwIfExecutionCancelled(threadId, promptContext?.workflowExecutionId);
+    if (resolveOaCoverageStatus(promptContext) === "failed") {
+        bus?.emit_workflow_stage("oa_file_read", "failed", {
+            code: "OA_FILE_COVERAGE_FAILED",
+            message: "No OA attachment produced readable text.",
+        });
+        bus?.emit_reply_chunk("这次上传的 OA 附件均未能提取出可读正文，系统已停止起草正式答复，避免生成没有原文依据的文件。请稍后重试解析，或重新上传清晰、可读取的文件。");
+        bus?.emit_status("drafter", "error", "No OA attachment produced readable text.", {
+            code: "OA_FILE_COVERAGE_FAILED",
+            retryable: true,
+        });
+        return;
+    }
     bus?.emit_status("drafter", "working", "正在准备 OA 正式答复文件...");
 
     const documentContext = await resolveOaDocumentContext(promptContext);
