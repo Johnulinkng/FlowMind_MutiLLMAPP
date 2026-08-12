@@ -28,8 +28,8 @@ test("unsubscribing a legal stream settles its promise and ignores late events",
 });
 
 test("vision OCR fallback uses a bounded stop-loss timeout", () => {
-  assert.equal(resolveDocumentVisionFallbackTimeoutMs(), 90_000);
+  assert.equal(resolveDocumentVisionFallbackTimeoutMs(), 45_000);
   assert.equal(resolveDocumentVisionFallbackTimeoutMs("45000"), 45_000);
   assert.equal(resolveDocumentVisionFallbackTimeoutMs("300000"), 120_000);
-  assert.equal(resolveDocumentVisionFallbackTimeoutMs("invalid"), 90_000);
+  assert.equal(resolveDocumentVisionFallbackTimeoutMs("invalid"), 45_000);
 });

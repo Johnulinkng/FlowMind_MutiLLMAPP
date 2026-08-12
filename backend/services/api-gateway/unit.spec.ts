@@ -1197,6 +1197,49 @@ test("DocumentsService legal-vision fallback fails when every page is unreadable
     );
 });
 
+test("DocumentsService legal-vision fallback opens its circuit after repeated transport timeouts", async (t) => {
+    const {
+        DocumentsService,
+        resolveDocumentVisionFallbackConfig,
+    } = await import("./src/modules/cases/documents.service");
+    assert.deepEqual(resolveDocumentVisionFallbackConfig({} as NodeJS.ProcessEnv), {
+        concurrency: 2,
+        attempts: 2,
+        budgetMs: 300_000,
+        transportFailureThreshold: 2,
+    });
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "doc-vision-stop-loss-"));
+    t.after(async () => { await fs.rm(tmpDir, { recursive: true, force: true }); });
+    const pdfPath = path.join(tmpDir, "many-pages.pdf");
+    await fs.writeFile(pdfPath, Buffer.from("pdf"));
+    const attemptedPages: number[] = [];
+    const timeoutError = Object.assign(new Error("Timeout has occurred"), { name: "TimeoutError" });
+    const service = new DocumentsService(
+        {} as any,
+        {
+            extractDocumentVisionText: async (payload: any) => {
+                attemptedPages.push(payload.pageNumber);
+                throw timeoutError;
+            },
+        } as any,
+        {} as any,
+    );
+    (service as any).runCommand = async (_command: string, args: string[]) => {
+        const outputPrefix = args[args.length - 1]!;
+        await Promise.all([1, 2, 3, 4, 5].map(page => (
+            fs.writeFile(`${outputPrefix}-${page}.jpg`, Buffer.from(`page-${page}`))
+        )));
+    };
+
+    await assert.rejects(
+        () => (service as any).extractTextWithAgentVisionFallback(pdfPath, "many-pages.pdf"),
+        /produced no readable pages/,
+    );
+    assert.ok(new Set(attemptedPages).size <= 3, `unexpected attempted pages: ${attemptedPages.join(",")}`);
+    assert.ok(attemptedPages.length <= 6, `unexpected total attempts: ${attemptedPages.length}`);
+});
+
 test("DocumentsService.processDocumentInternal routes PDF/image/doc-fallback OCR to Ark", async (t) => {
     const { DocumentsService } = await import("./src/modules/cases/documents.service");
 
@@ -1758,7 +1801,7 @@ test("Gemini OCR disables expensive thinking by default and keeps an explicit au
         process.env.GEMINI_OCR_THINKING_BUDGET = "not-a-number";
         assert.deepStrictEqual(buildGeminiOcrGenerationConfig().thinkingConfig, { thinkingBudget: 0 });
         delete process.env.GEMINI_INLINE_TIMEOUT_MS;
-        assert.strictEqual(getGeminiInlineTimeoutMs(), 45_000);
+        assert.strictEqual(getGeminiInlineTimeoutMs(), 180_000);
         process.env.GEMINI_INLINE_TIMEOUT_MS = "30000";
         assert.strictEqual(getGeminiInlineTimeoutMs(), 30_000);
         delete process.env.GEMINI_LAYOUT_TIMEOUT_MS;

@@ -69,14 +69,44 @@ const EXACT_LAYOUT_OCR_RECOVERY_RETRIES = Math.min(
 );
 const EXACT_SCAN_BATCH_THRESHOLD = Math.min(1, Math.max(0.5, Number(process.env.EXACT_SCAN_BATCH_THRESHOLD || 0.8)));
 const EXACT_PAGE_FAILED_PLACEHOLDER = "[PAGE_OCR_FAILED]";
-const DOCUMENT_VISION_FALLBACK_CONCURRENCY = Math.min(
-    3,
-    Math.max(1, Number(process.env.DOCUMENT_VISION_FALLBACK_CONCURRENCY || 2)),
-);
-const DOCUMENT_VISION_FALLBACK_ATTEMPTS = Math.min(
-    3,
-    Math.max(1, Number(process.env.DOCUMENT_VISION_FALLBACK_ATTEMPTS || 2)),
-);
+export function resolveDocumentVisionFallbackConfig(env: NodeJS.ProcessEnv = process.env): {
+    concurrency: number;
+    attempts: number;
+    budgetMs: number;
+    transportFailureThreshold: number;
+} {
+    const finiteInteger = (value: string | undefined, fallback: number, minimum: number, maximum: number) => {
+        const parsed = Number(value);
+        return Number.isFinite(parsed)
+            ? Math.min(maximum, Math.max(minimum, Math.floor(parsed)))
+            : fallback;
+    };
+    return {
+        concurrency: finiteInteger(env.DOCUMENT_VISION_FALLBACK_CONCURRENCY, 2, 1, 3),
+        attempts: finiteInteger(env.DOCUMENT_VISION_FALLBACK_ATTEMPTS, 2, 1, 3),
+        budgetMs: finiteInteger(env.DOCUMENT_VISION_FALLBACK_BUDGET_MS, 300_000, 30_000, 900_000),
+        transportFailureThreshold: finiteInteger(
+            env.DOCUMENT_VISION_FALLBACK_FAILURE_THRESHOLD,
+            2,
+            1,
+            8,
+        ),
+    };
+}
+
+function isVisionTransportFailure(error: any): boolean {
+    const status = errorHttpStatus(error);
+    const code = String(error?.code || error?.cause?.code || "").toUpperCase();
+    const name = String(error?.name || "").toLowerCase();
+    const message = String(error?.message || error || "").toLowerCase();
+    return name === "timeouterror"
+        || code === "ETIMEDOUT"
+        || code === "ECONNRESET"
+        || message.includes("timeout")
+        || message.includes("timed out")
+        || status === 429
+        || (status != null && status >= 500);
+}
 const WORKSPACE_DOCUMENT_LIST_LIMIT = 500;
 const CATALOG_HEAD_CHARS = 30_000;
 const CATALOG_TAIL_CHARS = 12_000;
@@ -1595,10 +1625,20 @@ export class DocumentsService {
 
             const pageTexts: string[] = new Array(images.length);
             const failedPages: Array<{ pageNumber: number; reason: string }> = [];
+            const fallbackConfig = resolveDocumentVisionFallbackConfig();
+            const fallbackDeadline = Date.now() + fallbackConfig.budgetMs;
             let nextIndex = 0;
-            const workerCount = Math.min(DOCUMENT_VISION_FALLBACK_CONCURRENCY, images.length);
+            let readablePages = 0;
+            let transportFailuresBeforeFirstSuccess = 0;
+            let circuitReason = "";
+            const workerCount = Math.min(fallbackConfig.concurrency, images.length);
             await Promise.all(Array.from({ length: workerCount }, async () => {
                 while (true) {
+                    if (circuitReason) return;
+                    if (Date.now() >= fallbackDeadline) {
+                        circuitReason = `budget_exhausted_after_${fallbackConfig.budgetMs}ms`;
+                        return;
+                    }
                     const index = nextIndex;
                     nextIndex += 1;
                     if (index >= images.length) return;
@@ -1622,8 +1662,9 @@ export class DocumentsService {
                                 throw new Error(`Vision OCR returned empty text for page ${index + 1}`);
                             }
                             return result;
-                        }, DOCUMENT_VISION_FALLBACK_ATTEMPTS, 500);
+                        }, fallbackConfig.attempts, 500);
                         pageTexts[index] = `${pageMarker}${response.text.trim()}`;
+                        readablePages += 1;
                     } catch (error: any) {
                         if (error instanceof DocumentProcessingCancelledError || error?.message?.includes("cancelled")) {
                             throw error;
@@ -1635,11 +1676,31 @@ export class DocumentsService {
                         pageTexts[index] = `${pageMarker}${EXACT_PAGE_FAILED_PLACEHOLDER}`;
                         console.warn(
                             `[DocumentOCR] legal_vision_page_failed file=${filename} page=${index + 1}/${images.length} `
-                            + `attempts=${DOCUMENT_VISION_FALLBACK_ATTEMPTS} error=${error?.message || error}`,
+                            + `attempts=${fallbackConfig.attempts} error=${error?.message || error}`,
                         );
+                        if (readablePages === 0 && isVisionTransportFailure(error)) {
+                            transportFailuresBeforeFirstSuccess += 1;
+                            if (transportFailuresBeforeFirstSuccess >= fallbackConfig.transportFailureThreshold) {
+                                circuitReason = `transport_failure_threshold_${fallbackConfig.transportFailureThreshold}`;
+                            }
+                        }
                     }
                 }
             }));
+            if (circuitReason) {
+                for (let index = 0; index < images.length; index += 1) {
+                    if (pageTexts[index]) continue;
+                    const pageMarker = options?.includePageMarkers === false
+                        ? ""
+                        : `${PAGE_SEPARATOR_PREFIX}:${index + 1}§§>\n`;
+                    failedPages.push({ pageNumber: index + 1, reason: circuitReason });
+                    pageTexts[index] = `${pageMarker}${EXACT_PAGE_FAILED_PLACEHOLDER}`;
+                }
+                console.warn(
+                    `[DocumentOCR] legal_vision_circuit_open file=${filename} reason=${circuitReason} `
+                    + `readablePages=${readablePages} attemptedPages=${nextIndex}/${images.length}`,
+                );
+            }
             const joinedText = pageTexts.join("\n\n");
             if (!hasMeaningfulExtractedText(joinedText)) {
                 throw new Error(

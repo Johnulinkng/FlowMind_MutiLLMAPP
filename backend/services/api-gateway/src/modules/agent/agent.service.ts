@@ -5,7 +5,7 @@ import { firstValueFrom, timeout } from "rxjs";
 
 import { env } from "../../common/env";
 
-const DEFAULT_DOCUMENT_VISION_FALLBACK_TIMEOUT_MS = 90_000;
+const DEFAULT_DOCUMENT_VISION_FALLBACK_TIMEOUT_MS = 45_000;
 
 export function resolveDocumentVisionFallbackTimeoutMs(rawValue?: string): number {
   const parsed = Number(rawValue);

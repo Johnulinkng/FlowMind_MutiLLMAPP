@@ -59,8 +59,8 @@ function getGeminiHttpOptions() {
 }
 
 export function getGeminiInlineTimeoutMs(): number {
-    const parsed = Number(process.env.GEMINI_INLINE_TIMEOUT_MS || 45_000);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : 45_000;
+    const parsed = Number(process.env.GEMINI_INLINE_TIMEOUT_MS || 180_000);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 180_000;
 }
 
 export function getGeminiLayoutTimeoutMs(): number {
