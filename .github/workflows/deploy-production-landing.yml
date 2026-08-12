@@ -121,7 +121,7 @@ jobs:
               sleep 2
             done
 
-            grep -q '/workspace-dashboard.png' /tmp/flowmind-landing.html
+            grep -q '从仪表盘看全局' /tmp/flowmind-landing.html
             test "$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' flowmind-landing)" = "$FLOWMIND_DEPLOY_SHA"
 
             for container in $protected_containers; do
@@ -138,7 +138,7 @@ jobs:
         run: |
           set -euo pipefail
           page="$(curl --fail --silent --show-error --max-time 30 https://www.flowmind.love/)"
-          grep -q '/workspace-dashboard.png' <<< "$page"
+          grep -q '从仪表盘看全局' <<< "$page"
           curl --fail --silent --show-error --head --max-time 30 https://www.flowmind.love/workspace-dashboard.png
           curl --fail --silent --show-error --head --max-time 30 https://www.flowmind.love/translation.mp4
           curl --fail --silent --show-error --head --max-time 30 https://www.flowmind.love/oa-reply.mp4
