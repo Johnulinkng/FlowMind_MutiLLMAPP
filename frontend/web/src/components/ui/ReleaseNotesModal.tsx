@@ -3,28 +3,28 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, Sparkles, Wrench, X } from "lucide-react";
 
-export const CURRENT_VERSION = "v2.2.2";
+export const CURRENT_VERSION = "v2.2.3";
 
 export const RELEASE_NOTES = [
     {
         type: "feature",
-        title: "翻译方向自动判断",
-        description: "没有指定目标语言时，中文文件会自动翻译成英文，英文文件会自动翻译成中文，不再需要手动补充语言要求。"
+        title: "新版产品官网",
+        description: "官网已更新为最新的 FlowMind 工作台界面，并加入文件翻译、OA 答复和案件仪表盘的真实操作演示，更直观地了解完整工作流程。"
     },
     {
         type: "fix",
-        title: "翻译请求不再误入 OA",
-        description: "即使案件之前处理过审查意见，新的翻译请求也会进入翻译流程，不再错误打开 OA 答复画布。"
+        title: "大文件读取更稳定",
+        description: "篇幅较长的 OA、说明书和对比文件现在会获得更充足的读取时间，减少文件已经上传却提示无法解析的情况。"
     },
     {
         type: "fix",
-        title: "多个案件产物显示准确",
-        description: "案件中存在多个翻译产物时，会打开你实际点击的那一个，最新产物不再错误显示“尚未生成译文”。"
+        title: "单页异常不再影响整份文件",
+        description: "文档中个别页面暂时无法识别时，系统仍会保留其他已读取页面继续分析，并明确提示需要人工复核的部分。"
     },
     {
         type: "fix",
-        title: "失败状态及时结束",
-        description: "任务失败或取消后，文件读取和业务处理状态会同步结束，不再长时间显示仍在处理中。"
+        title: "OA 答复更加可信",
+        description: "当关键附件确实无法读取时，系统会停止生成并说明原因，不再把失败提示误当作文件内容来给出答复方案。"
     }
 ] as const;
 
